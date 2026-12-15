@@ -6,8 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createCodexPermissionsSource } from "@simulatorlife/autodev-runtime/platform";
-import { materializeCommandRules } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { createCodexPermissionsSource, materializeCommandRules } from "@simulatorlife/autodev-runtime/platform";
 import { findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 
 import { parseCliVersion } from "../../runtime/src/shared/cli-version.ts";

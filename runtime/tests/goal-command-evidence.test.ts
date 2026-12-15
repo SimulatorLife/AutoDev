@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome, hostedCommandOutcome } from "../src/mcp/chatgpt-backend-pool.ts";
+import { hostedCommandOutcome } from "../src/mcp/chatgpt-backend-pool.ts";
+import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
 import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
 
 const succeeded: CommandResult = {

@@ -1,4 +1,5 @@
 import { chatgptGoalBrowserTabViewSchema, QUALIFICATION_AREAS, qualificationRunSchema } from "@simulatorlife/autodev-core";
+import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gatewayXacpxReportSchema } from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
 import { defaultGatewayBackend, type GatewayCommandBackend } from "../../cli/gateway.ts";
@@ -13,7 +14,6 @@ import {
     scaffoldPlaytestIntegration
 } from "../../cli/playtest.ts";
 import { defaultQualifyBackend, type QualifyCommandBackend, type QualifyCommandOptions } from "../../cli/qualify.ts";
-import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gatewayXacpxReportSchema } from "../../platform/mcp-gateway-task-listing.ts";
 import { formatQualificationRun } from "../../qualification/index.ts";
 
 function renderPlaytestMessages(result: PlaytestCommandResult): string {

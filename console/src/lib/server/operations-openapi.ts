@@ -42,44 +42,6 @@ export interface paths {
         patch: operations["patchUpdateChatgptTunnel"];
         trace?: never;
     };
-    "/get-router-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read current operational Router status without historical telemetry or routing event bodies.
-        */
-        get: operations["getGetRouterStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/get-runtime-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the source-backed Runtime lifecycle, concurrency, live activity, and telemetry observation status.
-        */
-        get: operations["getGetRuntimeStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/update-runtime-concurrency": {
         parameters: {
             query?: never;
@@ -97,44 +59,6 @@ export interface paths {
         Update the orchestrator child concurrency limit using a compare-and-swap revision. The Router persists the change before reporting the enforced limit and reconciliation state. Requires an operator.
         */
         patch: operations["patchUpdateRuntimeConcurrency"];
-        trace?: never;
-    };
-    "/get-qualification-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the last recorded qualification report and whether it is stale for the installed Runtime generation.
-        */
-        get: operations["getGetQualificationStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/get-control-api-contract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the current Control API contract identifier and version.
-        */
-        get: operations["getGetControlApiContract"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/update-model-enablement": {
@@ -232,25 +156,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/get-permissions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the canonical permission policy and effective role capability matrix.
-        */
-        get: operations["getGetPermissions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/get-routing": {
         parameters: {
             query?: never;
@@ -262,6 +167,367 @@ export interface paths {
         Read the current router policy, active routes, cooldowns, and allocation verdicts.
         */
         get: operations["getGetRouting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/list-model-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models, eligibility, capacity limits, and model-API host readiness for one role.
+        */
+        get: operations["getListModelProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/refresh-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Run the Router's live provider check and refresh its model listing. A passing probe clears probe-failure cooldown evidence without changing provider-declared quota state. Requires an operator.
+        */
+        post: operations["postRefreshProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-provider-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Set or clear the per-session and across-session agent limits for a provider. Null means Unlimited. Requires an operator.
+        */
+        patch: operations["patchUpdateProviderLimits"];
+        trace?: never;
+    };
+    "/update-provider-host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Choose a registered agent CLI host for a model-API provider, or return it to the protocol default with null. Existing sessions keep their pinned executor. Requires an operator.
+        */
+        patch: operations["patchUpdateProviderHost"];
+        trace?: never;
+    };
+    "/reset-provider-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Reset provider routing overrides to their configured defaults after explicit confirmation. Requires an operator.
+        */
+        post: operations["postResetProviderSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-provider-routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort, or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools.
+        */
+        patch: operations["patchUpdateProviderRouting"];
+        trace?: never;
+    };
+    "/get-router-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read current operational Router status without historical telemetry or routing event bodies.
+        */
+        get: operations["getGetRouterStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-runtime-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the source-backed Runtime lifecycle, concurrency, live activity, and telemetry observation status.
+        */
+        get: operations["getGetRuntimeStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-qualification-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the last recorded qualification report and whether it is stale for the installed Runtime generation.
+        */
+        get: operations["getGetQualificationStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-control-api-contract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the current Control API contract identifier and version.
+        */
+        get: operations["getGetControlApiContract"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-session-diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read a bounded, redacted diagnostics report for one session or thread from the Runtime diagnostics engine. Prompt bodies and credentials are not returned.
+        */
+        get: operations["getGetSessionDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/list-recent-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List the newest bounded session summaries from the Runtime diagnostics engine.
+        */
+        get: operations["getListRecentSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-recent-session-scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the bounded fleet diagnostics scan from the Runtime diagnostics engine.
+        */
+        get: operations["getGetRecentSessionScan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/list-hook-denials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the Runtime's PreToolUse denial summary for a bounded number of days.
+        */
+        get: operations["getListHookDenials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-recovery-diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read retained XACPX coordinator, command lease, and specialized turn recovery evidence.
+        */
+        get: operations["getGetRecoveryDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-delegated-task-lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the retained, bounded lifecycle evidence for one delegated task.
+        */
+        get: operations["getGetDelegatedTaskLookup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-change-attribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read scoped, privacy-filtered file and commit change attribution evidence.
+        */
+        get: operations["getGetChangeAttribution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Search free-form across AutoDev goals, sessions, delegated tasks, workspaces, providers, models, roles, MCP servers, skills, tools, prompts, and hooks without selecting an entity type.
+        */
+        get: operations["getSearch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the canonical RuleSync permissions and configured tool boundaries.
+        */
+        get: operations["getGetPermissions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -604,272 +870,6 @@ export interface paths {
         Read a bounded window of retained evaluation results from the telemetry store.
         */
         get: operations["getGetEvaluations"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/list-model-providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models, eligibility, capacity limits, and model-API host readiness for one role.
-        */
-        get: operations["getListModelProviders"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/refresh-provider": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-        Run the Router's live provider check and refresh its model listing. A passing probe clears probe-failure cooldown evidence without changing provider-declared quota state. Requires an operator.
-        */
-        post: operations["postRefreshProvider"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/update-provider-limits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-        Set or clear the per-session and across-session agent limits for a provider. Null means Unlimited. Requires an operator.
-        */
-        patch: operations["patchUpdateProviderLimits"];
-        trace?: never;
-    };
-    "/update-provider-host": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-        Choose a registered agent CLI host for a model-API provider, or return it to the protocol default with null. Existing sessions keep their pinned executor. Requires an operator.
-        */
-        patch: operations["patchUpdateProviderHost"];
-        trace?: never;
-    };
-    "/reset-provider-settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-        Reset provider routing overrides to their configured defaults after explicit confirmation. Requires an operator.
-        */
-        post: operations["postResetProviderSettings"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/update-provider-routing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-        Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort, or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools.
-        */
-        patch: operations["patchUpdateProviderRouting"];
-        trace?: never;
-    };
-    "/get-session-diagnostics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read a bounded, redacted diagnostics report for one session or thread from the Runtime diagnostics engine. Prompt bodies and credentials are not returned.
-        */
-        get: operations["getGetSessionDiagnostics"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/list-recent-sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        List the newest bounded session summaries from the Runtime diagnostics engine.
-        */
-        get: operations["getListRecentSessions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/get-recent-session-scan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the bounded fleet diagnostics scan from the Runtime diagnostics engine.
-        */
-        get: operations["getGetRecentSessionScan"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/list-hook-denials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the Runtime's PreToolUse denial summary for a bounded number of days.
-        */
-        get: operations["getListHookDenials"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/get-recovery-diagnostics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read retained XACPX coordinator, command lease, and specialized turn recovery evidence.
-        */
-        get: operations["getGetRecoveryDiagnostics"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/get-delegated-task-lookup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read the retained, bounded lifecycle evidence for one delegated task.
-        */
-        get: operations["getGetDelegatedTaskLookup"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/get-change-attribution": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Read scoped, privacy-filtered file and commit change attribution evidence.
-        */
-        get: operations["getGetChangeAttribution"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-        Search free-form across AutoDev goals, sessions, delegated tasks, workspaces, providers, models, roles, MCP servers, skills, tools, prompts, and hooks without selecting an entity type.
-        */
-        get: operations["getSearch"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7010,398 +7010,6 @@ export interface operations {
             };
         };
     };
-    getGetRouterStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            schema?: string;
-                            router?: string;
-                            pid?: number;
-                            routerInstanceId?: string;
-                            startedAt?: string;
-                            routing?: {
-                                enabledOrchestratorProviders?: string[];
-                                enabledSubagentProviders?: string[];
-                                incapableOrchestratorProviders?: string[];
-                                disabledModels?: string[];
-                                providerGroups?: {
-                                    [key: string]: unknown[];
-                                };
-                                priorities?: {
-                                    [key: string]: {
-                                        [key: string]: unknown;
-                                    };
-                                };
-                            };
-                            providers?: {
-                                [key: string]: {
-                                    orchestratorEnabled?: boolean;
-                                    orchestratorCapable?: boolean;
-                                    subagentEnabled?: boolean;
-                                    status?: string;
-                                    orchestratorStatus?: string;
-                                    subagentStatus?: string;
-                                    routingPriority?: string;
-                                    active?: number;
-                                    inFlightRequests?: number;
-                                    failureStreak?: number;
-                                    probeFailureStreak?: number;
-                                    lastFailure?: {
-                                        class?: string;
-                                        status?: number;
-                                    } | null;
-                                    cooldownRemainingMs?: number;
-                                    cooldownResetsAt?: string | null;
-                                    cooldownKind?: string | null;
-                                    cooldownFailureClass?: string | null;
-                                    cooldownUntil?: string | null;
-                                    lastResortEligible?: boolean;
-                                    modelCooldowns?: {
-                                        [key: string]: unknown;
-                                    };
-                                    limits?: {
-                                        [key: string]: unknown;
-                                    };
-                                    effectiveLimits?: unknown;
-                                    effectiveLimit?: unknown;
-                                    liveLimits?: unknown;
-                                    liveLimit?: unknown;
-                                    rateLimit?: unknown;
-                                    configuredModels?: unknown;
-                                    capabilities?: unknown;
-                                };
-                            };
-                            limits?: {
-                                [key: string]: unknown;
-                            };
-                            concurrency?: {
-                                effectivePerSessionLimit?: unknown;
-                                activeSessions?: unknown;
-                                activeSubagentThreads?: unknown;
-                                denials?: unknown;
-                                denialsByReason?: {
-                                    [key: string]: unknown;
-                                };
-                                lastDenial?: {
-                                    [key: string]: unknown;
-                                };
-                                processFallbackEnforcement?: unknown;
-                                processFallbackActiveThreads?: unknown;
-                            };
-                            inFlightRequests?: {
-                                [key: string]: number;
-                            };
-                            liveActivity?: number;
-                            agents?: {
-                                schema?: unknown;
-                                canonicalLiveCount?: unknown;
-                                byState?: unknown;
-                                liveByKind?: unknown;
-                                liveByRole?: unknown;
-                                liveByOrigin?: unknown;
-                                liveByProvider?: unknown;
-                                liveByModel?: unknown;
-                                liveByWorkspace?: unknown;
-                                missingProvider?: unknown;
-                                missingModel?: unknown;
-                                slotVsAgent?: unknown;
-                                reconciledWithConcurrency?: unknown;
-                            };
-                            error?: {
-                                message?: unknown;
-                                code?: unknown;
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetRuntimeStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-runtime-v3";
-                            routerInstanceId: string;
-                            readonly lifecycle: {
-                                /**
-                                @enum {string}
-                                */
-                                state: "ready" | "draining";
-                                draining: boolean;
-                                changedAt: string;
-                                activeResponseRequests: number;
-                            };
-                            readonly concurrency: {
-                                scope?: string;
-                                /**
-                                @enum {string}
-                                */
-                                configSource?: "stored_override" | "config_file" | "default";
-                                /**
-                                @enum {string}
-                                */
-                                configFileSource?: "default_codex_home" | "env_override";
-                                configFileExists?: boolean;
-                                maxConcurrentThreadsPerSession?: number | null;
-                                effectivePerSessionLimit?: number | null;
-                                activeSubagentThreads?: number;
-                                activeSessions?: number;
-                                denials?: number;
-                                readonly denialsByReason?: {
-                                    [key: string]: number;
-                                };
-                                lastDenial?:
-                                    | ({
-                                          requestId?: string;
-                                          role?: string;
-                                          requestedModel?: string;
-                                          reason?: string;
-                                          timestamp?: string;
-                                      } & {
-                                          [key: string]: unknown;
-                                      })
-                                    | null;
-                                revision?: number;
-                            };
-                            inFlightRequestCount: number;
-                            liveAgents: {
-                                count: number;
-                                readonly byRole: {
-                                    [key: string]: number;
-                                };
-                                readonly byProvider: {
-                                    [key: string]: number;
-                                };
-                                readonly byModel: {
-                                    [key: string]: number;
-                                };
-                                readonly byWorkspace: {
-                                    [key: string]: number;
-                                };
-                                readonly byProviderRole: {
-                                    [key: string]: {
-                                        [key: string]: number;
-                                    };
-                                };
-                                readonly byModelRole: {
-                                    [key: string]: {
-                                        [key: string]: number;
-                                    };
-                                };
-                                missingProvider: number;
-                                missingModel: number;
-                            } | null;
-                            liveSessions: {
-                                readonly identitiesObserved: {
-                                    sessionId: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    state: "active" | "tool_wait" | "user_wait" | "subagent_wait" | "resumed";
-                                    lastActivityAt: number;
-                                    provider: string | null;
-                                    model: string | null;
-                                    role: string | null;
-                                    clientSurface:
-                                        | (
-                                              | "codex_desktop"
-                                              | "codex_cli"
-                                              | "codex_exec"
-                                              | "codex_vscode"
-                                              | "claude_code"
-                                              | "minimax_code"
-                                              | "antigravity_ide"
-                                              | "chatgpt"
-                                              | "other"
-                                          )
-                                        | null;
-                                }[];
-                                identifiedSessionCount: number;
-                                partial: boolean;
-                                unattributedLiveActivityCount: number;
-                            } | null;
-                            readonly telemetry?: {
-                                readonly signals: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    id:
-                                        | "logical-request"
-                                        | "provider-attempt"
-                                        | "agent-launch"
-                                        | "git-commit"
-                                        | "skill-event"
-                                        | "context-compaction"
-                                        | "provider-hop"
-                                        | "provider-latency"
-                                        | "served-model";
-                                    /**
-                                    @enum {string}
-                                    */
-                                    availability: "published" | "not-published";
-                                    reason: string | null;
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
     patchUpdateRuntimeConcurrency: {
         parameters: {
             query?: never;
@@ -7499,249 +7107,6 @@ export interface operations {
                                     };
                                 }[];
                             };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetQualificationStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-qualification-v1";
-                            /**
-                            @constant
-                            */
-                            readOnly: true;
-                            generation: string | null;
-                            stale: boolean;
-                            run: {
-                                runId: string;
-                                generation: string;
-                                startedAt: string;
-                                completedAt: string | null;
-                                /**
-                                @enum {string}
-                                */
-                                status: "passed" | "failed" | "blocked" | "unsupported" | "untested";
-                                readonly areas: (
-                                    | "runtime"
-                                    | "config"
-                                    | "gateway"
-                                    | "identity"
-                                    | "routing"
-                                    | "xacpx"
-                                    | "commands"
-                                    | "goals"
-                                    | "workspaces"
-                                    | "browser"
-                                )[];
-                                readonly counts: {
-                                    passed: number;
-                                    failed: number;
-                                    blocked: number;
-                                    unsupported: number;
-                                    untested: number;
-                                };
-                                readonly checks: {
-                                    id: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    area:
-                                        | "runtime"
-                                        | "config"
-                                        | "gateway"
-                                        | "identity"
-                                        | "routing"
-                                        | "xacpx"
-                                        | "commands"
-                                        | "goals"
-                                        | "workspaces"
-                                        | "browser";
-                                    title: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    status: "passed" | "failed" | "blocked" | "unsupported" | "untested";
-                                    generation: string;
-                                    observedAt: string;
-                                    detail?: string;
-                                    remediation?: string;
-                                }[];
-                            } | null;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetControlApiContract: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-api-contract-v1";
-                            /**
-                            @constant
-                            */
-                            version: 67;
                         };
                         meta: {
                             command: string;
@@ -8856,135 +8221,6 @@ export interface operations {
             };
         };
     };
-    getGetPermissions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-permissions-v2";
-                            source: string;
-                            /**
-                            @constant
-                            */
-                            readOnly: true;
-                            executionContractObserved: boolean;
-                            revision: string | null;
-                            sourceText: string | null;
-                            policy: {
-                                /**
-                                @enum {string}
-                                */
-                                approvalPolicy: "never" | "on-request";
-                                approvalsReviewer: string;
-                                webSearch: boolean;
-                            } | null;
-                            /**
-                            @enum {string}
-                            */
-                            policyStatus: "valid" | "invalid" | "unavailable";
-                            policyReason: string | null;
-                            applied: {
-                                /**
-                                @enum {string}
-                                */
-                                approvalPolicy: "never" | "on-request";
-                                approvalsReviewer: string;
-                                webSearch: boolean;
-                            } | null;
-                            appliedSource: string;
-                            readonly rolePermissions: {
-                                [key: string]: {
-                                    readOnly: boolean;
-                                    readonly mcp: string[];
-                                    readonly mcpTools: {
-                                        [key: string]: string[];
-                                    };
-                                    readonly skills: string[];
-                                };
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
     getGetRouting: {
         parameters: {
             query?: never;
@@ -9101,6 +8337,4033 @@ export interface operations {
                                     detail: string | null;
                                 }[];
                             }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListModelProviders: {
+        parameters: {
+            query?: {
+                role?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            observedAt: string;
+                            role: string;
+                            /**
+                            @enum {string}
+                            */
+                            scope: "orchestrator" | "subagent";
+                            roleEnabled: boolean;
+                            selection: {
+                                provider: string;
+                                model: string | null;
+                                reasoningEffort: string | null;
+                            } | null;
+                            providers: {
+                                id: string;
+                                enabled: boolean;
+                                enabledForScope: boolean;
+                                priorities: {
+                                    orchestrator: {
+                                        configured: (1 | 2 | 3 | "auto" | "disabled") | null;
+                                        effectiveGroup: number | null;
+                                    };
+                                    subagent: {
+                                        configured: (1 | 2 | 3 | "auto" | "disabled") | null;
+                                        effectiveGroup: number | null;
+                                    };
+                                };
+                                assigned: {
+                                    model: string | null;
+                                    modelSource: string;
+                                    reasoningEffort: string | null;
+                                };
+                                effective: {
+                                    model: string;
+                                    reasoningEffort: string | null;
+                                    selected: boolean;
+                                } | null;
+                                eligibility: {
+                                    status: string;
+                                    reason: string | null;
+                                    detail: string | null;
+                                };
+                                discovery: {
+                                    status: string;
+                                    models: {
+                                        [key: string]: unknown;
+                                    }[];
+                                };
+                                capacity: {
+                                    maxConcurrentRequests: number | null;
+                                    limits: {
+                                        [key: string]: unknown;
+                                    } | null;
+                                };
+                                modelApi: unknown | null;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postRefreshProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    provider: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-check-v1";
+                            provider: string;
+                            readonly check: {
+                                at: string;
+                                ok: boolean;
+                                failureClass: string | null;
+                                detail: string;
+                                models?:
+                                    | (
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "observed";
+                                                source: string;
+                                                observedAt: string;
+                                                lastAttemptAt: string;
+                                                models: {
+                                                    id: string;
+                                                    displayName: string | null;
+                                                    routeability:
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "supported";
+                                                          }
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "unsupported";
+                                                              reason: string;
+                                                          };
+                                                }[];
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "declared";
+                                                /**
+                                    Format: uri
+                                    */
+                                                source: string;
+                                                models: {
+                                                    id: string;
+                                                    displayName: string | null;
+                                                    routeability:
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "supported";
+                                                          }
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "unsupported";
+                                                              reason: string;
+                                                          };
+                                                }[];
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "stale";
+                                                source: string;
+                                                observedAt: string;
+                                                lastAttemptAt: string;
+                                                reason: string;
+                                                models: {
+                                                    id: string;
+                                                    displayName: string | null;
+                                                    routeability:
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "supported";
+                                                          }
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "unsupported";
+                                                              reason: string;
+                                                          };
+                                                }[];
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "unavailable";
+                                                source: string | null;
+                                                lastAttemptAt: string | null;
+                                                reason: string;
+                                            }
+                                      )
+                                    | null;
+                            };
+                            health: {
+                                cooldown: {
+                                    kind: string;
+                                    failureClass: string | null;
+                                    until: string;
+                                    resetsAt: string | null;
+                                    lastResortEligible: boolean;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    scope?: "provider" | "model";
+                                    model?: string | null;
+                                } | null;
+                                readonly modelCooldowns?: {
+                                    [key: string]: {
+                                        kind: string;
+                                        failureClass: string | null;
+                                        until: string;
+                                        resetsAt: string | null;
+                                        lastResortEligible: boolean;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        scope?: "provider" | "model";
+                                        model?: string | null;
+                                    };
+                                };
+                                failureStreak: number;
+                                probeFailureStreak: number;
+                                inFlightRequests: number;
+                                activeAgents: number;
+                                attempts: number;
+                                successes: number;
+                                failures: number;
+                                lastSuccessAt: string | null;
+                                lastFailure: {
+                                    at: string;
+                                    failureClass: string | null;
+                                    status: number | null;
+                                    model?: string | null;
+                                } | null;
+                                lastCheck: {
+                                    at: string;
+                                    ok: boolean;
+                                    failureClass: string | null;
+                                    detail: string;
+                                    models?:
+                                        | (
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "observed";
+                                                    source: string;
+                                                    observedAt: string;
+                                                    lastAttemptAt: string;
+                                                    models: {
+                                                        id: string;
+                                                        displayName: string | null;
+                                                        routeability:
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "supported";
+                                                              }
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "unsupported";
+                                                                  reason: string;
+                                                              };
+                                                    }[];
+                                                }
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "declared";
+                                                    /**
+                                        Format: uri
+                                        */
+                                                    source: string;
+                                                    models: {
+                                                        id: string;
+                                                        displayName: string | null;
+                                                        routeability:
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "supported";
+                                                              }
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "unsupported";
+                                                                  reason: string;
+                                                              };
+                                                    }[];
+                                                }
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "stale";
+                                                    source: string;
+                                                    observedAt: string;
+                                                    lastAttemptAt: string;
+                                                    reason: string;
+                                                    models: {
+                                                        id: string;
+                                                        displayName: string | null;
+                                                        routeability:
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "supported";
+                                                              }
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "unsupported";
+                                                                  reason: string;
+                                                              };
+                                                    }[];
+                                                }
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "unavailable";
+                                                    source: string | null;
+                                                    lastAttemptAt: string | null;
+                                                    reason: string;
+                                                }
+                                          )
+                                        | null;
+                                } | null;
+                            } | null;
+                            models?:
+                                | (
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "observed";
+                                            source: string;
+                                            observedAt: string;
+                                            lastAttemptAt: string;
+                                            models: {
+                                                id: string;
+                                                displayName: string | null;
+                                                routeability:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "supported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unsupported";
+                                                          reason: string;
+                                                      };
+                                            }[];
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "declared";
+                                            /**
+                                Format: uri
+                                */
+                                            source: string;
+                                            models: {
+                                                id: string;
+                                                displayName: string | null;
+                                                routeability:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "supported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unsupported";
+                                                          reason: string;
+                                                      };
+                                            }[];
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "stale";
+                                            source: string;
+                                            observedAt: string;
+                                            lastAttemptAt: string;
+                                            reason: string;
+                                            models: {
+                                                id: string;
+                                                displayName: string | null;
+                                                routeability:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "supported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unsupported";
+                                                          reason: string;
+                                                      };
+                                            }[];
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "unavailable";
+                                            source: string | null;
+                                            lastAttemptAt: string | null;
+                                            reason: string;
+                                        }
+                                  )
+                                | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateProviderLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    provider: string;
+                    perSession: number | null;
+                    acrossSessions: number | null;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-limits-v1";
+                            provider: string;
+                            readonly agentLimits: {
+                                perSession: number | null;
+                                acrossSessions: number | null;
+                            };
+                            previous: {
+                                perSession: number | null;
+                                acrossSessions: number | null;
+                            } | null;
+                            actor: string;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateProviderHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    host: string | null;
+                    provider: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-host-v1";
+                            provider: string;
+                            readonly modelApi: {
+                                api: string;
+                                host: string | null;
+                                chosenHost: string | null;
+                                readonly hosts: {
+                                    id: string;
+                                    label: string;
+                                    installed: boolean;
+                                }[];
+                            };
+                            previous: string | null;
+                            actor: string;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postResetProviderSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @constant
+                    */
+                    confirm: true;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-providers-reset-v1";
+                            actor: string;
+                            readonly cleared: {
+                                roleAssignments: number;
+                                disabledProviders: number;
+                                disabledModels: number;
+                                providerLimits: number;
+                                providerHosts: number;
+                                agentModels: number;
+                            };
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateProviderRouting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    provider: string;
+                    enabled?: boolean;
+                    /**
+                    @enum {string}
+                    */
+                    scope?: "orchestrator" | "subagent";
+                    agentRole?: string;
+                    priority?: 1 | 2 | 3 | "auto" | "disabled";
+                    model?: string | null;
+                    reasoningEffort?: string | null;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data:
+                            | {
+                                  observedAt: string;
+                                  role: string;
+                                  /**
+                            @enum {string}
+                            */
+                                  scope: "orchestrator" | "subagent";
+                                  roleEnabled: boolean;
+                                  selection: {
+                                      provider: string;
+                                      model: string | null;
+                                      reasoningEffort: string | null;
+                                  } | null;
+                                  providers: {
+                                      id: string;
+                                      enabled: boolean;
+                                      enabledForScope: boolean;
+                                      priorities: {
+                                          orchestrator: {
+                                              configured: (1 | 2 | 3 | "auto" | "disabled") | null;
+                                              effectiveGroup: number | null;
+                                          };
+                                          subagent: {
+                                              configured: (1 | 2 | 3 | "auto" | "disabled") | null;
+                                              effectiveGroup: number | null;
+                                          };
+                                      };
+                                      assigned: {
+                                          model: string | null;
+                                          modelSource: string;
+                                          reasoningEffort: string | null;
+                                      };
+                                      effective: {
+                                          model: string;
+                                          reasoningEffort: string | null;
+                                          selected: boolean;
+                                      } | null;
+                                      eligibility: {
+                                          status: string;
+                                          reason: string | null;
+                                          detail: string | null;
+                                      };
+                                      discovery: {
+                                          status: string;
+                                          models: {
+                                              [key: string]: unknown;
+                                          }[];
+                                      };
+                                      capacity: {
+                                          maxConcurrentRequests: number | null;
+                                          limits: {
+                                              [key: string]: unknown;
+                                          } | null;
+                                      };
+                                      modelApi: unknown | null;
+                                  }[];
+                              }
+                            | (
+                                  | {
+                                        /**
+                            @constant
+                            */
+                                        schema: "autodev-control-provider-role-v3";
+                                        provider: string;
+                                        /**
+                            @enum {string}
+                            */
+                                        role: "orchestrator" | "subagent";
+                                        priority: 1 | 2 | 3 | "auto" | "disabled";
+                                        model: string | null;
+                                        reasoningEffort?: string | null;
+                                        effectiveReasoningEffort?: string | null;
+                                        reasoningEffortInForce?: boolean;
+                                        readonly supportedReasoningLevels?: string[];
+                                        previous: {
+                                            priority: 1 | 2 | 3 | "auto" | "disabled";
+                                            model: string | null;
+                                            reasoningEffort?: string | null;
+                                        } | null;
+                                        actor: string;
+                                        readonly reconciliation: {
+                                            readonly status: {
+                                                /**
+                                    @enum {string}
+                                    */
+                                                convergence: "converged" | "pending" | "error" | "not-observed";
+                                                desiredGeneration: string | null;
+                                                observedGeneration: string | null;
+                                                lastApplyAt: string | null;
+                                                lastObservationAt: string | null;
+                                                lastError: string | null;
+                                                explanation: string;
+                                            };
+                                            readonly history: {
+                                                action: string;
+                                                resource: string;
+                                                timestamp: string;
+                                                actor: string | null;
+                                                /**
+                                    @enum {string}
+                                    */
+                                                outcome: "ok" | "denied" | "error";
+                                                reason: string | null;
+                                                readonly changes: {
+                                                    desiredGeneration: string | null;
+                                                    observedGeneration: string | null;
+                                                    restartRequired: boolean;
+                                                };
+                                            }[];
+                                        };
+                                    }
+                                  | {
+                                        /**
+                            @constant
+                            */
+                                        schema: "autodev-control-provider-agent-model-v1";
+                                        provider: string;
+                                        role: string;
+                                        model: string | null;
+                                        previous: string | null;
+                                        actor: string;
+                                        readonly reconciliation: {
+                                            readonly status: {
+                                                /**
+                                    @enum {string}
+                                    */
+                                                convergence: "converged" | "pending" | "error" | "not-observed";
+                                                desiredGeneration: string | null;
+                                                observedGeneration: string | null;
+                                                lastApplyAt: string | null;
+                                                lastObservationAt: string | null;
+                                                lastError: string | null;
+                                                explanation: string;
+                                            };
+                                            readonly history: {
+                                                action: string;
+                                                resource: string;
+                                                timestamp: string;
+                                                actor: string | null;
+                                                /**
+                                    @enum {string}
+                                    */
+                                                outcome: "ok" | "denied" | "error";
+                                                reason: string | null;
+                                                readonly changes: {
+                                                    desiredGeneration: string | null;
+                                                    observedGeneration: string | null;
+                                                    restartRequired: boolean;
+                                                };
+                                            }[];
+                                        };
+                                    }
+                                  | {
+                                        /**
+                            @constant
+                            */
+                                        schema: "autodev-control-provider-enabled-v1";
+                                        provider: string;
+                                        disabled: boolean;
+                                        previous: boolean;
+                                        actor: string;
+                                        readonly reconciliation: {
+                                            readonly status: {
+                                                /**
+                                    @enum {string}
+                                    */
+                                                convergence: "converged" | "pending" | "error" | "not-observed";
+                                                desiredGeneration: string | null;
+                                                observedGeneration: string | null;
+                                                lastApplyAt: string | null;
+                                                lastObservationAt: string | null;
+                                                lastError: string | null;
+                                                explanation: string;
+                                            };
+                                            readonly history: {
+                                                action: string;
+                                                resource: string;
+                                                timestamp: string;
+                                                actor: string | null;
+                                                /**
+                                    @enum {string}
+                                    */
+                                                outcome: "ok" | "denied" | "error";
+                                                reason: string | null;
+                                                readonly changes: {
+                                                    desiredGeneration: string | null;
+                                                    observedGeneration: string | null;
+                                                    restartRequired: boolean;
+                                                };
+                                            }[];
+                                        };
+                                    }
+                              );
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetRouterStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            schema?: string;
+                            router?: string;
+                            pid?: number;
+                            routerInstanceId?: string;
+                            startedAt?: string;
+                            routing?: {
+                                enabledOrchestratorProviders?: string[];
+                                enabledSubagentProviders?: string[];
+                                incapableOrchestratorProviders?: string[];
+                                disabledModels?: string[];
+                                providerGroups?: {
+                                    [key: string]: unknown[];
+                                };
+                                priorities?: {
+                                    [key: string]: {
+                                        [key: string]: unknown;
+                                    };
+                                };
+                            };
+                            providers?: {
+                                [key: string]: {
+                                    orchestratorEnabled?: boolean;
+                                    orchestratorCapable?: boolean;
+                                    subagentEnabled?: boolean;
+                                    status?: string;
+                                    orchestratorStatus?: string;
+                                    subagentStatus?: string;
+                                    routingPriority?: string;
+                                    active?: number;
+                                    inFlightRequests?: number;
+                                    failureStreak?: number;
+                                    probeFailureStreak?: number;
+                                    lastFailure?: {
+                                        class?: string;
+                                        status?: number;
+                                    } | null;
+                                    cooldownRemainingMs?: number;
+                                    cooldownResetsAt?: string | null;
+                                    cooldownKind?: string | null;
+                                    cooldownFailureClass?: string | null;
+                                    cooldownUntil?: string | null;
+                                    lastResortEligible?: boolean;
+                                    modelCooldowns?: {
+                                        [key: string]: unknown;
+                                    };
+                                    limits?: {
+                                        [key: string]: unknown;
+                                    };
+                                    effectiveLimits?: unknown;
+                                    effectiveLimit?: unknown;
+                                    liveLimits?: unknown;
+                                    liveLimit?: unknown;
+                                    rateLimit?: unknown;
+                                    configuredModels?: unknown;
+                                    capabilities?: unknown;
+                                };
+                            };
+                            limits?: {
+                                [key: string]: unknown;
+                            };
+                            concurrency?: {
+                                effectivePerSessionLimit?: unknown;
+                                activeSessions?: unknown;
+                                activeSubagentThreads?: unknown;
+                                denials?: unknown;
+                                denialsByReason?: {
+                                    [key: string]: unknown;
+                                };
+                                lastDenial?: {
+                                    [key: string]: unknown;
+                                };
+                                processFallbackEnforcement?: unknown;
+                                processFallbackActiveThreads?: unknown;
+                            };
+                            inFlightRequests?: {
+                                [key: string]: number;
+                            };
+                            liveActivity?: number;
+                            agents?: {
+                                schema?: unknown;
+                                canonicalLiveCount?: unknown;
+                                byState?: unknown;
+                                liveByKind?: unknown;
+                                liveByRole?: unknown;
+                                liveByOrigin?: unknown;
+                                liveByProvider?: unknown;
+                                liveByModel?: unknown;
+                                liveByWorkspace?: unknown;
+                                missingProvider?: unknown;
+                                missingModel?: unknown;
+                                slotVsAgent?: unknown;
+                                reconciledWithConcurrency?: unknown;
+                            };
+                            error?: {
+                                message?: unknown;
+                                code?: unknown;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetRuntimeStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-runtime-v3";
+                            routerInstanceId: string;
+                            readonly lifecycle: {
+                                /**
+                                @enum {string}
+                                */
+                                state: "ready" | "draining";
+                                draining: boolean;
+                                changedAt: string;
+                                activeResponseRequests: number;
+                            };
+                            readonly concurrency: {
+                                scope?: string;
+                                /**
+                                @enum {string}
+                                */
+                                configSource?: "stored_override" | "config_file" | "default";
+                                /**
+                                @enum {string}
+                                */
+                                configFileSource?: "default_codex_home" | "env_override";
+                                configFileExists?: boolean;
+                                maxConcurrentThreadsPerSession?: number | null;
+                                effectivePerSessionLimit?: number | null;
+                                activeSubagentThreads?: number;
+                                activeSessions?: number;
+                                denials?: number;
+                                readonly denialsByReason?: {
+                                    [key: string]: number;
+                                };
+                                lastDenial?:
+                                    | ({
+                                          requestId?: string;
+                                          role?: string;
+                                          requestedModel?: string;
+                                          reason?: string;
+                                          timestamp?: string;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
+                                revision?: number;
+                            };
+                            inFlightRequestCount: number;
+                            liveAgents: {
+                                count: number;
+                                readonly byRole: {
+                                    [key: string]: number;
+                                };
+                                readonly byProvider: {
+                                    [key: string]: number;
+                                };
+                                readonly byModel: {
+                                    [key: string]: number;
+                                };
+                                readonly byWorkspace: {
+                                    [key: string]: number;
+                                };
+                                readonly byProviderRole: {
+                                    [key: string]: {
+                                        [key: string]: number;
+                                    };
+                                };
+                                readonly byModelRole: {
+                                    [key: string]: {
+                                        [key: string]: number;
+                                    };
+                                };
+                                missingProvider: number;
+                                missingModel: number;
+                            } | null;
+                            liveSessions: {
+                                readonly identitiesObserved: {
+                                    sessionId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    state: "active" | "tool_wait" | "user_wait" | "subagent_wait" | "resumed";
+                                    lastActivityAt: number;
+                                    provider: string | null;
+                                    model: string | null;
+                                    role: string | null;
+                                    clientSurface:
+                                        | (
+                                              | "codex_desktop"
+                                              | "codex_cli"
+                                              | "codex_exec"
+                                              | "codex_vscode"
+                                              | "claude_code"
+                                              | "minimax_code"
+                                              | "antigravity_ide"
+                                              | "chatgpt"
+                                              | "other"
+                                          )
+                                        | null;
+                                }[];
+                                identifiedSessionCount: number;
+                                partial: boolean;
+                                unattributedLiveActivityCount: number;
+                            } | null;
+                            readonly telemetry?: {
+                                readonly signals: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    id:
+                                        | "logical-request"
+                                        | "provider-attempt"
+                                        | "agent-launch"
+                                        | "git-commit"
+                                        | "skill-event"
+                                        | "context-compaction"
+                                        | "provider-hop"
+                                        | "provider-latency"
+                                        | "served-model";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    availability: "published" | "not-published";
+                                    reason: string | null;
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetQualificationStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-qualification-v1";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            generation: string | null;
+                            stale: boolean;
+                            run: {
+                                runId: string;
+                                generation: string;
+                                startedAt: string;
+                                completedAt: string | null;
+                                /**
+                                @enum {string}
+                                */
+                                status: "passed" | "failed" | "blocked" | "unsupported" | "untested";
+                                readonly areas: (
+                                    | "runtime"
+                                    | "config"
+                                    | "gateway"
+                                    | "identity"
+                                    | "routing"
+                                    | "xacpx"
+                                    | "commands"
+                                    | "goals"
+                                    | "workspaces"
+                                    | "browser"
+                                )[];
+                                readonly counts: {
+                                    passed: number;
+                                    failed: number;
+                                    blocked: number;
+                                    unsupported: number;
+                                    untested: number;
+                                };
+                                readonly checks: {
+                                    id: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    area:
+                                        | "runtime"
+                                        | "config"
+                                        | "gateway"
+                                        | "identity"
+                                        | "routing"
+                                        | "xacpx"
+                                        | "commands"
+                                        | "goals"
+                                        | "workspaces"
+                                        | "browser";
+                                    title: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "passed" | "failed" | "blocked" | "unsupported" | "untested";
+                                    generation: string;
+                                    observedAt: string;
+                                    detail?: string;
+                                    remediation?: string;
+                                }[];
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetControlApiContract: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-api-contract-v1";
+                            /**
+                            @constant
+                            */
+                            version: 67;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetSessionDiagnostics: {
+        parameters: {
+            query: {
+                sessionId: string;
+                includeEfficiency?: boolean | string;
+                includeFailures?: boolean | string;
+                allFailures?: boolean | string;
+                includeItems?: boolean | string;
+                itemsLimit?: number;
+                itemsOffset?: number;
+                includeEvents?: boolean | string;
+                eventsLimit?: number;
+                eventsOffset?: number;
+                changesLimit?: number;
+                changesOffset?: number;
+                threadId?: string;
+                taskScope?: string;
+                offline?: boolean | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-session-diagnostics-v3";
+                            found: boolean;
+                            requestedId: string;
+                            rootSessionId: string | null;
+                            clientSurface:
+                                | (
+                                      | "codex_desktop"
+                                      | "codex_cli"
+                                      | "codex_exec"
+                                      | "codex_vscode"
+                                      | "claude_code"
+                                      | "minimax_code"
+                                      | "antigravity_ide"
+                                      | "chatgpt"
+                                      | "other"
+                                  )
+                                | null;
+                            scope?:
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "session";
+                                      id: string;
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "task";
+                                      id: string;
+                                      parentSessionId: string;
+                                      workerSession: string;
+                                      startedAt: string | null;
+                                      endedAt: string | null;
+                                      sharedWorker: boolean;
+                                  };
+                            nativeSession?: {
+                                firstObservedAt?: string | null;
+                                startedAt: string | null;
+                                lastObservedAt: string;
+                                endedAt: string | null;
+                                lastEvent?: string | null;
+                                model: string | null;
+                                workspace: string | null;
+                                workspaceHistory?: string[];
+                                /**
+                                @enum {string}
+                                */
+                                observedTurnsStatus?: "observed" | "partial" | "unavailable";
+                                observedTurns?: {
+                                    turnKey: string;
+                                    startedAt: string;
+                                    endedAt: string;
+                                    durationMs: number | null;
+                                    interTurnMs: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "completed" | "cancelled";
+                                    goalId: string | null;
+                                    continuationDispatchId: string | null;
+                                    observedAt: string;
+                                }[];
+                            };
+                            acpPins?: {
+                                sessionId: string;
+                                parentSessionId: string | null;
+                                acpSessionId: string | null;
+                                role: string;
+                                provider: string;
+                                model: string;
+                                servedModel?: string | null;
+                                opencliConversationId?: string | null;
+                                reasoningEffort: string | null;
+                                /**
+                                @enum {string}
+                                */
+                                transport: "acp" | "opencli";
+                                cwd: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                closedAt: string | null;
+                            }[];
+                            delegatedTasks?: {
+                                taskId: string;
+                                coordinatorSession: string;
+                                groupId: string | null;
+                                role: string;
+                                agent: string | null;
+                                status: string;
+                                workspace: string | null;
+                                workerSession: string | null;
+                                createdAt: string;
+                                updatedAt: string;
+                                goalId: string | null;
+                                provenanceRecorded?: boolean;
+                                allocationUnavailable?: boolean;
+                                allocationLimited?: boolean;
+                            }[];
+                            peerRequests?: {
+                                requestId: string;
+                                coordinatorSession: string;
+                                originatorAlias: string;
+                                targetAlias: string;
+                                status: string;
+                                targetTransportSession: string | null;
+                                createdAt: string;
+                                updatedAt: string;
+                                goalId: string | null;
+                            }[];
+                            linkedGoals?: {
+                                goalId: string;
+                                status: string | null;
+                                workspace: string | null;
+                                progressPercent: number | null;
+                                stopCode: string | null;
+                                createdAt: string | null;
+                                updatedAt: string | null;
+                                budget: {
+                                    continuationsDispatched: number | null;
+                                    maxContinuations: number | null;
+                                    activeElapsedMs: number | null;
+                                    maxWallTimeMinutes: number | null;
+                                    consecutiveNoProgress: number | null;
+                                    maxNoProgressContinuations: number | null;
+                                };
+                                latestAttemptObserved: boolean | null;
+                                latestAttempt: {
+                                    status: string | null;
+                                    mode: string | null;
+                                    requestedAt: string | null;
+                                    claimedAt: string | null;
+                                    settledAt: string | null;
+                                    deliveryEvidence: string | null;
+                                } | null;
+                                verificationChecks: {
+                                    total: number | null;
+                                    passed: number | null;
+                                    failed: number | null;
+                                    pending: number | null;
+                                    interrupted: number | null;
+                                    unavailable: number | null;
+                                    unknown: number | null;
+                                    blocked: number | null;
+                                    stale: number | null;
+                                } | null;
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            linkedGoalsStatus?: "observed" | "partial" | "unavailable";
+                            changeAttribution?: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-change-attribution-report-v1";
+                                coverage: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "observed" | "partial" | "unavailable";
+                                    capturedPaths: string[];
+                                    gaps: string[];
+                                    /**
+                                    Format: date-time
+                                    */
+                                    observedAt: string;
+                                    truncated: boolean;
+                                };
+                                direct: {
+                                    commits: number;
+                                    partialCommits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    filesAdded: number;
+                                    filesModified: number;
+                                    filesDeleted: number;
+                                    filesRenamed: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    committedFilesChanged: number;
+                                    uncommittedFilesTouched: number;
+                                    byWorkspace: {
+                                        workspaceKey: string;
+                                        commits: number;
+                                        distinctFilesTouched: number;
+                                        mutationEvents: number;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    }[];
+                                    byActor: {
+                                        role: string | null;
+                                        provider: string | null;
+                                        model: string | null;
+                                        commits: number;
+                                        distinctFilesTouched: number;
+                                        mutationEvents: number;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    }[];
+                                };
+                                inclusive: {
+                                    commits: number;
+                                    partialCommits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    filesAdded: number;
+                                    filesModified: number;
+                                    filesDeleted: number;
+                                    filesRenamed: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    committedFilesChanged: number;
+                                    uncommittedFilesTouched: number;
+                                    byWorkspace: {
+                                        workspaceKey: string;
+                                        commits: number;
+                                        distinctFilesTouched: number;
+                                        mutationEvents: number;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    }[];
+                                    byActor: {
+                                        role: string | null;
+                                        provider: string | null;
+                                        model: string | null;
+                                        commits: number;
+                                        distinctFilesTouched: number;
+                                        mutationEvents: number;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    }[];
+                                };
+                                delegated: {
+                                    commits: number;
+                                    partialCommits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    filesAdded: number;
+                                    filesModified: number;
+                                    filesDeleted: number;
+                                    filesRenamed: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    committedFilesChanged: number;
+                                    uncommittedFilesTouched: number;
+                                    byWorkspace: {
+                                        workspaceKey: string;
+                                        commits: number;
+                                        distinctFilesTouched: number;
+                                        mutationEvents: number;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    }[];
+                                    byActor: {
+                                        role: string | null;
+                                        provider: string | null;
+                                        model: string | null;
+                                        commits: number;
+                                        distinctFilesTouched: number;
+                                        mutationEvents: number;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                    }[];
+                                };
+                                eventsPage: {
+                                    items: {
+                                        eventId: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind: "file_mutation" | "git_commit";
+                                        /**
+                                        Format: date-time
+                                        */
+                                        timestamp: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        scopeRelation: "direct" | "delegated";
+                                        workspaceKey: string | null;
+                                        worktreeId: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        source: "mcp_filesystem" | "mcp_commands";
+                                        tool: string;
+                                        operation: string;
+                                        path: string | null;
+                                        previousPath: string | null;
+                                        commitSha: string | null;
+                                        isAmend: boolean | null;
+                                        filesChanged: number | null;
+                                        linesAdded: number | null;
+                                        linesRemoved: number | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        lineStatus: "measured" | "binary" | "unavailable";
+                                        partial: boolean;
+                                        role: string | null;
+                                        provider: string | null;
+                                        model: string | null;
+                                        commitActorRole: string | null;
+                                        commitActorProvider: string | null;
+                                        attribution: ("commit_identity" | "unattributed") | null;
+                                        sessionId: string | null;
+                                        taskId: string | null;
+                                        parentSessionId: string | null;
+                                        goalId: string | null;
+                                    }[];
+                                    total: number;
+                                    offset: number;
+                                    limit: number;
+                                    hasMore: boolean;
+                                };
+                            };
+                            threads: {
+                                id: string;
+                                sessionId: string | null;
+                                parentId: string | null;
+                                nickname: string | null;
+                                role: string | null;
+                                model: string | null;
+                                modelProvider: string | null;
+                                cliVersion: string | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "antigravity_ide"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
+                                cwd: string | null;
+                                file: string;
+                                start: string | null;
+                                end: string | null;
+                                counts: {
+                                    [key: string]: number;
+                                };
+                                turns: {
+                                    turnId: string;
+                                    started: string | null;
+                                    ended: string | null;
+                                    outcome: string;
+                                    detail: string | null;
+                                }[];
+                                gaps: {
+                                    seconds: number;
+                                    after: string;
+                                    before: string;
+                                    at: string;
+                                }[];
+                                tools: {
+                                    [key: string]: number;
+                                };
+                                toolFailures: {
+                                    at: string;
+                                    tool: string;
+                                    callId: string;
+                                    detail: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    category?:
+                                        | "pretooluse-hook"
+                                        | "json-wrap-syntax"
+                                        | "syntax-error"
+                                        | "apply-patch"
+                                        | "spawn-limit"
+                                        | "delegation-unavailable"
+                                        | "missing-tool"
+                                        | "transport-closed"
+                                        | "aborted"
+                                        | "other";
+                                    input?: string;
+                                }[];
+                                anomalies?: {
+                                    tagOnlyMessages: number;
+                                    samples: string[];
+                                };
+                                efficiency?: {
+                                    tokens: {
+                                        observed: boolean;
+                                        samples: number;
+                                        inputTokens: number;
+                                        cachedInputTokens: number;
+                                        outputTokens: number;
+                                        reasoningOutputTokens: number;
+                                        totalTokens: number;
+                                        cacheHitPct: number | null;
+                                        reasoningPct: number | null;
+                                        peakInputTokens: number;
+                                        cacheDrops: number;
+                                    };
+                                    compaction: {
+                                        count: number;
+                                        contextCompactedEvents: number;
+                                        maxReplacementItems: number;
+                                        maxReplacementBytes: number;
+                                        maxReplacementImages: number;
+                                        responseImageItems: number;
+                                    };
+                                    prompt: {
+                                        initialDeveloperBytes: number;
+                                        initialDeveloperChars: number;
+                                        initialDeveloperTokens: number | null;
+                                        skillsCatalogBytes: number;
+                                        skillsLoaded: number;
+                                        skillsByRoot: {
+                                            [key: string]: number;
+                                        };
+                                        skillsRead: string[];
+                                        skillReadCounts: {
+                                            [key: string]: number;
+                                        };
+                                    };
+                                };
+                                investigation: {
+                                    observed: boolean;
+                                    firstEditAt: string | null;
+                                    toolCalls: number;
+                                    tokens: number | null;
+                                    filesRead: number;
+                                    repeatedReads: number;
+                                    searches: number;
+                                    repeatedSearches: number;
+                                    context: {
+                                        ccc: number;
+                                        cgc: number;
+                                        lsp: number;
+                                    };
+                                };
+                                items?: {
+                                    at: string;
+                                    kind: string;
+                                    detail: string;
+                                    threadId: string;
+                                }[];
+                            }[];
+                            router: {
+                                thread: string;
+                                model: string | null;
+                                /**
+                                @enum {string}
+                                */
+                                matchedBy: "acp-pin" | "thread" | "model-window";
+                                pinSessionId?: string;
+                                pinRole?: string;
+                                /**
+                                @enum {string}
+                                */
+                                pinTransport?: "acp" | "opencli";
+                                requests: number;
+                                byProvider: {
+                                    [key: string]: {
+                                        requests: number;
+                                        failures: number;
+                                        elapsedMs: number;
+                                        toolCalls: number;
+                                    };
+                                };
+                                failures: {
+                                    at: string;
+                                    requestId: string;
+                                    provider: string | null;
+                                    status: number | null;
+                                    failureClass: string | null;
+                                    spawnFailureReason?: string | null;
+                                    elapsedMs: number | null;
+                                }[];
+                                providerSequence: string[];
+                                modelSequence: string[];
+                                skipped?: {
+                                    at: string;
+                                    requestId: string;
+                                    provider: string | null;
+                                    reason: string;
+                                    elapsedMs: number | null;
+                                }[];
+                                retries?: number;
+                                exhaustionWaits?: {
+                                    count: number;
+                                    totalMs: number;
+                                };
+                                transportErrors?: number;
+                                events?: {
+                                    at: string;
+                                    requestId: string;
+                                    thread: string | null;
+                                    phase: string;
+                                    role: string | null;
+                                    requestedModel: string | null;
+                                    provider: string | null;
+                                    model: string | null;
+                                    outcome: string | null;
+                                    status: number | null;
+                                    failureClass: string | null;
+                                    reason?: string | null;
+                                    spawnFailureReason: string | null;
+                                    denialReason: string | null;
+                                    elapsedMs: number | null;
+                                    toolCalls: number | null;
+                                    selection: string | null;
+                                    errorName?: string | null;
+                                    errorCode?: string | null;
+                                }[];
+                            }[];
+                            logs: {
+                                file: string;
+                                modified: string;
+                                bytes: number;
+                            }[];
+                            live: {
+                                router: {
+                                    reachable: boolean;
+                                    canonicalLiveCount: number | null;
+                                    byState: {
+                                        [key: string]: number;
+                                    } | null;
+                                    liveByRole: {
+                                        [key: string]: number;
+                                    } | null;
+                                    startedAt: string | null;
+                                };
+                                openThreads: {
+                                    id: string;
+                                    modified: string;
+                                }[];
+                                processes: string[];
+                                services: {
+                                    pid: string;
+                                    started: string;
+                                    script: string;
+                                }[];
+                                drift: {
+                                    checked: number;
+                                    differing: string[];
+                                    missing: string[];
+                                } | null;
+                            } | null;
+                            efficiency: {
+                                disabledProviders: string[];
+                                nullRoleModels: string[];
+                                providerLastFailures?: {
+                                    provider: string;
+                                    status: string | null;
+                                    cooldownKind: string | null;
+                                    lastFailureClass: string | null;
+                                    lastFailureStatus: number | null;
+                                }[];
+                            } | null;
+                            aggregates: {
+                                threadCount: number;
+                                totalTokens: number;
+                                inputTokens: number;
+                                cachedInputTokens: number;
+                                outputTokens: number;
+                                reasoningOutputTokens: number;
+                                cacheHitPct: number | null;
+                                reasoningPct: number | null;
+                                peakInputTokens: number;
+                                cacheDrops: number;
+                                compactions: number;
+                                contextCompactedEvents: number;
+                                maxReplacementItems: number;
+                                maxReplacementBytes: number;
+                                maxReplacementImages: number;
+                                responseImageItems: number;
+                                maxInitialDeveloperBytes: number;
+                                maxInitialDeveloperChars: number;
+                                maxInitialDeveloperTokens: number | null;
+                                maxSkillsCatalogBytes: number;
+                                maxSkillsLoaded: number;
+                                skillsByRoot: {
+                                    [key: string]: number;
+                                };
+                                uniqueSkillsRead: number;
+                                skillReadCounts: {
+                                    [key: string]: number;
+                                };
+                                turnsTotal: number;
+                                turnsByOutcome: {
+                                    [key: string]: number;
+                                };
+                                gapsCount: number;
+                                toolCallsTotal: number;
+                                toolCallsByName: {
+                                    [key: string]: number;
+                                };
+                                toolFailuresTotal: number;
+                                toolFailuresByCategory: {
+                                    [key: string]: number;
+                                };
+                                preToolUseBlocks: number;
+                                routerRequests: number;
+                                routerFailures: number;
+                                routerSkippedTotal: number;
+                                routerSkippedByReason: {
+                                    [key: string]: number;
+                                };
+                                routerRetries: number;
+                                exhaustionWaits: number;
+                                transportErrors: number;
+                                providerHops: number;
+                                byProvider: {
+                                    [key: string]: {
+                                        requests: number;
+                                        failures: number;
+                                        elapsedMs: number;
+                                        toolCalls: number;
+                                    };
+                                };
+                            };
+                            eventsPage: {
+                                items: {
+                                    at: string;
+                                    requestId: string;
+                                    thread: string | null;
+                                    phase: string;
+                                    role: string | null;
+                                    requestedModel: string | null;
+                                    provider: string | null;
+                                    model: string | null;
+                                    outcome: string | null;
+                                    status: number | null;
+                                    failureClass: string | null;
+                                    reason?: string | null;
+                                    spawnFailureReason: string | null;
+                                    denialReason: string | null;
+                                    elapsedMs: number | null;
+                                    toolCalls: number | null;
+                                    selection: string | null;
+                                    errorName?: string | null;
+                                    errorCode?: string | null;
+                                }[];
+                                total: number;
+                                limit: number;
+                                offset: number;
+                                hasMore: boolean;
+                            };
+                            itemsPage: {
+                                items: {
+                                    at: string;
+                                    kind: string;
+                                    detail: string;
+                                    threadId: string;
+                                }[];
+                                total: number;
+                                limit: number;
+                                offset: number;
+                                hasMore: boolean;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListRecentSessions: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-session-recent-v1";
+                            limit: number;
+                            sessions: {
+                                id: string;
+                                started: string;
+                                lastWrite: string;
+                                threads: number;
+                                cwd: string | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "antigravity_ide"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetRecentSessionScan: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-session-fleet-scan-v1";
+                            limit: number;
+                            sessions: {
+                                id: string;
+                                started: string;
+                                lastWrite: string;
+                                cwd: string | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "antigravity_ide"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
+                                threads: number;
+                                totalTokens: number;
+                                inputTokens: number;
+                                cachedInputTokens: number;
+                                cacheHitPct: number | null;
+                                cacheDrops: number;
+                                compactions: number;
+                                maxSkillsLoaded: number;
+                                toolFailures: number;
+                                preToolUseBlocks: number;
+                                topFailureCategory:
+                                    | (
+                                          | "pretooluse-hook"
+                                          | "json-wrap-syntax"
+                                          | "syntax-error"
+                                          | "apply-patch"
+                                          | "spawn-limit"
+                                          | "delegation-unavailable"
+                                          | "missing-tool"
+                                          | "transport-closed"
+                                          | "aborted"
+                                          | "other"
+                                      )
+                                    | null;
+                                routerRequests: number;
+                                routerFailures: number;
+                                routerSkipped: {
+                                    [key: string]: number;
+                                };
+                                providers: {
+                                    [key: string]: number;
+                                };
+                            }[];
+                            recentSessions?: {
+                                id: string;
+                                started: string;
+                                lastWrite: string;
+                                threads: number;
+                                cwd: string | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "antigravity_ide"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
+                            }[];
+                            totals: {
+                                sessions: number;
+                                threads: number;
+                                totalTokens: number;
+                                inputTokens: number;
+                                cachedInputTokens: number;
+                                cacheHitPct: number | null;
+                                cacheDrops: number;
+                                compactions: number;
+                                toolFailuresByCategory: {
+                                    [key: string]: number;
+                                };
+                                preToolUseReasons: {
+                                    reason: string;
+                                    count: number;
+                                }[];
+                                routerSkippedByReason: {
+                                    key: string;
+                                    count: number;
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListHookDenials: {
+        parameters: {
+            query?: {
+                sinceDays?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-session-hook-denials-v1";
+                            summary: {
+                                logFile: string;
+                                sinceDays: number;
+                                cutoff: string;
+                                totalLines: number;
+                                preToolUseDenials: number;
+                                byPolicy: {
+                                    [key: string]: number;
+                                };
+                                byRole: {
+                                    [key: string]: number;
+                                };
+                                byReason: {
+                                    reason: string;
+                                    count: number;
+                                }[];
+                                topCommands: {
+                                    commandHead: string;
+                                    policy: string;
+                                    count: number;
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetRecoveryDiagnostics: {
+        parameters: {
+            query?: {
+                dirtyOnly?: boolean | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            readonly summary: {
+                                totalCoordinators: number;
+                                blockedCoordinators: number;
+                                totalCommandLeases: number;
+                                blockedCommandLeases: number;
+                            };
+                            readonly xacpxCoordinators: {
+                                directoryHash: string;
+                                coordinatorSession: string;
+                                workspace: string;
+                                liveOwner: boolean;
+                                mayHaveExecuted: boolean;
+                                terminal: boolean;
+                                legacyDirty: boolean;
+                                /**
+                                @enum {string}
+                                */
+                                recoveryState:
+                                    | "none"
+                                    | "active_cleanup"
+                                    | "recoverable_interruption"
+                                    | "provider_failure"
+                                    | "missing_evidence"
+                                    | "failed_process_observation"
+                                    | "legacy_recovery_state"
+                                    | "genuinely_unresolved";
+                                readonly blockingScopes: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    scope: "coordinator" | "worker_and_path";
+                                    ticketId?: string;
+                                    executionId?: string;
+                                    workerSession?: string;
+                                    taskId?: string | null;
+                                    role?: string;
+                                    provider?: string;
+                                    model?: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    transport?: "acp" | "opencli";
+                                    cwd?: string;
+                                    readOnly?: boolean;
+                                    settlementState: string;
+                                    failureReason?: string;
+                                }[];
+                                recommendedAction: string;
+                                recoveryTickets: number | null;
+                                settledTickets: number | null;
+                                checkpointDigest: string;
+                            }[];
+                            readonly commandLeases: {
+                                workspaceKey: string;
+                                recoveryGuardPresent: boolean;
+                                /**
+                                @enum {string}
+                                */
+                                state: "held" | "abandoned" | "unverifiable";
+                                supervised: boolean;
+                                holder: number | null;
+                                command: number | null;
+                                isHolderAlive: boolean;
+                                isCommandAlive: boolean;
+                                /**
+                                @enum {string}
+                                */
+                                settlement: "not_started" | "settled" | "uncertain" | "unrecorded" | "unreadable";
+                            }[];
+                            readonly specializedTurns: {
+                                /**
+                                @enum {string}
+                                */
+                                status: "observed" | "not_initialized" | "unreadable";
+                                readonly reservations: {
+                                    /**
+                                    Format: uuid
+                                    */
+                                    id: string;
+                                    provider: string;
+                                    model: string;
+                                    supervisorPid: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    state: "awaiting_registration" | "supervisor_active" | "worker_active" | "settled_pending_reclaim" | "unverified";
+                                    recommendedAction: string;
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetDelegatedTaskLookup: {
+        parameters: {
+            query: {
+                taskId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "resolved";
+                                  task: {
+                                      taskId: string;
+                                      agent: string;
+                                      role: string;
+                                      /**
+                                @enum {string}
+                                */
+                                      status:
+                                          | "needs_confirmation"
+                                          | "queued"
+                                          | "running"
+                                          | "blocked"
+                                          | "waiting_for_human"
+                                          | "completed"
+                                          | "failed"
+                                          | "cancelled";
+                                      coordinatorSession: string;
+                                      workerSession: string;
+                                      workspace: string | null;
+                                      groupId: string | null;
+                                      goalId: string | null;
+                                      admittedAt: string | null;
+                                      /**
+                                Format: date-time
+                                */
+                                      createdAt: string;
+                                      /**
+                                Format: date-time
+                                */
+                                      updatedAt: string;
+                                      endedAt: string | null;
+                                      durationMs: number | null;
+                                      sharedWorker: boolean;
+                                      events: {
+                                          seq: number;
+                                          /**
+                                    Format: date-time
+                                    */
+                                          at: string;
+                                          /**
+                                    @enum {string}
+                                    */
+                                          type: "created" | "progress" | "status_changed" | "attention_required" | "cancel_requested";
+                                          status:
+                                              | (
+                                                    | "needs_confirmation"
+                                                    | "queued"
+                                                    | "running"
+                                                    | "blocked"
+                                                    | "waiting_for_human"
+                                                    | "completed"
+                                                    | "failed"
+                                                    | "cancelled"
+                                                )
+                                              | null;
+                                      }[];
+                                  };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "unresolved";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "conflict";
+                              };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetChangeAttribution: {
+        parameters: {
+            query?: {
+                sessionId?: string;
+                taskId?: string;
+                goalId?: string;
+                workspace?: string | string[];
+                role?: string | string[];
+                provider?: string | string[];
+                model?: string | string[];
+                since?: string;
+                until?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-change-attribution-report-v1";
+                            coverage: {
+                                /**
+                                @enum {string}
+                                */
+                                status: "observed" | "partial" | "unavailable";
+                                capturedPaths: string[];
+                                gaps: string[];
+                                /**
+                                Format: date-time
+                                */
+                                observedAt: string;
+                                truncated: boolean;
+                            };
+                            direct: {
+                                commits: number;
+                                partialCommits: number;
+                                distinctFilesTouched: number;
+                                mutationEvents: number;
+                                filesAdded: number;
+                                filesModified: number;
+                                filesDeleted: number;
+                                filesRenamed: number;
+                                linesAdded: number | null;
+                                linesRemoved: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                committedFilesChanged: number;
+                                uncommittedFilesTouched: number;
+                                byWorkspace: {
+                                    workspaceKey: string;
+                                    commits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                }[];
+                                byActor: {
+                                    role: string | null;
+                                    provider: string | null;
+                                    model: string | null;
+                                    commits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                }[];
+                            };
+                            inclusive: {
+                                commits: number;
+                                partialCommits: number;
+                                distinctFilesTouched: number;
+                                mutationEvents: number;
+                                filesAdded: number;
+                                filesModified: number;
+                                filesDeleted: number;
+                                filesRenamed: number;
+                                linesAdded: number | null;
+                                linesRemoved: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                committedFilesChanged: number;
+                                uncommittedFilesTouched: number;
+                                byWorkspace: {
+                                    workspaceKey: string;
+                                    commits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                }[];
+                                byActor: {
+                                    role: string | null;
+                                    provider: string | null;
+                                    model: string | null;
+                                    commits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                }[];
+                            };
+                            delegated: {
+                                commits: number;
+                                partialCommits: number;
+                                distinctFilesTouched: number;
+                                mutationEvents: number;
+                                filesAdded: number;
+                                filesModified: number;
+                                filesDeleted: number;
+                                filesRenamed: number;
+                                linesAdded: number | null;
+                                linesRemoved: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                committedFilesChanged: number;
+                                uncommittedFilesTouched: number;
+                                byWorkspace: {
+                                    workspaceKey: string;
+                                    commits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                }[];
+                                byActor: {
+                                    role: string | null;
+                                    provider: string | null;
+                                    model: string | null;
+                                    commits: number;
+                                    distinctFilesTouched: number;
+                                    mutationEvents: number;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
+                                }[];
+                            };
+                            eventsPage: {
+                                items: {
+                                    eventId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "file_mutation" | "git_commit";
+                                    /**
+                                    Format: date-time
+                                    */
+                                    timestamp: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    scopeRelation: "direct" | "delegated";
+                                    workspaceKey: string | null;
+                                    worktreeId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    source: "mcp_filesystem" | "mcp_commands";
+                                    tool: string;
+                                    operation: string;
+                                    path: string | null;
+                                    previousPath: string | null;
+                                    commitSha: string | null;
+                                    isAmend: boolean | null;
+                                    filesChanged: number | null;
+                                    linesAdded: number | null;
+                                    linesRemoved: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    lineStatus: "measured" | "binary" | "unavailable";
+                                    partial: boolean;
+                                    role: string | null;
+                                    provider: string | null;
+                                    model: string | null;
+                                    commitActorRole: string | null;
+                                    commitActorProvider: string | null;
+                                    attribution: ("commit_identity" | "unattributed") | null;
+                                    sessionId: string | null;
+                                    taskId: string | null;
+                                    parentSessionId: string | null;
+                                    goalId: string | null;
+                                }[];
+                                total: number;
+                                offset: number;
+                                limit: number;
+                                hasMore: boolean;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getSearch: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-search-v1";
+                            query: string;
+                            results: {
+                                /**
+                                @enum {string}
+                                */
+                                kind:
+                                    | "goal"
+                                    | "session"
+                                    | "task"
+                                    | "workspace"
+                                    | "provider"
+                                    | "model"
+                                    | "role"
+                                    | "mcp"
+                                    | "skill"
+                                    | "tool"
+                                    | "prompt"
+                                    | "hook";
+                                id: string;
+                                title: string;
+                                detail: string;
+                                consolePath: string;
+                                /**
+                                @enum {string}
+                                */
+                                matchType: "exact" | "text";
+                            }[];
+                            unavailableSources: (
+                                | "goals"
+                                | "tasks"
+                                | "sessions"
+                                | "providers"
+                                | "models"
+                                | "agentRoles"
+                                | "workspaces"
+                                | "mcps"
+                                | "skills"
+                                | "tools"
+                                | "prompts"
+                                | "hooks"
+                                | "configuration"
+                                | "endpoint"
+                            )[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-permissions-v2";
+                            source: string;
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            executionContractObserved: boolean;
+                            revision: string | null;
+                            sourceText: string | null;
+                            policy: {
+                                /**
+                                @enum {string}
+                                */
+                                approvalPolicy: "never" | "on-request";
+                                approvalsReviewer: string;
+                                webSearch: boolean;
+                            } | null;
+                            /**
+                            @enum {string}
+                            */
+                            policyStatus: "valid" | "invalid" | "unavailable";
+                            policyReason: string | null;
+                            applied: {
+                                /**
+                                @enum {string}
+                                */
+                                approvalPolicy: "never" | "on-request";
+                                approvalsReviewer: string;
+                                webSearch: boolean;
+                            } | null;
+                            appliedSource: string;
+                            readonly rolePermissions: {
+                                [key: string]: {
+                                    readOnly: boolean;
+                                    readonly mcp: string[];
+                                    readonly mcpTools: {
+                                        [key: string]: string[];
+                                    };
+                                    readonly skills: string[];
+                                };
+                            };
                         };
                         meta: {
                             command: string;
@@ -11548,3269 +14811,6 @@ export interface operations {
                                 passed: boolean | null;
                                 timestamp: string;
                             }[];
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getListModelProviders: {
-        parameters: {
-            query?: {
-                role?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            observedAt: string;
-                            role: string;
-                            /**
-                            @enum {string}
-                            */
-                            scope: "orchestrator" | "subagent";
-                            roleEnabled: boolean;
-                            selection: {
-                                provider: string;
-                                model: string | null;
-                                reasoningEffort: string | null;
-                            } | null;
-                            providers: {
-                                id: string;
-                                enabled: boolean;
-                                enabledForScope: boolean;
-                                priorities: {
-                                    orchestrator: {
-                                        configured: (1 | 2 | 3 | "auto" | "disabled") | null;
-                                        effectiveGroup: number | null;
-                                    };
-                                    subagent: {
-                                        configured: (1 | 2 | 3 | "auto" | "disabled") | null;
-                                        effectiveGroup: number | null;
-                                    };
-                                };
-                                assigned: {
-                                    model: string | null;
-                                    modelSource: string;
-                                    reasoningEffort: string | null;
-                                };
-                                effective: {
-                                    model: string;
-                                    reasoningEffort: string | null;
-                                    selected: boolean;
-                                } | null;
-                                eligibility: {
-                                    status: string;
-                                    reason: string | null;
-                                    detail: string | null;
-                                };
-                                discovery: {
-                                    status: string;
-                                    models: {
-                                        [key: string]: unknown;
-                                    }[];
-                                };
-                                capacity: {
-                                    maxConcurrentRequests: number | null;
-                                    limits: {
-                                        [key: string]: unknown;
-                                    } | null;
-                                };
-                                modelApi: unknown | null;
-                            }[];
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    postRefreshProvider: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    provider: string;
-                };
-            };
-        };
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-provider-check-v1";
-                            provider: string;
-                            readonly check: {
-                                at: string;
-                                ok: boolean;
-                                failureClass: string | null;
-                                detail: string;
-                                models?:
-                                    | (
-                                          | {
-                                                /**
-                                    @constant
-                                    */
-                                                status: "observed";
-                                                source: string;
-                                                observedAt: string;
-                                                lastAttemptAt: string;
-                                                models: {
-                                                    id: string;
-                                                    displayName: string | null;
-                                                    routeability:
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "supported";
-                                                          }
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "unsupported";
-                                                              reason: string;
-                                                          };
-                                                }[];
-                                            }
-                                          | {
-                                                /**
-                                    @constant
-                                    */
-                                                status: "declared";
-                                                /**
-                                    Format: uri
-                                    */
-                                                source: string;
-                                                models: {
-                                                    id: string;
-                                                    displayName: string | null;
-                                                    routeability:
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "supported";
-                                                          }
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "unsupported";
-                                                              reason: string;
-                                                          };
-                                                }[];
-                                            }
-                                          | {
-                                                /**
-                                    @constant
-                                    */
-                                                status: "stale";
-                                                source: string;
-                                                observedAt: string;
-                                                lastAttemptAt: string;
-                                                reason: string;
-                                                models: {
-                                                    id: string;
-                                                    displayName: string | null;
-                                                    routeability:
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "supported";
-                                                          }
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "unsupported";
-                                                              reason: string;
-                                                          };
-                                                }[];
-                                            }
-                                          | {
-                                                /**
-                                    @constant
-                                    */
-                                                status: "unavailable";
-                                                source: string | null;
-                                                lastAttemptAt: string | null;
-                                                reason: string;
-                                            }
-                                      )
-                                    | null;
-                            };
-                            health: {
-                                cooldown: {
-                                    kind: string;
-                                    failureClass: string | null;
-                                    until: string;
-                                    resetsAt: string | null;
-                                    lastResortEligible: boolean;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    scope?: "provider" | "model";
-                                    model?: string | null;
-                                } | null;
-                                readonly modelCooldowns?: {
-                                    [key: string]: {
-                                        kind: string;
-                                        failureClass: string | null;
-                                        until: string;
-                                        resetsAt: string | null;
-                                        lastResortEligible: boolean;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        scope?: "provider" | "model";
-                                        model?: string | null;
-                                    };
-                                };
-                                failureStreak: number;
-                                probeFailureStreak: number;
-                                inFlightRequests: number;
-                                activeAgents: number;
-                                attempts: number;
-                                successes: number;
-                                failures: number;
-                                lastSuccessAt: string | null;
-                                lastFailure: {
-                                    at: string;
-                                    failureClass: string | null;
-                                    status: number | null;
-                                    model?: string | null;
-                                } | null;
-                                lastCheck: {
-                                    at: string;
-                                    ok: boolean;
-                                    failureClass: string | null;
-                                    detail: string;
-                                    models?:
-                                        | (
-                                              | {
-                                                    /**
-                                        @constant
-                                        */
-                                                    status: "observed";
-                                                    source: string;
-                                                    observedAt: string;
-                                                    lastAttemptAt: string;
-                                                    models: {
-                                                        id: string;
-                                                        displayName: string | null;
-                                                        routeability:
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "supported";
-                                                              }
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "unsupported";
-                                                                  reason: string;
-                                                              };
-                                                    }[];
-                                                }
-                                              | {
-                                                    /**
-                                        @constant
-                                        */
-                                                    status: "declared";
-                                                    /**
-                                        Format: uri
-                                        */
-                                                    source: string;
-                                                    models: {
-                                                        id: string;
-                                                        displayName: string | null;
-                                                        routeability:
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "supported";
-                                                              }
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "unsupported";
-                                                                  reason: string;
-                                                              };
-                                                    }[];
-                                                }
-                                              | {
-                                                    /**
-                                        @constant
-                                        */
-                                                    status: "stale";
-                                                    source: string;
-                                                    observedAt: string;
-                                                    lastAttemptAt: string;
-                                                    reason: string;
-                                                    models: {
-                                                        id: string;
-                                                        displayName: string | null;
-                                                        routeability:
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "supported";
-                                                              }
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "unsupported";
-                                                                  reason: string;
-                                                              };
-                                                    }[];
-                                                }
-                                              | {
-                                                    /**
-                                        @constant
-                                        */
-                                                    status: "unavailable";
-                                                    source: string | null;
-                                                    lastAttemptAt: string | null;
-                                                    reason: string;
-                                                }
-                                          )
-                                        | null;
-                                } | null;
-                            } | null;
-                            models?:
-                                | (
-                                      | {
-                                            /**
-                                @constant
-                                */
-                                            status: "observed";
-                                            source: string;
-                                            observedAt: string;
-                                            lastAttemptAt: string;
-                                            models: {
-                                                id: string;
-                                                displayName: string | null;
-                                                routeability:
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "supported";
-                                                      }
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "unsupported";
-                                                          reason: string;
-                                                      };
-                                            }[];
-                                        }
-                                      | {
-                                            /**
-                                @constant
-                                */
-                                            status: "declared";
-                                            /**
-                                Format: uri
-                                */
-                                            source: string;
-                                            models: {
-                                                id: string;
-                                                displayName: string | null;
-                                                routeability:
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "supported";
-                                                      }
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "unsupported";
-                                                          reason: string;
-                                                      };
-                                            }[];
-                                        }
-                                      | {
-                                            /**
-                                @constant
-                                */
-                                            status: "stale";
-                                            source: string;
-                                            observedAt: string;
-                                            lastAttemptAt: string;
-                                            reason: string;
-                                            models: {
-                                                id: string;
-                                                displayName: string | null;
-                                                routeability:
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "supported";
-                                                      }
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "unsupported";
-                                                          reason: string;
-                                                      };
-                                            }[];
-                                        }
-                                      | {
-                                            /**
-                                @constant
-                                */
-                                            status: "unavailable";
-                                            source: string | null;
-                                            lastAttemptAt: string | null;
-                                            reason: string;
-                                        }
-                                  )
-                                | null;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    patchUpdateProviderLimits: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    provider: string;
-                    perSession: number | null;
-                    acrossSessions: number | null;
-                };
-            };
-        };
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-provider-limits-v1";
-                            provider: string;
-                            readonly agentLimits: {
-                                perSession: number | null;
-                                acrossSessions: number | null;
-                            };
-                            previous: {
-                                perSession: number | null;
-                                acrossSessions: number | null;
-                            } | null;
-                            actor: string;
-                            readonly reconciliation: {
-                                readonly status: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    convergence: "converged" | "pending" | "error" | "not-observed";
-                                    desiredGeneration: string | null;
-                                    observedGeneration: string | null;
-                                    lastApplyAt: string | null;
-                                    lastObservationAt: string | null;
-                                    lastError: string | null;
-                                    explanation: string;
-                                };
-                                readonly history: {
-                                    action: string;
-                                    resource: string;
-                                    timestamp: string;
-                                    actor: string | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    outcome: "ok" | "denied" | "error";
-                                    reason: string | null;
-                                    readonly changes: {
-                                        desiredGeneration: string | null;
-                                        observedGeneration: string | null;
-                                        restartRequired: boolean;
-                                    };
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    patchUpdateProviderHost: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    host: string | null;
-                    provider: string;
-                };
-            };
-        };
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-provider-host-v1";
-                            provider: string;
-                            readonly modelApi: {
-                                api: string;
-                                host: string | null;
-                                chosenHost: string | null;
-                                readonly hosts: {
-                                    id: string;
-                                    label: string;
-                                    installed: boolean;
-                                }[];
-                            };
-                            previous: string | null;
-                            actor: string;
-                            readonly reconciliation: {
-                                readonly status: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    convergence: "converged" | "pending" | "error" | "not-observed";
-                                    desiredGeneration: string | null;
-                                    observedGeneration: string | null;
-                                    lastApplyAt: string | null;
-                                    lastObservationAt: string | null;
-                                    lastError: string | null;
-                                    explanation: string;
-                                };
-                                readonly history: {
-                                    action: string;
-                                    resource: string;
-                                    timestamp: string;
-                                    actor: string | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    outcome: "ok" | "denied" | "error";
-                                    reason: string | null;
-                                    readonly changes: {
-                                        desiredGeneration: string | null;
-                                        observedGeneration: string | null;
-                                        restartRequired: boolean;
-                                    };
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    postResetProviderSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /**
-                    @constant
-                    */
-                    confirm: true;
-                };
-            };
-        };
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-providers-reset-v1";
-                            actor: string;
-                            readonly cleared: {
-                                roleAssignments: number;
-                                disabledProviders: number;
-                                disabledModels: number;
-                                providerLimits: number;
-                                providerHosts: number;
-                                agentModels: number;
-                            };
-                            readonly reconciliation: {
-                                readonly status: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    convergence: "converged" | "pending" | "error" | "not-observed";
-                                    desiredGeneration: string | null;
-                                    observedGeneration: string | null;
-                                    lastApplyAt: string | null;
-                                    lastObservationAt: string | null;
-                                    lastError: string | null;
-                                    explanation: string;
-                                };
-                                readonly history: {
-                                    action: string;
-                                    resource: string;
-                                    timestamp: string;
-                                    actor: string | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    outcome: "ok" | "denied" | "error";
-                                    reason: string | null;
-                                    readonly changes: {
-                                        desiredGeneration: string | null;
-                                        observedGeneration: string | null;
-                                        restartRequired: boolean;
-                                    };
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    patchUpdateProviderRouting: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    provider: string;
-                    enabled?: boolean;
-                    /**
-                    @enum {string}
-                    */
-                    scope?: "orchestrator" | "subagent";
-                    agentRole?: string;
-                    priority?: 1 | 2 | 3 | "auto" | "disabled";
-                    model?: string | null;
-                    reasoningEffort?: string | null;
-                };
-            };
-        };
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data:
-                            | {
-                                  observedAt: string;
-                                  role: string;
-                                  /**
-                            @enum {string}
-                            */
-                                  scope: "orchestrator" | "subagent";
-                                  roleEnabled: boolean;
-                                  selection: {
-                                      provider: string;
-                                      model: string | null;
-                                      reasoningEffort: string | null;
-                                  } | null;
-                                  providers: {
-                                      id: string;
-                                      enabled: boolean;
-                                      enabledForScope: boolean;
-                                      priorities: {
-                                          orchestrator: {
-                                              configured: (1 | 2 | 3 | "auto" | "disabled") | null;
-                                              effectiveGroup: number | null;
-                                          };
-                                          subagent: {
-                                              configured: (1 | 2 | 3 | "auto" | "disabled") | null;
-                                              effectiveGroup: number | null;
-                                          };
-                                      };
-                                      assigned: {
-                                          model: string | null;
-                                          modelSource: string;
-                                          reasoningEffort: string | null;
-                                      };
-                                      effective: {
-                                          model: string;
-                                          reasoningEffort: string | null;
-                                          selected: boolean;
-                                      } | null;
-                                      eligibility: {
-                                          status: string;
-                                          reason: string | null;
-                                          detail: string | null;
-                                      };
-                                      discovery: {
-                                          status: string;
-                                          models: {
-                                              [key: string]: unknown;
-                                          }[];
-                                      };
-                                      capacity: {
-                                          maxConcurrentRequests: number | null;
-                                          limits: {
-                                              [key: string]: unknown;
-                                          } | null;
-                                      };
-                                      modelApi: unknown | null;
-                                  }[];
-                              }
-                            | (
-                                  | {
-                                        /**
-                            @constant
-                            */
-                                        schema: "autodev-control-provider-role-v3";
-                                        provider: string;
-                                        /**
-                            @enum {string}
-                            */
-                                        role: "orchestrator" | "subagent";
-                                        priority: 1 | 2 | 3 | "auto" | "disabled";
-                                        model: string | null;
-                                        reasoningEffort?: string | null;
-                                        effectiveReasoningEffort?: string | null;
-                                        reasoningEffortInForce?: boolean;
-                                        readonly supportedReasoningLevels?: string[];
-                                        previous: {
-                                            priority: 1 | 2 | 3 | "auto" | "disabled";
-                                            model: string | null;
-                                            reasoningEffort?: string | null;
-                                        } | null;
-                                        actor: string;
-                                        readonly reconciliation: {
-                                            readonly status: {
-                                                /**
-                                    @enum {string}
-                                    */
-                                                convergence: "converged" | "pending" | "error" | "not-observed";
-                                                desiredGeneration: string | null;
-                                                observedGeneration: string | null;
-                                                lastApplyAt: string | null;
-                                                lastObservationAt: string | null;
-                                                lastError: string | null;
-                                                explanation: string;
-                                            };
-                                            readonly history: {
-                                                action: string;
-                                                resource: string;
-                                                timestamp: string;
-                                                actor: string | null;
-                                                /**
-                                    @enum {string}
-                                    */
-                                                outcome: "ok" | "denied" | "error";
-                                                reason: string | null;
-                                                readonly changes: {
-                                                    desiredGeneration: string | null;
-                                                    observedGeneration: string | null;
-                                                    restartRequired: boolean;
-                                                };
-                                            }[];
-                                        };
-                                    }
-                                  | {
-                                        /**
-                            @constant
-                            */
-                                        schema: "autodev-control-provider-agent-model-v1";
-                                        provider: string;
-                                        role: string;
-                                        model: string | null;
-                                        previous: string | null;
-                                        actor: string;
-                                        readonly reconciliation: {
-                                            readonly status: {
-                                                /**
-                                    @enum {string}
-                                    */
-                                                convergence: "converged" | "pending" | "error" | "not-observed";
-                                                desiredGeneration: string | null;
-                                                observedGeneration: string | null;
-                                                lastApplyAt: string | null;
-                                                lastObservationAt: string | null;
-                                                lastError: string | null;
-                                                explanation: string;
-                                            };
-                                            readonly history: {
-                                                action: string;
-                                                resource: string;
-                                                timestamp: string;
-                                                actor: string | null;
-                                                /**
-                                    @enum {string}
-                                    */
-                                                outcome: "ok" | "denied" | "error";
-                                                reason: string | null;
-                                                readonly changes: {
-                                                    desiredGeneration: string | null;
-                                                    observedGeneration: string | null;
-                                                    restartRequired: boolean;
-                                                };
-                                            }[];
-                                        };
-                                    }
-                                  | {
-                                        /**
-                            @constant
-                            */
-                                        schema: "autodev-control-provider-enabled-v1";
-                                        provider: string;
-                                        disabled: boolean;
-                                        previous: boolean;
-                                        actor: string;
-                                        readonly reconciliation: {
-                                            readonly status: {
-                                                /**
-                                    @enum {string}
-                                    */
-                                                convergence: "converged" | "pending" | "error" | "not-observed";
-                                                desiredGeneration: string | null;
-                                                observedGeneration: string | null;
-                                                lastApplyAt: string | null;
-                                                lastObservationAt: string | null;
-                                                lastError: string | null;
-                                                explanation: string;
-                                            };
-                                            readonly history: {
-                                                action: string;
-                                                resource: string;
-                                                timestamp: string;
-                                                actor: string | null;
-                                                /**
-                                    @enum {string}
-                                    */
-                                                outcome: "ok" | "denied" | "error";
-                                                reason: string | null;
-                                                readonly changes: {
-                                                    desiredGeneration: string | null;
-                                                    observedGeneration: string | null;
-                                                    restartRequired: boolean;
-                                                };
-                                            }[];
-                                        };
-                                    }
-                              );
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetSessionDiagnostics: {
-        parameters: {
-            query: {
-                sessionId: string;
-                includeEfficiency?: boolean | string;
-                includeFailures?: boolean | string;
-                allFailures?: boolean | string;
-                includeItems?: boolean | string;
-                itemsLimit?: number;
-                itemsOffset?: number;
-                includeEvents?: boolean | string;
-                eventsLimit?: number;
-                eventsOffset?: number;
-                changesLimit?: number;
-                changesOffset?: number;
-                threadId?: string;
-                taskScope?: string;
-                offline?: boolean | string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-session-diagnostics-v3";
-                            found: boolean;
-                            requestedId: string;
-                            rootSessionId: string | null;
-                            clientSurface:
-                                | (
-                                      | "codex_desktop"
-                                      | "codex_cli"
-                                      | "codex_exec"
-                                      | "codex_vscode"
-                                      | "claude_code"
-                                      | "minimax_code"
-                                      | "antigravity_ide"
-                                      | "chatgpt"
-                                      | "other"
-                                  )
-                                | null;
-                            scope?:
-                                | {
-                                      /**
-                                @constant
-                                */
-                                      kind: "session";
-                                      id: string;
-                                  }
-                                | {
-                                      /**
-                                @constant
-                                */
-                                      kind: "task";
-                                      id: string;
-                                      parentSessionId: string;
-                                      workerSession: string;
-                                      startedAt: string | null;
-                                      endedAt: string | null;
-                                      sharedWorker: boolean;
-                                  };
-                            nativeSession?: {
-                                firstObservedAt?: string | null;
-                                startedAt: string | null;
-                                lastObservedAt: string;
-                                endedAt: string | null;
-                                lastEvent?: string | null;
-                                model: string | null;
-                                workspace: string | null;
-                                workspaceHistory?: string[];
-                                /**
-                                @enum {string}
-                                */
-                                observedTurnsStatus?: "observed" | "partial" | "unavailable";
-                                observedTurns?: {
-                                    turnKey: string;
-                                    startedAt: string;
-                                    endedAt: string;
-                                    durationMs: number | null;
-                                    interTurnMs: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    outcome: "completed" | "cancelled";
-                                    goalId: string | null;
-                                    continuationDispatchId: string | null;
-                                    observedAt: string;
-                                }[];
-                            };
-                            acpPins?: {
-                                sessionId: string;
-                                parentSessionId: string | null;
-                                acpSessionId: string | null;
-                                role: string;
-                                provider: string;
-                                model: string;
-                                servedModel?: string | null;
-                                opencliConversationId?: string | null;
-                                reasoningEffort: string | null;
-                                /**
-                                @enum {string}
-                                */
-                                transport: "acp" | "opencli";
-                                cwd: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                closedAt: string | null;
-                            }[];
-                            delegatedTasks?: {
-                                taskId: string;
-                                coordinatorSession: string;
-                                groupId: string | null;
-                                role: string;
-                                agent: string | null;
-                                status: string;
-                                workspace: string | null;
-                                workerSession: string | null;
-                                createdAt: string;
-                                updatedAt: string;
-                                goalId: string | null;
-                                provenanceRecorded?: boolean;
-                                allocationUnavailable?: boolean;
-                                allocationLimited?: boolean;
-                            }[];
-                            peerRequests?: {
-                                requestId: string;
-                                coordinatorSession: string;
-                                originatorAlias: string;
-                                targetAlias: string;
-                                status: string;
-                                targetTransportSession: string | null;
-                                createdAt: string;
-                                updatedAt: string;
-                                goalId: string | null;
-                            }[];
-                            linkedGoals?: {
-                                goalId: string;
-                                status: string | null;
-                                workspace: string | null;
-                                progressPercent: number | null;
-                                stopCode: string | null;
-                                createdAt: string | null;
-                                updatedAt: string | null;
-                                budget: {
-                                    continuationsDispatched: number | null;
-                                    maxContinuations: number | null;
-                                    activeElapsedMs: number | null;
-                                    maxWallTimeMinutes: number | null;
-                                    consecutiveNoProgress: number | null;
-                                    maxNoProgressContinuations: number | null;
-                                };
-                                latestAttemptObserved: boolean | null;
-                                latestAttempt: {
-                                    status: string | null;
-                                    mode: string | null;
-                                    requestedAt: string | null;
-                                    claimedAt: string | null;
-                                    settledAt: string | null;
-                                    deliveryEvidence: string | null;
-                                } | null;
-                                verificationChecks: {
-                                    total: number | null;
-                                    passed: number | null;
-                                    failed: number | null;
-                                    pending: number | null;
-                                    interrupted: number | null;
-                                    unavailable: number | null;
-                                    unknown: number | null;
-                                    blocked: number | null;
-                                    stale: number | null;
-                                } | null;
-                            }[];
-                            /**
-                            @enum {string}
-                            */
-                            linkedGoalsStatus?: "observed" | "partial" | "unavailable";
-                            changeAttribution?: {
-                                /**
-                                @constant
-                                */
-                                schema: "autodev-change-attribution-report-v1";
-                                coverage: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    status: "observed" | "partial" | "unavailable";
-                                    capturedPaths: string[];
-                                    gaps: string[];
-                                    /**
-                                    Format: date-time
-                                    */
-                                    observedAt: string;
-                                    truncated: boolean;
-                                };
-                                direct: {
-                                    commits: number;
-                                    partialCommits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    filesAdded: number;
-                                    filesModified: number;
-                                    filesDeleted: number;
-                                    filesRenamed: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    committedFilesChanged: number;
-                                    uncommittedFilesTouched: number;
-                                    byWorkspace: {
-                                        workspaceKey: string;
-                                        commits: number;
-                                        distinctFilesTouched: number;
-                                        mutationEvents: number;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    }[];
-                                    byActor: {
-                                        role: string | null;
-                                        provider: string | null;
-                                        model: string | null;
-                                        commits: number;
-                                        distinctFilesTouched: number;
-                                        mutationEvents: number;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    }[];
-                                };
-                                inclusive: {
-                                    commits: number;
-                                    partialCommits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    filesAdded: number;
-                                    filesModified: number;
-                                    filesDeleted: number;
-                                    filesRenamed: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    committedFilesChanged: number;
-                                    uncommittedFilesTouched: number;
-                                    byWorkspace: {
-                                        workspaceKey: string;
-                                        commits: number;
-                                        distinctFilesTouched: number;
-                                        mutationEvents: number;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    }[];
-                                    byActor: {
-                                        role: string | null;
-                                        provider: string | null;
-                                        model: string | null;
-                                        commits: number;
-                                        distinctFilesTouched: number;
-                                        mutationEvents: number;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    }[];
-                                };
-                                delegated: {
-                                    commits: number;
-                                    partialCommits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    filesAdded: number;
-                                    filesModified: number;
-                                    filesDeleted: number;
-                                    filesRenamed: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    committedFilesChanged: number;
-                                    uncommittedFilesTouched: number;
-                                    byWorkspace: {
-                                        workspaceKey: string;
-                                        commits: number;
-                                        distinctFilesTouched: number;
-                                        mutationEvents: number;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    }[];
-                                    byActor: {
-                                        role: string | null;
-                                        provider: string | null;
-                                        model: string | null;
-                                        commits: number;
-                                        distinctFilesTouched: number;
-                                        mutationEvents: number;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                    }[];
-                                };
-                                eventsPage: {
-                                    items: {
-                                        eventId: string;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        kind: "file_mutation" | "git_commit";
-                                        /**
-                                        Format: date-time
-                                        */
-                                        timestamp: string;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        scopeRelation: "direct" | "delegated";
-                                        workspaceKey: string | null;
-                                        worktreeId: string;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        source: "mcp_filesystem" | "mcp_commands";
-                                        tool: string;
-                                        operation: string;
-                                        path: string | null;
-                                        previousPath: string | null;
-                                        commitSha: string | null;
-                                        isAmend: boolean | null;
-                                        filesChanged: number | null;
-                                        linesAdded: number | null;
-                                        linesRemoved: number | null;
-                                        /**
-                                        @enum {string}
-                                        */
-                                        lineStatus: "measured" | "binary" | "unavailable";
-                                        partial: boolean;
-                                        role: string | null;
-                                        provider: string | null;
-                                        model: string | null;
-                                        commitActorRole: string | null;
-                                        commitActorProvider: string | null;
-                                        attribution: ("commit_identity" | "unattributed") | null;
-                                        sessionId: string | null;
-                                        taskId: string | null;
-                                        parentSessionId: string | null;
-                                        goalId: string | null;
-                                    }[];
-                                    total: number;
-                                    offset: number;
-                                    limit: number;
-                                    hasMore: boolean;
-                                };
-                            };
-                            threads: {
-                                id: string;
-                                sessionId: string | null;
-                                parentId: string | null;
-                                nickname: string | null;
-                                role: string | null;
-                                model: string | null;
-                                modelProvider: string | null;
-                                cliVersion: string | null;
-                                clientSurface:
-                                    | (
-                                          | "codex_desktop"
-                                          | "codex_cli"
-                                          | "codex_exec"
-                                          | "codex_vscode"
-                                          | "claude_code"
-                                          | "minimax_code"
-                                          | "antigravity_ide"
-                                          | "chatgpt"
-                                          | "other"
-                                      )
-                                    | null;
-                                cwd: string | null;
-                                file: string;
-                                start: string | null;
-                                end: string | null;
-                                counts: {
-                                    [key: string]: number;
-                                };
-                                turns: {
-                                    turnId: string;
-                                    started: string | null;
-                                    ended: string | null;
-                                    outcome: string;
-                                    detail: string | null;
-                                }[];
-                                gaps: {
-                                    seconds: number;
-                                    after: string;
-                                    before: string;
-                                    at: string;
-                                }[];
-                                tools: {
-                                    [key: string]: number;
-                                };
-                                toolFailures: {
-                                    at: string;
-                                    tool: string;
-                                    callId: string;
-                                    detail: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    category?:
-                                        | "pretooluse-hook"
-                                        | "json-wrap-syntax"
-                                        | "syntax-error"
-                                        | "apply-patch"
-                                        | "spawn-limit"
-                                        | "delegation-unavailable"
-                                        | "missing-tool"
-                                        | "transport-closed"
-                                        | "aborted"
-                                        | "other";
-                                    input?: string;
-                                }[];
-                                anomalies?: {
-                                    tagOnlyMessages: number;
-                                    samples: string[];
-                                };
-                                efficiency?: {
-                                    tokens: {
-                                        observed: boolean;
-                                        samples: number;
-                                        inputTokens: number;
-                                        cachedInputTokens: number;
-                                        outputTokens: number;
-                                        reasoningOutputTokens: number;
-                                        totalTokens: number;
-                                        cacheHitPct: number | null;
-                                        reasoningPct: number | null;
-                                        peakInputTokens: number;
-                                        cacheDrops: number;
-                                    };
-                                    compaction: {
-                                        count: number;
-                                        contextCompactedEvents: number;
-                                        maxReplacementItems: number;
-                                        maxReplacementBytes: number;
-                                        maxReplacementImages: number;
-                                        responseImageItems: number;
-                                    };
-                                    prompt: {
-                                        initialDeveloperBytes: number;
-                                        initialDeveloperChars: number;
-                                        initialDeveloperTokens: number | null;
-                                        skillsCatalogBytes: number;
-                                        skillsLoaded: number;
-                                        skillsByRoot: {
-                                            [key: string]: number;
-                                        };
-                                        skillsRead: string[];
-                                        skillReadCounts: {
-                                            [key: string]: number;
-                                        };
-                                    };
-                                };
-                                investigation: {
-                                    observed: boolean;
-                                    firstEditAt: string | null;
-                                    toolCalls: number;
-                                    tokens: number | null;
-                                    filesRead: number;
-                                    repeatedReads: number;
-                                    searches: number;
-                                    repeatedSearches: number;
-                                    context: {
-                                        ccc: number;
-                                        cgc: number;
-                                        lsp: number;
-                                    };
-                                };
-                                items?: {
-                                    at: string;
-                                    kind: string;
-                                    detail: string;
-                                    threadId: string;
-                                }[];
-                            }[];
-                            router: {
-                                thread: string;
-                                model: string | null;
-                                /**
-                                @enum {string}
-                                */
-                                matchedBy: "acp-pin" | "thread" | "model-window";
-                                pinSessionId?: string;
-                                pinRole?: string;
-                                /**
-                                @enum {string}
-                                */
-                                pinTransport?: "acp" | "opencli";
-                                requests: number;
-                                byProvider: {
-                                    [key: string]: {
-                                        requests: number;
-                                        failures: number;
-                                        elapsedMs: number;
-                                        toolCalls: number;
-                                    };
-                                };
-                                failures: {
-                                    at: string;
-                                    requestId: string;
-                                    provider: string | null;
-                                    status: number | null;
-                                    failureClass: string | null;
-                                    spawnFailureReason?: string | null;
-                                    elapsedMs: number | null;
-                                }[];
-                                providerSequence: string[];
-                                modelSequence: string[];
-                                skipped?: {
-                                    at: string;
-                                    requestId: string;
-                                    provider: string | null;
-                                    reason: string;
-                                    elapsedMs: number | null;
-                                }[];
-                                retries?: number;
-                                exhaustionWaits?: {
-                                    count: number;
-                                    totalMs: number;
-                                };
-                                transportErrors?: number;
-                                events?: {
-                                    at: string;
-                                    requestId: string;
-                                    thread: string | null;
-                                    phase: string;
-                                    role: string | null;
-                                    requestedModel: string | null;
-                                    provider: string | null;
-                                    model: string | null;
-                                    outcome: string | null;
-                                    status: number | null;
-                                    failureClass: string | null;
-                                    reason?: string | null;
-                                    spawnFailureReason: string | null;
-                                    denialReason: string | null;
-                                    elapsedMs: number | null;
-                                    toolCalls: number | null;
-                                    selection: string | null;
-                                    errorName?: string | null;
-                                    errorCode?: string | null;
-                                }[];
-                            }[];
-                            logs: {
-                                file: string;
-                                modified: string;
-                                bytes: number;
-                            }[];
-                            live: {
-                                router: {
-                                    reachable: boolean;
-                                    canonicalLiveCount: number | null;
-                                    byState: {
-                                        [key: string]: number;
-                                    } | null;
-                                    liveByRole: {
-                                        [key: string]: number;
-                                    } | null;
-                                    startedAt: string | null;
-                                };
-                                openThreads: {
-                                    id: string;
-                                    modified: string;
-                                }[];
-                                processes: string[];
-                                services: {
-                                    pid: string;
-                                    started: string;
-                                    script: string;
-                                }[];
-                                drift: {
-                                    checked: number;
-                                    differing: string[];
-                                    missing: string[];
-                                } | null;
-                            } | null;
-                            efficiency: {
-                                disabledProviders: string[];
-                                nullRoleModels: string[];
-                                providerLastFailures?: {
-                                    provider: string;
-                                    status: string | null;
-                                    cooldownKind: string | null;
-                                    lastFailureClass: string | null;
-                                    lastFailureStatus: number | null;
-                                }[];
-                            } | null;
-                            aggregates: {
-                                threadCount: number;
-                                totalTokens: number;
-                                inputTokens: number;
-                                cachedInputTokens: number;
-                                outputTokens: number;
-                                reasoningOutputTokens: number;
-                                cacheHitPct: number | null;
-                                reasoningPct: number | null;
-                                peakInputTokens: number;
-                                cacheDrops: number;
-                                compactions: number;
-                                contextCompactedEvents: number;
-                                maxReplacementItems: number;
-                                maxReplacementBytes: number;
-                                maxReplacementImages: number;
-                                responseImageItems: number;
-                                maxInitialDeveloperBytes: number;
-                                maxInitialDeveloperChars: number;
-                                maxInitialDeveloperTokens: number | null;
-                                maxSkillsCatalogBytes: number;
-                                maxSkillsLoaded: number;
-                                skillsByRoot: {
-                                    [key: string]: number;
-                                };
-                                uniqueSkillsRead: number;
-                                skillReadCounts: {
-                                    [key: string]: number;
-                                };
-                                turnsTotal: number;
-                                turnsByOutcome: {
-                                    [key: string]: number;
-                                };
-                                gapsCount: number;
-                                toolCallsTotal: number;
-                                toolCallsByName: {
-                                    [key: string]: number;
-                                };
-                                toolFailuresTotal: number;
-                                toolFailuresByCategory: {
-                                    [key: string]: number;
-                                };
-                                preToolUseBlocks: number;
-                                routerRequests: number;
-                                routerFailures: number;
-                                routerSkippedTotal: number;
-                                routerSkippedByReason: {
-                                    [key: string]: number;
-                                };
-                                routerRetries: number;
-                                exhaustionWaits: number;
-                                transportErrors: number;
-                                providerHops: number;
-                                byProvider: {
-                                    [key: string]: {
-                                        requests: number;
-                                        failures: number;
-                                        elapsedMs: number;
-                                        toolCalls: number;
-                                    };
-                                };
-                            };
-                            eventsPage: {
-                                items: {
-                                    at: string;
-                                    requestId: string;
-                                    thread: string | null;
-                                    phase: string;
-                                    role: string | null;
-                                    requestedModel: string | null;
-                                    provider: string | null;
-                                    model: string | null;
-                                    outcome: string | null;
-                                    status: number | null;
-                                    failureClass: string | null;
-                                    reason?: string | null;
-                                    spawnFailureReason: string | null;
-                                    denialReason: string | null;
-                                    elapsedMs: number | null;
-                                    toolCalls: number | null;
-                                    selection: string | null;
-                                    errorName?: string | null;
-                                    errorCode?: string | null;
-                                }[];
-                                total: number;
-                                limit: number;
-                                offset: number;
-                                hasMore: boolean;
-                            };
-                            itemsPage: {
-                                items: {
-                                    at: string;
-                                    kind: string;
-                                    detail: string;
-                                    threadId: string;
-                                }[];
-                                total: number;
-                                limit: number;
-                                offset: number;
-                                hasMore: boolean;
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getListRecentSessions: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-session-recent-v1";
-                            limit: number;
-                            sessions: {
-                                id: string;
-                                started: string;
-                                lastWrite: string;
-                                threads: number;
-                                cwd: string | null;
-                                clientSurface:
-                                    | (
-                                          | "codex_desktop"
-                                          | "codex_cli"
-                                          | "codex_exec"
-                                          | "codex_vscode"
-                                          | "claude_code"
-                                          | "minimax_code"
-                                          | "antigravity_ide"
-                                          | "chatgpt"
-                                          | "other"
-                                      )
-                                    | null;
-                            }[];
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetRecentSessionScan: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-session-fleet-scan-v1";
-                            limit: number;
-                            sessions: {
-                                id: string;
-                                started: string;
-                                lastWrite: string;
-                                cwd: string | null;
-                                clientSurface:
-                                    | (
-                                          | "codex_desktop"
-                                          | "codex_cli"
-                                          | "codex_exec"
-                                          | "codex_vscode"
-                                          | "claude_code"
-                                          | "minimax_code"
-                                          | "antigravity_ide"
-                                          | "chatgpt"
-                                          | "other"
-                                      )
-                                    | null;
-                                threads: number;
-                                totalTokens: number;
-                                inputTokens: number;
-                                cachedInputTokens: number;
-                                cacheHitPct: number | null;
-                                cacheDrops: number;
-                                compactions: number;
-                                maxSkillsLoaded: number;
-                                toolFailures: number;
-                                preToolUseBlocks: number;
-                                topFailureCategory:
-                                    | (
-                                          | "pretooluse-hook"
-                                          | "json-wrap-syntax"
-                                          | "syntax-error"
-                                          | "apply-patch"
-                                          | "spawn-limit"
-                                          | "delegation-unavailable"
-                                          | "missing-tool"
-                                          | "transport-closed"
-                                          | "aborted"
-                                          | "other"
-                                      )
-                                    | null;
-                                routerRequests: number;
-                                routerFailures: number;
-                                routerSkipped: {
-                                    [key: string]: number;
-                                };
-                                providers: {
-                                    [key: string]: number;
-                                };
-                            }[];
-                            recentSessions?: {
-                                id: string;
-                                started: string;
-                                lastWrite: string;
-                                threads: number;
-                                cwd: string | null;
-                                clientSurface:
-                                    | (
-                                          | "codex_desktop"
-                                          | "codex_cli"
-                                          | "codex_exec"
-                                          | "codex_vscode"
-                                          | "claude_code"
-                                          | "minimax_code"
-                                          | "antigravity_ide"
-                                          | "chatgpt"
-                                          | "other"
-                                      )
-                                    | null;
-                            }[];
-                            totals: {
-                                sessions: number;
-                                threads: number;
-                                totalTokens: number;
-                                inputTokens: number;
-                                cachedInputTokens: number;
-                                cacheHitPct: number | null;
-                                cacheDrops: number;
-                                compactions: number;
-                                toolFailuresByCategory: {
-                                    [key: string]: number;
-                                };
-                                preToolUseReasons: {
-                                    reason: string;
-                                    count: number;
-                                }[];
-                                routerSkippedByReason: {
-                                    key: string;
-                                    count: number;
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getListHookDenials: {
-        parameters: {
-            query?: {
-                sinceDays?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-session-hook-denials-v1";
-                            summary: {
-                                logFile: string;
-                                sinceDays: number;
-                                cutoff: string;
-                                totalLines: number;
-                                preToolUseDenials: number;
-                                byPolicy: {
-                                    [key: string]: number;
-                                };
-                                byRole: {
-                                    [key: string]: number;
-                                };
-                                byReason: {
-                                    reason: string;
-                                    count: number;
-                                }[];
-                                topCommands: {
-                                    commandHead: string;
-                                    policy: string;
-                                    count: number;
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetRecoveryDiagnostics: {
-        parameters: {
-            query?: {
-                dirtyOnly?: boolean | string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        readonly data: {
-                            readonly summary: {
-                                totalCoordinators: number;
-                                blockedCoordinators: number;
-                                totalCommandLeases: number;
-                                blockedCommandLeases: number;
-                            };
-                            readonly xacpxCoordinators: {
-                                directoryHash: string;
-                                coordinatorSession: string;
-                                workspace: string;
-                                liveOwner: boolean;
-                                mayHaveExecuted: boolean;
-                                terminal: boolean;
-                                legacyDirty: boolean;
-                                /**
-                                @enum {string}
-                                */
-                                recoveryState:
-                                    | "none"
-                                    | "active_cleanup"
-                                    | "recoverable_interruption"
-                                    | "provider_failure"
-                                    | "missing_evidence"
-                                    | "failed_process_observation"
-                                    | "legacy_recovery_state"
-                                    | "genuinely_unresolved";
-                                readonly blockingScopes: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    scope: "coordinator" | "worker_and_path";
-                                    ticketId?: string;
-                                    executionId?: string;
-                                    workerSession?: string;
-                                    taskId?: string | null;
-                                    role?: string;
-                                    provider?: string;
-                                    model?: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    transport?: "acp" | "opencli";
-                                    cwd?: string;
-                                    readOnly?: boolean;
-                                    settlementState: string;
-                                    failureReason?: string;
-                                }[];
-                                recommendedAction: string;
-                                recoveryTickets: number | null;
-                                settledTickets: number | null;
-                                checkpointDigest: string;
-                            }[];
-                            readonly commandLeases: {
-                                workspaceKey: string;
-                                recoveryGuardPresent: boolean;
-                                /**
-                                @enum {string}
-                                */
-                                state: "held" | "abandoned" | "unverifiable";
-                                supervised: boolean;
-                                holder: number | null;
-                                command: number | null;
-                                isHolderAlive: boolean;
-                                isCommandAlive: boolean;
-                                /**
-                                @enum {string}
-                                */
-                                settlement: "not_started" | "settled" | "uncertain" | "unrecorded" | "unreadable";
-                            }[];
-                            readonly specializedTurns: {
-                                /**
-                                @enum {string}
-                                */
-                                status: "observed" | "not_initialized" | "unreadable";
-                                readonly reservations: {
-                                    /**
-                                    Format: uuid
-                                    */
-                                    id: string;
-                                    provider: string;
-                                    model: string;
-                                    supervisorPid: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    state: "awaiting_registration" | "supervisor_active" | "worker_active" | "settled_pending_reclaim" | "unverified";
-                                    recommendedAction: string;
-                                }[];
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetDelegatedTaskLookup: {
-        parameters: {
-            query: {
-                taskId: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data:
-                            | {
-                                  /**
-                            @constant
-                            */
-                                  status: "resolved";
-                                  task: {
-                                      taskId: string;
-                                      agent: string;
-                                      role: string;
-                                      /**
-                                @enum {string}
-                                */
-                                      status:
-                                          | "needs_confirmation"
-                                          | "queued"
-                                          | "running"
-                                          | "blocked"
-                                          | "waiting_for_human"
-                                          | "completed"
-                                          | "failed"
-                                          | "cancelled";
-                                      coordinatorSession: string;
-                                      workerSession: string;
-                                      workspace: string | null;
-                                      groupId: string | null;
-                                      goalId: string | null;
-                                      admittedAt: string | null;
-                                      /**
-                                Format: date-time
-                                */
-                                      createdAt: string;
-                                      /**
-                                Format: date-time
-                                */
-                                      updatedAt: string;
-                                      endedAt: string | null;
-                                      durationMs: number | null;
-                                      sharedWorker: boolean;
-                                      events: {
-                                          seq: number;
-                                          /**
-                                    Format: date-time
-                                    */
-                                          at: string;
-                                          /**
-                                    @enum {string}
-                                    */
-                                          type: "created" | "progress" | "status_changed" | "attention_required" | "cancel_requested";
-                                          status:
-                                              | (
-                                                    | "needs_confirmation"
-                                                    | "queued"
-                                                    | "running"
-                                                    | "blocked"
-                                                    | "waiting_for_human"
-                                                    | "completed"
-                                                    | "failed"
-                                                    | "cancelled"
-                                                )
-                                              | null;
-                                      }[];
-                                  };
-                              }
-                            | {
-                                  /**
-                            @constant
-                            */
-                                  status: "unresolved";
-                              }
-                            | {
-                                  /**
-                            @constant
-                            */
-                                  status: "conflict";
-                              };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getGetChangeAttribution: {
-        parameters: {
-            query?: {
-                sessionId?: string;
-                taskId?: string;
-                goalId?: string;
-                workspace?: string | string[];
-                role?: string | string[];
-                provider?: string | string[];
-                model?: string | string[];
-                since?: string;
-                until?: string;
-                limit?: number;
-                offset?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-change-attribution-report-v1";
-                            coverage: {
-                                /**
-                                @enum {string}
-                                */
-                                status: "observed" | "partial" | "unavailable";
-                                capturedPaths: string[];
-                                gaps: string[];
-                                /**
-                                Format: date-time
-                                */
-                                observedAt: string;
-                                truncated: boolean;
-                            };
-                            direct: {
-                                commits: number;
-                                partialCommits: number;
-                                distinctFilesTouched: number;
-                                mutationEvents: number;
-                                filesAdded: number;
-                                filesModified: number;
-                                filesDeleted: number;
-                                filesRenamed: number;
-                                linesAdded: number | null;
-                                linesRemoved: number | null;
-                                /**
-                                @enum {string}
-                                */
-                                lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                committedFilesChanged: number;
-                                uncommittedFilesTouched: number;
-                                byWorkspace: {
-                                    workspaceKey: string;
-                                    commits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                }[];
-                                byActor: {
-                                    role: string | null;
-                                    provider: string | null;
-                                    model: string | null;
-                                    commits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                }[];
-                            };
-                            inclusive: {
-                                commits: number;
-                                partialCommits: number;
-                                distinctFilesTouched: number;
-                                mutationEvents: number;
-                                filesAdded: number;
-                                filesModified: number;
-                                filesDeleted: number;
-                                filesRenamed: number;
-                                linesAdded: number | null;
-                                linesRemoved: number | null;
-                                /**
-                                @enum {string}
-                                */
-                                lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                committedFilesChanged: number;
-                                uncommittedFilesTouched: number;
-                                byWorkspace: {
-                                    workspaceKey: string;
-                                    commits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                }[];
-                                byActor: {
-                                    role: string | null;
-                                    provider: string | null;
-                                    model: string | null;
-                                    commits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                }[];
-                            };
-                            delegated: {
-                                commits: number;
-                                partialCommits: number;
-                                distinctFilesTouched: number;
-                                mutationEvents: number;
-                                filesAdded: number;
-                                filesModified: number;
-                                filesDeleted: number;
-                                filesRenamed: number;
-                                linesAdded: number | null;
-                                linesRemoved: number | null;
-                                /**
-                                @enum {string}
-                                */
-                                lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                committedFilesChanged: number;
-                                uncommittedFilesTouched: number;
-                                byWorkspace: {
-                                    workspaceKey: string;
-                                    commits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                }[];
-                                byActor: {
-                                    role: string | null;
-                                    provider: string | null;
-                                    model: string | null;
-                                    commits: number;
-                                    distinctFilesTouched: number;
-                                    mutationEvents: number;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
-                                }[];
-                            };
-                            eventsPage: {
-                                items: {
-                                    eventId: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    kind: "file_mutation" | "git_commit";
-                                    /**
-                                    Format: date-time
-                                    */
-                                    timestamp: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    scopeRelation: "direct" | "delegated";
-                                    workspaceKey: string | null;
-                                    worktreeId: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    source: "mcp_filesystem" | "mcp_commands";
-                                    tool: string;
-                                    operation: string;
-                                    path: string | null;
-                                    previousPath: string | null;
-                                    commitSha: string | null;
-                                    isAmend: boolean | null;
-                                    filesChanged: number | null;
-                                    linesAdded: number | null;
-                                    linesRemoved: number | null;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    lineStatus: "measured" | "binary" | "unavailable";
-                                    partial: boolean;
-                                    role: string | null;
-                                    provider: string | null;
-                                    model: string | null;
-                                    commitActorRole: string | null;
-                                    commitActorProvider: string | null;
-                                    attribution: ("commit_identity" | "unattributed") | null;
-                                    sessionId: string | null;
-                                    taskId: string | null;
-                                    parentSessionId: string | null;
-                                    goalId: string | null;
-                                }[];
-                                total: number;
-                                offset: number;
-                                limit: number;
-                                hasMore: boolean;
-                            };
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Validation error.
-            */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-            /**
-            @description Command failed.
-            */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: false;
-                        error: {
-                            code: string;
-                            message: string;
-                            hint?: string;
-                            retryable?: boolean;
-                        };
-                        meta: {
-                            command: string;
-                            duration: string;
-                        };
-                    };
-                };
-            };
-        };
-    };
-    getSearch: {
-        parameters: {
-            query?: {
-                query?: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /**
-            @description Command completed successfully.
-            */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                        @constant
-                        */
-                        ok: true;
-                        data: {
-                            /**
-                            @constant
-                            */
-                            schema: "autodev-control-search-v1";
-                            query: string;
-                            results: {
-                                /**
-                                @enum {string}
-                                */
-                                kind:
-                                    | "goal"
-                                    | "session"
-                                    | "task"
-                                    | "workspace"
-                                    | "provider"
-                                    | "model"
-                                    | "role"
-                                    | "mcp"
-                                    | "skill"
-                                    | "tool"
-                                    | "prompt"
-                                    | "hook";
-                                id: string;
-                                title: string;
-                                detail: string;
-                                consolePath: string;
-                                /**
-                                @enum {string}
-                                */
-                                matchType: "exact" | "text";
-                            }[];
-                            unavailableSources: (
-                                | "goals"
-                                | "tasks"
-                                | "sessions"
-                                | "providers"
-                                | "models"
-                                | "agentRoles"
-                                | "workspaces"
-                                | "mcps"
-                                | "skills"
-                                | "tools"
-                                | "prompts"
-                                | "hooks"
-                                | "configuration"
-                                | "endpoint"
-                            )[];
                         };
                         meta: {
                             command: string;

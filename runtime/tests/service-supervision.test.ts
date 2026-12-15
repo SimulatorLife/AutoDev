@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import test from "node:test";
 
-import { superviseChild } from "../src/platform/mcp-gateway-service.ts";
+import { superviseChild } from "../src/platform/mcp-gateway-daemon.ts";
 
 /**
 A stand-in for a Node child process. A real ChildProcess reports its lifecycle

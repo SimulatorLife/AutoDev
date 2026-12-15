@@ -13,104 +13,73 @@ The gateway's bearer key lives at the service directory's root and survives
 reconfiguration, so clients that hold the header file keep working across
 regenerations.
 */
-import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { z } from "zod";
 
 import {
-    CANONICAL_CHATGPT_POLICY_RELATIVE,
-    CANONICAL_EXECUTION_CONTRACT_RELATIVE,
     CHATGPT_SURFACE_NAME,
     CHATGPT_SURFACE_PATH,
     chatgptGrantsSchema,
-    chatgptRoleEnvironment,
     type ChatgptRoleSurface,
     type ChatgptSupergatewayConfig,
     chatgptSupergatewayEnvironment,
     DEFAULT_CHATGPT_MCP_PORT,
     DEFAULT_CHATGPT_ROLE,
     DEFAULT_CHATGPT_SESSION_TIMEOUT_MS,
-    isApprovedHeaderTemplates,
-    isApprovedRemoteUrl,
     localPoolServerKey,
     localSurfaceName,
     parseRulesyncExternalMcpPermissions,
     qualifiedToolNames,
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig,
-    requiredRemoteSecretNames,
     resolveChatgptRole,
     supergatewayConfigSchema,
     validateChatgptWorkspace
 } from "../config/render-chatgpt-supergateway.ts";
-import { describeMcpBackendStartupFailure } from "../mcp/backend-startup-diagnostics.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
     type ChatgptBackendPoolConfig,
-    chatgptBackendPoolConfigSchema,
-    type ChatgptBackendPoolHandle,
-    startChatgptBackendPool
+    chatgptBackendPoolConfigSchema
 } from "../mcp/chatgpt-backend-pool.ts";
-import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
-import { externalMcpBackend, hasExternalMcpProfile } from "../mcp/chatgpt-filesystem-sandbox.ts";
-import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
+import { externalMcpBackend } from "../mcp/chatgpt-filesystem-sandbox.ts";
 import { verifyLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
-import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { readBridgeMcpCatalogue } from "../mcp/filesystem-server.ts";
-import { createGatewayAdmission, ensureLocalAdmission } from "../mcp/gateway-admission.ts";
-import { mcpRuntimeServersFromGateway, publishedGatewayCallObservations, readMcpGatewayObservations } from "../mcp/gateway-observations.ts";
-import { requiredLaunchSecretNames } from "../mcp/launcher.ts";
-import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
+import { ensureLocalAdmission } from "../mcp/gateway-admission.ts";
+import { mcpRuntimeServersFromGateway, readMcpGatewayObservations } from "../mcp/gateway-observations.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, mcpGatewayLogsDirectory, readLocalAdmission } from "../shared/local-admission.ts";
-import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
-import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { postRuntimeObservation } from "../shared/runtime-observation.ts";
-import { AUTODEV_DISABLE_KEYCHAIN_ENV, readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
-import { compareStrings } from "../shared/sorting.ts";
-import { MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
-import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
-import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
-import { approvedCommandCataloguePath, installedCommandCatalogueDigest } from "./command-catalogue-approval.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import {
-    availableGrantSelection,
-    canReuseReviewedPolicy,
-    computePolicyDigest,
-    missingRequiredTools,
-    missingRequiredXacpxTools,
-    previousGrantSelection,
-    REQUIRED_XACPX_PEER_TOOLS,
-    unavailableServers,
-    unavailableServersMessage
-} from "./mcp-gateway-policy-review.ts";
+    type DiscoveredToolEntry,
+    readCanonicalPolicyRaw,
+    readReviewedCache,
+    resolveReviewedFromRoleContract,
+    type ReviewedCache,
+    writeReviewedCache
+} from "./mcp-gateway-discovery.ts";
+import { availableGrantSelection, missingRequiredXacpxTools, previousGrantSelection } from "./mcp-gateway-policy-review.ts";
 import {
     defaultGatewayReplacementDrainDependencies,
     drainGatewayForReplacement,
     type GatewayReplacementDrainOutcome,
-    gatewayReplacementStatusFile,
-    serveGatewayReplacementDrain
+    gatewayReplacementStatusFile
 } from "./mcp-gateway-replacement.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
-import { inspectManagedToolchain } from "./toolchain-preflight.ts";
 
 export const MCP_GATEWAY_LABEL = "com.codex.autodev-mcp-gateway";
 export const MCP_GATEWAY_WORKSPACE_ENV = "AUTODEV_MCP_GATEWAY_WORKSPACE";
@@ -125,7 +94,6 @@ export const MCP_GATEWAY_POLICY_FILE_ENV = "AUTODEV_MCP_GATEWAY_POLICY_FILE";
 The immutable Runtime source generation executing gateway reconciliation.
 */
 const GATEWAY_RUNTIME_SOURCE = realpathSync(path.resolve(import.meta.dirname, ".."));
-const REQUIRED_DISCOVERY_SERVERS = new Set<string>([MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_XACPX]);
 
 /**
 The shapes the service's readiness probe reads: a whitespace-separated
@@ -140,7 +108,7 @@ export interface ServicePaths {
     codexHome: string;
 }
 
-const gatewayStateSchema = z
+export const gatewayStateSchema = z
     .object({
         version: z.literal(1),
         workspace: z.string().refine(path.isAbsolute),
@@ -300,7 +268,7 @@ function ensureGatewayAuth(codexHome: string): {
     return files;
 }
 
-function isGatewayAuthValid(codexHome: string): boolean {
+export function isGatewayAuthValid(codexHome: string): boolean {
     const files = mcpGatewayAuthPaths(codexHome);
     const key = privateRead(files.keyFile);
     return Boolean(key) && privateRead(files.headerFile) === `Bearer ${key}`;
@@ -402,22 +370,6 @@ export function mcpGatewaySurfaceUrl(mcpPort: number): string {
     return `http://127.0.0.1:${mcpPort}${CHATGPT_SURFACE_PATH}/mcp`;
 }
 
-function canonicalPolicyPath(paths: ServicePaths): string {
-    return path.join(paths.repositoryRoot, CANONICAL_CHATGPT_POLICY_RELATIVE);
-}
-
-export function readCanonicalPolicyRaw(paths: ServicePaths): string {
-    return readFileSync(canonicalPolicyPath(paths), "utf8");
-}
-
-export function readCanonicalContractRaw(paths: ServicePaths): string {
-    try {
-        return readFileSync(path.join(paths.repositoryRoot, CANONICAL_EXECUTION_CONTRACT_RELATIVE), "utf8");
-    } catch {
-        return "";
-    }
-}
-
 function staticRoleFallbackReviewed(paths: ServicePaths, role: string): Record<string, string[]> {
     const parsed = parseRulesyncExternalMcpPermissions(readCanonicalPolicyRaw(paths));
     const contract = roleContract(role);
@@ -461,26 +413,6 @@ export function mcpGatewaySurfaceStatus(
     };
 }
 
-/**
-The secrets a catalogue server needs before it can be offered: a remote
-server's bearer and header templates, or a local server's launch secrets.
-*/
-function requiredSecretNames(server: string, descriptor: Record<string, unknown>): readonly string[] {
-    return descriptor.url === undefined ? requiredLaunchSecretNames(server) : requiredRemoteSecretNames(descriptor);
-}
-
-function secretAvailability(
-    catalogue: Record<string, Record<string, unknown>>,
-    hasSecret: (name: string, currentEnvironment: NodeJS.ProcessEnv) => boolean,
-    environment: NodeJS.ProcessEnv
-): Record<string, boolean> {
-    const names = new Set<string>();
-    for (const [server, descriptor] of Object.entries(catalogue)) {
-        for (const secretName of requiredSecretNames(server, descriptor)) names.add(secretName);
-    }
-    return Object.fromEntries([...names].sort(compareStrings).map((name) => [name, hasSecret(name, environment)]));
-}
-
 type ServiceLaunchd = Pick<LaunchdClient, "isLoaded" | "bootout" | "disable" | "enable" | "bootstrap" | "print">;
 
 export interface McpGatewayDependencies {
@@ -521,390 +453,15 @@ export interface McpGatewayDependencies {
     run(command: string, arguments_: string[], options: { env: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number }): void;
 }
 
-function createRemoteMcpTransport(
-    server: string,
-    descriptor: Record<string, unknown>,
-    environment: NodeJS.ProcessEnv
-): StreamableHTTPClientTransport {
-    return new StreamableHTTPClientTransport(new URL(String(descriptor.url)), {
-        requestInit: {
-            headers: resolveRemoteMcpHeaders(
-                {
-                    url: String(descriptor.url),
-                    ...(typeof descriptor.bearer_token_env_var === "string" && {
-                        bearer_token_env_var: descriptor.bearer_token_env_var
-                    }),
-                    ...(descriptor.http_headers !== null &&
-                        typeof descriptor.http_headers === "object" &&
-                        !Array.isArray(descriptor.http_headers) && {
-                            http_headers: descriptor.http_headers as Record<string, string>
-                        })
-                },
-                server,
-                environment
-            )
-        }
-    });
-}
-
-const DISCOVERY_STDERR_TAIL_CHARS = 2000;
-
 /**
 The rendered Supergateway configuration file of a gateway generation.
 */
-const SUPERGATEWAY_CONFIG_FILE = "supergateway.json";
+export const SUPERGATEWAY_CONFIG_FILE = "supergateway.json";
 
 /**
 The rendered backend pool configuration file of a gateway generation.
 */
-const BACKEND_POOL_CONFIG_FILE = "backend-pool.json";
-
-function discoverServerTools(
-    server: string,
-    descriptor: Record<string, unknown>,
-    paths: ServicePaths,
-    workspace: string,
-    node: string,
-    gatewayEnvironment: Record<string, string>,
-    environment: NodeJS.ProcessEnv,
-    backendResolver: typeof externalMcpBackend,
-    role: string,
-    discoveryProbe: XacpxDiscoveryProbe | undefined
-): Promise<string[]> {
-    const discover = async (discoveryEnvironment: Record<string, string>): Promise<string[]> => {
-        const isReadOnly = roleContract(role).readOnly === true;
-        const client = new Client({
-            name: "autodev-mcp-gateway-policy-discovery",
-            version: "1.0.0"
-        });
-        const transport =
-            descriptor.url === undefined
-                ? (() => {
-                      const backend = backendResolver(server, paths.repositoryRoot, workspace, node, paths.home, paths.codexHome, {
-                          role,
-                          readOnly: isReadOnly,
-                          runtimeSource: GATEWAY_RUNTIME_SOURCE
-                      });
-                      return new StdioClientTransport({
-                          command: backend.command,
-                          args: backend.args,
-                          cwd: workspace,
-                          env:
-                              server === MCP_SERVER_FILESYSTEM
-                                  ? {
-                                        HOME: workspace,
-                                        PATH: "/usr/bin:/bin",
-                                        LANG: "en_US.UTF-8"
-                                    }
-                                  : {
-                                        ...discoveryEnvironment,
-                                        ...(server === MCP_SERVER_AUTODEV && { AUTODEV_INTERNAL_REPO_ROOT: paths.repositoryRoot })
-                                    },
-                          stderr: "pipe"
-                      });
-                  })()
-                : createRemoteMcpTransport(server, descriptor, environment);
-        // The backend's own last words, bounded, so a backend that exits
-        // during discovery is reported by name and cause rather than as a
-        // bare "Connection closed".
-        let stderrTail = "";
-        if (transport instanceof StdioClientTransport) {
-            transport.stderr?.on("data", (chunk: Buffer) => {
-                stderrTail = (stderrTail + chunk.toString("utf8")).slice(-DISCOVERY_STDERR_TAIL_CHARS);
-            });
-        }
-        try {
-            await client.connect(transport, { timeout: 20_000 });
-            const discovered: string[] = [];
-            await listPaginatedMcpTools(client, (tool) => {
-                if (!isReadOnly || server === MCP_SERVER_FILESYSTEM || tool.annotations?.readOnlyHint === true) {
-                    discovered.push(tool.name);
-                }
-            });
-            const uniqueTools = [...new Set(discovered)];
-            // Verify actual backend peer capability on real XACPX discovery rather
-            // than trusting static tool advertising alone.
-            if (server === MCP_SERVER_XACPX && descriptor.url === undefined && REQUIRED_XACPX_PEER_TOOLS.some((tool) => uniqueTools.includes(tool))) {
-                const peerStatus = await probeEmptyXacpxPeerList(client, 20_000);
-                if (peerStatus !== "ok") {
-                    throw new Error(
-                        `MCP gateway (${role}): isolated XACPX peer_list readiness failed (${peerStatus}); the backend advertises peer tools but did not qualify the canonical peer RPC. No gateway generation changes applied.`
-                    );
-                }
-            }
-            return uniqueTools;
-        } catch (error) {
-            // AutoDev imports the entire operation registry at startup. Do not
-            // expose raw stderr from it (or an upstream MCP response) in install logs.
-            if (server === MCP_SERVER_AUTODEV) {
-                throw new Error(
-                    `MCP gateway (${role}): tool discovery for ${server} failed; ${describeMcpBackendStartupFailure(stderrTail + "\n" + errorMessage(error))}`,
-                    { cause: error }
-                );
-            }
-            const detail = stderrTail.trim();
-            throw new Error(
-                `MCP gateway (${role}): tool discovery for ${server} failed: ${errorMessage(error)}${detail ? `\n${server} stderr (last ${DISCOVERY_STDERR_TAIL_CHARS} characters):\n${detail}` : ""}`,
-                {
-                    cause: error
-                }
-            );
-        } finally {
-            await Promise.allSettled([client.close(), transport.close()]);
-        }
-    };
-    if (server !== MCP_SERVER_XACPX || descriptor.url !== undefined) return discover(gatewayEnvironment);
-    // The XACPX backend is discovered against an isolated coordinator, never
-    // against the live Router. The platform layer may not depend on the XACPX
-    // layer, so the composition root injects the probe that starts one.
-    if (!discoveryProbe)
-        throw new Error(`MCP gateway (${role}): XACPX discovery needs the isolated coordinator probe, which the composition root must supply.`);
-    return discoveryProbe(workspace, paths.repositoryRoot, gatewayEnvironment, discover);
-}
-
-const reviewedCacheEntrySchema = z
-    .object({
-        policyFile: z.string().refine(path.isAbsolute),
-        policyDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-        reviewed: chatgptGrantsSchema
-    })
-    .strict();
-const reviewedCacheSchema = z
-    .object({
-        version: z.literal(1),
-        roles: z.record(z.string().min(1), reviewedCacheEntrySchema)
-    })
-    .strict();
-type ReviewedCacheEntry = z.infer<typeof reviewedCacheEntrySchema>;
-type ReviewedCache = Record<string, ReviewedCacheEntry>;
-
-function reviewedCacheFile(codexHome: string): string {
-    return path.join(mcpGatewayDirectory(codexHome), "reviewed-cache.json");
-}
-
-function readReviewedCache(codexHome: string): ReviewedCache {
-    const raw = privateRead(reviewedCacheFile(codexHome));
-    if (!raw) return {};
-    try {
-        const parsed = reviewedCacheSchema.safeParse(JSON.parse(raw));
-        return parsed.success ? parsed.data.roles : {};
-    } catch {
-        return {};
-    }
-}
-
-function writeReviewedCache(codexHome: string, roles: ReviewedCache): void {
-    privateWrite(reviewedCacheFile(codexHome), JSON.stringify({ version: 1, roles }, null, 2) + "\n");
-}
-
-interface DiscoveredToolEntry {
-    readonly name: string;
-    readonly readOnlyHint: boolean;
-}
-
-async function discoverRawRemoteServerTools(
-    server: string,
-    descriptor: Record<string, unknown>,
-    environment: NodeJS.ProcessEnv
-): Promise<DiscoveredToolEntry[]> {
-    const client = new Client({
-        name: "autodev-mcp-gateway-policy-discovery",
-        version: "1.0.0"
-    });
-    const transport = createRemoteMcpTransport(server, descriptor, environment);
-    try {
-        await client.connect(transport, { timeout: 20_000 });
-        const discovered: DiscoveredToolEntry[] = [];
-        const seenNames = new Set<string>();
-        await listPaginatedMcpTools(client, (tool) => {
-            if (seenNames.has(tool.name)) return;
-            seenNames.add(tool.name);
-            discovered.push({
-                name: tool.name,
-                readOnlyHint: tool.annotations?.readOnlyHint === true
-            });
-        });
-        return discovered;
-    } finally {
-        await Promise.allSettled([client.close(), transport.close()]);
-    }
-}
-
-async function resolveReviewedFromRoleContract(
-    paths: ServicePaths,
-    catalogue: Record<string, Record<string, unknown>>,
-    role: string,
-    workspace: string,
-    node: string,
-    gatewayEnvironment: Record<string, string>,
-    environment: NodeJS.ProcessEnv,
-    dependencies: McpGatewayDependencies,
-    prior?: Pick<McpGatewayState, "policyFile" | "policyDigest" | "role" | "reviewed">,
-    // Discovered tool lists shared across roles, by server and confinement.
-    discovered?: Map<string, Promise<string[]>>,
-    // Raw remote tool listings shared across read-only and writable roles.
-    discoveredRemote?: Map<string, Promise<DiscoveredToolEntry[]>>
-): Promise<{
-    policyFile: string;
-    policyDigest: string;
-    reviewed: Record<string, string[]>;
-}> {
-    const hasSecret =
-        dependencies.hasSecret ??
-        ((name: string, currentEnvironment: NodeJS.ProcessEnv) =>
-            Boolean(resolveManagedSecret(name, currentEnvironment) ?? readRuntimeSecret(name, currentEnvironment)));
-    // The Commands backend serves only the operator-approved catalogue of the
-    // Runtime home it runs from, and refuses to start without one. Its revision
-    // is part of the reviewed policy, so approving one re-reviews the grants.
-    const commandCatalogue = (dependencies.commandCatalogue ?? installedCommandCatalogueDigest)(paths.codexHome);
-    const policyFile = canonicalPolicyPath(paths);
-    const rawPolicy = readCanonicalPolicyRaw(paths);
-    const policyDigest = computePolicyDigest(
-        role,
-        readCanonicalContractRaw(paths),
-        rawPolicy,
-        catalogue,
-        secretAvailability(catalogue, hasSecret, environment),
-        commandCatalogue,
-        GATEWAY_RUNTIME_SOURCE,
-        workspace
-    );
-    const contract = roleContract(role);
-    const requiresDelegation = contract.mcp.includes(MCP_SERVER_XACPX);
-    const roleMcpTools = (contract.mcpTools ?? {}) as Record<string, string[]>;
-    const permissions = parseRulesyncExternalMcpPermissions(rawPolicy);
-    const requiredAutoDevelopmentTools =
-        contract.mcp.includes(MCP_SERVER_AUTODEV) && catalogue[MCP_SERVER_AUTODEV] !== undefined
-            ? (roleMcpTools[MCP_SERVER_AUTODEV]?.length
-                  ? roleMcpTools[MCP_SERVER_AUTODEV]
-                  : (permissions.allowedTools[MCP_SERVER_AUTODEV] ?? [])
-              ).filter((tool) => !permissions.deniedTools[MCP_SERVER_AUTODEV]?.has(tool))
-            : [];
-    // A role that owns delegation must not indefinitely reuse an incomplete
-    // XACPX lifecycle review from an earlier degraded installation. The
-    // reviewed inventory is distinct from the operator's external grant selection.
-    if (
-        canReuseReviewedPolicy(prior, role, policyFile, policyDigest, requiresDelegation ? [MCP_SERVER_XACPX] : []) &&
-        (!requiresDelegation || missingRequiredXacpxTools(prior.reviewed[MCP_SERVER_XACPX]).length === 0) &&
-        missingRequiredTools(requiredAutoDevelopmentTools, prior.reviewed[MCP_SERVER_AUTODEV]).length === 0
-    ) {
-        return { policyFile, policyDigest, reviewed: prior.reviewed };
-    }
-
-    const roleEnvironment = {
-        ...gatewayEnvironment,
-        ...chatgptRoleEnvironment(role, workspace)
-    };
-    const roleAllowedServers = new Set(contract.mcp);
-    const discover =
-        dependencies.discoverTools ??
-        ((
-            server: string,
-            descriptor: Record<string, unknown>,
-            currentPaths: ServicePaths,
-            currentWorkspace: string,
-            currentNode: string,
-            currentGatewayEnvironment: Record<string, string>,
-            currentEnvironment: NodeJS.ProcessEnv
-        ) =>
-            discoverServerTools(
-                server,
-                descriptor,
-                currentPaths,
-                currentWorkspace,
-                currentNode,
-                currentGatewayEnvironment,
-                currentEnvironment,
-                dependencies.backend,
-                role,
-                dependencies.discoveryProbe
-            ));
-
-    const missingCredentials = unavailableServers({
-        catalogue,
-        roleAllowedServers,
-        requiredSecretNames,
-        hasSecret: (name: string) => hasSecret(name, environment)
-    });
-    const candidates = Object.entries(catalogue).filter(([server, descriptor]) => {
-        if (!roleAllowedServers.has(server) || descriptor.env !== undefined || missingCredentials.has(server)) return false;
-        if (descriptor.url !== undefined) {
-            if (descriptor.command !== undefined || !isApprovedRemoteUrl(descriptor.url)) return false;
-            return descriptor.http_headers === undefined || isApprovedHeaderTemplates(descriptor.http_headers);
-        }
-        if (server === MCP_SERVER_COMMANDS && commandCatalogue === null) return false;
-        return typeof descriptor.command === "string" && Boolean(descriptor.command.trim()) && hasExternalMcpProfile(server);
-    });
-    if (missingCredentials.size > 0) {
-        writeErrorLine(unavailableServersMessage(role, missingCredentials));
-    }
-    if (commandCatalogue === null && roleAllowedServers.has(MCP_SERVER_COMMANDS) && catalogue[MCP_SERVER_COMMANDS] !== undefined)
-        writeErrorLine(
-            `MCP gateway (${role}): Commands MCP unavailable -- no approved command catalogue in ${approvedCommandCataloguePath(paths.codexHome)}.`
-        );
-
-    const resolvedEntries = await Promise.all(
-        candidates.map(async ([server, descriptor]) => {
-            const denied = permissions.deniedTools[server];
-            const explicit = roleMcpTools[server]?.length ? roleMcpTools[server] : permissions.allowedTools[server];
-            const discoverOnce = () => {
-                // The Commands backend serves its role's grant, so what it lists
-                // depends on the role, not only on read-only confinement.
-                const isReadOnly = contract.readOnly === true;
-                const key = server === MCP_SERVER_COMMANDS ? `${server}:${role}` : `${server}:${isReadOnly}`;
-                const cached = discovered?.get(key);
-                if (cached) return cached;
-                const discoveryEnvironment =
-                    server === MCP_SERVER_AUTODEV ? { ...roleEnvironment, [AUTODEV_DISABLE_KEYCHAIN_ENV]: "1" } : roleEnvironment;
-                const tools =
-                    discoveredRemote !== undefined && descriptor.url !== undefined && dependencies.discoverTools === undefined
-                        ? (async (): Promise<string[]> => {
-                              let rawPromise = discoveredRemote.get(server);
-                              if (!rawPromise) {
-                                  rawPromise = discoverRawRemoteServerTools(server, descriptor, environment);
-                                  discoveredRemote.set(server, rawPromise);
-                              }
-                              const entries = await rawPromise;
-                              return entries.filter((entry) => !isReadOnly || entry.readOnlyHint).map((entry) => entry.name);
-                          })()
-                        : discover(server, descriptor, paths, workspace, node, discoveryEnvironment, environment);
-                discovered?.set(key, tools);
-                return tools;
-            };
-            // Runtime-owned operations, Commands and required delegation must be
-            // discovered even when the role names explicit tools. Grants are an
-            // authorization ceiling, not proof that a backend exposes the tools.
-            const isRequiredDiscovery = REQUIRED_DISCOVERY_SERVERS.has(server);
-            const requiredTools = isRequiredDiscovery ? await discoverOnce() : [];
-            const tools = isRequiredDiscovery
-                ? requiredTools.filter((tool) => !explicit?.length || explicit.includes(tool))
-                : explicit?.length
-                  ? explicit
-                  : await discoverOnce();
-            const filtered = denied ? tools.filter((tool) => !denied.has(tool)) : tools;
-            return filtered.length > 0 ? ([server, filtered] as const) : null;
-        })
-    );
-
-    const reviewed = chatgptGrantsSchema.parse(
-        Object.fromEntries(resolvedEntries.filter((entry): entry is readonly [string, string[]] => entry !== null))
-    );
-    if (requiresDelegation) {
-        const missing = missingRequiredXacpxTools(reviewed[MCP_SERVER_XACPX]);
-        if (missing.length > 0) {
-            throw new Error(
-                `MCP gateway (${role}): required XACPX delegation inventory is incomplete (missing: ${missing.join(", ")}); verify the canonical backend declaration and isolated MCP discovery before reconciling. No gateway generation changes applied.`
-            );
-        }
-    }
-    const missingAutoDevelopment = missingRequiredTools(requiredAutoDevelopmentTools, reviewed[MCP_SERVER_AUTODEV]);
-    if (missingAutoDevelopment.length > 0) {
-        throw new Error(
-            `MCP gateway (${role}): required AutoDev operation inventory is incomplete (missing: ${missingAutoDevelopment.join(", ")}); no gateway generation changes applied.`
-        );
-    }
-    return { policyFile, policyDigest, reviewed };
-}
+export const BACKEND_POOL_CONFIG_FILE = "backend-pool.json";
 
 // ---------------------------------------------------------------------------
 // Service state, readiness and lifecycle.
@@ -1156,6 +713,7 @@ async function resolveLocalSurfaces(
                 gatewayEnvironment,
                 environment,
                 dependencies,
+                GATEWAY_RUNTIME_SOURCE,
                 cached ? { ...cached, role } : undefined,
                 discovered,
                 discoveredRemote
@@ -1409,6 +967,7 @@ async function reconcileGateway(
             gatewayEnvironment,
             environment,
             dependencies,
+            GATEWAY_RUNTIME_SOURCE,
             prior,
             discovered,
             discoveredRemote
@@ -1427,6 +986,7 @@ async function reconcileGateway(
                         gatewayEnvironment,
                         environment,
                         dependencies,
+                        GATEWAY_RUNTIME_SOURCE,
                         cached ? { ...cached, role: publishedRole } : undefined,
                         discovered,
                         discoveredRemote
@@ -1631,190 +1191,4 @@ async function reconcileGateway(
             force: true
         });
     return state;
-}
-
-/**
-Run the gateway: the backend pool in-process and Supergateway as a child,
-until Supergateway exits or launchd stops the service.
-*/
-export async function runMcpGatewayDaemon(
-    paths: ServicePaths,
-    environment: NodeJS.ProcessEnv | undefined,
-    dependencies: {
-        spawnProcess?: typeof spawn;
-        backend?: typeof externalMcpBackend;
-        // The isolated XACPX coordinator the catalogue launches against; the
-        // composition root injects it because the platform layer may not
-        // depend on the XACPX layer.
-        discoveryProbe?: XacpxDiscoveryProbe;
-    } = {}
-): Promise<number> {
-    const daemonEnvironment = environment ?? process.env;
-    const directory = mcpGatewayDirectory(paths.codexHome);
-    const stagedRaw = privateRead(path.join(directory, "staged.json"));
-    const state = stagedRaw ? gatewayStateSchema.parse(JSON.parse(stagedRaw)) : readMcpGatewayState(paths.codexHome);
-    if (!state) {
-        process.stderr.write("AutoDev MCP gateway is not configured\n");
-        return 1;
-    }
-    const generation = generationPath(directory, state.generation);
-    const config = path.join(generation, SUPERGATEWAY_CONFIG_FILE);
-    const poolRaw = privateRead(path.join(generation, BACKEND_POOL_CONFIG_FILE));
-    if (!poolRaw || !existsSync(config) || !isGatewayAuthValid(paths.codexHome)) {
-        process.stderr.write("AutoDev MCP gateway configuration or local auth files are missing\n");
-        return 1;
-    }
-    const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, state.workspace, state.node, state.servicePath, { role: state.role });
-    // Commands and every agent executor this gateway serves use the managed
-    // toolchain; report a missing or incompatible executable once, here.
-    try {
-        const { problems } = inspectManagedToolchain(paths.repositoryRoot, { ...daemonEnvironment, HOME: paths.home, CODEX_HOME: paths.codexHome });
-        for (const problem of problems) process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain: ${problem}\n`);
-    } catch (error) {
-        process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain could not be inspected: ${errorMessage(error)}\n`);
-    }
-    const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
-    const serve = async (xacpxCatalogueSocket?: string): Promise<number> => {
-        let backendPool: ChatgptBackendPoolHandle | undefined;
-        const commandsScheduler = new CommandScheduler();
-        const ledger = publishedGatewayCallObservations(paths.codexHome, {
-            nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null,
-            commandScheduler: () => (backendPool ? commandsScheduler.snapshot() : null)
-        });
-        const replacement = serveGatewayReplacementDrain({
-            file: gatewayReplacementStatusFile(paths.codexHome),
-            scheduler: commandsScheduler
-        });
-        let closing: Promise<void> | undefined;
-        const closePool = (): Promise<void> => {
-            closing ??= (async () => {
-                // Stop publishing live evidence as soon as the gateway stops serving.
-                ledger.close();
-                replacement.close();
-                await Promise.allSettled([commandsScheduler.close(), backendPool?.close()]);
-            })();
-            return closing;
-        };
-        try {
-            backendPool = await startChatgptBackendPool(poolConfig, {
-                gatewayEnv: gatewayEnvironment,
-                commandsScheduler,
-                ensureCodeGraphWorkspace: createAdmittedCodeGraphEnsurer(gatewayEnvironment),
-                acquireCodeGraphReadLease: (workspace) => acquireCodeGraphReadLease(workspace, gatewayEnvironment),
-                ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
-                secretEnv: daemonEnvironment,
-                observations: ledger.observations,
-                browserContinuation: { driver: createOpenCliChatgptTabDriver() },
-                chatgptSessions: createChatgptSessionObserver((observation) =>
-                    postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation, {
-                        ...gatewayEnvironment,
-                        CODEX_MODEL_ROUTER_PORT: daemonEnvironment.CODEX_MODEL_ROUTER_PORT
-                    })
-                ),
-                admission: createGatewayAdmission({
-                    repositoryRoot: paths.repositoryRoot,
-                    node: state.node,
-                    home: paths.home,
-                    codexHome: paths.codexHome,
-                    catalogueWorkspace: state.workspace,
-                    // Launchd runs this module from a physical source generation.
-                    // A failed or concurrent install may already have repointed src;
-                    // dynamic backends must use the same generation as this daemon.
-                    runtimeSource: GATEWAY_RUNTIME_SOURCE,
-                    ...(dependencies.backend && { backend: dependencies.backend })
-                })
-            });
-            const gateway = (dependencies.spawnProcess ?? spawn)(state.supergateway, ["--config", config, "--exitWithProcess", String(process.pid)], {
-                cwd: state.workspace,
-                env: {
-                    ...gatewayEnvironment,
-                    [CHATGPT_MCP_POOL_PORT_ENV]: String(backendPool.port),
-                    [CHATGPT_MCP_POOL_TOKEN_ENV]: backendPool.token
-                },
-                stdio: ["pipe", "inherit", "inherit"]
-            });
-            // Keep the supervisor's stop handlers installed until command cleanup
-            // has settled, including if launchd sends another termination signal.
-            return await superviseChild(gateway, "Supergateway", closePool);
-        } finally {
-            // Also dispose of a pool whose child failed to launch.
-            await closePool();
-        }
-    };
-    // Supergateway builds its inventory eagerly. A catalogue launch must not
-    // register against a Router that may still be booting or changing generation.
-    // Actual tool/task calls still use the live Router socket in gatewayEnv.
-    if (Object.values(poolConfig.servers).every((spec) => spec.kind === "remote" || spec.server !== MCP_SERVER_XACPX)) {
-        const servedStatus: number = await serve();
-        return servedStatus;
-    }
-    if (!dependencies.discoveryProbe) {
-        process.stderr.write("AutoDev MCP gateway catalogue needs the isolated XACPX coordinator probe, which the composition root must supply\n");
-        return 1;
-    }
-    const probedStatus: number = await dependencies.discoveryProbe(state.workspace, paths.repositoryRoot, gatewayEnvironment, (probe) =>
-        serve(probe.XACPX_ORCHESTRATION_SOCKET)
-    );
-    return probedStatus;
-}
-
-/**
-Forward launchd's stop signals to a service's child and resolve with its
-exit code, then release `cleanup`.
-*/
-export async function superviseChild(child: ChildProcess, name: string, cleanup: () => Promise<void> = async () => {}): Promise<number> {
-    let isStopping = false;
-    let cleanupPromise: Promise<void> | undefined;
-    const beginCleanup = (): Promise<void> => {
-        cleanupPromise ??= (async (): Promise<void> => {
-            try {
-                await cleanup();
-            } catch {
-                // A cleanup failure must not change the child's exit code.
-            }
-        })();
-        return cleanupPromise;
-    };
-    const forward = (signal: NodeJS.Signals) => (): void => {
-        isStopping = true;
-        // Begin stopping admission and settling commands as soon as launchd
-        // requests shutdown, not after the transport child eventually exits.
-        void beginCleanup();
-        if (child.exitCode === null && child.signalCode === null) child.kill(signal);
-    };
-    const onSigterm = forward("SIGTERM");
-    const onSigint = forward("SIGINT");
-    process.on("SIGTERM", onSigterm);
-    process.on("SIGINT", onSigint);
-    try {
-        return await new Promise<number>((resolve) => {
-            child.once("error", () => {
-                process.stderr.write(`${name} failed to start\n`);
-                resolve(1);
-            });
-            child.once("exit", (code) => {
-                if (isStopping) {
-                    resolve(0);
-                    return;
-                }
-                process.stderr.write(`${name} exited unexpectedly\n`);
-                resolve(code || 1);
-            });
-        });
-    } finally {
-        try {
-            await beginCleanup();
-        } finally {
-            process.removeListener("SIGTERM", onSigterm);
-            process.removeListener("SIGINT", onSigint);
-        }
-    }
-}
-
-/**
-Wait until the gateway answers `/readyz`.
-*/
-export function didWaitForMcpGateway(mcpPort: number, timeoutMs = 30_000): Promise<boolean> {
-    const probe = httpHealthProbe(`http://127.0.0.1:${mcpPort}/readyz`);
-    return didWaitForProbe({ sleep, probe }, timeoutMs);
 }

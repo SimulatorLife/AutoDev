@@ -66,7 +66,7 @@ test("Runtime consumers reach the platform through its entry", () => {
         "runtime/src/cli/mcp-gateway-service.ts",
         "runtime/src/mcp/chatgpt-goal-operator.ts",
         "runtime/src/operations/autodev.ts",
-        "runtime/src/control-api/request-handler.ts"
+        "runtime/src/control-api/mcp-mutations.ts"
     ]) {
         assert.match(source(file), platformEntry, `${file} must import platform through the entry`);
     }

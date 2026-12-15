@@ -35,11 +35,11 @@ import {
     checkMcodeProfile,
     type RunInstallPaths
 } from "./install-check-tools.ts";
+import { isHookTrustValid, renderCodexUserHooks, RULES } from "./install-codex-projections.ts";
 import {
     generateRepositoryRulesync,
     HOOKS,
     installedGlobalMcpTargets,
-    isHookTrustValid,
     LAUNCH_LABELS,
     loadCodexCommands,
     MCP_LAUNCHERS,
@@ -49,8 +49,6 @@ import {
     OBSOLETE_HOOKS,
     OBSOLETE_LAUNCH,
     OBSOLETE_PATHS,
-    renderCodexUserHooks,
-    RULES,
     runtimeModules,
     runtimeSourceTree,
     staleUserSkillLinks

@@ -1,6 +1,5 @@
 import {
     chmodSync,
-    closeSync,
     existsSync,
     lstatSync,
     mkdirSync,
@@ -8,7 +7,6 @@ import {
     readdirSync,
     readFileSync,
     readlinkSync,
-    realpathSync,
     rmSync,
     statSync,
     unlinkSync
@@ -24,51 +22,39 @@ import {
     updateConsumerConfig,
     writableWorkspaceCatalogFilePath
 } from "@simulatorlife/autodev-data";
-import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
-import {
-    composeUserConfigToFile,
-    parseTomlFile,
-    serializeToml,
-    type TomlTable,
-    writeBridgeMcpCatalogueToFile,
-    writeExecutionContractToFile} from "@simulatorlife/autodev-runtime/config";
+import { writeExecutionContractToFile } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
-import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
-import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { isRecord } from "../shared/core-contract.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { runCommandSync } from "../shared/subprocess.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
-import { claudeCodeHeadersHelperCommand, reconcileClaudeCodeTelemetry } from "./claude-code-telemetry.ts";
-import { createCodexMcpSource } from "./codex-mcp-source.ts";
-import { createCodexPermissionsSource } from "./codex-permissions-source.ts";
-import { applyCommandCatalogueApproval, pendingCommandCatalogueMessage } from "./command-catalogue-approval.ts";
-import { codexHookTrustEntries, type CodexHookTrustEntry } from "./hook-trust.ts";
-import { type LaunchAgentPaths, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
-import { LaunchdClient } from "./macos/launchd.ts";
-import { reconcileMcodeProfiles } from "./mcode-profile.ts";
+import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
+import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
 import {
-    collectRuntimeDependencyClosures,
-    materializeRuntimeDependencyClosure,
-    referencedRuntimeDependencyClosure,
-    runtimeDependencyClosure
-} from "./runtime-dependency-closure.ts";
+    applyClaudeCodeTelemetryIfInstalled,
+    applyMcodeProfiles,
+    approveCommandCatalogue,
+    renderLaunchAgentsFor
+} from "./install-host-integrations.ts";
+import { publishRuntimeSourceTree } from "./install-runtime-closure.ts";
+import { LaunchdClient } from "./macos/launchd.ts";
+import { runtimeDependencyClosure } from "./runtime-dependency-closure.ts";
 import {
     computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint,
+    doesFileExist,
     doesSkillLinkMatch,
+    isSymlink,
     linkRuntimeSource,
     linkSkillSource,
-    materializeRuntimeContent,
     materializeRuntimeFile,
     readRepositoryInstallCache as readRepositoryInstallCache,
     readRulesyncPackageVersion,
@@ -81,8 +67,6 @@ import {
 import { readRuntimePackageManifest, renderRuntimeMirrorPackage } from "./runtime-mirror-package.ts";
 import { resolveRuntimeModuleClosure } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
-import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
-import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
 import { resolveUserLevelSkillSource, userLevelSkills } from "./user-level-skills.ts";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
@@ -192,7 +176,6 @@ source. Data owns parsing and validation; Runtime selects the `codexcli`
 target and manages its generated projection.
 */
 export const LEGACY_SKILL_DIRS = ["skills", "agents/skills"] as const;
-export const RULES = ["rulesync.rules"] as const;
 export const LAUNCH_LABELS = ["com.codex.autodev-console", "com.codex.model-router", "com.codex.opencli-proxy"] as const;
 export const OBSOLETE_LAUNCH = [
     "com.codex.antigravity-litellm",
@@ -259,79 +242,8 @@ the installed hooks file rather than kept here: a table of hashes drifts
 from the declaration the moment the declaration changes, and Codex skips a
 drifted or unlisted hook without saying so.
 */
-const CONFIG_TOML_KEY_PREFIX = "config.toml:";
-const HOOKS_JSON = "hooks.json";
 const OBSOLETE_RUNTIME_DIRECTORY = "obsolete-runtime-directory";
 const CONFIG_TOML_FILE = "config.toml";
-
-/**
-The trust entries for the hooks Codex is given at user level.
-*/
-function codexUserHookTrustEntries(codexHome: string): CodexHookTrustEntry[] {
-    const hooksPath = path.join(codexHome, HOOKS_JSON);
-    if (!doesFileExist(hooksPath)) return [];
-    return codexHookTrustEntries(JSON.parse(readFileSync(hooksPath, "utf8")));
-}
-
-export function syncHookTrust(configPath: string, codexHome: string, repositoryRoot: string): void {
-    if (!doesFileExist(configPath)) return;
-    const config = parseTomlFile(configPath, "config", false);
-    const hooksTable = config.hooks && typeof config.hooks === "object" && !Array.isArray(config.hooks) ? (config.hooks as TomlTable) : {};
-    const stateTable =
-        hooksTable.state && typeof hooksTable.state === "object" && !Array.isArray(hooksTable.state) ? (hooksTable.state as TomlTable) : {};
-
-    for (const key of Object.keys(stateTable)) {
-        if (key.includes(CONFIG_TOML_KEY_PREFIX)) delete stateTable[key];
-    }
-
-    const userHooksJson = path.join(codexHome, HOOKS_JSON);
-    const projectHooksJson = path.join(repositoryRoot, ".codex", HOOKS_JSON);
-    const entries = codexUserHookTrustEntries(codexHome);
-
-    for (const key of Object.keys(stateTable)) {
-        if (key.startsWith(`${projectHooksJson}:`)) delete stateTable[key];
-        // A position the installed hooks file no longer has is a hook that is
-        // gone; its trust entry is stale state about a hook Codex will not run.
-        if (key.startsWith(`${userHooksJson}:`) && entries.every((entry) => key !== `${userHooksJson}:${entry.key}`)) delete stateTable[key];
-    }
-    for (const entry of entries) stateTable[`${userHooksJson}:${entry.key}`] = { trusted_hash: entry.hash };
-
-    hooksTable.state = stateTable;
-    config.hooks = hooksTable;
-    atomicWriteSync(configPath, serializeToml(config), {
-        mode: 0o644,
-        skipUnchanged: true
-    });
-}
-
-export function isHookTrustValid(configPath: string, codexHome: string, repositoryRoot: string): boolean {
-    if (!doesFileExist(configPath)) return false;
-    try {
-        const config = parseTomlFile(configPath, "config", false);
-        const hooksTable = config.hooks && typeof config.hooks === "object" && !Array.isArray(config.hooks) ? (config.hooks as TomlTable) : null;
-        if (!hooksTable) return false;
-        const stateTable =
-            hooksTable.state && typeof hooksTable.state === "object" && !Array.isArray(hooksTable.state) ? (hooksTable.state as TomlTable) : null;
-        if (!stateTable) return false;
-
-        for (const key of Object.keys(stateTable)) {
-            if (key.includes(CONFIG_TOML_KEY_PREFIX)) return false;
-        }
-
-        const userHooksJson = path.join(codexHome, HOOKS_JSON);
-        const projectHooksJson = path.join(repositoryRoot, ".codex", HOOKS_JSON);
-        const entries = codexUserHookTrustEntries(codexHome);
-        if (entries.length === 0) return false;
-
-        for (const entry of entries) {
-            const userEntry = stateTable[`${userHooksJson}:${entry.key}`] as { trusted_hash?: string } | undefined;
-            if (userEntry?.trusted_hash !== entry.hash) return false;
-        }
-        return Object.keys(stateTable).every((key) => !key.startsWith(`${projectHooksJson}:`));
-    } catch {
-        return false;
-    }
-}
 
 interface MaterializeOptions {
     repositoryRoot: string;
@@ -1003,34 +915,12 @@ function materializeRuntimeTree(
 ): void {
     const files = runtimeModules(repositoryRoot).filter((filePath) => !filePath.startsWith(RUNTIME_SOURCE_PREFIX));
     for (const filePath of files) materializeRuntimeFile(source(filePath), target(filePath), 0o644);
-    // Another installer must not collect the closure before this publication
-    // creates its source generation and links the two together.
-    const installLease = tryAcquireRuntimeDirectoryLease(realpathSync(codexHome), "exclusive");
-    if (installLease === null) {
-        throw new Error("Another installer is publishing the Runtime tree at " + codexHome);
-    }
-    try {
-        const { nodeModules } = materializeRuntimeDependencyClosure(repositoryRoot, codexHome, undefined, seedClosureFromHome);
-        materializeRuntimeSourceGeneration(codexHome, runtimeSourceTree(repositoryRoot, codexHome, nodeModules));
-        collectRuntimeDependencyClosures(codexHome, referencedRuntimeDependencyClosures(codexHome));
-    } finally {
-        closeSync(installLease);
-    }
-}
-
-/**
-The closures some retained source generation still resolves through: a
-replaced generation keeps running long-lived sessions, so its closure stays
-until the generation itself is collected.
-*/
-function referencedRuntimeDependencyClosures(codexHome: string): Set<string> {
-    const referenced = new Set<string>();
-    for (const name of readdirSync(codexHome)) {
-        if (!name.startsWith(".src-")) continue;
-        const closure = referencedRuntimeDependencyClosure(codexHome, path.join(codexHome, name, "node_modules"));
-        if (closure) referenced.add(closure);
-    }
-    return referenced;
+    publishRuntimeSourceTree(
+        repositoryRoot,
+        codexHome,
+        (nodeModules) => runtimeSourceTree(repositoryRoot, codexHome, nodeModules),
+        seedClosureFromHome
+    );
 }
 
 function materializeScripts(hooks: string, source: FileTarget): void {
@@ -1052,25 +942,6 @@ example — is skipped silently. A symlinked `default.rules` left every rule
 inert: `forbidden` commands ran, and the `allow` rule for `git add`/`git
 commit` never lifted the workspace-write sandbox, so agents failed with
 `.git/index.lock: Operation not permitted`. `docs/local-setup.md` records
-the reproduction.
-*/
-export function materializeCommandRules(repositoryRoot: string, rules: string, rulesSource?: string): void {
-    if (rulesSource) {
-        for (const name of RULES) {
-            materializeRuntimeFile(rulesSource, path.join(rules, name), 0o644);
-        }
-        return;
-    }
-    const projection = createCodexPermissionsSource(repositoryRoot);
-    try {
-        for (const name of RULES) {
-            materializeRuntimeFile(projection.rulesSource, path.join(rules, name), 0o644);
-        }
-    } finally {
-        rmSync(projection.root, { recursive: true, force: true });
-    }
-}
-
 /**
 Before the protected dependency closure, `$CODEX_HOME/node_modules` linked
 the checkout's root `node_modules`, which let installed launchers resolve
@@ -1172,52 +1043,6 @@ function doesSkillBodyMatch(canonical: string, projected: string): boolean {
 }
 
 /**
-Apply the canonical MCP declaration to the runtime's applied state.
-
-Three artifacts carry the MCP configuration the runtime applies: the bridge
-catalogue the MCP bridge reads, the role contracts that say which server a
-role may use, and the composed user configuration Codex reads. They are
-written from one projection, so the applied state cannot be one file that
-was updated and another that was not.
-
-The composed configuration keeps the user's own MCP servers, because it is
-composed with the configuration that is already there rather than over it.
-*/
-export function materializeMcpConfig(options: {
-    readonly repositoryRoot: string;
-    readonly codexHome: string;
-    readonly codexMcpSource: string;
-    readonly codexPermissionsSource?: string;
-}): void {
-    writeBridgeMcpCatalogueToFile(
-        path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"),
-        path.join(options.codexHome, "provider-runtime", "mcp-servers.json")
-    );
-    const configPath = path.join(options.codexHome, CONFIG_TOML_FILE);
-    if (isSymlink(configPath)) throw new Error(`refusing-symlinked-user-config ${configPath}`);
-    const permissionsProjection = options.codexPermissionsSource ? null : createCodexPermissionsSource(options.repositoryRoot);
-    try {
-        const permissionsSource = options.codexPermissionsSource ?? permissionsProjection!.configSource;
-        composeUserConfigToFile(
-            path.join(options.repositoryRoot, "config/config.autodev.toml"),
-            options.codexMcpSource,
-            path.join(options.repositoryRoot, SUBAGENTS_SOURCE, "orchestrator.md"),
-            configPath,
-            configPath,
-            false,
-            {
-                bundledPlugins: listBundledPlugins(options.codexHome),
-                permissionsSource
-            }
-        );
-    } finally {
-        if (permissionsProjection) {
-            rmSync(permissionsProjection.root, { recursive: true, force: true });
-        }
-    }
-}
-
-/**
 Apply the canonical hook declaration, projected from the declaration as it
 is now.
 
@@ -1235,9 +1060,9 @@ Codex reads both `$CODEX_HOME/hooks.json` and the working project's
 `.codex/hooks.json`. Projecting Codex hooks into this checkout as well as
 the user level ran every Codex hook twice in AutoDev sessions (the root
 bootstrap was injected 2-4 times per turn), so Codex hooks are written only
-at user level by {@link writeCodexUserHooks}; `rulesync.jsonc` therefore
-gives the `codexcli` target no `hooks` feature, and the repository
-projection covers every other configured target.
+at user level by `writeCodexUserHooks`; `rulesync.jsonc` therefore gives the
+`codexcli` target no `hooks` feature, and the repository projection covers
+every other configured target.
 */
 
 /**
@@ -1331,66 +1156,6 @@ export function generateRepositoryRulesync(
     });
 }
 
-/**
-Render the Codex hooks file Rulesync projects for a user-level install.
-*/
-export function renderCodexUserHooks(repositoryRoot: string): string {
-    const projectedHome = mkdtempSync(path.join(repositoryRoot, ".autodev-hooks-home-"));
-    try {
-        runRulesyncGenerate(
-            repositoryRoot,
-            {
-                global: true,
-                inputRoots: [path.join(repositoryRoot, ".rulesync")],
-                targets: ["codexcli"],
-                features: ["hooks"],
-                silent: true
-            },
-            projectedHome
-        );
-        return withCodexHostArgument(readFileSync(path.join(projectedHome, ".codex", HOOKS_JSON), "utf8"));
-    } finally {
-        rmSync(projectedHome, { recursive: true, force: true });
-    }
-}
-
-/**
-Mark every projected Codex hook command with the Codex host argument (see
-{@link codexProjectedHookCommand}).
-
-Codex runs on its own account and model, so nothing in a hook's payload says
-the session is AutoDev's orchestrator root; the argument does, and only this
-projection adds it (see `HookSessionOrigin`).
-*/
-function withCodexHostArgument(hooksJson: string): string {
-    const projection = JSON.parse(hooksJson) as {
-        hooks?: Record<string, Array<{ hooks?: Array<{ command?: unknown }> }>>;
-    };
-    const handlers = Object.values(projection.hooks ?? {})
-        .flat()
-        .flatMap((group) => group.hooks ?? []);
-    for (const handler of handlers) if (typeof handler.command === "string") handler.command = codexProjectedHookCommand(handler.command);
-    return `${JSON.stringify(projection, null, 2)}\n`;
-}
-
-/**
-Write the user-level Codex hooks file and remove the repository projection
-an earlier install left, which Codex would otherwise load a second time.
-*/
-export function writeCodexUserHooks(repositoryRoot: string, codexHome: string): void {
-    materializeRuntimeContent(renderCodexUserHooks(repositoryRoot), path.join(codexHome, HOOKS_JSON), 0o644);
-    rmSync(path.join(repositoryRoot, ".codex", HOOKS_JSON), { force: true });
-}
-
-/**
-Install the user-level instruction files. A symlink at a target is replaced
-by the file rather than written through.
-*/
-export function writeUserInstructions(options: { readonly repositoryRoot: string; readonly home: string; readonly codexHome: string }): void {
-    for (const [relative, content] of renderUserInstructions(options.repositoryRoot))
-        materializeRuntimeContent(content, userInstructionTarget(relative, options.home, options.codexHome), 0o644);
-}
-
 export function materializeCurrentHookProjections(options: { readonly repositoryRoot: string; readonly codexHome: string }): void {
     generateRepositoryRulesync(options.repositoryRoot);
     generateRepositoryRulesync(options.repositoryRoot, {
@@ -1398,31 +1163,6 @@ export function materializeCurrentHookProjections(options: { readonly repository
     });
     writeCodexUserHooks(options.repositoryRoot, options.codexHome);
     syncHookTrust(path.join(options.codexHome, CONFIG_TOML_FILE), options.codexHome, options.repositoryRoot);
-}
-
-/**
-Apply the canonical MCP declaration, projected from the declaration as it
-is now.
-
-The projection is generated from the canonical source rather than taken from
-the install, so a declaration that changed since the last install is applied
-as it stands.
-*/
-export function materializeCurrentMcpConfig(options: { readonly repositoryRoot: string; readonly codexHome: string }): void {
-    const projection = createCodexMcpSource(options.repositoryRoot);
-    const permissionsProjection = createCodexPermissionsSource(options.repositoryRoot);
-    try {
-        materializeCommandRules(options.repositoryRoot, path.join(options.codexHome, "rules"), permissionsProjection.rulesSource);
-        materializeMcpConfig({
-            repositoryRoot: options.repositoryRoot,
-            codexHome: options.codexHome,
-            codexMcpSource: projection.source,
-            codexPermissionsSource: permissionsProjection.configSource
-        });
-    } finally {
-        rmSync(permissionsProjection.root, { recursive: true, force: true });
-        rmSync(projection.root, { recursive: true, force: true });
-    }
 }
 
 function hasSameContent(source: string, target: string): boolean {
@@ -1557,24 +1297,6 @@ function renderGlobalMcpIfNeeded(options: MaterializeOptions): void {
         );
 }
 
-export function applyClaudeDesktopMcpIfInstalled(options: { readonly home: string; readonly repositoryRoot: string }): void {
-    // The Claude desktop app reads its own configuration file, not Claude
-    // Code's, and it is not a RuleSync target. Its MCP registrations are
-    // projected here from the same canonical declaration every other client
-    // is projected from, so the desktop app reaches its backends through the
-    // shared gateway as well.
-    if (!isClaudeDesktopInstalled(options.home)) return;
-    const configPath = claudeDesktopConfigPath(options.home);
-    const servers = renderClaudeDesktopMcpServers(options.repositoryRoot);
-    const result = writeClaudeDesktopMcpServers(configPath, servers);
-    for (const name of result.preserved) writeLine(`Claude desktop MCP server left as the operator configured it: ${name}`);
-    if (result.removed.length > 0) writeLine(`removed stale AutoDev Claude desktop MCP servers: ${result.removed.join(", ")}`);
-    writeLine(`Claude desktop MCP servers projected onto the gateway adapter: ${result.written.join(", ")}`);
-    // The app reads its MCP configuration when it starts, so an install that
-    // changed it while the app was open is not loaded until the app restarts.
-    writeLine("restart the Claude app to load its MCP registrations (it reads them when it starts)");
-}
-
 function applyAntigravityIfInstalled(options: MaterializeOptions, skillsRoot: string): void {
     if (options.materializeOnly || !findAgyBinary({ ...process.env, HOME: options.home }) || process.env.AUTODEV_SKIP_AGY_MCP === "1") return;
     updateAntigravityPermissions(
@@ -1587,16 +1309,6 @@ function applyAntigravityIfInstalled(options: MaterializeOptions, skillsRoot: st
         path.join(options.repositoryRoot, "agents/skills"),
         path.join(options.repositoryRoot, "scripts/codex/skills")
     ]);
-}
-
-function renderLaunchAgentsFor(paths: LaunchAgentPaths): void {
-    const values = resolveLaunchAgentValues(paths);
-    for (const label of LAUNCH_LABELS)
-        renderLaunchAgent(
-            path.join(paths.repositoryRoot, `config/launchagents/${label}.plist`),
-            path.join(paths.home, "Library", "LaunchAgents", `${label}.plist`),
-            values
-        );
 }
 
 function prepareRunLogs(codexHome: string): void {
@@ -1818,294 +1530,6 @@ export function ensureCodexAppMcpServerEnabled(codexHome: string): void {
     atomicWriteSync(sentinelPath, JSON.stringify(sentinel, null, 2) + "\n");
 }
 
-/**
-Install the approved command catalogue in every Runtime home that runs a
-Commands MCP: the AutoDev home serves provider sessions, the Codex home the
-ChatGPT gateway. It lives beside the execution contract, in the Runtime's own
-configuration, outside every workspace. The checkout's copy is only a
-proposal: it replaces the approved one only when the operator approved exactly
-that revision (command-catalogue-approval.ts).
-*/
-function approveCommandCatalogue(options: MaterializeOptions, runtimeHomes: readonly string[]): void {
-    const pending = Array.from(new Set(runtimeHomes.map((home) => path.resolve(home))), (home) =>
-        applyCommandCatalogueApproval(options.repositoryRoot, home, {
-            approvedDigest: options.approvedCommandCatalogue
-        })
-    ).filter((approval) => approval.state === "pending");
-    for (const approval of pending) writeErrorLine(pendingCommandCatalogueMessage(approval));
-}
-
-/*
-The Claude desktop app's own MCP configuration.
-*/
-/**
-The Claude desktop app's own MCP configuration. It does not read Claude
-Code's `~/.claude.json`: the app owns
-`$HOME/Library/Application Support/Claude/claude_desktop_config.json` and
-reads the `mcpServers` map from it. The app only starts servers it launches
-itself, so an entry with a URL and no command is skipped by the app.
-*/
-export const CLAUDE_DESKTOP_CONFIG_RELATIVE = path.join("Library", "Application Support", "Claude", "claude_desktop_config.json");
-
-/**
-The canonical declaration section that describes the desktop app's
-projection. RuleSync has no target for the desktop app, so the installer
-renders this section itself from the same `.rulesync/mcp.jsonc` source the
-other clients are projected from.
-*/
-export const CLAUDE_DESKTOP_MCP_TARGET = "claudedesktop";
-
-const MCP_SOURCE_RELATIVE = path.join(".rulesync", "mcp.jsonc");
-
-export interface ClaudeDesktopMcpServer {
-    readonly command: string;
-    readonly args: readonly string[];
-    readonly env?: Readonly<Record<string, string>>;
-}
-
-export type ClaudeDesktopMcpServers = Readonly<Record<string, ClaudeDesktopMcpServer>>;
-
-type JsonObject = Record<string, unknown>;
-
-/**
-The desktop app's configuration file inside the given home directory.
-*/
-export function claudeDesktopConfigPath(home: string): string {
-    return path.join(home, CLAUDE_DESKTOP_CONFIG_RELATIVE);
-}
-
-/**
-Whether the Claude desktop app is installed on this machine. The app bundle
-is the authority; a configuration file without the bundle is left alone,
-because writing to it would only prepare a client that cannot run.
-*/
-export function isClaudeDesktopInstalled(home: string, appRoots: readonly string[] = ["/Applications", path.join(home, "Applications")]): boolean {
-    return appRoots.some((root) => existsSync(path.join(root, "Claude.app")));
-}
-
-function serverEntry(value: unknown): ClaudeDesktopMcpServer | null {
-    if (!isRecord(value)) return null;
-    const command = value.command;
-    if (typeof command !== "string" || command.length === 0) return null;
-    const arguments_ = Array.isArray(value.args) ? value.args.filter((entry): entry is string => typeof entry === "string") : [];
-    const environment = isRecord(value.env)
-        ? (Object.fromEntries(Object.entries(value.env).filter(([, entry]) => typeof entry === "string")) as Record<string, string>)
-        : undefined;
-    return environment === undefined ? { command, args: arguments_ } : { command, args: arguments_, env: environment };
-}
-
-/**
-The gateway-facing registrations the desktop app is enrolled with, rendered
-from the canonical declaration: the shared `mcpServers` map with this
-target's overrides applied (a `null` override removes a server). Only
-servers the app can launch itself are projected, because the app skips a
-server that has a URL and no command.
-*/
-export function renderClaudeDesktopMcpServers(repositoryRoot: string): ClaudeDesktopMcpServers {
-    const sourcePath = path.join(repositoryRoot, MCP_SOURCE_RELATIVE);
-    if (!existsSync(sourcePath)) throw new Error(`Missing canonical MCP declaration: ${sourcePath}`);
-    const parsed = parseJsoncObject(readFileSync(sourcePath, "utf8"), sourcePath);
-    const shared = isRecord(parsed.mcpServers) ? parsed.mcpServers : {};
-    const target = isRecord(parsed[CLAUDE_DESKTOP_MCP_TARGET]) ? parsed[CLAUDE_DESKTOP_MCP_TARGET] : undefined;
-    const overrides = target && isRecord(target.mcpServers) ? target.mcpServers : {};
-    const merged: Record<string, unknown> = { ...shared };
-    for (const [name, override] of Object.entries(overrides)) {
-        if (override === null) delete merged[name];
-        else merged[name] = override;
-    }
-    const servers: Record<string, ClaudeDesktopMcpServer> = {};
-    for (const name of Object.keys(merged).sort(compareStrings)) {
-        const entry = serverEntry(merged[name]);
-        if (entry) servers[name] = entry;
-    }
-    return servers;
-}
-
-function readConfigObject(configPath: string): JsonObject {
-    if (!existsSync(configPath)) return {};
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(readFileSync(configPath, "utf8"));
-    } catch {
-        throw new Error(`Claude desktop configuration is not readable JSON: ${configPath}`);
-    }
-    if (!isRecord(parsed)) throw new Error(`Claude desktop configuration is not a JSON object: ${configPath}`);
-    return parsed;
-}
-
-function isSameEntry(actual: unknown, expected: ClaudeDesktopMcpServer): boolean {
-    const entry = serverEntry(actual);
-    if (
-        !entry ||
-        entry.command !== expected.command ||
-        entry.args.length !== expected.args.length ||
-        entry.args.some((value, index) => value !== expected.args[index])
-    )
-        return false;
-    const actualEnvironment = entry.env ?? {};
-    const expectedEnvironment = expected.env ?? {};
-    const actualKeys = Object.keys(actualEnvironment).sort(compareStrings);
-    const expectedKeys = Object.keys(expectedEnvironment).sort(compareStrings);
-    if (actualKeys.length !== expectedKeys.length) return false;
-    return actualKeys.every((key, index) => key === expectedKeys[index] && actualEnvironment[key] === expectedEnvironment[key]);
-}
-
-const AUTODEV_GATEWAY_MCP_LAUNCH_PATTERN = /run-autodev-mcp\.sh["']?\s+[A-Za-z0-9_-]+\s*$/u;
-
-/**
-Whether a desktop app MCP entry is an AutoDev-managed gateway launcher
-(`run-autodev-mcp.sh <server>`) rather than an operator-configured server.
-*/
-function isManagedGatewayMcpEntry(value: unknown): boolean {
-    const entry = serverEntry(value);
-    return (
-        entry !== null &&
-        entry.command === "bash" &&
-        entry.args.length === 2 &&
-        entry.args[0] === "-lc" &&
-        AUTODEV_GATEWAY_MCP_LAUNCH_PATTERN.test(entry.args[1] ?? "")
-    );
-}
-
-export interface ClaudeDesktopMcpDrift {
-    /**
-    Managed servers that are absent from the file or differ from the projection.
-    */
-    readonly missing: readonly string[];
-    /**
-    Retired or excluded AutoDev-managed gateway registrations still present in
-    the file that must be removed.
-    */
-    readonly stale: readonly string[];
-    /**
-    Servers the operator configured themselves, left in place.
-    */
-    readonly foreign: readonly string[];
-}
-
-/**
-The drift between the desktop app's configuration file and the projection.
-*/
-export function claudeDesktopMcpDrift(configPath: string, expected: ClaudeDesktopMcpServers): ClaudeDesktopMcpDrift {
-    const config = readConfigObject(configPath);
-    const servers = isRecord(config.mcpServers) ? config.mcpServers : {};
-    const missing = Object.keys(expected)
-        .sort(compareStrings)
-        .filter((name) => {
-            const expectedServer = expected[name];
-            return !expectedServer || !isSameEntry(servers[name], expectedServer);
-        });
-    const stale: string[] = [];
-    const foreign: string[] = [];
-    for (const name of Object.keys(servers).sort(compareStrings)) {
-        if (Object.hasOwn(expected, name)) continue;
-        if (isManagedGatewayMcpEntry(servers[name])) stale.push(name);
-        else foreign.push(name);
-    }
-    return { missing, stale, foreign };
-}
-
-export interface ClaudeDesktopMcpWriteResult {
-    /**
-    The managed servers written into the file.
-    */
-    readonly written: readonly string[];
-    /**
-    The operator's own servers, left untouched.
-    */
-    readonly preserved: readonly string[];
-    /**
-    Retired or excluded AutoDev-managed gateway servers removed from the file.
-    */
-    readonly removed: readonly string[];
-}
-
-/**
-Project the gateway-facing registrations into the desktop app's own
-configuration file. Every other key in the file -- the app's preferences,
-its workspace paths -- is preserved, and so is any MCP server the operator
-configured themselves; stale AutoDev-managed gateway entries are removed.
-*/
-export function writeClaudeDesktopMcpServers(configPath: string, servers: ClaudeDesktopMcpServers): ClaudeDesktopMcpWriteResult {
-    const config = readConfigObject(configPath);
-    const existing = isRecord(config.mcpServers) ? config.mcpServers : {};
-    const projected: JsonObject = {};
-    const preserved: string[] = [];
-    const removed: string[] = [];
-    for (const [name, value] of Object.entries(existing)) {
-        if (Object.hasOwn(servers, name)) projected[name] = servers[name];
-        else if (isManagedGatewayMcpEntry(value)) removed.push(name);
-        else {
-            projected[name] = value;
-            preserved.push(name);
-        }
-    }
-    for (const name of Object.keys(servers).sort(compareStrings)) {
-        if (!Object.hasOwn(projected, name)) projected[name] = servers[name];
-    }
-    config.mcpServers = projected;
-    atomicWriteSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    return {
-        written: Object.keys(servers).sort(compareStrings),
-        preserved: preserved.sort(compareStrings),
-        removed: removed.sort(compareStrings)
-    };
-}
-
-export interface ClaudeDesktopMcpCheck {
-    /**
-    Whether the desktop app is installed on this machine, and therefore
-    enrolled at all.
-    */
-    readonly checked: boolean;
-    /**
-    Whether the app's configuration carries the projection.
-    */
-    readonly ok: boolean;
-    /**
-    The lines the installer reports: a managed server that is absent or
-    differs is drift, and a server the operator configured themselves is
-    reported and left in place.
-    */
-    readonly lines: readonly string[];
-}
-
-/**
-The read-only drift check for the desktop app's MCP registrations.
-*/
-export function claudeDesktopMcpCheck(options: {
-    readonly home: string;
-    readonly repositoryRoot: string;
-    readonly appRoots?: readonly string[];
-}): ClaudeDesktopMcpCheck {
-    if (!isClaudeDesktopInstalled(options.home, options.appRoots)) return { checked: false, ok: true, lines: [] };
-    const configPath = claudeDesktopConfigPath(options.home);
-    let expected: ClaudeDesktopMcpServers;
-    try {
-        expected = renderClaudeDesktopMcpServers(options.repositoryRoot);
-    } catch (error) {
-        return { checked: true, ok: false, lines: [`unreadable Claude desktop MCP projection: ${errorMessage(error)}`] };
-    }
-    let drift: ClaudeDesktopMcpDrift;
-    try {
-        drift = claudeDesktopMcpDrift(configPath, expected);
-    } catch (error) {
-        return { checked: true, ok: false, lines: [`unreadable Claude desktop configuration ${configPath}: ${errorMessage(error)}`] };
-    }
-    const lines: string[] = drift.foreign.map((name) => `Claude desktop MCP server left as the operator configured it: ${name}`);
-    if (drift.missing.length > 0) {
-        lines.push(`missing-or-drifted Claude desktop MCP servers: ${drift.missing.join(", ")}`);
-    }
-    if (drift.stale.length > 0) {
-        lines.push(`stale Claude desktop MCP servers: ${drift.stale.join(", ")}`);
-    }
-    if (drift.missing.length > 0 || drift.stale.length > 0) {
-        return { checked: true, ok: false, lines };
-    }
-    lines.push(`ok Claude desktop MCP servers (${configPath})`);
-    return { checked: true, ok: true, lines };
-}
-
 export function materializeInstallation(options: MaterializeOptions): void {
     const hooks = path.join(options.codexHome, "hooks"),
         rules = path.join(options.codexHome, "rules"),
@@ -2120,18 +1544,12 @@ export function materializeInstallation(options: MaterializeOptions): void {
     const target: FileTarget = (filePath) => runtimeTarget(filePath, options.codexHome, hooks);
     materializeRuntimeTree(options.repositoryRoot, options.codexHome, source, target);
     materializeScripts(hooks, source);
-    const permissionsProjection = createCodexPermissionsSource(options.repositoryRoot);
-    try {
-        materializeCommandRules(options.repositoryRoot, rules, permissionsProjection.rulesSource);
-        materializeMcpConfig({
-            repositoryRoot: options.repositoryRoot,
-            codexHome: options.codexHome,
-            codexMcpSource: options.codexMcpSource,
-            codexPermissionsSource: permissionsProjection.configSource
-        });
-    } finally {
-        rmSync(permissionsProjection.root, { recursive: true, force: true });
-    }
+    materializeCodexRulesAndMcp({
+        repositoryRoot: options.repositoryRoot,
+        codexHome: options.codexHome,
+        rulesDirectory: rules,
+        codexMcpSource: options.codexMcpSource
+    });
     generateRepositoryRulesync(options.repositoryRoot);
     replaceSkillSymlinks(options.codexHome, skillsRoot, userSkills);
     const updatedPrompts = materializeCommands(options, prompts);
@@ -2153,11 +1571,14 @@ export function materializeInstallation(options: MaterializeOptions): void {
     renderGlobalMcpIfNeeded(options);
     applyClaudeDesktopMcpIfInstalled({ home: options.home, repositoryRoot: options.repositoryRoot });
     applyAntigravityIfInstalled(options, skillsRoot);
-    renderLaunchAgentsFor({
-        repositoryRoot: options.repositoryRoot,
-        home: options.home,
-        codexHome: options.codexHome
-    });
+    renderLaunchAgentsFor(
+        {
+            repositoryRoot: options.repositoryRoot,
+            home: options.home,
+            codexHome: options.codexHome
+        },
+        LAUNCH_LABELS
+    );
     prepareRunLogs(options.codexHome);
     const autodevHome = options.autodevHome ?? resolveAutodevHome(process.env, options.home);
     if (path.resolve(autodevHome) !== path.resolve(options.codexHome)) {
@@ -2191,12 +1612,11 @@ export function materializeInstallation(options: MaterializeOptions): void {
     // run against profiles in the AutoDev home, wherever that home is, so the
     // profiles are materialized either way. The operator's standalone profile
     // is enrolled from the same rendering.
-    const mcode = reconcileMcodeProfiles({
+    applyMcodeProfiles({
         repositoryRoot: options.repositoryRoot,
         autodevHome,
         home: options.home
     });
-    for (const conflict of mcode.operator.conflicts) writeLine(`MiniMax Code operator profile not fully enrolled: ${conflict}`);
     applyClaudeCodeTelemetryIfInstalled(options, autodevHome);
 }
 
@@ -2235,31 +1655,6 @@ export function reconcileConsumerConfigHome(options: {
         } catch {
             // Preserve invalid legacy roots files untouched; discovery reads valid config.
         }
-    }
-}
-
-/**
-Enable Claude Code's native OTel exporter in the operator's user settings,
-so standalone Claude Code sessions report to OpenLIT themselves.
-*/
-function applyClaudeCodeTelemetryIfInstalled(options: MaterializeOptions, autodevHome: string): void {
-    if (options.materializeOnly || !isCommandAvailable("claude")) return;
-    const conflicts = reconcileClaudeCodeTelemetry(path.join(options.home, ".claude", "settings.json"), claudeCodeHeadersHelperCommand(autodevHome));
-    for (const conflict of conflicts) writeLine(`Claude Code native telemetry left as the operator configured it: ${conflict}`);
-}
-function doesFileExist(filePath: string): boolean {
-    try {
-        lstatSync(filePath);
-        return true;
-    } catch {
-        return false;
-    }
-}
-function isSymlink(filePath: string): boolean {
-    try {
-        return lstatSync(filePath).isSymbolicLink();
-    } catch {
-        return false;
     }
 }
 

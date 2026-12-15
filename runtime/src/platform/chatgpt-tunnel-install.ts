@@ -26,10 +26,11 @@ import { didDeleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from
 import { runCheckedCommandSync, runCommandSync } from "../shared/subprocess.ts";
 import { homebrewInvocation } from "./dependencies.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent } from "./macos/launchagent.ts";
+import { didWaitForMcpGateway, superviseChild } from "./mcp-gateway-daemon.ts";
+import { readCanonicalContractRaw, readCanonicalPolicyRaw } from "./mcp-gateway-discovery.ts";
 import {
     defaultMcpGatewayDependencies,
     dependencyEnvironment,
-    didWaitForMcpGateway,
     ensurePrivateDirectory,
     failureDetail,
     generationPath,
@@ -41,8 +42,6 @@ import {
     mcpGatewaySurfaceUrl,
     privateRead,
     privateWrite,
-    readCanonicalContractRaw,
-    readCanonicalPolicyRaw,
     readMcpGatewayState,
     readMcpGatewayStateRaw,
     serviceLaunchAgentPath,
@@ -50,7 +49,6 @@ import {
     servicePort,
     serviceSearchPath,
     serviceTemplatePath,
-    superviseChild,
     withInstallLock
 } from "./mcp-gateway-service.ts";
 import { sleep } from "./sleep.ts";

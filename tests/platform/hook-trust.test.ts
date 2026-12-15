@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+import { isHookTrustValid, syncHookTrust } from "@simulatorlife/autodev-runtime/platform";
 import { codexHookTrustEntries } from "@simulatorlife/autodev-runtime/platform/hook-trust";
-import { isHookTrustValid, syncHookTrust } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 

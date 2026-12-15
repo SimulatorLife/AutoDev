@@ -36,10 +36,10 @@ import {
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
-    classifyXacpxStartupFailure,
     type GatewayAdmission,
     startChatgptBackendPool
 } from "../src/mcp/chatgpt-backend-pool.ts";
+import { classifyXacpxStartupFailure } from "../src/mcp/chatgpt-backend-pool-offline-xacpx.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
@@ -63,6 +63,7 @@ import {
     tunnelMetadata,
     validateRuntimeKey
 } from "../src/platform/chatgpt-tunnel-install.ts";
+import { runMcpGatewayDaemon, superviseChild } from "../src/platform/mcp-gateway-daemon.ts";
 import {
     dependencyEnvironment,
     ensureMcpGateway,
@@ -74,8 +75,6 @@ import {
     privateWrite,
     readMcpGatewayState,
     resolveSupergateway,
-    runMcpGatewayDaemon,
-    superviseChild,
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";

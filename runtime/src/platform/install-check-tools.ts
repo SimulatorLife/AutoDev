@@ -17,6 +17,7 @@ import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { antigravitySkillsStatus, missingAntigravityPermissions } from "./antigravity-settings.ts";
 import { claudeCodeHeadersHelperCommand, claudeCodeTelemetryDrift } from "./claude-code-telemetry.ts";
+import { claudeDesktopMcpCheck } from "./claude-desktop-mcp.ts";
 import { checkCodeGraphDatabase } from "./code-graph-ensure.ts";
 import { commandCatalogueApproval, pendingCommandCatalogueMessage } from "./command-catalogue-approval.ts";
 import {
@@ -28,7 +29,6 @@ import {
     checkPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
-import { claudeDesktopMcpCheck } from "./install-materializer.ts";
 import { isMcodeManagedRegionSignedIn, reconcileMcodeProfiles } from "./mcode-profile.ts";
 import { inspectManagedToolchain } from "./toolchain-preflight.ts";
 

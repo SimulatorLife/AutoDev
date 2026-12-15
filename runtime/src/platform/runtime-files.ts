@@ -573,6 +573,23 @@ export function doesRuntimeFileMatch(source: string, target: string): boolean {
     }
 }
 
+export function doesFileExist(filePath: string): boolean {
+    try {
+        lstatSync(filePath);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function isSymlink(filePath: string): boolean {
+    try {
+        return lstatSync(filePath).isSymbolicLink();
+    } catch {
+        return false;
+    }
+}
+
 function parseMode(value: string | undefined): RuntimeFileMode {
     if (value === "0644") return 0o644;
     if (value === "0755") return 0o755;

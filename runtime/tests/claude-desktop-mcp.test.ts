@@ -12,7 +12,7 @@ import {
     isClaudeDesktopInstalled,
     renderClaudeDesktopMcpServers,
     writeClaudeDesktopMcpServers
-} from "../src/platform/install-materializer.ts";
+} from "../src/platform/claude-desktop-mcp.ts";
 import { compareStrings } from "../src/shared/sorting.ts";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");

@@ -1993,9 +1993,9 @@ test("get-usage detail scopes have CLI, MCP, and authenticated HTTP parity", asy
         >;
     };
     const parameters = openApi.paths?.[operationMapping.httpPath]?.get?.parameters ?? [];
-    const parameterNames = parameters.filter((parameter) => parameter.in === "query").map((parameter) => parameter.name);
+    const parameterNames = new Set(parameters.filter((parameter) => parameter.in === "query").map((parameter) => parameter.name));
     for (const parameterName of ["sessionId", "goalId", "spanId", "limit", "offset", "sortDirection"]) {
-        assert.ok(parameterNames.includes(parameterName), `OpenAPI publishes ${parameterName}`);
+        assert.ok(parameterNames.has(parameterName), `OpenAPI publishes ${parameterName}`);
     }
     const parameter = (name: string) => parameters.find((candidate) => candidate.in === "query" && candidate.name === name)?.schema;
     assert.equal(parameter("limit")?.default, 50);
@@ -2011,11 +2011,10 @@ test("get-usage detail scopes have CLI, MCP, and authenticated HTTP parity", asy
         { scope: "trace-detail", spanId: "0123456789abcdef" }
     ] as const;
     const cliArgumentsFor = (input: Readonly<Record<string, string>>) =>
-        Object.entries(input).flatMap(([name, value]) => ["--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()), value]);
+        Object.entries(input).flatMap(([name, value]) => ["--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()), value]);
     const httpUrlFor = (input: Readonly<Record<string, string>>) => {
-        const parameters = new URLSearchParams();
-        for (const [name, value] of Object.entries(input)) parameters.set(name, value);
-        return operationPath + "?" + parameters.toString();
+        const queryParameters = new URLSearchParams(input);
+        return operationPath + "?" + queryParameters.toString();
     };
 
     await withOperationParityGatewayAuthorization(async () => {
