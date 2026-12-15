@@ -27,6 +27,6 @@ To force a major release, mark the commit header as breaking, such as `feat!: re
 
 The root `package.json` owns the version. The Console reads that file and links the displayed `vX.Y.Z` to the matching GitHub release. Private workspace packages have no version fields.
 
-semantic-release writes the next version into the root `package.json`, commits that file as `chore(release): vX.Y.Z` with the generated notes in the commit body, creates the matching `vX.Y.Z` tag, and publishes a GitHub release. The local release preparation plugin updates the private root manifest directly; no npm executable or registry publication is required. The release commit includes only root `package.json`.
+semantic-release writes the next version into the root `package.json`, commits that file as `chore(release): vX.Y.Z` with the generated notes in the commit body, creates the matching `vX.Y.Z` tag, and publishes a GitHub release. The official `@semantic-release/exec` plugin runs `pnpm pkg set version=${nextRelease.version}` during preparation, before `@semantic-release/git` commits the manifest. No npm executable or registry publication is required. The release commit includes only root `package.json`.
 
 Release notes are generated from commit messages. They include linked commits and referenced issues or pull requests, not full pull request descriptions.

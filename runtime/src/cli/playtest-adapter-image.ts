@@ -20,6 +20,7 @@ import path from "node:path";
 
 import { PLAYTESTS_GENERIC_ADAPTER_COMMAND } from "@simulatorlife/autodev-core";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { commandFailureMessage, runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { build } from "esbuild";
@@ -143,7 +144,7 @@ async function buildFromArguments(argv: readonly string[]): Promise<number> {
         writeLine(`adapterImageDigest: ${imageId}`);
         return 0;
     } catch (error) {
-        writeErrorLine(`playtest adapter image: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`playtest adapter image: ${errorMessage(error)}`);
         return 1;
     }
 }

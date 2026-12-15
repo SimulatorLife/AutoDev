@@ -22,6 +22,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { readWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { observationSchemaHash, playtestBenchmarkContentHash, playtestManifestHash, playtestSectionDigests } from "./hash-chain.ts";
 
 const MANIFEST_INVALID = "manifest-invalid" as const;
@@ -186,7 +187,7 @@ function loadApprovedRubric(section: WorkspacePlaytestSection, approval: Workspa
         }
         return rubric;
     } catch (error) {
-        throw fail(MANIFEST_INVALID, "The playtest.rubric section is invalid: " + (error instanceof Error ? error.message : String(error)));
+        throw fail(MANIFEST_INVALID, "The playtest.rubric section is invalid: " + errorMessage(error));
     }
 }
 

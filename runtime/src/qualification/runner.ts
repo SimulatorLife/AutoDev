@@ -24,6 +24,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { TaskCancelledError, timeout, TimeoutStrategy } from "cockatiel";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { defaultQualificationChecks } from "./checks/index.ts";
 import { qualificationGeneration } from "./generation.ts";
 import { readQualificationRun, writeQualificationRun } from "./store.ts";
@@ -228,7 +229,7 @@ async function observeCheck(
         } else {
             outcome = {
                 status: "failed",
-                detail: bounded(error instanceof Error ? error.message : String(error))
+                detail: bounded(errorMessage(error))
             };
         }
     }

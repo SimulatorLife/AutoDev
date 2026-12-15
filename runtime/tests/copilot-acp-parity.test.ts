@@ -245,7 +245,7 @@ test(
     "Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host visibility, cancellation, and typed failure",
     { timeout: 15_000 },
     async () => {
-        const root = mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-"));
+        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-")));
         const workspace = path.join(root, "workspace");
         const outside = path.join(root, "outside");
         mkdirSync(workspace, { recursive: true });

@@ -548,7 +548,7 @@ async function probeLocalSurface(
 /**
 A real Streamable HTTP MCP round trip using the official SDK across independent sessions.
 */
-export function probeSupergateway(
+export async function probeSupergateway(
     executable: string,
     configFile: string,
     environment: Record<string, string> = Object.fromEntries(

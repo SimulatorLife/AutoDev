@@ -5,13 +5,16 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { ensureLocalAdmission, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
 import { MCP_ATTRIBUTION_CONTEXT_ENV, MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
-import { MCP_ATTRIBUTION_CONTEXT_META_KEY, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
+import { MCP_ATTRIBUTION_CONTEXT_META_KEY, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { readLocalAdmission } from "../src/shared/local-admission.ts";
 
 test(
     "gateway adapter releases its HTTP session on stdin EOF and hides transport error bodies",
@@ -382,3 +385,185 @@ test("the gateway adapter names the server and role the gateway does not publish
         await closed;
     }
 });
+
+test(
+    "gateway adapter launched from home or root serves discovery, admits MCP roots, and refuses rootless calls",
+    { timeout: 15_000 },
+    async () => {
+        using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-roots-"));
+        const home = realpathSync(root.path);
+        const codexHome = path.join(home, ".codex");
+        const projectA = path.join(home, "project-a");
+        const projectB = path.join(home, "project-b");
+        mkdirSync(projectA);
+        mkdirSync(projectB);
+        ensureLocalAdmission(codexHome);
+        const secret = readLocalAdmission(codexHome)!.secret;
+
+        const observedCalls: Array<{ workspace: string; session: string; name: string }> = [];
+        const server = createServer((request, response) => {
+            if (request.method === "DELETE") {
+                response.writeHead(204).end();
+                return;
+            }
+            if (request.method !== "POST") {
+                response.writeHead(405).end();
+                return;
+            }
+            const chunks: Buffer[] = [];
+            request.on("data", (chunk: Buffer) => {
+                chunks.push(chunk);
+            });
+            request.on("end", () => {
+                const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+                if (message.id === undefined) {
+                    response.writeHead(202).end();
+                    return;
+                }
+                const reply = (result: unknown) => {
+                    response
+                        .writeHead(200, {
+                            "content-type": "application/json",
+                            "mcp-session-id": "roots-fixture-session"
+                        })
+                        .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+                };
+                if (message.method === "initialize") {
+                    reply({
+                        protocolVersion: message.params.protocolVersion,
+                        capabilities: { tools: {} },
+                        serverInfo: { name: "gateway-fixture", version: "1" }
+                    });
+                } else if (message.method === "tools/list") {
+                    reply({
+                        tools: [{ name: "ping_workspace", description: "fixture", inputSchema: { type: "object" } }]
+                    });
+                } else if (message.method === "tools/call") {
+                    const claims = verifySessionGrant(secret, message.params._meta?.[SESSION_GRANT_META_KEY]);
+                    assert.ok(claims, "upstream only sees valid verified session grants");
+                    observedCalls.push({
+                        workspace: claims.workspace,
+                        session: claims.session,
+                        name: message.params.name
+                    });
+                    reply({ content: [{ type: "text", text: claims.workspace }] });
+                } else {
+                    reply({});
+                }
+            });
+        });
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        assert.ok(address && typeof address !== "string");
+        writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+
+        const baseEnvironment = {
+            HOME: home,
+            CODEX_HOME: codexHome,
+            AUTODEV_HOME: path.join(home, ".autodev")
+        };
+
+        try {
+            // 1. A rootless client launched in `/` (like a macOS GUI app) connects
+            //    and lists tools cleanly, while scoped calls are refused locally.
+            const rootlessTransport = new StdioClientTransport({
+                command: process.execPath,
+                args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+                cwd: "/",
+                env: baseEnvironment,
+                stderr: "pipe"
+            });
+            const rootlessClient = new Client({ name: "gui-no-roots", version: "1" });
+            try {
+                await rootlessClient.connect(rootlessTransport, { timeout: 10_000 });
+                const listed = await rootlessClient.listTools();
+                assert.deepEqual(
+                    listed.tools.map((tool) => tool.name),
+                    ["ping_workspace"]
+                );
+                await assert.rejects(
+                    rootlessClient.callTool({ name: "ping_workspace", arguments: {} }),
+                    /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
+                );
+                assert.equal(observedCalls.length, 0);
+            } finally {
+                await rootlessClient.close().catch(() => {});
+            }
+
+            // 2. A client launched in `$HOME` that advertises MCP roots admits its
+            //    project root, caches across calls, and rebinds on roots/list_changed.
+            let currentRoots = [{ uri: pathToFileURL(home).href }, { uri: pathToFileURL(projectA).href }];
+            let rootsListRequests = 0;
+            const rootsTransport = new StdioClientTransport({
+                command: process.execPath,
+                args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+                cwd: home,
+                env: baseEnvironment,
+                stderr: "pipe"
+            });
+            const rootsClient = new Client(
+                { name: "gui-with-roots", version: "1" },
+                { capabilities: { roots: { listChanged: true } } }
+            );
+            rootsClient.setRequestHandler(ListRootsRequestSchema, () => {
+                rootsListRequests += 1;
+                return { roots: currentRoots };
+            });
+            try {
+                await rootsClient.connect(rootsTransport, { timeout: 10_000 });
+                assert.equal(rootsListRequests, 0, "discovery does not query roots before a scoped call");
+                assert.equal((await rootsClient.listTools()).tools.length, 1);
+
+                // First call skips refused `$HOME` root and admits `projectA`.
+                const first = await rootsClient.callTool({ name: "ping_workspace", arguments: {} });
+                assert.match(JSON.stringify(first), new RegExp(projectA.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+                assert.equal(rootsListRequests, 1);
+
+                // Second call reuses the cached grant & session.
+                await rootsClient.callTool({ name: "ping_workspace", arguments: {} });
+                assert.equal(rootsListRequests, 1);
+                assert.equal(observedCalls[0]!.session, observedCalls[1]!.session);
+
+                // Switching roots mints a fresh session grant for `projectB`.
+                currentRoots = [{ uri: pathToFileURL(projectB).href }];
+                await rootsClient.sendRootsListChanged();
+                const switched = await rootsClient.callTool({ name: "ping_workspace", arguments: {} });
+                assert.match(JSON.stringify(switched), new RegExp(projectB.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+                assert.equal(rootsListRequests, 2);
+                assert.equal(observedCalls[2]!.workspace, projectB);
+                assert.notEqual(observedCalls[2]!.session, observedCalls[0]!.session);
+
+                // Clearing to only `$HOME` refuses scoped calls again.
+                currentRoots = [{ uri: pathToFileURL(home).href }];
+                await rootsClient.sendRootsListChanged();
+                await assert.rejects(
+                    rootsClient.callTool({ name: "ping_workspace", arguments: {} }),
+                    /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
+                );
+                assert.equal(observedCalls.length, 3);
+            } finally {
+                await rootsClient.close().catch(() => {});
+            }
+
+            // 3. Explicit AUTODEV_MCP_WORKSPACE pointing at `$HOME` still fails fast.
+            const badEnvTransport = new StdioClientTransport({
+                command: process.execPath,
+                args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+                cwd: projectA,
+                env: { ...baseEnvironment, AUTODEV_MCP_WORKSPACE: home },
+                stderr: "pipe"
+            });
+            const badEnvClient = new Client({ name: "explicit-bad-workspace", version: "1" });
+            try {
+                await assert.rejects(badEnvClient.connect(badEnvTransport, { timeout: 10_000 }));
+            } finally {
+                await badEnvClient.close().catch(() => {});
+            }
+        } finally {
+            const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+            server.closeAllConnections();
+            await closed;
+        }
+    }
+);

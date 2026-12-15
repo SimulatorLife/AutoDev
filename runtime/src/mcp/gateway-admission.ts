@@ -121,7 +121,7 @@ export function issueLaunchGrant(options: {
     readonly parentCoordinator?: string;
     readonly provider?: string | null;
     readonly model?: string | null;
-}): { grant: string; attributionContext?: string; renew(): string } {
+}): { workspace: string; grant: string; attributionContext?: string; renew(): string } {
     const home = options.env.HOME?.trim() || homedir();
     const codexHome = options.env.CODEX_HOME?.trim() || path.join(home, ".codex");
     const admission = readLocalAdmission(codexHome);
@@ -150,7 +150,7 @@ export function issueLaunchGrant(options: {
         ...(options.provider !== undefined && { provider: options.provider }),
         ...(options.model !== undefined && { model: options.model })
     });
-    return { grant, ...(attributionContext && { attributionContext }), renew };
+    return { workspace: admitted.workspace, grant, ...(attributionContext && { attributionContext }), renew };
 }
 
 export interface GatewayAdmissionContext {

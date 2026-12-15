@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,7 +88,7 @@ function harness(
         readonly approvedContent?: string;
     } = {}
 ): Harness {
-    const root = mkdtempSync(join(tmpdir(), "autodev-commands-approval-"));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "autodev-commands-approval-")));
     createdRoots.push(root);
     const repositoryRoot = join(root, "repo");
     const autodevHome = join(root, "autodev");

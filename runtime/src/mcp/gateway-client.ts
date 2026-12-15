@@ -14,6 +14,7 @@ the traffic changes, so the client sees the server's own name and tools.
 */
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -27,6 +28,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 
+import { autodevHome } from "../shared/autodev-home.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
@@ -34,6 +36,7 @@ import { writeErrorLine } from "../shared/output.ts";
 import { issueLaunchGrant, localSurfaceUrl } from "./gateway-admission.ts";
 import { remoteTransportErrorMessage } from "./remote-transport.ts";
 import {
+    admitWorkspace,
     MCP_ATTRIBUTION_CONTEXT_META_KEY,
     SESSION_GRANT_META_KEY,
     SESSION_GRANT_TTL_MS,
@@ -52,6 +55,7 @@ const RENEW_BEFORE_EXPIRY_MS = 60 * 60 * 1000;
 // A gateway that does not answer a renewed initialization in this long is
 // reported to the waiting call instead of holding every later one.
 const SESSION_RENEWAL_TIMEOUT_MS = 10_000;
+const ROOTS_LIST_TIMEOUT_MS = 5_000;
 
 export interface GatewayClientContext {
     readonly server: string;
@@ -68,18 +72,23 @@ interface TransportCallbacks {
     readonly onmessage?: (message: JSONRPCMessage) => void;
 }
 
-/**
-Where this client's calls go and the grant they carry. A grant handed over by
-the launching Runtime is used as is; otherwise the launch directory is
-admitted and a renewable grant is signed for it.
-*/
-export function resolveGatewayClient(context: GatewayClientContext): {
-    url: URL;
-    key: string;
-    role: string;
-    grant: () => string;
-    attributionContext?: string;
-} {
+interface ResolvedGatewaySurface {
+    readonly home: string;
+    readonly codexHome: string;
+    readonly url: URL;
+    readonly key: string;
+    readonly role: string;
+    readonly handedOver?: string;
+    readonly attributionContext?: string;
+    readonly threadSession?: string;
+}
+
+interface RenewableWorkspaceGrant {
+    readonly workspace: string;
+    readonly grant: () => string;
+}
+
+function resolveGatewaySurface(context: GatewayClientContext): ResolvedGatewaySurface {
     const home = context.env.HOME?.trim() || homedir();
     const codexHome = context.env.CODEX_HOME?.trim() || path.join(home, ".codex");
     const admission = readLocalAdmission(codexHome);
@@ -95,10 +104,12 @@ export function resolveGatewayClient(context: GatewayClientContext): {
         const attributionContext =
             attributionToken && verifySessionAttributionContext(admission.secret, attributionToken, handedOver) ? attributionToken : undefined;
         return {
+            home,
+            codexHome,
             url,
             key: admission.key,
             role,
-            grant: () => handedOver,
+            handedOver,
             ...(attributionContext && { attributionContext })
         };
     }
@@ -107,18 +118,31 @@ export function resolveGatewayClient(context: GatewayClientContext): {
         safeAutoDevelopmentSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ??
         safeAutoDevelopmentSessionId(context.env.CODEX_THREAD_ID?.trim()) ??
         undefined;
+    return {
+        home,
+        codexHome,
+        url,
+        key: admission.key,
+        role,
+        ...(threadSession && { threadSession })
+    };
+}
+
+function createRenewableWorkspaceGrant(
+    context: GatewayClientContext,
+    surface: ResolvedGatewaySurface,
+    launchDirectory: string
+): RenewableWorkspaceGrant {
     const issued = issueLaunchGrant({
         env: context.env,
-        launchDirectory: context.env.AUTODEV_MCP_WORKSPACE?.trim() || context.cwd,
-        role,
-        ...(threadSession && { session: threadSession, runtimeSession: false })
+        launchDirectory,
+        role: surface.role,
+        ...(surface.threadSession && { session: surface.threadSession, runtimeSession: false })
     });
     let grant = issued.grant;
     let expiresAt = Date.now() + SESSION_GRANT_TTL_MS;
     return {
-        url,
-        key: admission.key,
-        role,
+        workspace: issued.workspace,
         grant: () => {
             if (expiresAt - Date.now() < RENEW_BEFORE_EXPIRY_MS) {
                 grant = issued.renew();
@@ -130,6 +154,38 @@ export function resolveGatewayClient(context: GatewayClientContext): {
 }
 
 /**
+Where this client's calls go and the grant they carry. A grant handed over by
+the launching Runtime is used as is; otherwise the launch directory is
+admitted and a renewable grant is signed for it.
+*/
+export function resolveGatewayClient(context: GatewayClientContext): {
+    url: URL;
+    key: string;
+    role: string;
+    grant: () => string;
+    attributionContext?: string;
+} {
+    const surface = resolveGatewaySurface(context);
+    if (surface.handedOver) {
+        const handedOver = surface.handedOver;
+        return {
+            url: surface.url,
+            key: surface.key,
+            role: surface.role,
+            grant: () => handedOver,
+            ...(surface.attributionContext && { attributionContext: surface.attributionContext })
+        };
+    }
+    const issued = createRenewableWorkspaceGrant(context, surface, context.env.AUTODEV_MCP_WORKSPACE?.trim() || context.cwd);
+    return {
+        url: surface.url,
+        key: surface.key,
+        role: surface.role,
+        grant: issued.grant
+    };
+}
+
+/**
 The MCP SDK's Transport contract reports through callback properties rather
 than EventTarget events, so the handlers are installed as properties.
 */
@@ -137,14 +193,32 @@ function installTransportCallbacks(transport: Transport, callbacks: TransportCal
     Object.assign(transport, callbacks);
 }
 
+function isScopedMessage(message: JSONRPCMessage): boolean {
+    if (!("method" in message)) return false;
+    const scopedRequest = "id" in message && (message.method === "tools/call" || message.method.startsWith("tasks/"));
+    return scopedRequest || message.method === "notifications/cancelled";
+}
+
+function parseRootWorkspacePaths(result: unknown): string[] {
+    if (!isRecord(result) || !Array.isArray(result.roots)) return [];
+    const paths: string[] = [];
+    for (const entry of result.roots) {
+        if (!isRecord(entry) || typeof entry.uri !== "string" || !entry.uri.startsWith("file:")) continue;
+        try {
+            paths.push(fileURLToPath(entry.uri));
+        } catch {
+            // Ignore malformed file URIs reported by a client.
+        }
+    }
+    return paths;
+}
+
 /**
 Attach the grant to tool calls, task requests and cancellation notifications
 so the gateway resolves the same scope for execution and cancellation.
 */
 export function withGrant(message: JSONRPCMessage, grant: string, attributionContext?: string): JSONRPCMessage {
-    if (!("method" in message)) return message;
-    const scopedRequest = "id" in message && (message.method === "tools/call" || message.method.startsWith("tasks/"));
-    if (!scopedRequest && message.method !== "notifications/cancelled") {
+    if (!isScopedMessage(message) || !("method" in message)) {
         return message;
     }
     const parameters = isRecord(message.params) ? message.params : {};
@@ -210,29 +284,140 @@ initialization, and resends the refused message. The client keeps its
 connection and never sees the renewal.
 */
 export async function runGatewayClient(context: GatewayClientContext): Promise<void> {
-    let connection = resolveGatewayClient(context);
+    let surface = resolveGatewaySurface(context);
+    let fixedGrant: (() => string) | undefined;
+    let launchRefusal: string | undefined;
+    if (surface.handedOver) {
+        const handedOver = surface.handedOver;
+        fixedGrant = () => handedOver;
+    } else {
+        const explicitWorkspace = context.env.AUTODEV_MCP_WORKSPACE?.trim();
+        if (explicitWorkspace) {
+            fixedGrant = createRenewableWorkspaceGrant(context, surface, explicitWorkspace).grant;
+        } else {
+            try {
+                fixedGrant = createRenewableWorkspaceGrant(context, surface, context.cwd).grant;
+            } catch (error: unknown) {
+                // Desktop/IDE hosts (e.g. Antigravity IDE, Claude Desktop) often
+                // launch global MCP servers from `/` or `$HOME` before any project
+                // workspace is bound. Keep discovery (`initialize`, `tools/list`)
+                // available on the gateway's catalogue backend and resolve a
+                // workspace from MCP Roots (`roots/list`) when supported, refusing
+                // scoped calls if no admissible workspace exists.
+                launchRefusal = errorMessage(error);
+            }
+        }
+    }
+
     const local = new StdioServerTransport();
     let isStopping = false;
     let initializeRequest: JSONRPCRequest | undefined;
     let initializeId: RequestId | undefined;
     let renewal: Promise<void> | undefined;
+    let clientSupportsRoots = false;
+    let clientNotifiesRootChanges = false;
+    let rootsGrant: RenewableWorkspaceGrant | undefined;
+    let rootsGrantStale = true;
+    let rootsLookup: Promise<string> | undefined;
+    let nextLocalRequestId = 0;
+    const pendingLocalRequests = new Map<
+        RequestId,
+        {
+            readonly resolve: (value: unknown) => void;
+            readonly reject: (error: Error) => void;
+            readonly timer: ReturnType<typeof setTimeout>;
+        }
+    >();
     const { promise: closed, resolve: resolveClosed } = Promise.withResolvers<void>();
+    const rejectPendingLocalRequests = (reason: string): void => {
+        for (const [id, pending] of pendingLocalRequests) {
+            clearTimeout(pending.timer);
+            pending.reject(new Error(reason));
+            pendingLocalRequests.delete(id);
+        }
+    };
     const stop = (): void => {
         isStopping = true;
+        rejectPendingLocalRequests("The MCP client connection closed.");
         resolveClosed();
     };
     const sendLocal = (message: JSONRPCMessage): void => {
         if (isStopping) return;
         void Promise.try(() => local.send(message)).catch(stop);
     };
+    const requestClientRoots = (): Promise<unknown> => {
+        const id: RequestId = `autodev-roots-${String(++nextLocalRequestId)}`;
+        const deferred = Promise.withResolvers<unknown>();
+        const timer = setTimeout(() => {
+            pendingLocalRequests.delete(id);
+            deferred.reject(new Error("The MCP client did not respond to roots/list in time."));
+        }, ROOTS_LIST_TIMEOUT_MS);
+        timer.unref();
+        pendingLocalRequests.set(id, { resolve: deferred.resolve, reject: deferred.reject, timer });
+        sendLocal({ jsonrpc: "2.0", id, method: "roots/list" });
+        return deferred.promise;
+    };
+    const resolveRootsGrant = async (): Promise<string> => {
+        if (!rootsGrantStale && clientNotifiesRootChanges && rootsGrant) {
+            return rootsGrant.grant();
+        }
+        if (rootsLookup) return rootsLookup;
+        const lookup = (async (): Promise<string> => {
+            const result = await requestClientRoots();
+            const candidates = parseRootWorkspacePaths(result);
+            const protectedRoots = {
+                home: surface.home,
+                configuration: [surface.codexHome, autodevHome(context.env)]
+            };
+            let lastRefusal: string | undefined;
+            for (const candidate of candidates) {
+                const admitted = admitWorkspace(candidate, protectedRoots);
+                if ("refused" in admitted) {
+                    lastRefusal = admitted.refused;
+                    continue;
+                }
+                if (rootsGrant?.workspace === admitted.workspace) {
+                    rootsGrantStale = false;
+                    return rootsGrant.grant();
+                }
+                rootsGrant = createRenewableWorkspaceGrant(context, surface, admitted.workspace);
+                rootsGrantStale = false;
+                return rootsGrant.grant();
+            }
+            rootsGrant = undefined;
+            rootsGrantStale = true;
+            throw new Error(
+                lastRefusal
+                    ? `AutoDev MCP is unavailable here: ${lastRefusal}`
+                    : (launchRefusal ?? "AutoDev MCP is unavailable here: no admissible workspace root was provided.")
+            );
+        })();
+        rootsLookup = lookup;
+        try {
+            return await lookup;
+        } finally {
+            if (rootsLookup === lookup) rootsLookup = undefined;
+        }
+    };
+    const resolveMessageGrant = async (message: JSONRPCMessage): Promise<string | null> => {
+        if (!isScopedMessage(message)) return null;
+        if (fixedGrant) return fixedGrant();
+        if ("method" in message && message.method === "notifications/cancelled") {
+            return rootsGrant ? rootsGrant.grant() : null;
+        }
+        if (clientSupportsRoots) {
+            return resolveRootsGrant();
+        }
+        throw new Error(launchRefusal ?? "AutoDev MCP is unavailable here.");
+    };
     /**
   A transport whose events count only while it is the current upstream: a
   replaced one may still report its own closing.
   */
     const openUpstream = (onMessage: (message: JSONRPCMessage) => void): StreamableHTTPClientTransport => {
-        const transport = new StreamableHTTPClientTransport(connection.url, {
+        const transport = new StreamableHTTPClientTransport(surface.url, {
             requestInit: {
-                headers: { Authorization: `Bearer ${connection.key}` }
+                headers: { Authorization: `Bearer ${surface.key}` }
             }
         });
         installTransportCallbacks(transport, {
@@ -245,7 +430,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                     // never comes up, so it carries the same specific reason the
                     // client receives.
                     writeErrorLine(
-                        `autodev mcp gateway: ${unpublishedSurfaceFailure(context, connection.role, error) ?? remoteTransportErrorMessage(error)}`
+                        `autodev mcp gateway: ${unpublishedSurfaceFailure(context, surface.role, error) ?? remoteTransportErrorMessage(error)}`
                     );
                 }
             },
@@ -264,7 +449,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     };
     let upstream = openUpstream(relay);
     const renewSession = async (expired: StreamableHTTPClientTransport, initialize: JSONRPCRequest): Promise<void> => {
-        connection = resolveGatewayClient(context);
+        surface = resolveGatewaySurface(context);
         const initialized = Promise.withResolvers<JSONRPCMessage>();
         let isInitializing = true;
         const next = openUpstream((message) => {
@@ -280,7 +465,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         }, SESSION_RENEWAL_TIMEOUT_MS);
         try {
             await next.start();
-            await next.send(withGrant(initialize, connection.grant(), connection.attributionContext));
+            await next.send(initialize);
             const reply = await initialized.promise;
             const version = "result" in reply ? negotiatedVersion(reply.result) : undefined;
             if (!version) {
@@ -307,9 +492,14 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     };
     const forward = async (message: JSONRPCMessage): Promise<void> => {
         await renewal;
+        const grant = await resolveMessageGrant(message);
+        if ("method" in message && message.method === "notifications/cancelled" && !grant) {
+            return;
+        }
+        const outbound = grant ? withGrant(message, grant, surface.attributionContext) : message;
         const transport = upstream;
         try {
-            await transport.send(withGrant(message, connection.grant(), connection.attributionContext));
+            await transport.send(outbound);
         } catch (error) {
             if (!initializeRequest || !isExpiredSession(transport, error)) {
                 throw error;
@@ -321,7 +511,11 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             }
             // The refused message never reached a backend, so sending it once
             // on the new session cannot repeat its effect.
-            await upstream.send(withGrant(message, connection.grant(), connection.attributionContext));
+            const renewedGrant = await resolveMessageGrant(message);
+            if ("method" in message && message.method === "notifications/cancelled" && !renewedGrant) {
+                return;
+            }
+            await upstream.send(renewedGrant ? withGrant(message, renewedGrant, surface.attributionContext) : message);
         }
     };
     installTransportCallbacks(local, {
@@ -329,16 +523,37 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         onerror: stop,
         onmessage: (message) => {
             if (isStopping) return;
+            if ("id" in message && !("method" in message)) {
+                const pending = pendingLocalRequests.get(message.id);
+                if (pending) {
+                    clearTimeout(pending.timer);
+                    pendingLocalRequests.delete(message.id);
+                    if ("error" in message) {
+                        pending.reject(new Error(message.error.message || "The MCP client rejected roots/list."));
+                    } else {
+                        pending.resolve(message.result);
+                    }
+                    return;
+                }
+            }
+            if (!("id" in message) && "method" in message && message.method === "notifications/roots/list_changed") {
+                rootsGrantStale = true;
+                return;
+            }
             if (isInitializeRequest(message) && "id" in message) {
                 initializeRequest = message as JSONRPCRequest;
                 initializeId = message.id as RequestId;
+                const capabilities = isRecord(message.params) && isRecord(message.params.capabilities) ? message.params.capabilities : undefined;
+                const rootsCapability = capabilities && isRecord(capabilities.roots) ? capabilities.roots : undefined;
+                clientSupportsRoots = rootsCapability !== undefined;
+                clientNotifiesRootChanges = rootsCapability?.listChanged === true;
             }
             // A synchronous grant-renewal failure belongs to the same request error
             // path as an asynchronous SDK send failure. Only a message the gateway
             // refused for an expired session is sent again; never an uncertain call.
             void Promise.try(() => forward(message)).catch((error: unknown) => {
                 if (!("id" in message) || !("method" in message)) return;
-                const unpublished = unpublishedSurfaceFailure(context, connection.role, error);
+                const unpublished = unpublishedSurfaceFailure(context, surface.role, error);
                 sendLocal({
                     jsonrpc: "2.0",
                     id: message.id,

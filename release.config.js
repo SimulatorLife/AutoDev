@@ -41,7 +41,12 @@ export default {
                 presetConfig: conventionalCommitsPreset
             }
         ],
-        ["./release-version.js", {}],
+        [
+            "@semantic-release/exec",
+            {
+                prepareCmd: "pnpm pkg set version=${nextRelease.version}"
+            }
+        ],
         [
             "@semantic-release/git",
             {

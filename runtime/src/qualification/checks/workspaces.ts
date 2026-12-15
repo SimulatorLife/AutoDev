@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { readExternalWorkspaceState } from "../../mcp/external-workspace-state.ts";
+import { errorMessage } from "../../shared/error-message.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../../shared/runtime-directory-lease.ts";
 import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
@@ -35,7 +36,7 @@ export const workspaceChecks: readonly QualificationCheck[] = [
                     secondLease = tryAcquireRuntimeDirectoryLease(second, "shared");
                 } catch (error) {
                     return unsupported(
-                        `This host does not support the directory leases concurrent workspaces rely on: ${error instanceof Error ? error.message : String(error)}`
+                        `This host does not support the directory leases concurrent workspaces rely on: ${errorMessage(error)}`
                     );
                 }
                 if (firstLease === null || secondLease === null) {

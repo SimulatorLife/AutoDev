@@ -14,6 +14,7 @@ import path from "node:path";
 
 import { type QualificationRun, qualificationRunSchema } from "@simulatorlife/autodev-core";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 
 /**
@@ -57,7 +58,7 @@ export function readQualificationRun(stateHome: string): QualificationRunRead {
     try {
         raw = privateRead(file);
     } catch (error) {
-        return { status: "unreadable", reason: error instanceof Error ? error.message : String(error) };
+        return { status: "unreadable", reason: errorMessage(error) };
     }
     if (raw === "") return { status: "absent" };
     let parsed: unknown;
@@ -66,7 +67,7 @@ export function readQualificationRun(stateHome: string): QualificationRunRead {
     } catch (error) {
         return {
             status: "unreadable",
-            reason: `The qualification journal is not valid JSON: ${error instanceof Error ? error.message : String(error)}`
+            reason: `The qualification journal is not valid JSON: ${errorMessage(error)}`
         };
     }
     const result = qualificationRunSchema.safeParse(parsed);

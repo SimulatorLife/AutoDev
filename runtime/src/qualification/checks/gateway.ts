@@ -15,6 +15,7 @@ import {
     isMcpGatewayReady,
     readMcpGatewayState
 } from "@simulatorlife/autodev-runtime/platform";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import { blocked, failed, passed, type QualificationCheck, unsupported } from "../types.ts";
 
@@ -50,7 +51,7 @@ export const gatewayChecks: readonly QualificationCheck[] = [
             try {
                 reports = await checkGatewayTaskListing(context.codexHome, context.home);
             } catch (error) {
-                return blocked(error instanceof Error ? error.message : String(error));
+                return blocked(errorMessage(error));
             }
             if (reports.length === 0) {
                 return blocked("The gateway published no role surface to qualify.");
@@ -80,7 +81,7 @@ export const gatewayChecks: readonly QualificationCheck[] = [
             try {
                 reports = await checkGatewayTools(context.codexHome);
             } catch (error) {
-                return blocked(error instanceof Error ? error.message : String(error));
+                return blocked(errorMessage(error));
             }
             if (reports.length === 0) {
                 return blocked("The gateway published no role surface to qualify.");

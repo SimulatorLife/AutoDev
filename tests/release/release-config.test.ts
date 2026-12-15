@@ -59,8 +59,13 @@ test("semantic-release creates and advances real local Git releases without publ
     git(repository, "config", "commit.gpgsign", "false");
     git(repository, "remote", "add", "origin", remote);
     const manifest = path.join(repository, "package.json");
-    await writeFile(manifest, JSON.stringify({ name: "autodev-release-test", private: true, version: "1.0.0" }) + "\n");
-    git(repository, "add", "package.json");
+    const initialManifest = { name: "autodev-release-test", private: true, version: "1.0.0", packageManager: rootPackage.packageManager };
+    const workspaceManifest = JSON.stringify({ name: "autodev-release-child", private: true }, null, 2) + "\n";
+    await writeFile(manifest, JSON.stringify(initialManifest, null, 2) + "\n");
+    await mkdir(path.join(repository, "child"));
+    await writeFile(path.join(repository, "child", "package.json"), workspaceManifest);
+    await writeFile(path.join(repository, "pnpm-workspace.yaml"), "packages:\n  - child\n");
+    git(repository, "add", "package.json", "child/package.json", "pnpm-workspace.yaml");
     git(repository, "commit", "-m", "feat: initial release");
     git(repository, "push", "-u", "origin", "main");
 
@@ -71,7 +76,7 @@ test("semantic-release creates and advances real local Git releases without publ
     const plugins = releaseConfig.plugins
         .filter(([name]) => name !== "@semantic-release/github")
         .map(([name, options]) => [
-            name === "@semantic-release/git" || name.startsWith("./") ? rootRequire.resolve(name) : semanticReleaseRequire.resolve(name),
+            name === "@semantic-release/git" || name === "@semantic-release/exec" ? rootRequire.resolve(name) : semanticReleaseRequire.resolve(name),
             options
         ]);
     const release = async (): Promise<LocalReleaseResult> => {
@@ -102,14 +107,20 @@ test("semantic-release creates and advances real local Git releases without publ
         assert.ok(result);
         assert.equal(result.nextRelease.version, expected);
         assert.equal(result.nextRelease.gitTag, "v" + expected);
-        const published = JSON.parse(git(remote, "show", "v" + expected + ":package.json")) as { version: string };
-        assert.equal(published.version, expected);
-        const local = JSON.parse(await readFile(manifest, "utf8")) as { version: string };
-        assert.equal(local.version, expected);
+        const expectedManifest = { ...initialManifest, version: expected };
+        assert.deepEqual(JSON.parse(git(remote, "show", "v" + expected + ":package.json")), expectedManifest);
+        assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")), expectedManifest);
+        assert.equal(await readFile(path.join(repository, "child", "package.json"), "utf8"), workspaceManifest);
+        assert.equal(git(repository, "status", "--porcelain"), "");
+        if (expected !== initialManifest.version) {
+            assert.equal(git(remote, "diff-tree", "--no-commit-id", "--name-only", "-r", "v" + expected), "package.json");
+        }
         assert.equal(await release(), false, "repeated publication must not create another version");
     };
 
+    const initialHead = git(repository, "rev-parse", "HEAD");
     await verify("1.0.0");
+    assert.equal(git(remote, "rev-parse", "v1.0.0"), initialHead, "the initial version must not create a formatting-only commit");
     commit("docs: clarify installation");
     assert.equal(await release(), false);
     commit("fix: correct runtime");
@@ -273,7 +284,10 @@ test("release workflow requires both successful push workflows for the current m
 });
 
 test("release config writes only the root version and creates a quiet GitHub release", () => {
-    assert.deepEqual(pluginOptions("./release-version.js"), {});
+    assert.deepEqual(pluginOptions("@semantic-release/exec"), { prepareCmd: "pnpm pkg set version=${nextRelease.version}" });
+    const pluginNames = releaseConfig.plugins.map(([name]) => name);
+    assert.ok(pluginNames.indexOf("@semantic-release/exec") < pluginNames.indexOf("@semantic-release/git"));
+    assert.equal(rootPackage.private, true);
     assert.deepEqual(pluginOptions("@semantic-release/git").assets, ["package.json"]);
     assert.equal(pluginOptions("@semantic-release/github").successComment, false);
     assert.equal(pluginOptions("@semantic-release/github").failComment, false);

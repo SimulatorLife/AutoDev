@@ -13,6 +13,7 @@ import {
     writeExecutionContractToFile
 } from "@simulatorlife/autodev-runtime/config";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { Cli, z } from "incur";
@@ -344,7 +345,7 @@ export function createCheckCli(isMcpVisible = false) {
             } catch (error_) {
                 return error({
                     code: "unsupported_node_runtime",
-                    message: error_ instanceof Error ? error_.message : String(error_),
+                    message: errorMessage(error_),
                     exitCode: 2
                 });
             }

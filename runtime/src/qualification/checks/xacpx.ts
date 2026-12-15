@@ -7,6 +7,7 @@ local session rather than the discovery catalogue, so it observes the
 delegation path rather than its advertisement.
 */
 import { checkGatewayXacpx } from "@simulatorlife/autodev-runtime/platform";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
 import { blocked, failed, passed, type QualificationCheck, unsupported } from "../types.ts";
@@ -21,7 +22,7 @@ export const xacpxChecks: readonly QualificationCheck[] = [
             try {
                 reports = await checkGatewayXacpx(context.codexHome, context.home);
             } catch (error) {
-                return blocked(error instanceof Error ? error.message : String(error));
+                return blocked(errorMessage(error));
             }
             if (reports.length === 0) {
                 return blocked("No published gateway surface could be qualified for XACPX delegation.");

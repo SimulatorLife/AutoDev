@@ -237,10 +237,19 @@ test(
                 arguments: { path: path.join(registered, "note.txt") }
             });
             assert.equal(escape.isError, true, "the adapter's session is confined to its launch directory");
-            // Launched in the home directory, it refuses rather than serving it.
+            // Launched in the home directory without MCP roots, discovery works
+            // on the catalogue backend, while scoped calls are refused rather
+            // than serving the home directory.
             const atHome = new Client({ name: "native-client-home", version: "1" });
             clients.push(atHome);
-            await assert.rejects(atHome.connect(adapter(home)));
+            await atHome.connect(adapter(home));
+            await assert.rejects(
+                atHome.callTool({
+                    name: "read_text_file",
+                    arguments: { path: path.join(adHoc, "note.txt") }
+                }),
+                /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
+            );
         } finally {
             await Promise.allSettled(clients.map((client) => client.close()));
             gateway.kill("SIGTERM");
