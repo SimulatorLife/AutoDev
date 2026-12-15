@@ -176,8 +176,8 @@ test(
             [],
             "the install downloaded a different package manager"
         );
-        // The store stayed inside the private cache, not in the operator's home.
-        assert.ok(existsSync(path.join(cache, "pnpm-store")), "the package store did not land in the private cache");
+        // The default store stayed inside the private cache's XDG data root, not in the operator's home.
+        assert.ok(existsSync(path.join(cache, "xdg-data", "pnpm", "store")), "the package store did not land in the private cache");
         // A real pnpm install: its own virtual store, not a plain copy.
         assert.ok(existsSync(path.join(workspace, "node_modules", ".pnpm")), "the package manager's virtual store was not used");
         /*

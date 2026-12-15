@@ -61,11 +61,20 @@ test("semantic-release creates and advances real local Git releases without publ
     const manifest = path.join(repository, "package.json");
     const initialManifest = { name: "autodev-release-test", private: true, version: "1.0.0", packageManager: rootPackage.packageManager };
     const workspaceManifest = JSON.stringify({ name: "autodev-release-child", private: true }, null, 2) + "\n";
+    // pnpm 12 tracks `packageManager` in the first YAML document of `pnpm-lock.yaml`;
+    // include it in the fixture just like the real repository so `pnpm pkg set` does
+    // not synthesize a new untracked lockfile.
+    const rootLockfile = await readFile(new URL("../../pnpm-lock.yaml", import.meta.url), "utf8");
+    const lockfileDocumentSeparator = rootLockfile.indexOf("\n---\n");
+    assert.ok(lockfileDocumentSeparator !== -1, "root pnpm-lock.yaml must include the packageManager document");
+    const packageManagerLockfile = rootLockfile.slice(0, lockfileDocumentSeparator + "\n---\n".length);
+    assert.ok(packageManagerLockfile.includes("packageManagerDependencies:"), "root pnpm-lock.yaml must lock packageManagerDependencies");
     await writeFile(manifest, JSON.stringify(initialManifest, null, 2) + "\n");
     await mkdir(path.join(repository, "child"));
     await writeFile(path.join(repository, "child", "package.json"), workspaceManifest);
     await writeFile(path.join(repository, "pnpm-workspace.yaml"), "packages:\n  - child\n");
-    git(repository, "add", "package.json", "child/package.json", "pnpm-workspace.yaml");
+    await writeFile(path.join(repository, "pnpm-lock.yaml"), packageManagerLockfile);
+    git(repository, "add", "package.json", "child/package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml");
     git(repository, "commit", "-m", "feat: initial release");
     git(repository, "push", "-u", "origin", "main");
 
@@ -111,6 +120,7 @@ test("semantic-release creates and advances real local Git releases without publ
         assert.deepEqual(JSON.parse(git(remote, "show", "v" + expected + ":package.json")), expectedManifest);
         assert.deepEqual(JSON.parse(await readFile(manifest, "utf8")), expectedManifest);
         assert.equal(await readFile(path.join(repository, "child", "package.json"), "utf8"), workspaceManifest);
+        assert.equal(await readFile(path.join(repository, "pnpm-lock.yaml"), "utf8"), packageManagerLockfile);
         assert.equal(git(repository, "status", "--porcelain"), "");
         if (expected !== initialManifest.version) {
             assert.equal(git(remote, "diff-tree", "--no-commit-id", "--name-only", "-r", "v" + expected), "package.json");
