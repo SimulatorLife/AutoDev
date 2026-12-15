@@ -62,7 +62,7 @@ A process that was killed leaves its mark in the compile cache behind, and a
 mark whose process is gone is what keeps the cache of a finished run alive.
 */
 function isProcessAlive(pid: number): boolean {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
     try {
         process.kill(pid, 0);
         return true;
