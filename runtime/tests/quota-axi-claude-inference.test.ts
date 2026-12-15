@@ -6,7 +6,7 @@ a 429.
 The endpoint refuses that token either with a 403 scope denial or with a 429
 it never lifts. Unpatched quota-axi took the inference reading only for the
 403, so the Console showed "Quota rate limited" for Claude indefinitely
-(`patches/quota-axi@0.1.69.patch`). The test runs the real quota-axi binary
+(`patches/quota-axi@0.1.74.patch`). The test runs the real quota-axi binary
 against a stubbed usage endpoint and a fake `claude` that prints the debug
 response block quota-axi parses; nothing reaches a vendor or the Keychain.
 */
