@@ -66,7 +66,9 @@ test("runtime operation help is generated from the canonical operation tree", as
 
     assert.ok(names.has("get-runtime-status"));
     assert.ok(names.has("get-control-api-contract"));
-    assert.ok(names.has("playtest"));
+    // The canonical operations tree names the Playtesting group `playtesting`;
+    // the host-only `playtest` group is a local workflow, not an operation tree.
+    assert.ok(names.has("playtesting"), "the operation help includes the playtesting group");
 });
 
 test("host workflow help exposes typed commands and options from Incur definitions", async () => {

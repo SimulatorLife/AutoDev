@@ -13,7 +13,8 @@ import {
     type ControlApiQualificationResponse,
     exhaustedQuotaByProvider,
     quotaExhaustionEvidence,
-    type UsageMetricsData
+    type UsageMetricsData,
+    type UsageOperationResponse
 } from "@simulatorlife/autodev-core";
 
 import type {
@@ -24,7 +25,6 @@ import type {
     OverviewRead
 } from "../../src/features/overview/overview-types.ts";
 import { resolveProviderStatus } from "../../src/features/providers/provider-status.ts";
-import type { UsageOperationResponse } from "../../src/features/usage/usage-contract.ts";
 import {
     type ControlApiConfig,
     controlApiFailureCode,

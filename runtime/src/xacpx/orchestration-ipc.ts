@@ -61,6 +61,8 @@ import {
 } from "../shared/xacpx-coordinator-session.ts";
 import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
+import { AcpSessionCleanupFailure, AcpTurnFailure, type PinnedSessionRecord, type SessionTurnResult, XACPX_STUCK_AFTER_MS } from "./acp-errors.ts";
+import { validateDelegatedRole, validateDelegatedWorkspace } from "./acp-permissions.ts";
 import {
     type ExecutorReceiptEvidence,
     type ExecutorTicketMetadata,
@@ -71,16 +73,7 @@ import {
     XACPX_COORDINATOR_JOURNAL_ENV,
     type XacpxCoordinatorCheckpoint
 } from "./coordinator-journal.ts";
-import {
-    AcpSessionCleanupFailure,
-    AcpTurnFailure,
-    type PinnedSessionRecord,
-    type SessionTurnResult,
-    validateDelegatedRole,
-    validateDelegatedWorkspace,
-    XACPX_STUCK_AFTER_MS,
-    type XacpxSessionManager
-} from "./manager.ts";
+import type { XacpxSessionManager } from "./manager.ts";
 import {
     TERMINAL_XACPX_TASK_STATES as TERMINAL_STATUSES,
     type XacpxGroupRecord,

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { UsageFilterSelection } from "@simulatorlife/autodev-core";
-
-import { usageOperationQueryForSelection } from "../src/features/usage/usage-contract.ts";
+import { type UsageFilterSelection, usageOperationQueryForSelection } from "@simulatorlife/autodev-core";
 
 test("Usage selections map once into the generated operation input", () => {
     const selection: UsageFilterSelection = {

@@ -272,5 +272,7 @@ test("installer and install-check both use the Data-owned RuleSync catalog", () 
     assert.equal(config.global, false);
     assert.equal(config.delete, true);
     const installer = readFileSync(installerPath, "utf8");
-    assert.match(installer, /src\/cli\/install\.ts/);
+    // The installer dispatches to AutoDev's typed installer CLI.
+    assert.match(installer, /runtime\/src\/cli\/autodev\.ts/u);
+    assert.match(installer, /autodev\.ts"?\s+install\b/u);
 });

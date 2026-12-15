@@ -39,19 +39,16 @@ import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { filesystemMcpBareToolName, identifySkillRead } from "../src/shared/skill-reads.ts";
-import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
+import { AcpTurnFailure, verifyAcpTurnCompletion, type XacpxTurnEvent } from "../src/xacpx/acp-errors.ts";
 import {
-    acpExecutorProgram,
-    AcpTurnFailure,
     createAcpRoleClient,
     resolveAcpPermissionResponse,
-    resolveXacpxBinaries,
     validateDelegatedRole,
-    validateDelegatedWorkspace,
-    verifyAcpTurnCompletion,
-    XacpxSessionManager,
-    type XacpxTurnEvent
-} from "../src/xacpx/manager.ts";
+    validateDelegatedWorkspace
+} from "../src/xacpx/acp-permissions.ts";
+import { acpExecutorProgram, resolveXacpxBinaries } from "../src/xacpx/acp-session-connect.ts";
+import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";

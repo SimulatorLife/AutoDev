@@ -130,23 +130,28 @@ test("the stored prompt is matched even when the site escapes what it renders as
         true,
         "the escaped backticks of a role prompt still belong to that prompt"
     );
+    const ROCKET_EMOJI = "\u{1F680}";
+
     assert.equal(
-        chatgptStoredPromptMatches("Use the \\_edit\\_ and \\*write\\* tools.", "Use the _edit_ and *write* tools."),
+        chatgptStoredPromptMatches(String.raw`Use the \_edit\_ and \*write\* tools.`, "Use the _edit_ and *write* tools."),
         true,
         "escaped emphasis belongs to the prompt that carried it"
     );
     assert.equal(
-        chatgptStoredPromptMatches("a \\slash and a plain one", "a \\slash and a plain one"),
+        chatgptStoredPromptMatches(String.raw`a \slash and a plain one`, String.raw`a \slash and a plain one`),
         true,
         "a backslash the site did not escape is still the submitted one"
     );
     assert.equal(
-        chatgptStoredPromptMatches("ship it \u{1F680} now", "ship it \u{1F680} now"),
+        chatgptStoredPromptMatches(`ship it ${ROCKET_EMOJI} now`, `ship it ${ROCKET_EMOJI} now`),
         true,
         "a character outside the basic plane is matched by its code units"
     );
     assert.equal(
-        chatgptStoredPromptMatches("Make edits with the \\`filesystem\\` server's \\`edit_file\\`.", "Make edits with the `filesystem` server's `write_file`."),
+        chatgptStoredPromptMatches(
+            "Make edits with the \\`filesystem\\` server's \\`edit_file\\`.",
+            "Make edits with the `filesystem` server's `write_file`."
+        ),
         false,
         "a different prompt is not this prompt"
     );

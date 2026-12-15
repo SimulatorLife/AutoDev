@@ -19,8 +19,9 @@ import {
     setTelemetryExporter,
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
+import { AcpSessionCleanupFailure } from "../src/xacpx/acp-errors.ts";
 import { ExecutorCleanupFailure, ExecutorStartFailure } from "../src/xacpx/executor-supervisor.ts";
-import { AcpSessionCleanupFailure, XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 

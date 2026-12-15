@@ -1,5 +1,6 @@
 "use client";
 
+import { type UsageRefreshPayload, type UsageRefreshQuery } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
@@ -11,7 +12,7 @@ import { ResourceUnavailable } from "../../components/status/ResourceUnavailable
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { usageApiUrl, type UsageRefreshPayload, type UsageRefreshQuery } from "./usage-contract.ts";
+import { usageApiUrl } from "./usage-contract.ts";
 import { ACTIVE_SESSIONS_REFRESH_INTERVAL_MS, HISTORICAL_USAGE_REFRESH_INTERVAL_MS, startUsageRefreshLoop } from "./usage-refresh.ts";
 
 /**

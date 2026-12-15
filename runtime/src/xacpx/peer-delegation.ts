@@ -17,7 +17,8 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import type { XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
-import { type PinnedSessionRecord, type SessionTurnResult, validateDelegatedRole, validateDelegatedWorkspace } from "./manager.ts";
+import type { PinnedSessionRecord, SessionTurnResult } from "./acp-errors.ts";
+import { validateDelegatedRole, validateDelegatedWorkspace } from "./acp-permissions.ts";
 import {
     TERMINAL_XACPX_PEER_STATES,
     type XacpxPeerRequestRecord,

@@ -20,8 +20,9 @@ import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { resolveAcpPermissionResponse } from "../src/xacpx/acp-permissions.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
-import { resolveAcpPermissionResponse, XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 

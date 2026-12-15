@@ -5,9 +5,9 @@ The authenticated Control API client supplies the service credential and actor.
 Incur validates and executes the operation; this route only translates the
 same-origin query string and preserves the Console's no-store response behavior.
 */
+import type { UsageOperationQuery, UsageOperationResponse } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
-import type { UsageOperationQuery, UsageOperationResponse } from "../../../src/features/usage/usage-contract.ts";
 import { fetchUsageOperation, readControlApiConfig } from "../../../src/lib/server/control-api.ts";
 
 export const dynamic = "force-dynamic";

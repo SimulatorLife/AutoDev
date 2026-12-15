@@ -16,6 +16,7 @@ import {
     type UsageOperationResponse,
     type UsageOperationSessionSpansResult,
     type UsageOperationTraceDetailResult,
+    type UsageRefreshQuery,
     type UsageSessionEvidence,
     type UsageSessionQuerySelection,
     type UsageSessionSpanSortDirection
@@ -41,7 +42,7 @@ import {
     type SessionLinkedGoalMcpUsageSummary
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
 import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
-import { usageOperationQueryForSelection, type UsageRefreshQuery } from "../../src/features/usage/usage-contract.ts";
+import { usageOperationQueryForSelection } from "../../src/features/usage/usage-contract.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
 import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
@@ -62,12 +63,12 @@ import {
     fetchSessionDiagnostics,
     fetchUsageOperation
 } from "../../src/lib/server/control-api.ts";
+import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import {
     changeAttributionWindowForSelection,
     type UsageSearchParameters,
     usageViewStateFromSearchParameters
 } from "../../src/lib/server/usage-page-state.ts";
-import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import { ConsolePageShell, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -582,11 +583,12 @@ async function renderGoalDetail(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
+    const goalMcpRequest = config
+        ? fetchUsageOperation({ ...sessionUsageOperationQuery(sessionQuerySelection(state.selection), "goal-usage"), goalId }, config)
+        : Promise.resolve(null);
     const [changeResult, goalMcpResult] = await Promise.all([
         config ? fetchChangeAttribution({ goalId, offset: state.changesOffset }, config) : Promise.resolve(null),
-        config
-            ? fetchUsageOperation({ ...sessionUsageOperationQuery(sessionQuerySelection(state.selection), "goal-usage"), goalId }, config)
-            : Promise.resolve(null)
+        goalMcpRequest
     ]);
     const goalMcpUsage = goalMcpUsageRead(goalMcpResult);
     const range = sessionRange(state.selection);
@@ -1219,9 +1221,9 @@ async function loadLinkedGoalMcpUsage(
                       );
             const usage = goalMcpUsageRead(result);
             const entry: SessionLinkedGoalMcpUsageEntry =
-                usage.evidence !== null
-                    ? { evidence: usage.evidence, unavailableMessage: null }
-                    : { evidence: { status: "unavailable" }, unavailableMessage: usage.unavailableMessage };
+                usage.evidence === null
+                    ? { evidence: { status: "unavailable" }, unavailableMessage: usage.unavailableMessage }
+                    : { evidence: usage.evidence, unavailableMessage: null };
             return [goalId, entry] as const;
         })
     );

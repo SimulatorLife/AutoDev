@@ -1,0 +1,579 @@
+import { type ActiveSession, type AgentApp, type ClientConnection, RequestError, type Stream } from "@agentclientprotocol/sdk";
+import { type AllocationCandidateVerdict, type ClientSurface, isRecord, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
+import type { AcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
+import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
+import {
+    AllocationAttemptRejected,
+    AllocationUnavailableError,
+    isProviderAllocationLimitReason,
+    type ManagedExecutorBinding,
+    ManagedTurnAdmissionDenied
+} from "@simulatorlife/autodev-runtime/router/routing";
+import type { AcpConfigRejection } from "@simulatorlife/autodev-runtime/router/telemetry";
+import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { classifyCliLimit, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
+
+import type { OpencliRoleTaskSpec } from "../providers/opencli-role.ts";
+import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
+import type { AcpCompactionCollector, AcpCompactionObservation } from "./compaction.ts";
+import { ExecutorCleanupFailure } from "./executor-supervisor.ts";
+
+export interface XacpxBinaries {
+    readonly xacpxBin: string;
+    readonly acpxBin: string;
+}
+
+export interface PinnedSessionRecord {
+    readonly sessionId: string;
+    readonly role: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly reasoningEffort: string | null;
+    readonly cwd: string;
+    readonly parentSessionId: string | null;
+    readonly createdAt: string;
+}
+
+export function managedTurnAllocationFailure(session: PinnedSessionRecord, error: unknown, isProvisional: boolean): unknown {
+    if (isProvisional && error instanceof ManagedTurnAdmissionDenied && error.reason !== "session_turn_in_progress") {
+        const reason = isProviderAllocationLimitReason(error.reason) ? error.reason : "candidate_unavailable";
+        return new AllocationAttemptRejected(session, error, reason);
+    }
+    if (isProvisional) return error;
+    if (
+        (error instanceof ManagedTurnAdmissionDenied || error instanceof AllocationAttemptRejected) &&
+        isProviderAllocationLimitReason(error.reason)
+    ) {
+        return new AllocationUnavailableError(error.message, { cause: error, providerLimitReached: true });
+    }
+    return error instanceof AllocationAttemptRejected ? error.cause : error;
+}
+
+export type SessionDispatchPlan =
+    | {
+          readonly kind: "acp";
+          readonly session: PinnedSessionRecord;
+          readonly launch: AcpProviderLaunchSpec;
+          readonly allocation: readonly AllocationCandidateVerdict[];
+      }
+    | {
+          readonly kind: "opencli";
+          readonly session: PinnedSessionRecord;
+          readonly task: OpencliRoleTaskSpec;
+          readonly allocation: readonly AllocationCandidateVerdict[];
+      };
+
+/**
+The executor a dispatch plan runs on: the ACP executor of an ACP turn (a
+model-API provider's chosen host, for one), the site provider of an opencli
+turn. Executor-specific diagnostics key off this, not the routing provider.
+*/
+export function acpPlanExecutor(plan: SessionDispatchPlan): string {
+    return plan.kind === "acp" ? plan.launch.provider : plan.session.provider;
+}
+
+/**
+Token usage a provider reported for one turn; absent fields were not
+reported and stay unavailable rather than zero.
+
+The input is the prompt's total and the two cache counts are the parts
+of that prompt the provider served from its cache and wrote to it.
+*/
+export interface XacpxTurnUsage {
+    readonly input: number | null;
+    readonly output: number | null;
+    readonly cacheRead: number | null;
+    readonly cacheWrite: number | null;
+}
+
+/**
+One session turn's lifecycle, as the manager executes it. Each turn starts
+once and ends once, completed or failed; the session fields are the pinned
+session's own.
+*/
+export type XacpxTurnEvent = {
+    /**
+  Unique per turn; the start and the end of one turn share it.
+  */
+    readonly turnId: string;
+    readonly sessionId: string;
+    readonly parentSessionId: string | null;
+    readonly provider: string;
+    readonly model: string;
+    readonly role: string;
+    /**
+  The directory the session works in.
+  */
+    readonly cwd: string;
+    readonly transport: "acp" | "opencli";
+    readonly clientSurface?: ClientSurface | null;
+    /**
+  The candidates the routing policy walked for this turn: every provider it
+  refused before the one it chose, each with the reason it was refused. The
+  turn's diagnostics trail carries it, so the record of the turn says why the
+  turn went where it went.
+  */
+    readonly allocation?: readonly AllocationCandidateVerdict[];
+} & (
+    | { readonly type: "turn_started" }
+    | {
+          readonly type: "turn_completed";
+          readonly stopReason: string;
+          readonly usage: XacpxTurnUsage | null;
+          /**
+    Where the turn spent its time, waiting for the provider and then on it,
+    or null when the transport measured neither.
+    */
+          readonly phases: ProviderPhaseTiming | null;
+          /**
+    The model the provider confirmed for this turn's session, or null when
+    it confirmed none. It is the provider's own model identity, which is
+    not always the id the Router allocated.
+    */
+          readonly servedModel: string | null;
+      }
+    | {
+          readonly type: "turn_failed";
+          readonly cancelled: boolean;
+          readonly phases: ProviderPhaseTiming | null;
+          /**
+    The model the provider confirmed for this session, or null when
+    it confirmed none.
+    */
+          readonly servedModel: string | null;
+          /**
+      Whether the turn reached a running executor: a live ACP session, or
+      an OpenCLI run handed to its site. False when the executor never
+      started (not installed, failed ACP initialize or session/new), so the
+      failure is a launch failure rather than a failure of the work.
+      */
+          readonly started: boolean;
+          readonly detail: string;
+          readonly failureClass?: string | null;
+          readonly status?: number | null;
+      }
+    | {
+          /**
+    A context compaction the agent reported during the turn.
+
+    The agent owns the context it compacts; the Runtime routes the turn. A
+    compaction is therefore reported alongside the turn rather than as part
+    of it: it is not a request the Runtime made, and it is published on a
+    span of its own.
+    */
+          readonly type: "turn_compaction";
+          readonly compaction: AcpCompactionObservation;
+      }
+);
+
+export interface XacpxTurnEventSink {
+    emit(event: XacpxTurnEvent): void;
+}
+
+/**
+Content-free progress from the actual turn owner, not a synthetic heartbeat.
+*/
+export interface XacpxTurnProgress {
+    readonly at: string;
+    readonly summary: string;
+}
+
+export type TurnProgressObserver = (progress: XacpxTurnProgress) => void;
+
+export const XACPX_STUCK_AFTER_MS = 5 * 60_000;
+export const PROGRESS_REPORT_INTERVAL_MS = 5000;
+export const ACP_CANCEL_GRACE_MS = 5000;
+export const ACP_STARTUP_TIMEOUT_MS = 60_000;
+export const SAFE_CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
+const WHITESPACE_CHARACTER = /\s/u;
+const ACP_AUTHENTICATION_REQUIRED = /^Authentication required\.?$/iu;
+const LINE_BREAKS = /\r?\n/u;
+const MARKDOWN_FENCE_LINE = /^\s*```/u;
+
+export interface PlanSessionRequest {
+    readonly sessionId: string;
+    readonly role: string;
+    readonly cwd: string;
+    readonly systemPrompt: string;
+    readonly promptOrTask: string;
+    readonly repository?: string;
+    readonly parentSessionId?: string | null;
+    readonly authorizedWorkspaceRoot?: string | null;
+    /**
+  The client surface the caller observed at its own ingress, when it observed
+  one. The surface is never inferred from the provider that serves the turn.
+  */
+    readonly clientSurface?: ClientSurface | null;
+}
+
+export interface AcpTransportConnection {
+    readonly target: Stream | AgentApp;
+    isAlive?: () => boolean;
+    close?: () => void | Promise<void>;
+}
+
+export type AcpTransportFactory = (
+    launch: AcpProviderLaunchSpec,
+    receipt?: number,
+    diagnostics?: number,
+    binding?: ManagedExecutorBinding
+) => AcpTransportConnection | Promise<AcpTransportConnection>;
+
+export interface SessionTurnResult {
+    readonly session: PinnedSessionRecord;
+    readonly kind: "acp" | "opencli";
+    readonly outputText: string;
+    readonly stopReason: string;
+    readonly acpSessionId: string | null;
+    readonly conversationId?: string;
+}
+
+/**
+Antigravity's ACP adapter can emit its account-quota banner as an agent
+message followed by end_turn. This is an observed provider failure, not
+a completed task. Match only the full, provider-specific banner; arbitrary
+agent prose, quoted errors and partial results are not CLI diagnostics.
+*/
+const VARIATION_SELECTOR_16 = "\u{FE0F}";
+const WARNING_EMOJI = `⚠${VARIATION_SELECTOR_16}`;
+
+export function isAntigravityQuotaBanner(text: string): boolean {
+    const warningMarkerLength = text.startsWith(WARNING_EMOJI) ? 2 : text.startsWith("⚠") ? 1 : 0;
+    if (warningMarkerLength === 0) return false;
+
+    const quotaMessage = " Individual quota reached. Please upgrade your subscription to increase your limits.";
+    const suffixStart = warningMarkerLength + quotaMessage.length;
+    if (!text.startsWith(quotaMessage, warningMarkerLength)) return false;
+
+    const suffix = text.slice(suffixStart);
+    if (suffix.length === 0) return true;
+
+    const resetPrefix = " Resets in ";
+    if (!suffix.startsWith(resetPrefix) || !suffix.endsWith(".")) return false;
+
+    const durations = suffix.slice(resetPrefix.length, -1);
+    if (durations.length === 0) return false;
+
+    let index = 0;
+    while (index < durations.length) {
+        const numberStart = index;
+        while (index < durations.length && durations[index]! >= "0" && durations[index]! <= "9") {
+            index += 1;
+        }
+        const digitCount = index - numberStart;
+        if (digitCount < 1 || digitCount > 6) return false;
+
+        const unit = durations[index];
+        if (!"hms".includes(unit ?? "")) return false;
+        index += 1;
+    }
+    return true;
+}
+
+export type AcpStartupStage = "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
+export type AcpStartupFailureKind = "deadline" | "cancelled" | "rejected";
+
+export interface AcpCleanupTaskFailure {
+    readonly message: string;
+    readonly failureClass: string | null;
+    readonly partialOutput: string;
+}
+
+export class AcpSessionCleanupFailure extends Error {
+    readonly cleanupReason: string;
+    readonly taskFailure: AcpCleanupTaskFailure | null;
+
+    constructor(
+        cause: unknown,
+        startup?: {
+            stage: AcpStartupStage;
+            kind: AcpStartupFailureKind;
+            error: unknown;
+        },
+        taskFailure?: AcpCleanupTaskFailure | null
+    ) {
+        // Only locally generated fixed diagnostics are exposed; arbitrary
+        // provider stderr, request data and credentials must not enter history.
+        const cleanup = cause instanceof ExecutorCleanupFailure ? cause.reason : "cleanup_unverified";
+        super(`ACP session cleanup failed (${cleanup})${startup ? ` after ${startup.stage} ${startup.kind}` : ""}.`, {
+            cause: startup ? new AggregateError([startup.error, cause], "ACP startup and cleanup failed.") : cause
+        });
+        this.name = "AcpSessionCleanupFailure";
+        this.cleanupReason = cleanup;
+        this.taskFailure = taskFailure ?? null;
+    }
+}
+
+export class AcpTurnFailure extends Error {
+    readonly limit: ProviderLimit | null;
+    readonly partialOutput: string;
+    readonly failureClass: string | null;
+    readonly status: number | null;
+
+    constructor(
+        message: string,
+        limit: ProviderLimit | null = null,
+        partialOutput = "",
+        failureClass: string | null = null,
+        status: number | null = null
+    ) {
+        super(message);
+        this.name = "AcpTurnFailure";
+        this.limit = limit;
+        this.partialOutput = partialOutput;
+        this.failureClass = failureClass;
+        this.status = status;
+    }
+}
+
+/**
+The adapter would not apply the allocated model or effort. It names which,
+so diagnostics distinguish a missing option from an unconfirmed one.
+*/
+export class AcpConfigRejected extends AcpTurnFailure {
+    readonly reason: AcpConfigRejection;
+
+    constructor(message: string, reason: AcpConfigRejection) {
+        super(message, null, "", "invalid_model");
+        this.name = "AcpConfigRejected";
+        this.reason = reason;
+    }
+}
+
+/**
+Startup rejected before task submission, after verified executor cleanup.
+*/
+export class AcpStartupRejected extends AcpTurnFailure {}
+
+/** Recognize the observed Codex adapter's complete diagnostic, not JSON
+embedded in an agent's explanation, code block, or partial answer.
+*/
+function stripCodexWarningPrefix(text: string): string {
+    const warningPrefix = "Warning: Model metadata for `";
+    if (!text.startsWith(warningPrefix)) return text;
+
+    const modelStart = warningPrefix.length;
+    const modelEnd = text.indexOf("`", modelStart);
+    if (modelEnd === -1) return text;
+
+    const modelName = text.slice(modelStart, modelEnd);
+    if (modelName.length === 0 || modelName.includes("\r") || modelName.includes("\n")) return text;
+
+    const warningSuffix = "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
+    const warningEnd = modelEnd + warningSuffix.length;
+    if (!text.startsWith(warningSuffix, modelEnd)) return text;
+
+    let remainderStart = warningEnd;
+    while (remainderStart < text.length && WHITESPACE_CHARACTER.test(text[remainderStart]!)) {
+        remainderStart += 1;
+    }
+    return text.slice(remainderStart);
+}
+
+function codexErrorEnvelope(text: string): { status: number; code: string; body: string } | null {
+    if (text.length > 16_384) return null;
+    const body = stripCodexWarningPrefix(text);
+    try {
+        const value: unknown = JSON.parse(body);
+        if (
+            !isRecord(value) ||
+            value.type !== "error" ||
+            typeof value.status !== "number" ||
+            !Number.isSafeInteger(value.status) ||
+            value.status < 400 ||
+            value.status > 599 ||
+            !isRecord(value.error) ||
+            typeof value.error.code !== "string" ||
+            typeof value.error.message !== "string"
+        )
+            return null;
+        return { status: value.status, code: value.error.code, body };
+    } catch {
+        return null;
+    }
+}
+
+/**
+MiniMax Code's fixed refusals of an unusable OAuth credential store
+(`AUTH_CREDENTIAL_STORE_PERMISSION`, `CREDENTIAL_RECORD_CORRUPT`). Both are
+definitive pre-work provider rejections that persist until the operator
+repairs or re-signs the profile, so they cool the provider down.
+*/
+const MCODE_CREDENTIAL_STORE_FAILURES: ReadonlySet<string> = new Set([
+    "The OAuth credential file permissions are not private.",
+    "The stored OAuth credential record is invalid."
+]);
+const MCODE_BYOK_UPSTREAM_FAILURE =
+    /^MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error: ([1-5]\d{2}) status code \(no body\)$/u;
+
+function isAcpAuthenticationFailure(text: string): boolean {
+    return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
+}
+
+/**
+Extract the most specific diagnostic message from an ACP error.
+`@agentclientprotocol/sdk` wraps uncaught handler errors as JSON-RPC
+`-32603 Internal error` with the underlying text in `data.details` (or
+parsed JSON error payload in `data`).
+*/
+export function acpErrorDetail(error: unknown): string {
+    if (error instanceof RequestError) {
+        if (isRecord(error.data)) {
+            if (typeof error.data.details === "string" && error.data.details.trim()) return error.data.details;
+            if (error.data.type === "error") return JSON.stringify(error.data);
+            if (typeof error.data.message === "string" && error.data.message.trim()) return error.data.message;
+        } else if (typeof error.data === "string" && error.data.trim()) {
+            return error.data;
+        }
+    }
+    return errorMessage(error);
+}
+
+export function classifyAcpError(executor: string, error: unknown, routedProvider?: string): AcpTurnFailure | null {
+    if (error instanceof AcpTurnFailure) return error;
+    if (error instanceof RequestError && error.code === RequestError.authRequired().code)
+        return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+    return classifyAcpDiagnostic(executor, acpErrorDetail(error), routedProvider);
+}
+
+function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
+    const envelope = codexErrorEnvelope(text);
+    if (!envelope) return null;
+    const failureClass = envelope.code === "model_not_found" ? "invalid_model" : classifyProviderFailure(envelope.status, envelope.body);
+    const limit = ["quota_exhausted", "session_limit", "throttled"].includes(failureClass) ? classifyCliLimit(envelope.body) : null;
+    return new AcpTurnFailure(text, limit, "", failureClass);
+}
+
+function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurnFailure | null {
+    const upstreamFailure = MCODE_BYOK_UPSTREAM_FAILURE.exec(text);
+    if (upstreamFailure && upstreamFailure[1] === routedProvider) {
+        const status = Number(upstreamFailure[2]);
+        return new AcpTurnFailure(text, null, "", classifyProviderFailure(status), status);
+    }
+    return MCODE_CREDENTIAL_STORE_FAILURES.has(text) ? new AcpTurnFailure(text, null, "", "authentication") : null;
+}
+
+function classifyAntigravityDiagnostic(text: string): AcpTurnFailure | null {
+    if (text.length <= 256 && isAntigravityQuotaBanner(text)) {
+        const limit = classifyCliLimit(text);
+        if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
+    }
+    // Antigravity can emit progress text earlier in a turn and then append its
+    // standalone quota banner as the final line before stopping with end_turn.
+    // Ignore banners inside open fenced code blocks or quoted prose.
+    const lines = text.split(LINE_BREAKS);
+    let lastNonEmptyIndex = lines.length - 1;
+    while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
+        lastNonEmptyIndex -= 1;
+    }
+    if (lastNonEmptyIndex <= 0) return null;
+    const candidate = lines[lastNonEmptyIndex]!.trim();
+    if (candidate.length > 256 || !isAntigravityQuotaBanner(candidate)) return null;
+    let isInFence = false;
+    for (let index = 0; index < lastNonEmptyIndex; index += 1) {
+        if (MARKDOWN_FENCE_LINE.test(lines[index]!)) isInFence = !isInFence;
+    }
+    if (isInFence) return null;
+    const limit = classifyCliLimit(candidate);
+    if (!limit) return null;
+    const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
+    return new AcpTurnFailure(candidate, limit, partialOutput, "quota_exhausted");
+}
+
+/**
+Provider-specific recognition of complete, fixed provider diagnostics.
+*/
+const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (text: string, routedProvider?: string) => AcpTurnFailure | null>>> = {
+    codex: classifyCodexDiagnostic,
+    mcode: classifyMcodeDiagnostic,
+    antigravity: classifyAntigravityDiagnostic
+};
+
+export function classifyAcpDiagnostic(executor: string, outputText: string, routedProvider?: string): AcpTurnFailure | null {
+    const text = outputText.trim();
+    if (isAcpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+    const providerId = resolveAcpProviderId(executor);
+    return (providerId && PROVIDER_DIAGNOSTIC_CLASSIFIERS[providerId]?.(text, routedProvider)) ?? null;
+}
+
+const PASSTHROUGH_FAILURE_CLASSES: ReadonlySet<string> = new Set([
+    "invalid_model",
+    SIGN_IN_REQUIRED_FAILURE_CLASS,
+    "authentication",
+    "unsupported_request",
+    "request_error"
+]);
+
+export const NON_COOLDOWN_FAILURE_CLASSES: ReadonlySet<string> = new Set(["unsupported_request", "request_error"]);
+
+/**
+The failure class a failed turn is recorded under, or null when the turn
+carries no provider verdict (e.g. an unclassified stop reason).
+*/
+export function turnFailureClass(failureClass: string | null, limit: ProviderLimit | null): string | null {
+    if (!failureClass && !limit) return null;
+    if (failureClass && PASSTHROUGH_FAILURE_CLASSES.has(failureClass)) {
+        return failureClass;
+    }
+    return limit?.limitClass ?? failureClass ?? "upstream_error";
+}
+
+export function verifyAcpTurnCompletion(
+    executor: string,
+    stopReason: string,
+    outputText: string,
+    signal?: AbortSignal,
+    routedProvider?: string
+): void {
+    if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
+    const diagnostic = classifyAcpDiagnostic(executor, outputText, routedProvider);
+    if (diagnostic) throw diagnostic;
+    // ACP distinguishes end_turn from cancellation, token/request limits
+    // and refusal. A transport response is not itself a successful task.
+    if (stopReason !== "end_turn") throw new AcpTurnFailure(`ACP turn ended without completion (stopReason: ${stopReason}).`, null, outputText);
+}
+
+export interface LiveOpencliSessionHandle {
+    readonly repository: string;
+    conversationId: string | null;
+    active: { controller: AbortController; settled: Promise<void> } | null;
+    /**
+  Conversation outcome is uncertain: refuse further follow-ups on this session.
+  */
+    uncertain: boolean;
+    /**
+  Subprocess cleanup is unverified: requires recovery before releasing scope.
+  */
+    cleanupUncertain: boolean;
+}
+
+export interface LiveAcpSessionHandle {
+    readonly transport: AcpTransportConnection;
+    readonly executorId?: string;
+    readonly connection: ClientConnection;
+    readonly activeSession: ActiveSession;
+    readonly acpSessionId: string;
+    /**
+  The compactions this session's agent reported.
+
+  The collector lives with the session and not with the turn, because a
+  compaction may be reported across a turn boundary: the agent can announce
+  the compaction in one turn and complete it in the next.
+  */
+    readonly compactions: AcpCompactionCollector;
+    /**
+  The model the provider confirmed for this session, or null when it
+  confirmed none.
+
+  It is the provider's own model identity, which is not always the id the
+  Router allocated: an adapter may split a compound id into a model and a
+  reasoning effort, or name the model by a family alias. It is published as
+  the served model, and it is never inferred from the requested one.
+  */
+    readonly servedModel: string | null;
+    readonly systemPrompt: string;
+    readonly injectSystemPromptOnFirstTurn: boolean;
+    promptSent: boolean;
+}

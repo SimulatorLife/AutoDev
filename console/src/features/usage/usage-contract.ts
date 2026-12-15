@@ -1,23 +1,12 @@
 /**
+The Console's own same-origin Usage request path.
+
 The Usage request and response contract is owned by `@simulatorlife/autodev-core`
 and validated against Incur's OpenAPI specification at the server client seam.
-This module keeps browser callers on that contract without importing server modules.
+This module owns only the URL the Console's route reads; the contract itself
+is imported from its owner, so no module holds a second home for it.
 */
 import type { UsageOperationQuery as UsageQuery } from "@simulatorlife/autodev-core";
-
-export {
-    type UsageOperationQuery,
-    type UsageOperationQueryFor,
-    usageOperationQueryForSelection,
-    type UsageOperationResponse,
-    type UsageOperationScope,
-    type UsageRefreshPayload,
-    type UsageRefreshQuery,
-    type UsageRefreshScope,
-    type UsageResponseFor,
-    type UsageScopedPanelResponse,
-    type UsageWorkspaceRequestSource
-} from "@simulatorlife/autodev-core";
 
 /**
 Serialize the generated operation input for the Console's same-origin route.

@@ -34,10 +34,7 @@ test("global MCP projection targets follow installed CLI harnesses", () => {
 });
 
 function runInstallerEntrypoint(arguments_: string[], isPackageScript = false): SpawnSyncReturns<string> {
-    return spawnSync(
-        isPackageScript ? "pnpm" : "bash",
-        [...(isPackageScript ? ["run", "install:autodev"] : [installerScriptPath]), ...arguments_],
-        {
+    return spawnSync(isPackageScript ? "pnpm" : "bash", [...(isPackageScript ? ["run", "install:autodev"] : [installerScriptPath]), ...arguments_], {
         cwd: repositoryRoot,
         env: {
             ...process.env,

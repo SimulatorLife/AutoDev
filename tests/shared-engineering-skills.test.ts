@@ -81,7 +81,7 @@ test("shared navigation selects available capabilities rather than mandating a p
     assert.match(prompt, /language-aware analysis/i);
     assert.match(prompt, /authorized alternative/i);
     assert.match(prompt, /deterministic filesystem discovery/i);
-    assert.match(prompt, /excludePatterns.*search_files.*directory_tree/u);
+    assert.match(prompt, /exclude common gitignore directories/u);
     assert.match(prompt, /Omit an exclusion or search the relevant directory directly/u);
 });
 

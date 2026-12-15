@@ -375,11 +375,19 @@ const usageOperationTraceIdSchema = z
     .string()
     .regex(/^(?!0{32}$)[0-9a-f]{32}$/iu)
     .refine(isOpenTelemetryTraceId);
+function hasControlCharacter(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code === 0x7f || code <= 0x1f) return true;
+    }
+    return false;
+}
+
 const usageSessionLabelSchema = z
     .string()
     .min(1)
     .max(128)
-    .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value));
+    .refine((value) => !hasControlCharacter(value));
 const usageSessionSpanSchema = z.strictObject({
     spanId: usageOperationSpanIdSchema,
     traceId: usageOperationTraceIdSchema,
@@ -411,43 +419,35 @@ const usageSessionSpanSchema = z.strictObject({
     hopTo: usageSessionLabelSchema.nullable(),
     hopReason: usageSessionLabelSchema.nullable()
 });
+const usageSessionToolCallRowSchema = z
+    .strictObject({
+        server: usageSessionLabelSchema.nullable(),
+        tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/u),
+        calls: z.number().int().positive(),
+        errors: z.number().int().nonnegative()
+    })
+    .refine((row) => row.errors <= row.calls);
 const usageSessionToolCallBreakdownSchema = z.union([
     z.strictObject({ status: z.literal("unavailable") }),
     z.strictObject({
         status: z.literal("observed"),
         partial: z.boolean(),
-        rows: z
-            .array(
-                z
-                    .strictObject({
-                        server: usageSessionLabelSchema.nullable(),
-                        tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/u),
-                        calls: z.number().int().positive(),
-                        errors: z.number().int().nonnegative()
-                    })
-                    .refine((row) => row.errors <= row.calls)
-            )
-            .max(500)
-            .readonly()
+        rows: z.array(usageSessionToolCallRowSchema).max(500).readonly()
     })
 ]);
+const usageSessionSkillReadRowSchema = z
+    .strictObject({
+        skill: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u),
+        reads: z.number().int().nonnegative(),
+        errors: z.number().int().nonnegative()
+    })
+    .refine((row) => row.reads + row.errors > 0);
 const usageSessionSkillReadBreakdownSchema = z.union([
     z.strictObject({ status: z.literal("unavailable") }),
     z.strictObject({
         status: z.literal("observed"),
         partial: z.boolean(),
-        rows: z
-            .array(
-                z
-                    .strictObject({
-                        skill: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u),
-                        reads: z.number().int().nonnegative(),
-                        errors: z.number().int().nonnegative()
-                    })
-                    .refine((row) => row.reads + row.errors > 0)
-            )
-            .max(500)
-            .readonly()
+        rows: z.array(usageSessionSkillReadRowSchema).max(500).readonly()
     })
 ]);
 const usageOperationSessionPageSchema = z
@@ -476,7 +476,8 @@ const usageOperationSessionPageSchema = z
         if (end > page.total) {
             context.addIssue({ code: "custom", path: ["spans"], message: "The session span page cannot extend beyond its total." });
         }
-        if (!page.partial && page.hasMore !== end < page.total) {
+        const shouldHaveMore = end < page.total;
+        if (!page.partial && page.hasMore !== shouldHaveMore) {
             context.addIssue({ code: "custom", path: ["hasMore"], message: "The session span page has an inconsistent hasMore value." });
         }
     });

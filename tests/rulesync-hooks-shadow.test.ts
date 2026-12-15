@@ -182,7 +182,7 @@ test("portable config keeps hooks in Rulesync and install uses typed materializa
     const portable = parse(readFileSync(portableConfigPath, "utf8")) as Record<string, unknown>;
     assert.equal(Object.hasOwn(portable, "hooks"), false);
     assert.match(readFileSync(join(repositoryRoot, "rulesync.jsonc"), "utf8"), /"hooks"/);
-    assert.match(readFileSync(join(repositoryRoot, "scripts", "install.sh"), "utf8"), /src\/cli\/install\.ts/);
+    assert.match(readFileSync(join(repositoryRoot, "scripts", "install.sh"), "utf8"), /runtime\/src\/cli\/autodev\.ts/u);
     const materializer = readFileSync(join(repositoryRoot, "runtime/src/platform/install-materializer.ts"), "utf8");
     assert.match(materializer, /config\.autodev\.toml/);
     assert.match(materializer, /runCompose/);

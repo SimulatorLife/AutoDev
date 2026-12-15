@@ -18,7 +18,7 @@ import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
-import { createAcpRoleClient } from "../src/xacpx/manager.ts";
+import { createAcpRoleClient } from "../src/xacpx/acp-permissions.ts";
 
 const MODEL = "gpt-5.4";
 const ROOT_PROMPT = "Check which delegation tools are available.";

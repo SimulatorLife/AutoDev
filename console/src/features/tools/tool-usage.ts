@@ -1,6 +1,4 @@
-import type { ToolCatalogItem, ToolUsageEvidence } from "@simulatorlife/autodev-core";
-
-import type { UsageScopedPanelResponse } from "../usage/usage-contract.ts";
+import type { ToolCatalogItem, ToolUsageEvidence, UsageScopedPanelResponse } from "@simulatorlife/autodev-core";
 
 type ToolUsageSource = Extract<UsageScopedPanelResponse, { readonly scope: "tool-usage" }>["source"];
 type AvailableToolUsageSource = Extract<ToolUsageSource, { readonly kind: "available" }>;

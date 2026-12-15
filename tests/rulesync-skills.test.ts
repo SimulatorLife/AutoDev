@@ -395,7 +395,9 @@ test("Rulesync check detects edited, stale, and missing generated skills", () =>
 test("installer delegates repository skill generation and checking to typed materialization", () => {
     const installer = readFileSync(installerPath, "utf8");
     const materializer = readFileSync(join(repositoryRoot, "runtime/src/platform/install-materializer.ts"), "utf8");
-    assert.match(installer, /src\/cli\/install\.ts/);
+    // The installer dispatches to AutoDev's typed installer CLI.
+    assert.match(installer, /runtime\/src\/cli\/autodev\.ts/u);
+    assert.match(installer, /autodev\.ts"?\s+install\b/u);
     assert.match(materializer, /rulesync\.jsonc/);
     assert.match(materializer, /runRulesyncGitignore/);
     // Skills are read only from their installed link; the runtime tree carries

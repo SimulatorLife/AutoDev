@@ -9,8 +9,8 @@ import {
     type UsageFilterSelection,
     type UsageOperationFailure,
     type UsageOperationResponse,
-    type UsageSessionQuerySelection,
     usageOperationResponseSchema,
+    type UsageSessionQuerySelection,
     type UsageSnapshot
 } from "@simulatorlife/autodev-core";
 import { OpenLITUsageClient, type OpenLITUsageResult } from "@simulatorlife/autodev-data/usage";
@@ -60,7 +60,12 @@ const usageFilterValuesSchema = z
     .default([])
     .transform((entries) => [...new Set(entries.map((value) => value.trim()).filter(Boolean))].slice(0, 32).map((value) => value.slice(0, 256)));
 const usageDateInputSchema = z.string().max(64).optional();
-const usageOperationRangeSchema = z.enum(USAGE_OPERATION_RANGES).catch("24H").default("24H");
+const usageOperationRangeSchema = z
+    .preprocess(
+        (value) => (typeof value === "string" && (USAGE_OPERATION_RANGES as readonly string[]).includes(value) ? value : "24H"),
+        z.enum(USAGE_OPERATION_RANGES)
+    )
+    .default("24H");
 const usageSessionIdSchema = z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u)
@@ -76,6 +81,152 @@ const usageSpanIdSchema = z
 const usageSessionLimitSchema = z.number().int().min(1).max(200).default(50);
 const usageSessionOffsetSchema = z.number().int().min(0).max(100_000).default(0);
 const usageSessionSortDirectionSchema = z.enum(["desc", "asc"]).default("desc");
+
+const DASHBOARD_READ_SCOPES: ReadonlySet<string> = new Set([SCOPE_SNAPSHOT, SCOPE_DASHBOARD_READ, SCOPE_DASHBOARD_REFRESH]);
+const DIRECT_TELEMETRY_SCOPES: ReadonlySet<string> = new Set([SCOPE_SESSION_SPANS, SCOPE_GOAL_USAGE, SCOPE_TRACE_DETAIL]);
+
+interface UsageRefineFlags {
+    readonly hasFilters: boolean;
+    readonly hasCustomDate: boolean;
+    readonly hasNonDefaultPagination: boolean;
+    readonly hasSessionIdentity: boolean;
+    readonly hasGoalIdentity: boolean;
+    readonly hasSpanIdentity: boolean;
+}
+
+function hasInvalidCustomDates(startDate: string | undefined, endDate: string | undefined): boolean {
+    return [startDate, endDate].some((value) => value !== undefined && value.trim() !== "" && !DATE_ONLY_PATTERN.test(value.trim()));
+}
+
+function refineSessionSpansScope(
+    options: {
+        readonly range: string;
+        readonly startDate?: string | undefined;
+        readonly endDate?: string | undefined;
+        readonly waitForResult: boolean;
+    },
+    flags: UsageRefineFlags,
+    context: z.RefinementCtx
+): void {
+    if (!flags.hasSessionIdentity) {
+        context.addIssue({ code: "custom", path: ["sessionId"], message: "Session spans require a valid session id." });
+    }
+    if (
+        flags.hasGoalIdentity ||
+        flags.hasSpanIdentity ||
+        flags.hasFilters ||
+        options.range === "ACTIVE_SESSIONS" ||
+        (flags.hasCustomDate && options.range !== "CUSTOM") ||
+        options.waitForResult === false
+    ) {
+        context.addIssue({
+            code: "custom",
+            path: ["scope"],
+            message: "Session spans accept only a session id, historical range, and page options."
+        });
+    }
+    if (options.range === "CUSTOM" && hasInvalidCustomDates(options.startDate, options.endDate)) {
+        context.addIssue({ code: "custom", path: ["startDate"], message: "A custom session range must use YYYY-MM-DD dates." });
+    }
+}
+
+function refineGoalUsageScope(
+    options: {
+        readonly range: string;
+        readonly startDate?: string | undefined;
+        readonly endDate?: string | undefined;
+        readonly waitForResult: boolean;
+    },
+    flags: UsageRefineFlags,
+    context: z.RefinementCtx
+): void {
+    if (!flags.hasGoalIdentity) {
+        context.addIssue({ code: "custom", path: ["goalId"], message: "Goal usage requires a valid goal id." });
+    }
+    if (
+        flags.hasSpanIdentity ||
+        flags.hasFilters ||
+        flags.hasNonDefaultPagination ||
+        options.range === "ACTIVE_SESSIONS" ||
+        (flags.hasCustomDate && options.range !== "CUSTOM") ||
+        options.waitForResult === false
+    ) {
+        context.addIssue({
+            code: "custom",
+            path: ["scope"],
+            message: "Goal usage accepts a goal id, optional session binding, and historical range."
+        });
+    }
+    if (options.range === "CUSTOM" && hasInvalidCustomDates(options.startDate, options.endDate)) {
+        context.addIssue({ code: "custom", path: ["startDate"], message: "A custom goal range must use YYYY-MM-DD dates." });
+    }
+}
+
+function refineTraceOrGeneralScope(
+    options: { readonly scope: string; readonly range: string; readonly waitForResult: boolean },
+    flags: UsageRefineFlags,
+    context: z.RefinementCtx
+): void {
+    if (options.scope === SCOPE_TRACE_DETAIL) {
+        if (!flags.hasSpanIdentity) {
+            context.addIssue({ code: "custom", path: ["spanId"], message: "Trace detail requires a valid selected span id." });
+        }
+        if (
+            flags.hasSessionIdentity ||
+            flags.hasGoalIdentity ||
+            flags.hasFilters ||
+            flags.hasCustomDate ||
+            flags.hasNonDefaultPagination ||
+            options.range !== "24H" ||
+            options.waitForResult === false
+        ) {
+            context.addIssue({ code: "custom", path: ["scope"], message: "Trace detail accepts only a selected span id." });
+        }
+        return;
+    }
+    if (flags.hasSessionIdentity || flags.hasGoalIdentity || flags.hasSpanIdentity || flags.hasNonDefaultPagination) {
+        context.addIssue({
+            code: "custom",
+            path: ["scope"],
+            message: "Session, goal, span, and page options are valid only for their corresponding Usage scope."
+        });
+    }
+}
+
+function refineProviderOrToolScope(
+    options: {
+        readonly scope: string;
+        readonly provider: readonly string[];
+        readonly startDate?: string | undefined;
+        readonly endDate?: string | undefined;
+    },
+    context: z.RefinementCtx
+): void {
+    if (options.scope === SCOPE_PROVIDER_USAGE) {
+        const provider = options.provider[0];
+        if (provider === undefined || options.provider.length !== 1 || provider.length > 128 || !PROVIDER_ID_PATTERN.test(provider)) {
+            context.addIssue({
+                code: "custom",
+                path: ["provider"],
+                message: "A provider scope must name exactly one valid provider id."
+            });
+        }
+        return;
+    }
+    if (options.scope !== SCOPE_TOOL_USAGE) return;
+    for (const [name, value] of [
+        ["startDate", options.startDate],
+        ["endDate", options.endDate]
+    ] as const) {
+        if (value !== undefined && value !== "" && !DATE_ONLY_PATTERN.test(value)) {
+            context.addIssue({
+                code: "custom",
+                path: [name],
+                message: "A tool Usage window must use YYYY-MM-DD dates."
+            });
+        }
+    }
+}
 
 export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolicy(
     z
@@ -101,116 +252,25 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
             sortDirection: usageSessionSortDirectionSchema.describe("Session span order; defaults to descending.")
         })
         .superRefine((options, context) => {
-            if (options.range === "ACTIVE_SESSIONS" && [SCOPE_SNAPSHOT, SCOPE_DASHBOARD_READ, SCOPE_DASHBOARD_REFRESH].includes(options.scope)) {
+            if (options.range === "ACTIVE_SESSIONS" && DASHBOARD_READ_SCOPES.has(options.scope)) {
                 context.addIssue({
                     code: "custom",
                     path: ["range"],
                     message: "The ACTIVE_SESSIONS range is only valid for the active-session view."
                 });
             }
-            const hasFilters = [options.workspace, options.provider, options.model, options.agent, options.skill].some((values) => values.length > 0);
-            const hasCustomDate = [options.startDate, options.endDate].some((value) => value !== undefined && value.trim() !== "");
-            const hasNonDefaultPagination = options.limit !== 50 || options.offset !== 0 || options.sortDirection !== "desc";
-            const hasSessionIdentity = options.sessionId !== undefined;
-            const hasGoalIdentity = options.goalId !== undefined;
-            const hasSpanIdentity = options.spanId !== undefined;
-            if (options.scope === SCOPE_SESSION_SPANS) {
-                if (!hasSessionIdentity) {
-                    context.addIssue({ code: "custom", path: ["sessionId"], message: "Session spans require a valid session id." });
-                }
-                if (
-                    hasGoalIdentity ||
-                    hasSpanIdentity ||
-                    hasFilters ||
-                    options.range === "ACTIVE_SESSIONS" ||
-                    (options.range !== "CUSTOM" && hasCustomDate) ||
-                    options.waitForResult === false
-                ) {
-                    context.addIssue({
-                        code: "custom",
-                        path: ["scope"],
-                        message: "Session spans accept only a session id, historical range, and page options."
-                    });
-                }
-                if (
-                    options.range === "CUSTOM" &&
-                    [options.startDate, options.endDate].some(
-                        (value) => value !== undefined && value.trim() !== "" && !DATE_ONLY_PATTERN.test(value.trim())
-                    )
-                ) {
-                    context.addIssue({ code: "custom", path: ["startDate"], message: "A custom session range must use YYYY-MM-DD dates." });
-                }
-            } else if (options.scope === SCOPE_GOAL_USAGE) {
-                if (!hasGoalIdentity) {
-                    context.addIssue({ code: "custom", path: ["goalId"], message: "Goal usage requires a valid goal id." });
-                }
-                if (
-                    hasSpanIdentity ||
-                    hasFilters ||
-                    hasNonDefaultPagination ||
-                    options.range === "ACTIVE_SESSIONS" ||
-                    (options.range !== "CUSTOM" && hasCustomDate) ||
-                    options.waitForResult === false
-                ) {
-                    context.addIssue({
-                        code: "custom",
-                        path: ["scope"],
-                        message: "Goal usage accepts a goal id, optional session binding, and historical range."
-                    });
-                }
-                if (
-                    options.range === "CUSTOM" &&
-                    [options.startDate, options.endDate].some(
-                        (value) => value !== undefined && value.trim() !== "" && !DATE_ONLY_PATTERN.test(value.trim())
-                    )
-                ) {
-                    context.addIssue({ code: "custom", path: ["startDate"], message: "A custom goal range must use YYYY-MM-DD dates." });
-                }
-            } else if (options.scope === SCOPE_TRACE_DETAIL) {
-                if (!hasSpanIdentity) {
-                    context.addIssue({ code: "custom", path: ["spanId"], message: "Trace detail requires a valid selected span id." });
-                }
-                if (
-                    hasSessionIdentity ||
-                    hasGoalIdentity ||
-                    hasFilters ||
-                    hasCustomDate ||
-                    hasNonDefaultPagination ||
-                    options.range !== "24H" ||
-                    options.waitForResult === false
-                ) {
-                    context.addIssue({ code: "custom", path: ["scope"], message: "Trace detail accepts only a selected span id." });
-                }
-            } else if (hasSessionIdentity || hasGoalIdentity || hasSpanIdentity || hasNonDefaultPagination) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["scope"],
-                    message: "Session, goal, span, and page options are valid only for their corresponding Usage scope."
-                });
-            }
-            if (options.scope === SCOPE_PROVIDER_USAGE) {
-                const provider = options.provider[0];
-                if (provider === undefined || options.provider.length !== 1 || provider.length > 128 || !PROVIDER_ID_PATTERN.test(provider)) {
-                    context.addIssue({
-                        code: "custom",
-                        path: ["provider"],
-                        message: "A provider scope must name exactly one valid provider id."
-                    });
-                }
-            } else if (options.scope === SCOPE_TOOL_USAGE) {
-                for (const [name, value] of [
-                    ["startDate", options.startDate],
-                    ["endDate", options.endDate]
-                ] as const) {
-                    if (value !== undefined && value !== "" && !DATE_ONLY_PATTERN.test(value)) {
-                        context.addIssue({
-                            code: "custom",
-                            path: [name],
-                            message: "A tool Usage window must use YYYY-MM-DD dates."
-                        });
-                    }
-                }
-            }
+            const flags: UsageRefineFlags = {
+                hasFilters: [options.workspace, options.provider, options.model, options.agent, options.skill].some((values) => values.length > 0),
+                hasCustomDate: [options.startDate, options.endDate].some((value) => value !== undefined && value.trim() !== ""),
+                hasNonDefaultPagination: options.limit !== 50 || options.offset !== 0 || options.sortDirection !== "desc",
+                hasSessionIdentity: options.sessionId !== undefined,
+                hasGoalIdentity: options.goalId !== undefined,
+                hasSpanIdentity: options.spanId !== undefined
+            };
+            if (options.scope === SCOPE_SESSION_SPANS) refineSessionSpansScope(options, flags, context);
+            else if (options.scope === SCOPE_GOAL_USAGE) refineGoalUsageScope(options, flags, context);
+            else refineTraceOrGeneralScope(options, flags, context);
+            refineProviderOrToolScope(options, context);
         }),
     { readOnly: true }
 );
@@ -738,7 +798,7 @@ export function createUsageOperationDefinition(
         run: async ({ options: input, request, mcp }) => {
             if (input.scope === SCOPE_ACTIVE_SESSIONS_REFRESH) return activeSessionsRefreshResponse(now());
             const signal = request?.signal ?? mcp?.signal;
-            if (input.scope === SCOPE_SESSION_SPANS || input.scope === SCOPE_GOAL_USAGE || input.scope === SCOPE_TRACE_DETAIL) {
+            if (DIRECT_TELEMETRY_SCOPES.has(input.scope)) {
                 throwIfUsageReadAborted(signal);
                 const client = openLITUsageClientFor(environment);
                 const operationNow = new Date(now());

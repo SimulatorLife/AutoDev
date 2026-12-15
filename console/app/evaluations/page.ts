@@ -16,7 +16,7 @@ import {
 } from "../../src/features/evaluations/evaluations-url.ts";
 import { EvaluationsView, type EvaluationTraceLookup } from "../../src/features/evaluations/EvaluationsView.ts";
 import { singleQueryValue } from "../../src/lib/routes.ts";
-import { controlApiFailureCode, fetchEvaluations, fetchUsageOperation, type ControlApiResult } from "../../src/lib/server/control-api.ts";
+import { controlApiFailureCode, type ControlApiResult, fetchEvaluations, fetchUsageOperation } from "../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -25,10 +25,12 @@ interface EvaluationsPageProperties {
     readonly searchParams?: Promise<Record<string, string | readonly string[] | undefined>>;
 }
 
+const HTTP_ERROR_KIND = "http-error";
+
 function evaluationTraceState(result: ControlApiResult<UsageOperationResponse> | null): EvaluationTraceLookup {
     if (result === null) return { kind: "not-configured" };
     if (result.kind === "unauthorized") return { kind: "unauthorized" };
-    if (result.kind === "http-error") return { kind: "http-error", status: result.status };
+    if (result.kind === HTTP_ERROR_KIND) return { kind: HTTP_ERROR_KIND, status: result.status };
     if (result.kind !== "ok" || result.data.scope !== "trace-detail") return { kind: "unavailable" };
     switch (result.data.result.kind) {
         case "ok": {
@@ -46,8 +48,8 @@ function evaluationTraceState(result: ControlApiResult<UsageOperationResponse> |
         case "unauthorized": {
             return { kind: "unauthorized" };
         }
-        case "http-error": {
-            return { kind: "http-error", status: result.data.result.status };
+        case HTTP_ERROR_KIND: {
+            return { kind: HTTP_ERROR_KIND, status: result.data.result.status };
         }
         default: {
             return { kind: "unavailable" };

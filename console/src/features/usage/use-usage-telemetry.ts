@@ -1,8 +1,9 @@
 "use client";
 
+import { type UsageOperationQuery, type UsageScopedPanelResponse } from "@simulatorlife/autodev-core";
 import { useEffect, useState } from "react";
 
-import { usageApiUrl,type UsageOperationQuery, type UsageScopedPanelResponse } from "./usage-contract.ts";
+import { usageApiUrl } from "./usage-contract.ts";
 
 /**
 What the browser knows about a scoped telemetry read.

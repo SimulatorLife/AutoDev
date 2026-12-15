@@ -1,5 +1,6 @@
+import type { UsageScopedPanelResponse } from "@simulatorlife/autodev-core";
+
 import { NOT_OBSERVED_STATUS } from "../../../components/status/StatusBadge.ts";
-import type { UsageScopedPanelResponse } from "../../usage/usage-contract.ts";
 
 type ProviderUsageSource = Extract<UsageScopedPanelResponse, { readonly scope: "provider-usage" }>["source"];
 

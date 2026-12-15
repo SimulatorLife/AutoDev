@@ -31094,9 +31094,9 @@ export interface operations {
                     */
                     permissionsSource?: string;
                     /**
-                     * @description Check whether the composed config matches the output file.
-                     * @default false
-                     */
+                    @description Check whether the composed config matches the output file.
+                    @default false
+                    */
                     check?: boolean;
                 };
             };
@@ -32990,9 +32990,9 @@ export interface operations {
                     */
                     enrollment: string;
                     /**
-                     * @description Reason recorded with the revocation.
-                     * @default Revoked by operator.
-                     */
+                    @description Reason recorded with the revocation.
+                    @default Revoked by operator.
+                    */
                     reason?: string;
                 };
             };
@@ -33179,18 +33179,18 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Workspace checkout to inspect; defaults to the current working directory.
-                     * @default .
-                     */
+                    @description Workspace checkout to inspect; defaults to the current working directory.
+                    @default .
+                    */
                     checkoutRoot?: string;
                     /**
                     @description Adapter module path to generate inside the checkout.
                     */
                     scaffold?: string;
                     /**
-                     * @description Export name used by a generated adapter scaffold.
-                     * @default createGame
-                     */
+                    @description Export name used by a generated adapter scaffold.
+                    @default createGame
+                    */
                     factory?: string;
                 };
             };
@@ -33414,9 +33414,9 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Workspace checkout to inspect; defaults to the current working directory.
-                     * @default .
-                     */
+                    @description Workspace checkout to inspect; defaults to the current working directory.
+                    @default .
+                    */
                     checkoutRoot?: string;
                 };
             };
@@ -33521,9 +33521,9 @@ export interface operations {
                     */
                     area?: ("runtime" | "config" | "gateway" | "identity" | "routing" | "xacpx" | "commands" | "goals" | "workspaces" | "browser")[];
                     /**
-                     * @description Resume an interrupted run; use --no-resume to re-run every check.
-                     * @default true
-                     */
+                    @description Resume an interrupted run; use --no-resume to re-run every check.
+                    @default true
+                    */
                     resume?: boolean;
                 };
             };

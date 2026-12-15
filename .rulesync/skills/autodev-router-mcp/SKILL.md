@@ -1,10 +1,7 @@
 ---
 name: autodev-router-mcp
-description: >-
-  AutoDev-only. Use when inspecting provider eligibility or changing provider
-  priority, model, or reasoning-effort settings through the internal AutoDev
-  MCP before delegation, including a request to route one XACPX child to a
-  specific provider. Keeps Router changes separate from task creation.
+description: AutoDev-only. Use when inspecting provider eligibility or changing provider priority, model, or reasoning-effort settings through the internal AutoDev MCP before delegation, including a request to route one XACPX child to a specific provider. Keeps Router changes separate from task creation.
+targets: []
 ---
 
 # AutoDev Router MCP

@@ -454,8 +454,10 @@ function shouldRejectViewerMutation(
         ...(resource !== null && { resource }),
         ...(isMissingRequiredRole && {
             reason:
-                auditPolicy?.failureReason?.(403, isHostAdminRequired ? "autodev_control_api_host_admin_required" : "autodev_control_api_forbidden") ??
-                (isHostAdminRequired ? "host_admin_required" : "operator_required")
+                auditPolicy?.failureReason?.(
+                    403,
+                    isHostAdminRequired ? "autodev_control_api_host_admin_required" : "autodev_control_api_forbidden"
+                ) ?? (isHostAdminRequired ? "host_admin_required" : "operator_required")
         })
     });
     if (isHostAdminRequired && actor.hostAdmin !== true) {
