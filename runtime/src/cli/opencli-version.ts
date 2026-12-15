@@ -149,7 +149,25 @@ export function withOpencliPatchEntry(workspaceYaml: string, key: string, patchP
     for (const existing of patchedDependenciesOf(document).keys())
         if (existing !== key && existing.startsWith(`${OPENCLI_PACKAGE}@`)) block.delete(existing);
     block.set(key, patchPath);
-    return document.toString();
+    return document.toString({ indent: workspaceIndent(workspaceYaml) });
+}
+
+/**
+The indentation width a workspace file uses.
+
+The YAML writer re-indents every block it writes back, so a file that keeps
+its own shape has to be written with the width it was read at: a four-space
+workspace file read and rewritten at the writer's own two-space default
+would come back reformatted.
+*/
+const LEADING_SPACES_BEFORE_TOKEN = /^([ ]+)\S/u;
+
+function workspaceIndent(workspaceYaml: string): number {
+    for (const line of workspaceYaml.split("\n")) {
+        const match = LEADING_SPACES_BEFORE_TOKEN.exec(line);
+        if (match?.[1]) return match[1].length;
+    }
+    return 2;
 }
 
 /**

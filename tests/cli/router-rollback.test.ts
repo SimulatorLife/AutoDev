@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { runMain } from "@simulatorlife/autodev-runtime/cli";
 import { ingressControlSocketPath, ingressControlTokenFile, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform";
 import { generationIdForRelease, uniqueGenerationId } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
+
+import { createAutoDevelopmentRootCli } from "../../runtime/src/cli/root.ts";
 
 const TOKEN = "t".repeat(48);
 
@@ -73,21 +74,36 @@ async function withIngress(status: Record<string, unknown>, run: (recorded: Reco
     }
 }
 
-async function captureStdout(run: () => Promise<unknown>): Promise<string> {
+interface CliResult {
+    readonly exitCode: number;
+    readonly output: string;
+}
+
+/**
+Run the canonical CLI in this process.
+
+The CLI reports a failed command through its exit hook, so the hook is
+captured here rather than ending the process: the test observes the refusal
+and the command's own output instead of losing the run to an exit.
+*/
+async function serve(argv: readonly string[]): Promise<CliResult> {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    let exitCode = 0;
     const output: string[] = [];
-    const originalWrite = process.stdout.write;
-    // Only the command's own text: the test runner's reporter shares stdout
-    // and writes serialized buffers.
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        if (typeof chunk === "string") output.push(chunk);
-        return true;
-    }) as typeof process.stdout.write;
     try {
-        await run();
+        await createAutoDevelopmentRootCli().serve([...argv], {
+            stdout: (chunk: string) => {
+                output.push(chunk);
+            },
+            exit: (code: number) => {
+                exitCode = code;
+            }
+        });
+        return { exitCode: process.exitCode ?? exitCode, output: output.join("") };
     } finally {
-        process.stdout.write = originalWrite;
+        process.exitCode = previousExitCode;
     }
-    return output.join("");
 }
 
 test("router rollback reactivates the retained release through the authenticated control socket", async () => {
@@ -103,12 +119,9 @@ test("router rollback reactivates the retained release through the authenticated
             ]
         },
         async (recorded) => {
-            let exitCode: unknown;
-            const output = await captureStdout(async () => {
-                exitCode = await runMain(["router", "rollback"]);
-            });
-            assert.equal(exitCode, 0);
-            assert.deepEqual(JSON.parse(output), {
+            const result = await serve(["router", "rollback", "--json"]);
+            assert.equal(result.exitCode, 0, result.output);
+            assert.deepEqual(JSON.parse(result.output), {
                 activeGenerationId: "src-old.2",
                 retiringGenerationId: "src-new"
             });
@@ -136,7 +149,9 @@ test("router rollback refuses when the ingress retains no prior generation", asy
             generations: [{ id: "src-new", state: "active", inFlight: 0 }]
         },
         async (recorded) => {
-            await assert.rejects(async () => runMain(["router", "rollback"]), /retains no prior generation/u);
+            const result = await serve(["router", "rollback"]);
+            assert.notEqual(result.exitCode, 0);
+            assert.match(result.output, /retains no prior generation/u);
             assert.deepEqual(
                 recorded.map((request) => request.path),
                 ["/v1/status"]
@@ -150,7 +165,9 @@ test("router rollback refuses without the installed ingress control secret", asy
     const previous = process.env.CODEX_HOME;
     process.env.CODEX_HOME = codexHome;
     try {
-        await assert.rejects(async () => runMain(["router", "rollback"]), /control secret is not installed/u);
+        const result = await serve(["router", "rollback"]);
+        assert.notEqual(result.exitCode, 0);
+        assert.match(result.output, /control secret is not installed/u);
     } finally {
         if (previous === undefined) delete process.env.CODEX_HOME;
         else process.env.CODEX_HOME = previous;

@@ -13,6 +13,7 @@ import {
     type UsageHistoricalTimeRange,
     type UsageOperationGoalUsageResult,
     type UsageOperationQueryFor,
+    usageOperationQueryForSelection,
     type UsageOperationResponse,
     type UsageOperationSessionSpansResult,
     type UsageOperationTraceDetailResult,
@@ -42,7 +43,6 @@ import {
     type SessionLinkedGoalMcpUsageSummary
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
 import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
-import { usageOperationQueryForSelection } from "../../src/features/usage/usage-contract.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
 import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
