@@ -136,7 +136,7 @@ Consumer settings live outside the AutoDev git checkout under `$AUTODEV_HOME/con
 ### Resolution Precedence
 
 1. Explicit runtime/test environment overrides (`AUTODEV_CONSUMER_CONFIG_FILE`, `AUTODEV_WORKSPACES_FILE`, `AUTODEV_WEIGHTS_FILE`, `AUTODEV_VALIDATION_PROFILES_FILE`, `AUTODEV_GITHUB_REPOSITORY`).
-2. Persistent consumer configuration in `$AUTODEV_CONFIG_DIR` or `$AUTODEV_HOME/config/` (initialized on first install, preserved on upgrade).
+2. Persistent consumer configuration in `$AUTODEV_CONFIG_DIR` or `$AUTODEV_HOME/config/` (initialized on first install, preserved on upgrade). With `AUTODEV_HOME` unset, AutoDev uses `~/.autodev/config/` even when `CODEX_HOME` is set. A missing workspace catalog in an existing consumer directory blocks Playtesting until the catalog is restored.
 3. Repository checkout fallback files (`config/workspaces.json`, `.github/workflows/weights.json`, `.github/ci/validation-profiles.json`)—used automatically by isolated CI runs inside an automation checkout when no `$AUTODEV_HOME/config/` override is present.
 
 ### Managing Consumer Configuration via CLI

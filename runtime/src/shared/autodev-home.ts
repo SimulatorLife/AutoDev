@@ -10,12 +10,7 @@ import path from "node:path";
 
 import { resolveAutodevConfigDirectory, resolveAutodevStateHome } from "@simulatorlife/autodev-data";
 
-/**
-Resolve AutoDev's own runtime home directory (`$AUTODEV_HOME`, else `~/.autodev`).
-*/
-export function autodevHome(environment: NodeJS.ProcessEnv = process.env, home = environment.HOME?.trim() || homedir()): string {
-    return environment.AUTODEV_HOME?.trim() || path.join(home, ".autodev");
-}
+export { autodevHome } from "@simulatorlife/autodev-data";
 
 /**
 Resolve AutoDev's active state home during the Phase 1 transition:

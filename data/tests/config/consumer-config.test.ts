@@ -102,7 +102,7 @@ test("consumer config fails closed on malformed values and corrupted JSON", asyn
 
 test("ConfigRepository applies deterministic precedence and excludes local-only workspaces from GitHub scheduler policy", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-policy-precedence-"));
-    const autodevHome = path.join(root, "autodev-home");
+    const autodevHome = path.join(root, ".autodev");
     const environment = { AUTODEV_HOME: autodevHome };
     try {
         await mkdir(path.join(autodevHome, "config"), { recursive: true });
@@ -131,7 +131,13 @@ test("ConfigRepository applies deterministic precedence and excludes local-only 
             "utf8"
         );
 
-        const configRepository = new ConfigRepository(repositoryRoot, { environment: environment, home: root });
+        const codexHome = path.join(root, ".codex");
+        await mkdir(path.join(codexHome, "config"), { recursive: true });
+        const installed = new ConfigRepository(repositoryRoot, { environment: { HOME: root, CODEX_HOME: codexHome } });
+        assert.equal(installed.workspaceCatalogPath(), path.join(autodevHome, "config", "workspaces.json"));
+        assert.equal(installed.readWorkspaceCatalog().status, "valid");
+
+        const configRepository = new ConfigRepository(repositoryRoot, { environment, home: root });
         assert.equal(configRepository.workspaceCatalogPath(), path.join(autodevHome, "config", "workspaces.json"));
         assert.equal(configRepository.schedulerPolicyPath(), path.join(autodevHome, "config", "weights.json"));
 

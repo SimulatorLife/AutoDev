@@ -3,6 +3,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 /**
+Resolve AutoDev's own runtime home directory (`$AUTODEV_HOME`, else `~/.autodev`).
+*/
+export function autodevHome(environment: NodeJS.ProcessEnv = process.env, home = environment.HOME?.trim() || homedir()): string {
+    return environment.AUTODEV_HOME?.trim() || path.join(home, ".autodev");
+}
+
+/**
 Resolve AutoDev's persistent state home (`$AUTODEV_HOME`, legacy `$CODEX_HOME`, else `~/.autodev`).
 */
 export function resolveAutodevStateHome(environment: NodeJS.ProcessEnv = process.env, home: string = environment.HOME?.trim() || homedir()): string {
@@ -10,7 +17,7 @@ export function resolveAutodevStateHome(environment: NodeJS.ProcessEnv = process
 }
 
 /**
-Resolve the persistent consumer configuration directory (`<stateHome>/config`).
+Consumer configuration belongs to the AutoDev installation, independent of the provider running the process.
 */
 export function resolveAutodevConfigDirectory(
     environment: NodeJS.ProcessEnv = process.env,
@@ -18,7 +25,7 @@ export function resolveAutodevConfigDirectory(
 ): string {
     const explicit = environment.AUTODEV_CONFIG_DIR?.trim();
     if (explicit) return path.resolve(explicit);
-    return path.join(resolveAutodevStateHome(environment, home), "config");
+    return path.join(autodevHome(environment, home), "config");
 }
 
 export function consumerConfigFilePath(environment: NodeJS.ProcessEnv = process.env, home: string = environment.HOME?.trim() || homedir()): string {

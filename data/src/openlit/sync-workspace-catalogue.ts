@@ -415,7 +415,7 @@ async function runWorkspaceCatalogueCli(): Promise<void> {
         }
         process.exitCode = 0;
     } catch (error: unknown) {
-        process.stderr.write(`Workspace catalogue synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
+        process.stderr.write(`Workspace catalogue synchronization failed: ${error instanceof Error ? error.message : String(error)}\n`);
         process.exitCode = 1;
     }
 }
