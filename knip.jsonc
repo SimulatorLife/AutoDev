@@ -20,6 +20,7 @@
                 ".rulesync/skills/*/scripts/*.ts",
                 // Manually run benchmarks.
                 "scripts/*.ts",
+                "release-gate.js",
                 "release-version.js"
             ],
             // Repository tooling and tests only; nothing here ships.

@@ -36,45 +36,21 @@ jobs:
                   ref: main
                   fetch-depth: 0
 
-            - name: Confirm both required push checks passed for this commit
-              id: release-gate
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              run: |
-                  HEAD_SHA="$(git rev-parse HEAD)"
-
-                  required_workflows=(
-                    "Gates"
-                    "Console acceptance"
-                  )
-                  for workflow in "${required_workflows[@]}"; do
-                    has_successful_push_run="$(gh run list \
-                      --workflow "$workflow" \
-                      --commit "$HEAD_SHA" \
-                      --branch main \
-                      --json conclusion,event \
-                      --jq 'any(.[]; .conclusion == "success" and .event == "push")')"
-                    if [[ "$has_successful_push_run" != "true" ]]; then
-                      echo "$workflow has no successful push run for $HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
-                      echo "ready=false" >> "$GITHUB_OUTPUT"
-                      exit 0
-                    fi
-                  done
-
-                  echo "Both required push checks passed for $HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
-                  echo "ready=true" >> "$GITHUB_OUTPUT"
-
             - name: Setup pnpm
-              if: steps.release-gate.outputs.ready == 'true'
               uses: pnpm/action-setup@v6
 
             - name: Setup Node
-              if: steps.release-gate.outputs.ready == 'true'
               uses: actions/setup-node@v6
               with:
                   node-version-file: .node-version
                   cache: pnpm
                   cache-dependency-path: pnpm-lock.yaml
+
+            - name: Confirm release eligibility and recover interrupted publication
+              id: release-gate
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: node release-gate.js
 
             - name: Install AutoDev dependencies
               if: steps.release-gate.outputs.ready == 'true'

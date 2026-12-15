@@ -31,7 +31,18 @@ function pluginOptions(name: string): Record<string, unknown> {
 const analyzerOptions = pluginOptions("@semantic-release/commit-analyzer");
 
 function git(cwd: string, ...gitArguments: readonly string[]): string {
-    return execFileSync("git", gitArguments, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync("git", gitArguments, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "Release Test",
+            GIT_COMMITTER_NAME: "Release Test",
+            GIT_AUTHOR_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com",
+            GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+        }
+    }).trim();
 }
 
 test("semantic-release creates and advances real local Git releases without publishing to npm", async (context) => {
@@ -109,6 +120,95 @@ test("semantic-release creates and advances real local Git releases without publ
     await verify("2.0.0");
 });
 
+test("release gate requires exact successful push checks and safely recovers incomplete publications", async (context) => {
+    const { checkRelease } = (await import(new URL("../../release-gate.js", import.meta.url).href)) as {
+        checkRelease: (options: {
+            git: (arguments_: string[]) => string;
+            gh: (arguments_: string[], input?: string) => string;
+            report: (message: string) => void;
+        }) => boolean;
+    };
+    const repository = await mkdtemp(path.join(tmpdir(), "autodev-release-gate-"));
+    context.after(async () => rm(repository, { recursive: true, force: true }));
+    git(repository, "init", "-b", "main");
+    git(repository, "config", "user.name", "Release Test");
+    git(repository, "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
+    git(repository, "config", "commit.gpgsign", "false");
+    const manifest = path.join(repository, "package.json");
+    const commitVersion = async (version: string, subject: string, notes?: string): Promise<string> => {
+        await writeFile(manifest, JSON.stringify({ name: "release-test", private: true, version }) + "\n");
+        git(repository, "add", "package.json");
+        git(repository, "commit", "-m", subject, ...(notes ? ["-m", notes] : []));
+        return git(repository, "rev-parse", "HEAD");
+    };
+    const initial = await commitVersion("1.0.0", "feat: initial");
+    const checks = new Map<string, Set<string>>();
+    const published = new Set<string>();
+    const creations: { args: string[]; input?: string }[] = [];
+    const canRelease = (): boolean =>
+        checkRelease({
+            git: (arguments_) => git(repository, ...arguments_),
+            gh: (arguments_, input) => {
+                if (arguments_[0] === "run") {
+                    assert.equal(arguments_[arguments_.indexOf("--branch") + 1], "main");
+                    assert.equal(arguments_[arguments_.indexOf("--event") + 1], "push");
+                    assert.match(arguments_.at(-1) ?? "", /\.event == "push"/u);
+                    const sha = arguments_[arguments_.indexOf("--commit") + 1] ?? "";
+                    const workflow = arguments_[arguments_.indexOf("--workflow") + 1] ?? "";
+                    return String(checks.get(sha)?.has(workflow) ?? false);
+                }
+                if (arguments_[0] === "api") return [...published].join("\n");
+                assert.deepEqual(arguments_.slice(0, 2), ["release", "create"]);
+                assert.ok(arguments_.includes("--verify-tag"));
+                const tag = arguments_[2] ?? "";
+                creations.push({ args: arguments_, ...(input !== undefined && { input }) });
+                published.add(tag);
+                return "";
+            },
+            report: () => undefined
+        });
+
+    assert.equal(canRelease(), false);
+    checks.set(initial, new Set(["Gates"]));
+    assert.equal(canRelease(), false);
+    checks.get(initial)?.add("Console acceptance");
+    assert.equal(canRelease(), true);
+
+    git(repository, "tag", "v1.0.0");
+    assert.equal(canRelease(), false);
+    assert.equal(creations.length, 1);
+    assert.ok(creations[0]?.args.includes("--generate-notes"));
+    assert.equal(canRelease(), false);
+    assert.equal(creations.length, 1);
+
+    git(repository, "commit", "--allow-empty", "-m", "fix: runtime");
+    const source = git(repository, "rev-parse", "HEAD");
+    checks.set(source, new Set(["Gates", "Console acceptance"]));
+    const release = await commitVersion("1.0.1", "chore(release): v1.0.1", "Generated release notes");
+    assert.equal(canRelease(), true, "an interrupted version commit inherits only its validated parent");
+    git(repository, "tag", "v1.0.1", release);
+    git(repository, "commit", "--allow-empty", "-m", "fix: later unvalidated change");
+    const nextSource = git(repository, "rev-parse", "HEAD");
+    assert.equal(canRelease(), false, "recover the earlier tag without qualifying the newer head");
+    assert.equal(creations.length, 2);
+    assert.equal(creations[1]?.input, "Generated release notes");
+    assert.equal(canRelease(), false);
+    assert.equal(creations.length, 2);
+    checks.set(nextSource, new Set(["Gates", "Console acceptance"]));
+    assert.equal(canRelease(), true, "the newer head must pass its own checks");
+
+    await writeFile(path.join(repository, "unvalidated.txt"), "unvalidated");
+    git(repository, "add", "unvalidated.txt");
+    await commitVersion("1.0.2", "chore(release): v1.0.2");
+    assert.equal(canRelease(), false, "a commit that also changes source must pass its own checks");
+    git(repository, "tag", "v1.0.2");
+    assert.throws(canRelease, /Cannot recover unvalidated release tag/u);
+    assert.equal(creations.length, 2);
+    git(repository, "tag", "v1.0.3");
+    assert.throws(canRelease, /Release tag does not match its private root manifest/u);
+    assert.equal(creations.length, 2);
+});
+
 async function analyze(messages: readonly string[]): Promise<string | null> {
     const commits = messages.map((message, index) => ({
         hash: index.toString(16).padStart(40, "0"),
@@ -157,28 +257,17 @@ test("release workflow requires both successful push workflows for the current m
         .filter((line) => line.startsWith("- "))
         .map((line) => line.slice(2));
 
-    const requiredNamesStart = workflow.indexOf("required_workflows=(");
-    const requiredNamesEnd = workflow.indexOf(")", requiredNamesStart);
-    assert.notEqual(requiredNamesStart, -1, "release gate must list the workflows it checks");
-    assert.ok(requiredNamesEnd > requiredNamesStart, "release gate workflow list must be closed");
-    const requiredNames = workflow
-        .slice(requiredNamesStart, requiredNamesEnd)
-        .split("\n")
-        .slice(1)
-        .map((line) => line.trim())
-        .filter((line) => line.startsWith('"'))
-        .map((line) => line.slice(1, line.lastIndexOf('"')));
-
-    assert.deepEqual(configuredNames, requiredNames);
+    const { requiredWorkflows } = (await import(new URL("../../release-gate.js", import.meta.url).href)) as {
+        requiredWorkflows: readonly string[];
+    };
+    assert.deepEqual(configuredNames, requiredWorkflows);
     assert.deepEqual(configuredNames, ["Gates", "Console acceptance"]);
     assert.ok(workflow.includes("workflow_run.conclusion == 'success'"));
     assert.ok(workflow.includes("workflow_run.event == 'push'"));
     assert.ok(workflow.includes("workflow_dispatch:"));
     assert.ok(workflow.includes("schedule:"));
     assert.ok(workflow.includes("github.ref == 'refs/heads/main'"));
-    assert.ok(workflow.includes('HEAD_SHA="$(git rev-parse HEAD)"'));
-    assert.ok(workflow.includes('--commit "$HEAD_SHA"'));
-    assert.ok(workflow.includes("--branch main"));
+    assert.ok(workflow.includes("run: node release-gate.js"));
     assert.ok(workflow.includes("git rev-parse origin/main"));
     assert.ok(workflow.includes("GITHUB_STEP_SUMMARY"));
 });

@@ -9,6 +9,7 @@ import {
     type ControlApiQualificationResponse,
     QUALIFICATION_STATUSES,
     qualificationCounts,
+    USAGE_API_SCHEMA,
     type UsageMetricsData
 } from "@simulatorlife/autodev-core";
 import React from "react";
@@ -451,7 +452,13 @@ function readers() {
         ),
         telemetry: slow("telemetry", () => ({
             kind: "ok",
-            data: { metrics: METRICS }
+            data: {
+                schema: USAGE_API_SCHEMA,
+                scope: "snapshot",
+                status: "ok",
+                observedAt: "2026-10-05T12:00:00.000Z",
+                data: { metrics: METRICS }
+            }
         })),
         qualification: slow("qualification", () => ok(EMPTY_QUALIFICATION))
     } as unknown as OverviewReaders;

@@ -4,9 +4,11 @@ AutoDev uses semantic-release to create a GitHub release from Conventional Commi
 
 ## Release gate
 
-The release workflow runs after either **Gates** or **Console acceptance** completes successfully for a push to `main`. It also runs hourly and can be dispatched manually on `main` to retry a missed release. All triggers use the same gate: both workflows must have successful push runs for the checked-out `main` SHA. Immediately before publishing, the job fetches `main` again and skips publication if it advanced. The Actions job summary records gate decisions.
+The release workflow runs after either **Gates** or **Console acceptance** completes successfully for a push to `main`. It also runs hourly and can be dispatched manually on `main` to retry a missed release. All triggers use the same gate: both workflows must have successful push runs for the source commit on `main` (or its validated parent in the interrupted-release case below). Immediately before publishing, the job fetches `main` again and skips publication if it advanced. The Actions job summary records gate decisions.
 
 Pull request and manual runs of the upstream validation workflows do not qualify a commit for release. Release jobs are serialized so two completed workflows for the same commit cannot create competing releases. The release commit uses GitHub's workflow token, so it does not start another workflow run. Continuous pushes can still delay publication until the current head has passed both gates.
+
+If publication is interrupted after a version commit is pushed, the release gate recognizes only a bot-authored single-parent commit that changes the root manifest version and nothing else. It requires both successful push checks for that commit's parent. If the latest stable tag exists without a published GitHub release, the gate validates the tagged manifest and the same source checks before recovering the missing release. Recovery never creates or moves tags and never increments the version. It reuses the release commit's notes when present; an initial release without a version commit uses GitHub-generated notes. A failed recovery blocks subsequent publication until resolved.
 
 ## Version rules
 

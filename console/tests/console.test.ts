@@ -6678,7 +6678,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
         process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-control-test-token";
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
         setGlobalFetch(async (input) => {
-            const url = String(input);
+            const url = fetchInputUrl(input);
             requested.push(url);
             if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
                 return evaluationOperationResponse({

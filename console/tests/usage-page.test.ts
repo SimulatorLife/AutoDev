@@ -400,10 +400,7 @@ test("a bare UUID with no exact session evidence resolves through verified enrol
         );
         assert.ok(requests.some((url) => isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: uuid })));
         assert.ok(requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })));
-        assert.equal(
-            requests.some((url) => isControlOperationRequest(url, "get-usage", { scope: "session-spans", sessionId: uuid })),
-            false
-        );
+        assert.ok(requests.some((url) => isControlOperationRequest(url, "get-usage", { scope: "session-spans", sessionId: nativeId })));
         assert.match(markup, /value="native:chatgpt:0123456789abcdef01234567"/u);
         assert.doesNotMatch(markup, /Matched an observed exact internal session ID/u);
     } finally {
