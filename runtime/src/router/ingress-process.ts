@@ -23,6 +23,14 @@ export interface RouterIngressProcessHandle {
     close(): Promise<void>;
 }
 
+async function closeListeningServer(server: Server | null): Promise<void> {
+    if (!server?.listening) return;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+    });
+}
+
 export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv = process.env): Promise<RouterIngressProcessHandle> {
     const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
     const releasesDirectory = environment.AUTODEV_ROUTER_RELEASES_DIRECTORY;
@@ -80,18 +88,8 @@ export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv =
             writeErrorLine(`AutoDev Control API ingress listening at http://${controlListener.host}:${controlListener.port}`);
         }
     } catch (error) {
-        if (controlApiServer?.listening) {
-            controlApiServer.closeAllConnections();
-            await new Promise<void>((resolve) => {
-                controlApiServer!.close(() => resolve());
-            });
-        }
-        if (ingress.server.listening) {
-            ingress.server.closeAllConnections();
-            await new Promise<void>((resolve) => {
-                ingress.server.close(() => resolve());
-            });
-        }
+        await closeListeningServer(controlApiServer);
+        await closeListeningServer(ingress.server);
         try {
             await supervisor.close();
         } catch {
@@ -104,18 +102,8 @@ export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv =
     const close = async (): Promise<void> => {
         if (isClosed) return;
         isClosed = true;
-        if (controlApiServer?.listening) {
-            controlApiServer.closeAllConnections();
-            await new Promise<void>((resolve) => {
-                controlApiServer!.close(() => resolve());
-            });
-        }
-        if (ingress.server.listening) {
-            ingress.server.closeAllConnections();
-            await new Promise<void>((resolve) => {
-                ingress.server.close(() => resolve());
-            });
-        }
+        await closeListeningServer(controlApiServer);
+        await closeListeningServer(ingress.server);
         await supervisor.close();
     };
 
