@@ -11,12 +11,15 @@ each test process gets an isolated AutoDev state home and router state file
 unless the test explicitly supplies its own.
 
 The state this module creates belongs to the process that created it, so it
-is removed when that process ends. A test run leaves the operating system's
-temporary directory as it found it.
+is removed when that process ends, except the module compile cache, which
+the processes of one run share and the last of them removes. A test run
+leaves the operating system's temporary directory as it found it.
 */
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { enableRuntimeCompileCache } from "../../src/shared/compile-cache.ts";
 
 function canonicalPath(value: string): string {
     try {
@@ -52,6 +55,22 @@ function isolatedDirectory(prefix: string): string {
     return directory;
 }
 
+/**
+Whether a process is still running.
+
+A process that was killed leaves its mark in the compile cache behind, and a
+mark whose process is gone is what keeps the cache of a finished run alive.
+*/
+function isProcessAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+}
+
 function makeDirectoryTreeWritable(directory: string): void {
     const info = lstatSync(directory, { throwIfNoEntry: false });
     if (!info?.isDirectory() || info.isSymbolicLink()) return;
@@ -72,7 +91,45 @@ process.once("exit", () => {
             // here; it is left for the operating system to reclaim.
         }
     }
+    try {
+        for (const user of readdirSync(compileCacheUsersDirectory)) {
+            if (user !== String(process.pid) && !isProcessAlive(Number(user))) {
+                rmSync(join(compileCacheUsersDirectory, user), { force: true });
+            }
+        }
+        rmSync(join(compileCacheUsersDirectory, String(process.pid)), { force: true });
+        if (readdirSync(compileCacheUsersDirectory).length === 0) {
+            rmSync(compileCacheDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        }
+    } catch {
+        // The cache of a run whose last process was killed is left for the
+        // operating system to reclaim.
+    }
 });
+
+// Every test process compiles the Runtime's modules again, and the tests
+// start processes of their own that compile them again as well. Node can
+// keep the compiled form on disk, so the work is done once per run instead
+// of once per process.
+//
+// The runner starts every test file as its own process, and they all
+// descend from the same runner, so the runner's process id names the run:
+// the cache is shared by every test file of one run and by every process
+// those tests start. Each process marks itself in the cache while it runs,
+// and the last one to leave takes the cache with it, so a run still leaves
+// the operating system's temporary directory as it found it.
+const compileCacheDirectory = join(tmpdir(), `autodev-test-compile-cache-${process.ppid}`);
+const compileCacheUsersDirectory = join(compileCacheDirectory, "users");
+if (process.env.NODE_COMPILE_CACHE === undefined) {
+    try {
+        mkdirSync(compileCacheUsersDirectory, { recursive: true });
+        writeFileSync(join(compileCacheUsersDirectory, String(process.pid)), "");
+        process.env.NODE_COMPILE_CACHE = compileCacheDirectory;
+    } catch {
+        // A cache that cannot be created costs a compilation, never a run.
+    }
+}
+enableRuntimeCompileCache();
 
 if (!isPreserveLiveEnvironment && (!process.env.CODEX_HOME?.trim() || isWithinOrEqual(liveCodexHome, process.env.CODEX_HOME))) {
     process.env.CODEX_HOME = isolatedDirectory("autodev-test-codex-home-");

@@ -1,12 +1,17 @@
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { createAutoDevelopmentRootCli } from "./root.ts";
+import { enableRuntimeCompileCache } from "../shared/compile-cache.ts";
 
 /**
 Run the composed Incur CLI with an explicit argv list or the process arguments.
 */
 export async function runMain(argv: string[] = process.argv.slice(2)): Promise<number> {
+    // The command tree is loaded after the compile cache is enabled: it is
+    // several hundred modules, and compiling them again in every process is
+    // the larger part of a start.
+    enableRuntimeCompileCache();
+    const { createAutoDevelopmentRootCli } = await import("./root.ts");
     // pnpm may forward its argument separator; it is not a root command.
     const commandArguments = argv[0] === "--" ? argv.slice(1) : argv;
     await createAutoDevelopmentRootCli().serve(commandArguments);
