@@ -5241,7 +5241,7 @@ function fixtureProviderRole(
 
 const PROVIDER_ROUTING_OPERATION = "update-provider-routing";
 
-function providerRoutingFailure(response: ServerResponse, code: string, message: string, status: number): true {
+function didRespondWithProviderRoutingFailure(response: ServerResponse, code: string, message: string, status: number): true {
     sendOperationFailure(response, PROVIDER_ROUTING_OPERATION, code, message, status);
     return true;
 }
@@ -5250,12 +5250,13 @@ async function didHandleProviderRoutingUpdate(request: IncomingMessage, response
     if (url.pathname !== operationPath(PROVIDER_ROUTING_OPERATION) || request.method !== "PATCH") return false;
     const body = await readJsonBody(request);
     const provider = typeof body?.provider === "string" ? body.provider : null;
-    if (provider === null) return providerRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a provider.", 400);
+    if (provider === null)
+        return didRespondWithProviderRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a provider.", 400);
     const reconciliation = workspaceConfigReconciliation();
     if (typeof body?.agentRole === "string") {
         const model = body.model ?? null;
         if (model !== null && typeof model !== "string") {
-            return providerRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a model or null.", 400);
+            return didRespondWithProviderRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a model or null.", 400);
         }
         if (model === null) agentModelWrites.delete(`${provider}:${body.agentRole}`);
         else agentModelWrites.set(`${provider}:${body.agentRole}`, model);
@@ -5273,13 +5274,13 @@ async function didHandleProviderRoutingUpdate(request: IncomingMessage, response
     const role = body?.scope as FixtureProviderRole;
     const priority = ([1, 2, 3, "disabled"] as const).find((candidate) => candidate === body?.priority);
     const model = body?.model ?? null;
-    if ((role !== "orchestrator" && role !== "subagent") || priority === undefined || (model !== null && typeof model !== "string")) {
-        return providerRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a priority and a model.", 400);
+    if (priority === undefined || (role !== "orchestrator" && role !== "subagent") || (model !== null && typeof model !== "string")) {
+        return didRespondWithProviderRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a priority and a model.", 400);
     }
     if (providerWriteState.nextRefusal !== null) {
         const code = providerWriteState.nextRefusal;
         providerWriteState.nextRefusal = null;
-        return providerRoutingFailure(response, code, "The fixture refused this role write.", 409);
+        return didRespondWithProviderRoutingFailure(response, code, "The fixture refused this role write.", 409);
     }
     providerRoleWrites.set(`${provider}:${role}`, { priority, model });
     sendOperationSuccess(response, PROVIDER_ROUTING_OPERATION, {

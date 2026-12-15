@@ -4671,10 +4671,8 @@ test(
             const afterCancel = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
             assert.notEqual(afterCancel, cancelledId, "a new call after result collection may start a new execution");
             writeFileSync(hostedRelease, "");
-            assert.match(
-                JSON.stringify(await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }))),
-                /approved-command-completed/u
-            );
+            const releasedRun = await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            assert.match(JSON.stringify(releasedRun), /approved-command-completed/u);
             rmSync(hostedRelease);
             rmSync(hostedGate);
 

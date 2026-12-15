@@ -4,6 +4,8 @@ import path from "node:path";
 import { flockSync } from "fs-ext";
 
 const WINDOWS_DIRECTORY_LOCK_FILE = ".autodev-directory.lock";
+const WINDOWS_DIRECTORY_LEASE_CONTENTION_CODES: ReadonlySet<string> = new Set(["EAGAIN", "EWOULDBLOCK", "EBUSY", "EACCES"]);
+const UNIX_DIRECTORY_LEASE_CONTENTION_CODES: ReadonlySet<string> = new Set(["EAGAIN", "EWOULDBLOCK"]);
 
 function tryAcquireWindowsDirectoryLease(directory: string, mode: "shared" | "exclusive"): number | null {
     const target = lstatSync(directory, { throwIfNoEntry: false });
@@ -29,7 +31,7 @@ function tryAcquireWindowsDirectoryLease(directory: string, mode: "shared" | "ex
         return descriptor;
     } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code === "EAGAIN" || code === "EWOULDBLOCK" || code === "EBUSY" || code === "EACCES") return null;
+        if (WINDOWS_DIRECTORY_LEASE_CONTENTION_CODES.has(code ?? "")) return null;
         throw error;
     } finally {
         if (!hasLease) closeSync(descriptor);
@@ -61,7 +63,7 @@ export function tryAcquireRuntimeDirectoryLease(directory: string, mode: "shared
         return descriptor;
     } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code === "EAGAIN" || code === "EWOULDBLOCK") return null;
+        if (UNIX_DIRECTORY_LEASE_CONTENTION_CODES.has(code ?? "")) return null;
         throw error;
     } finally {
         if (!hasLease) closeSync(descriptor);
