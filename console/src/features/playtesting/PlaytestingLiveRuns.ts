@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { CALLOUT_BAR_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
-import { isTerminal, PlaytestingActiveRunsPanel, type UsePlaytestingActiveRunsResult } from "./active-runs/index.ts";
+import { isTerminal, PlaytestingActiveRunsPanel, readRunStatus, type UsePlaytestingActiveRunsResult } from "./active-runs/index.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 
@@ -60,13 +60,10 @@ async function isBatchStillRunning(workspaceId: string, batchId: string, expecte
     const query = new URLSearchParams({ workspaceId });
     const response = await fetch(`/api/playtesting/runs/${encodeURIComponent(batchId)}?${query}`, { headers: { accept: "application/json" } });
     const payload: unknown = await readJsonOrNull(response);
-    if (!response.ok) return false;
-    const envelope = payload as {
-        kind?: unknown;
-        data?: { run?: { status?: unknown } };
-    };
-    const status = envelope.kind === "ok" ? envelope.data?.run?.status : undefined;
-    return status === "running" || status === "persisting";
+    if (!response.ok) throw new Error(responseMessage(payload));
+    const record = readRunStatus(payload, batchId);
+    if (!record) throw new Error("The Runtime returned an incompatible run-status response.");
+    return record.status === "running" || record.status === "persisting";
 }
 
 export interface PlaytestingLiveRunsProperties {
@@ -168,6 +165,8 @@ export function PlaytestingLiveRuns({
                     return;
                 }
                 refresh();
+            } catch (error) {
+                setActionError(error instanceof Error ? error.message : "The Console could not confirm the batch cancellation.");
             } finally {
                 setBusyBatchId(null);
             }

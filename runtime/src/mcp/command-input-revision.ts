@@ -12,14 +12,15 @@ import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { hasModeBits } from "@simulatorlife/autodev-core";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
+import { sha256Hex } from "../shared/secure-digest.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { runCommand } from "../shared/subprocess.ts";
+import { type CommandOutcome, runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
 import {
     canonicalCommandInputCoverage,
-    commandInputCoverageSchema,
     type CommandDefinition,
     type CommandInputCoverage,
+    commandInputCoverageSchema,
     type CommandInputObservationDiagnostics,
     commandInputObservationDiagnosticsSchema,
     type CommandInputObservationFailure,
@@ -34,6 +35,7 @@ import {
     prepareCommand,
     runApprovedCommand
 } from "./commands-execution.ts";
+import { acquireHostObservationSlot, type HostObservationAdmissionOptions, type HostObservationRefusal } from "./observation-admission.ts";
 
 const commandObservationLimits = {
     timeoutMs: 10_000,
@@ -101,9 +103,29 @@ Both observation lanes have a finite process budget. A goal may use spare
 standard capacity, but an overloaded observer never starts another probe.
 Commands can still execute independently without a freshness proof.
 */
-export function createRevisionObservationAdmission() {
+/**
+An observation the host could not admit: the bound is in force and had no
+room, or the host could not hold the bound at all. Either way the
+observation does not start, and the reason travels with it.
+*/
+function observationCapacityFailure(
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    reason: HostObservationRefusal
+): WorkspaceRevisionObservation {
+    return {
+        revision: null,
+        failure: "observation_capacity",
+        diagnostics: {
+            ...observationDiagnostics(purpose, "capacity", "capacity_limit"),
+            hostBound: reason === "shared_state_unavailable" ? "unavailable" : "enforced"
+        }
+    };
+}
+
+export function createRevisionObservationAdmission(options: HostObservationAdmissionOptions = {}) {
     let activeGoalObservations = 0;
     let activeCommandObservations = 0;
+
     return async (
         canUseGoalObservation: boolean,
         purpose: CommandInputObservationDiagnostics["purpose"],
@@ -112,37 +134,47 @@ export function createRevisionObservationAdmission() {
         if (canUseGoalObservation && activeGoalObservations < MAX_GOAL_OBSERVATIONS) {
             activeGoalObservations++;
             try {
-                return await observe(goalObservationLimits);
+                // The host bounds concurrent observations across every backend
+                // process that serves it, not only this one.
+                const slot = acquireHostObservationSlot("goal", options);
+                if (!slot.admitted) return observationCapacityFailure(purpose, slot.reason);
+                try {
+                    return await observe(goalObservationLimits);
+                } finally {
+                    slot.release();
+                }
             } finally {
                 activeGoalObservations--;
             }
         }
         if (activeCommandObservations >= MAX_COMMAND_OBSERVATIONS) {
-            return {
-                revision: null,
-                failure: "observation_capacity",
-                diagnostics: observationDiagnostics(purpose, "capacity", "capacity_limit")
-            };
+            return observationCapacityFailure(purpose, "host_capacity");
         }
         activeCommandObservations++;
         try {
-            const result = await observe(commandObservationLimits);
-            if (canUseGoalObservation && result.failure && capacitySensitiveFailures.has(result.failure)) {
-                return {
-                    ...result,
-                    revision: null,
-                    failure: "observation_capacity",
-                    ...(result.diagnostics && {
-                        diagnostics: commandInputObservationDiagnosticsSchema.parse({
-                            ...result.diagnostics,
-                            purpose,
-                            stage: "capacity",
-                            classification: "capacity_limit"
+            const slot = acquireHostObservationSlot("command", options);
+            if (!slot.admitted) return observationCapacityFailure(purpose, slot.reason);
+            try {
+                const result = await observe(commandObservationLimits);
+                if (canUseGoalObservation && result.failure && capacitySensitiveFailures.has(result.failure)) {
+                    return {
+                        ...result,
+                        revision: null,
+                        failure: "observation_capacity",
+                        ...(result.diagnostics && {
+                            diagnostics: commandInputObservationDiagnosticsSchema.parse({
+                                ...result.diagnostics,
+                                purpose,
+                                stage: "capacity",
+                                classification: "capacity_limit"
+                            })
                         })
-                    })
-                };
+                    };
+                }
+                return result;
+            } finally {
+                slot.release();
             }
-            return result;
         } finally {
             activeCommandObservations--;
         }
@@ -940,9 +972,7 @@ interface RevisionObservationBatch {
 }
 
 function absoluteCoverageRoots(workspace: string, coverage: CommandInputCoverage): string[] | undefined {
-    const roots = [...new Set(coverage.roots)].map((relative) =>
-        relative === "." ? workspace : path.resolve(workspace, relative)
-    );
+    const roots = Array.from(new Set(coverage.roots), (relative) => (relative === "." ? workspace : path.resolve(workspace, relative)));
     if (roots.some((root) => root !== workspace && !root.startsWith(workspace + path.sep))) return undefined;
     return roots.sort(compareStrings);
 }
@@ -1062,6 +1092,46 @@ export function observeCommandWorkspaceRevision(
     );
 }
 
+/**
+Classify a probe that did not succeed.
+
+The probe reports its own failures on stdout before it exits, so its own
+account of the failure wins over the runner's.
+*/
+function probeFailureObservation(
+    result: CommandOutcome,
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    signal: AbortSignal | undefined,
+    failed: (
+        failure: CommandInputObservationFailure,
+        stage: CommandInputObservationDiagnostics["stage"],
+        classification: CommandInputObservationDiagnostics["classification"]
+    ) => WorkspaceRevisionObservation
+): WorkspaceRevisionObservation {
+    if (result.failure === "cancelled" || signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
+    if (result.stdout) {
+        const reported = parseProbeOutput(result.stdout, purpose);
+        if (reported.failure !== "observation_failed") return reported;
+    }
+    if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "capacity_limit");
+    const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
+    if (code === "EMFILE" || code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
+    return failed("observation_failed", "probe_start", "unknown");
+}
+
+/**
+The revision of a coverage, including the toolchain it was measured under.
+
+A toolchain that can no longer be read is a changed input: the observation
+fails rather than reporting the digest of something else.
+*/
+function coverageRevision(coverageDigest: string, paths: readonly string[]): { revision: string } | { changed: true } {
+    const toolchain = toolchainGeneration(paths);
+    if (toolchain === undefined && paths.length > 0) return { changed: true };
+    return { revision: combineCoverageRevision(coverageDigest, toolchain) };
+}
+
 function observeWorkspaceRevision(
     workspace: string,
     signal: AbortSignal,
@@ -1125,22 +1195,18 @@ function observeWorkspaceRevision(
                     }
                 );
                 if (result.status !== 0) {
-                    if (result.failure === "cancelled" || signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
-                    // The probe classifies its own failures on stdout before exiting non-zero.
-                    if (result.stdout) {
-                        const reported = parseProbeOutput(result.stdout, purpose);
-                        if (reported.failure !== "observation_failed") return reported;
-                    }
-                    if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "capacity_limit");
-                    const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
-                    if (code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
-                    if (code === "EMFILE" || code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
-                    return failed("observation_failed", "probe_start", "unknown");
+                    return probeFailureObservation(result, purpose, signal, failed);
                 }
                 const observed = parseProbeOutput(result.stdout, purpose);
                 if (observed.revision === null) return observed;
                 const revision = coverageDigestFromCommandInputs(result.stdout);
-                return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
+                if (!revision) return failed("observation_failed", "hash", "unknown");
+                // Re-observe the toolchain the check was measured under. A
+                // toolchain that moved or vanished is a changed input, not
+                // ordinary churn.
+                const combined = coverageRevision(revision, coverage?.toolchain ?? []);
+                if ("changed" in combined) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
+                return { ...observed, revision: combined.revision };
             } catch {
                 return failed("observation_failed", "probe_start", "unknown");
             }
@@ -1179,26 +1245,25 @@ export function commandInputRoots(
     return [scope.workspace, ...(definition.cacheScope === "execution" ? [] : [scope.cache])].map((root) => realpathSync(root));
 }
 
-function hasUncoveredGitExcludeConfiguration(workspace: string): boolean {
+function hasUncoveredGitExcludeConfig(workspace: string): boolean {
     try {
         const gitDirectory = path.join(workspace, ".git");
         const infoDirectory = path.join(gitDirectory, "info");
-        const configurationPath = path.join(gitDirectory, "config");
+        const configPath = path.join(gitDirectory, "config");
         const gitStat = lstatSync(gitDirectory);
         const infoStat = lstatSync(infoDirectory);
-        const configurationStat = lstatSync(configurationPath);
-        if (!gitStat.isDirectory() || !infoStat.isDirectory() || !configurationStat.isFile() ||
-            configurationStat.size > 1024 * 1024) return true;
-        const descriptor = openSync(configurationPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const configStat = lstatSync(configPath);
+        if (!gitStat.isDirectory() || !infoStat.isDirectory() || !configStat.isFile() || configStat.size > 1024 * 1024) return true;
+        const descriptor = openSync(configPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
             const before = fstatSync(descriptor, { bigint: true });
             if (!before.isFile() || before.size > 1024n * 1024n) return true;
-            const configuration = readFileSync(descriptor, "utf8");
+            const config = readFileSync(descriptor, "utf8");
             const after = fstatSync(descriptor, { bigint: true });
             const identity = (stat: typeof before) =>
                 [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs, stat.nlink].map(String).join(":");
             if (identity(before) !== identity(after)) return true;
-            return /^\s*excludesFile\s*=/imu.test(configuration);
+            return /^\s*excludesFile\s*=/imu.test(config);
         } finally {
             closeSync(descriptor);
         }
@@ -1215,10 +1280,77 @@ entire readable workspace; a persistent cache cannot be projected away.
 */
 export function commandInputCoverage(
     definition: Pick<CommandDefinition, "cacheScope" | "generatedOutputs" | "isolatedPaths">,
-    selectedPaths: readonly string[] = []
+    selectedPaths: readonly string[] = [],
+    toolchain: readonly string[] = []
 ): CommandInputCoverage | undefined {
-    if (definition.cacheScope !== "execution") return undefined;
-    return { version: 1, roots: ["."], excluded: [...excludedInputsOf(definition, selectedPaths)] };
+    const excluded = [...excludedInputsOf(definition, selectedPaths)];
+    return definition.cacheScope === "execution"
+        ? {
+              version: 1,
+              roots: ["."],
+              excluded,
+              ...(toolchain.length > 0 && { toolchain: [...toolchain] })
+          }
+        : undefined;
+}
+
+/**
+The toolchain one run used: the approved executables and the reviewed
+toolchain roots, outside the workspace.
+*/
+function toolchainPaths(scope: ApprovedCommandScope): string[] {
+    return [...Object.values(scope.executables), ...scope.toolchainRoots];
+}
+
+/**
+The identity of a toolchain generation: the physical identity of every
+toolchain path, not its contents. A replaced or moved toolchain changes the
+generation, so a pass made under one toolchain cannot be presented as a pass
+under another.
+*/
+function toolchainGeneration(paths: readonly string[]): string | undefined {
+    // The same path may be named twice: once as an executable and once as a
+    // toolchain root. It is one entry of the generation, not two.
+    const entries = [...new Set(paths)].sort(compareStrings);
+    const identities: string[] = [];
+    let isUnreadable = false;
+    for (const entry of entries) {
+        const identity = toolchainIdentity(entry);
+        if (identity === null) {
+            isUnreadable = true;
+            break;
+        }
+        identities.push(JSON.stringify(identity));
+    }
+    return isUnreadable || entries.length === 0 ? undefined : sha256Hex(JSON.stringify(identities));
+}
+
+/**
+The physical identity of one toolchain path.
+
+A toolchain root identifies the installation, not the activity inside it:
+package managers write to their own home, and that churn must not read as a
+changed toolchain.
+*/
+function toolchainIdentity(entry: string): string[] | null {
+    try {
+        const physical = realpathSync(entry);
+        const stat = statSync(physical, { bigint: true });
+        return stat.isDirectory()
+            ? [physical, stat.dev, stat.ino, stat.mode, stat.birthtimeNs].map(String)
+            : [physical, stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs].map(String);
+    } catch {
+        return null;
+    }
+}
+
+/**
+Combine the covered workspace's digest with the toolchain generation. The
+command's own observation and a later re-observation of the same coverage
+combine the same way, so their revisions are comparable.
+*/
+function combineCoverageRevision(workspaceDigest: string, toolchain: string | undefined): string {
+    return toolchain === undefined ? workspaceDigest : sha256Hex(`${workspaceDigest}:${toolchain}`);
 }
 
 export function commandInputObservation(
@@ -1233,7 +1365,7 @@ export function commandInputObservation(
     const canCoalesce = definition.coalescing === "verified_inputs";
     if (!canCoalesce && !canUseGoalObservation) return null;
     const excludedInputs = excludedInputsOf(definition, selectedPaths);
-    const coverage = commandInputCoverage(definition, selectedPaths);
+    const coverage = commandInputCoverage(definition, selectedPaths, toolchainPaths(scope));
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
@@ -1243,7 +1375,7 @@ export function commandInputObservation(
         diagnostics: () => lastDiagnostics
     };
     const effectiveKey = (): string | undefined => {
-        if (commandId === "duplicates" && hasUncoveredGitExcludeConfiguration(scope.workspace)) return undefined;
+        if (commandId === "duplicates" && hasUncoveredGitExcludeConfig(scope.workspace)) return undefined;
         const prepared = prepareCommand(scope, definition, argv, scope.scratch);
         return createHash("sha256")
             .update(
@@ -1347,12 +1479,24 @@ export function commandInputObservation(
         if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "capacity_limit");
         const currentKey = effectiveKey();
         if (currentKey !== key)
-            return failed(currentKey ? "execution_identity_changed" : "unsupported_input", currentKey ? "execution_identity" : "coverage", "filesystem_race");
+            return failed(
+                currentKey ? "execution_identity_changed" : "unsupported_input",
+                currentKey ? "execution_identity" : "coverage",
+                "filesystem_race"
+            );
         const observed = parseProbeOutput(result.stdout, purpose);
         if (observed.failure === "observation_failed" && result.status === "startup_failure") {
             return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
         }
-        return observed;
+        if (observed.revision === null) return observed;
+        // The toolchain is an input of the run: a replaced toolchain must not
+        // keep an earlier pass valid.
+        const paths = toolchainPaths(scope);
+        const toolchain = toolchainGeneration(paths);
+        if (toolchain === undefined && paths.length > 0) {
+            return failed("execution_identity_changed", "execution_identity", "filesystem_race");
+        }
+        return { ...observed, revision: combineCoverageRevision(observed.revision, toolchain) };
     };
     return {
         ...(canCoalesce && { coalescingKey: key }),
@@ -1391,7 +1535,10 @@ export function commandInputObservation(
                 if (observation.diagnostics) lastDiagnostics = observation.diagnostics;
                 return observation.revision;
             } catch {
-                lastFailure = "observation_error";
+                // A toolchain that vanished or moved changes the execution
+                // identity; anything else is an observation error.
+                const paths = toolchainPaths(scope);
+                lastFailure = toolchainGeneration(paths) === undefined && paths.length > 0 ? "execution_identity_changed" : "observation_error";
                 lastDiagnostics = observationDiagnostics(purpose, "probe_start", "unknown");
                 return null;
             }

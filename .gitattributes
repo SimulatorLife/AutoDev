@@ -6,4 +6,6 @@ patches/openlit/*.patch whitespace=-space-before-tab
 # patch syntax writes as a single space; the outer checker reads that as
 # trailing whitespace.
 patches/@jackwener__opencli@*.patch whitespace=-trailing-space
+# Bash scripts must retain LF even in Windows checkouts for execution and ShellCheck.
+*.sh text eol=lf
 console/src/lib/server/operations-openapi.ts text eol=lf

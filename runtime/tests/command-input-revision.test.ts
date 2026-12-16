@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import {
     COMMAND_INPUT_PROBE,
     commandInputCoverage,
@@ -201,7 +203,10 @@ test("selectors alone never narrow the command's readable coverage", () => {
     assert.deepEqual(commandInputCoverage(definition, ["src/input.ts"]), {
         version: 1,
         roots: ["."],
-        excluded: [{ path: ".pnpm-store", kind: "isolated" }, { path: "tmp", kind: "directory" }]
+        excluded: [
+            { path: ".pnpm-store", kind: "isolated" },
+            { path: "tmp", kind: "directory" }
+        ]
     });
     assert.deepEqual(commandInputCoverage(definition, ["tmp/input.ts"]), {
         version: 1,
@@ -226,14 +231,8 @@ test("a file symlink is only covered when its complete target is observed", () =
         assert.equal(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, first.revision);
         rmSync(link);
         symlinkSync("alternate.ts", link);
-        assert.throws(
-            () => runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace),
-            { stderr: "uncovered_link" }
-        );
-        assert.notEqual(
-            runProbe([link, alternate], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision,
-            first.revision
-        );
+        assert.throws(() => runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace), { stderr: "uncovered_link" });
+        assert.notEqual(runProbe([link, alternate], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, first.revision);
     } finally {
         dispose();
     }
@@ -249,10 +248,9 @@ test("a directory alias cannot be certified by observing just one descendant", (
         writeFileSync(selected, "export {};");
         writeFileSync(path.join(directory, "other.ts"), "export const other = 1;");
         symlinkSync("target", alias);
-        assert.throws(
-            () => runProbe([alias, selected], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace),
-            { stderr: "uncovered_link" }
-        );
+        assert.throws(() => runProbe([alias, selected], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace), {
+            stderr: "uncovered_link"
+        });
         assert.match(runProbe([alias, directory], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, /^[a-f0-9]{64}$/u);
     } finally {
         dispose();
@@ -277,8 +275,7 @@ test("covered roots stay proportional and reusable while unrelated dependencies 
         for (let group = 0; group < 24; group++) {
             const directory = path.join(unrelated, `package-${group}`);
             mkdirSync(directory);
-            for (let file = 0; file < 20; file++)
-                writeFileSync(path.join(directory, `file-${file}.js`), `export default ${file};\n`);
+            for (let file = 0; file < 20; file++) writeFileSync(path.join(directory, `file-${file}.js`), `export default ${file};\n`);
         }
 
         const cold = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
@@ -290,21 +287,23 @@ test("covered roots stay proportional and reusable while unrelated dependencies 
         assert.equal(warm.diagnostics.bytesProcessed, 0);
         assert.equal(warm.diagnostics.cacheHits, 3);
         assert.equal(warm.diagnostics.directoryListingsReused, 3);
-        t.diagnostic(JSON.stringify({
-            cold: {
-                entriesInspected: cold.diagnostics.entriesInspected,
-                bytesProcessed: cold.diagnostics.bytesProcessed,
-                cacheMisses: cold.diagnostics.cacheMisses,
-                elapsedMs: cold.diagnostics.elapsedMs
-            },
-            warm: {
-                entriesInspected: warm.diagnostics.entriesInspected,
-                bytesProcessed: warm.diagnostics.bytesProcessed,
-                cacheHits: warm.diagnostics.cacheHits,
-                directoryListingsReused: warm.diagnostics.directoryListingsReused,
-                elapsedMs: warm.diagnostics.elapsedMs
-            }
-        }));
+        t.diagnostic(
+            JSON.stringify({
+                cold: {
+                    entriesInspected: cold.diagnostics.entriesInspected,
+                    bytesProcessed: cold.diagnostics.bytesProcessed,
+                    cacheMisses: cold.diagnostics.cacheMisses,
+                    elapsedMs: cold.diagnostics.elapsedMs
+                },
+                warm: {
+                    entriesInspected: warm.diagnostics.entriesInspected,
+                    bytesProcessed: warm.diagnostics.bytesProcessed,
+                    cacheHits: warm.diagnostics.cacheHits,
+                    directoryListingsReused: warm.diagnostics.directoryListingsReused,
+                    elapsedMs: warm.diagnostics.elapsedMs
+                }
+            })
+        );
 
         writeFileSync(path.join(unrelated, "package-0", "new-dependency.js"), "export default 1;\n");
         assert.equal(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace).revision, warm.revision);
@@ -332,10 +331,7 @@ test("a missing covered config path is independently rechecked for appearance", 
             () => `  writeFileSync(path.join(workspaceRoot, ".prettierrc"), "{}");\n  stage = "recheck";`
         );
         assert.notEqual(inject, COMMAND_INPUT_PROBE);
-        assert.throws(
-            () => runProbe(roots, 100, 100_000, [], inject, [], "fixture", workspace),
-            { stderr: "input_changed" }
-        );
+        assert.throws(() => runProbe(roots, 100, 100_000, [], inject, [], "fixture", workspace), { stderr: "input_changed" });
     } finally {
         dispose();
     }
@@ -815,10 +811,7 @@ test("a readable alias into excluded generated outputs prevents a false unchange
         mkdirSync(path.join(workspace, "tmp"));
         writeFileSync(path.join(workspace, "tmp", "input.ts"), "export const value = 1;");
         symlinkSync("tmp/input.ts", path.join(workspace, "alias.ts"));
-        assert.throws(
-            () => revision([workspace], 1000, 100_000, [{ path: "tmp", kind: "directory" }]),
-            { stderr: "uncovered_link" }
-        );
+        assert.throws(() => revision([workspace], 1000, 100_000, [{ path: "tmp", kind: "directory" }]), { stderr: "uncovered_link" });
     } finally {
         dispose();
     }
@@ -1433,3 +1426,154 @@ test("workspace observation cache merges entries across differing exclusion sets
         dispose();
     }
 });
+
+test(
+    "[host] a replaced toolchain changes the revision and a vanished one fails the observation",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        const toolchain = path.join(root, "toolchain");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        mkdirSync(path.join(toolchain, "bin"), { recursive: true });
+        const executable = path.join(toolchain, "bin", "tool");
+        writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const node = realpathSync(process.execPath);
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [toolchain, path.dirname(node)],
+            executables: { tool: executable, node }
+        };
+        const definition: CommandDefinition = {
+            description: "Validate",
+            executable: "tool",
+            args: [],
+            parameters: {},
+            timeoutMs: 3000,
+            executionClass: "validation",
+            concurrency: "exclusive",
+            coalescing: "verified_inputs",
+            cacheScope: "execution"
+        };
+        try {
+            writeFileSync(path.join(workspace, "source.ts"), "export {};");
+            const observation = commandInputObservation("catalogue-revision", "validate", definition, defaultArguments(definition), scope);
+            assert.ok(observation);
+            // The coverage names the toolchain the run used.
+            assert.deepEqual(
+                observation.coverage?.toolchain?.sort(compareStrings),
+                [toolchain, path.dirname(node), executable, node].sort(compareStrings)
+            );
+            const before = await observation.revision(AbortSignal.timeout(10_000));
+            assert.ok(before, JSON.stringify(observation.diagnostics?.()));
+
+            // The same workspace under the same toolchain observes the same revision.
+            assert.equal(await observation.revision(AbortSignal.timeout(10_000)), before);
+
+            // A replaced toolchain is a changed input.
+            writeFileSync(executable, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+            const replaced = await observation.revision(AbortSignal.timeout(10_000));
+            assert.notEqual(replaced, before, "a replaced toolchain must change the revision");
+
+            // A toolchain that vanished cannot be re-observed: the observation
+            // fails rather than reporting ordinary churn.
+            rmSync(executable);
+            const vanished = await observation.revision(AbortSignal.timeout(10_000));
+            assert.equal(vanished, null);
+            assert.equal(observation.failure?.(), "execution_identity_changed");
+        } finally {
+            dispose();
+        }
+    }
+);
+
+test(
+    "[host] a goal re-observation of a coverage with a replaced toolchain reports a changed revision",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const toolchain = path.join(root, "toolchain");
+        mkdirSync(path.join(toolchain, "bin"), { recursive: true });
+        const executable = path.join(toolchain, "bin", "tool");
+        writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const coverage = { version: 1 as const, roots: ["."], excluded: [], toolchain: [toolchain, executable] };
+        try {
+            writeFileSync(path.join(workspace, "source.ts"), "export {};");
+            const before = await observeCommandWorkspaceRevision(workspace, undefined, true, coverage);
+            assert.ok(before.revision, JSON.stringify(before));
+            const repeated = await observeCommandWorkspaceRevision(workspace, undefined, true, coverage);
+            assert.equal(repeated.revision, before.revision);
+
+            // The toolchain the check was measured under is gone: the
+            // observation fails instead of reporting a different digest.
+            rmSync(executable);
+            const vanished = await observeCommandWorkspaceRevision(workspace, undefined, true, coverage);
+            assert.equal(vanished.revision, null);
+            assert.equal(vanished.failure, "execution_identity_changed");
+
+            // A coverage without a toolchain is still observable.
+            const plain = await observeCommandWorkspaceRevision(workspace, undefined, true, {
+                version: 1,
+                roots: ["."],
+                excluded: []
+            });
+            assert.ok(plain.revision, JSON.stringify(plain));
+        } finally {
+            dispose();
+        }
+    }
+);
+
+test(
+    "[host] a toolchain named twice is one entry of the generation",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        const toolchain = path.join(root, "toolchain");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        mkdirSync(toolchain, { recursive: true });
+        const executable = path.join(toolchain, "tool");
+        writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const node = realpathSync(process.execPath);
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [toolchain, path.dirname(node)],
+            // The same executable is approved under two names.
+            executables: { tool: executable, alias: executable }
+        };
+        const definition: CommandDefinition = {
+            description: "Validate",
+            executable: "tool",
+            args: [],
+            parameters: {},
+            timeoutMs: 3000,
+            executionClass: "validation",
+            concurrency: "exclusive",
+            coalescing: "verified_inputs",
+            cacheScope: "execution"
+        };
+        try {
+            writeFileSync(path.join(workspace, "source.ts"), "export {};");
+            const observation = commandInputObservation("catalogue-revision", "validate", definition, defaultArguments(definition), scope);
+            assert.ok(observation);
+            const observedRevision = await observation.revision(AbortSignal.timeout(10_000));
+            assert.ok(observedRevision, JSON.stringify(observation.diagnostics?.()));
+            // The goal re-observes the canonical coverage, which names the
+            // same path once. The two revisions must agree.
+            const coverage = observation.coverage!;
+            const reobserved = await observeCommandWorkspaceRevision(workspace, undefined, true, coverage);
+            assert.equal(reobserved.revision, observedRevision, JSON.stringify(reobserved));
+        } finally {
+            dispose();
+        }
+    }
+);

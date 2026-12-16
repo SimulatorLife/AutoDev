@@ -280,6 +280,7 @@ export const excludedInputSchema = z.strictObject({
 });
 export type ExcludedInput = z.infer<typeof excludedInputSchema>;
 export const MAX_EXCLUDED_INPUTS = 32;
+export const MAX_TOOLCHAIN_COVERAGE_PATHS = 64;
 
 /**
 A workspace-relative input the coverage names. "." is the workspace root
@@ -306,7 +307,13 @@ export const commandInputCoverageSchema = z.strictObject({
     /**
     The workspace entries this coverage leaves out.
     */
-    excluded: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS)
+    excluded: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS),
+    /**
+    The toolchain the run used, outside the workspace: the approved
+    executables and the reviewed toolchain roots. Their identity is part of
+    the revision, so a replaced toolchain cannot keep an earlier pass valid.
+    */
+    toolchain: z.array(z.string().min(1).max(1024)).max(MAX_TOOLCHAIN_COVERAGE_PATHS).optional()
 });
 export type CommandInputCoverage = z.infer<typeof commandInputCoverageSchema>;
 
@@ -1161,7 +1168,13 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
     /**
   Which kind of input a failed pass stopped at -- never the path itself.
   */
-    inputClass: z.enum(commandInputClasses).optional()
+    inputClass: z.enum(commandInputClasses).optional(),
+    /**
+  Whether the host's own bound on concurrent observations was in force for
+  this observation. A host that cannot enforce its bound says so instead of
+  reporting a proof it does not have.
+  */
+    hostBound: z.enum(["enforced", "unavailable"]).optional()
 });
 export type CommandInputObservationDiagnostics = z.infer<typeof commandInputObservationDiagnosticsSchema>;
 
@@ -1270,7 +1283,8 @@ export function canonicalCommandInputCoverage(coverage: CommandInputCoverage): C
     return {
         version: 1,
         roots: [...coverage.roots].sort(compareStrings),
-        excluded: canonicalExcludedInputs(coverage.excluded)
+        excluded: canonicalExcludedInputs(coverage.excluded),
+        ...(coverage.toolchain && { toolchain: [...new Set(coverage.toolchain)].sort(compareStrings) })
     };
 }
 

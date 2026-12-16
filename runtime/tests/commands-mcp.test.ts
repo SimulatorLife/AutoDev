@@ -39,7 +39,6 @@ import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
     CommandCatalogueError,
     type CommandDefinition,
-    type CommandInputCoverage,
     commandInputSchema,
     type CommandResult,
     defaultCommandArguments,
@@ -477,6 +476,46 @@ test("git_push is not advertised without its broker identity and runtime secret"
     assert.equal(secretReads, 0);
 });
 
+test(
+    "a supported role cannot advertise or create a command task without qualified confinement",
+    { skip: process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec") },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "unqualified-confinement-"));
+        const taskDirectory = taskDirectoryFixture();
+        const scheduler = new CommandScheduler();
+        const submit = t.mock.method(scheduler, "submit", () => {
+            throw new Error("Unqualified confinement must not reach the scheduler.");
+        });
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({ version: 1, commands: { test: fixture } }),
+            scope: scopeFixture(root),
+            taskDirectory,
+            scheduler,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => inertLease()
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "unqualified-confinement-test", version: "1" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            assert.deepEqual(created.commandIds, []);
+            assert.deepEqual((await client.listTools()).tools, []);
+            await assert.rejects(client.request({ method: "tools/call", params: { name: "test", arguments: {}, task: {} } }, CreateTaskResultSchema));
+            assert.deepEqual((await client.request({ method: "tasks/list", params: {} }, ListTasksResultSchema)).tasks, []);
+            assert.equal(submit.mock.callCount(), 0);
+        } finally {
+            await created.close();
+            await client.close();
+            await scheduler.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
+        }
+    }
+);
+
 test("a grant with no launchable command still serves an empty tools/list", async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "empty-grant-"));
     const taskDirectory = taskDirectoryFixture();
@@ -505,142 +544,160 @@ test("a grant with no launchable command still serves an empty tools/list", asyn
     assert.deepEqual((await client.listTools()).tools, []);
 });
 
-test("active goal observation cannot turn literal deletion into a validation probe at command admission", async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-deletion-admission-"));
-    const taskDirectory = taskDirectoryFixture();
-    const base = scopeFixture(root);
-    const scheduler = new CommandScheduler();
-    mkdirSync(path.join(base.workspace, "tmp"));
-    writeFileSync(path.join(base.workspace, "tmp", "diagnostic.txt"), "scratch");
-    const deletion = installedCommands().delete_file!;
-    let submissions = 0;
-    t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
-        submissions++;
-        assert.equal(request.commandId, "delete_file");
-        assert.equal(request.inputObservation, undefined);
-        assert.ok(request.beginWorkspaceCommand);
-        return {
-            cleanupVerified: true,
-            result: {
-                commandId: request.commandId,
+// These server-level fixtures exercise real executable/confinement admission,
+// even though the physical scheduler execution is mocked. Portable policy and
+// task-store/scheduler tests remain in the ordinary cross-platform lane.
+test(
+    "[host] active goal observation cannot turn literal deletion into a validation probe at command admission",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-deletion-admission-"));
+        const taskDirectory = taskDirectoryFixture();
+        const base = scopeFixture(root);
+        const scheduler = new CommandScheduler();
+        mkdirSync(path.join(base.workspace, "tmp"));
+        writeFileSync(path.join(base.workspace, "tmp", "diagnostic.txt"), "scratch");
+        const deletion = installedCommands().delete_file!;
+        let submissions = 0;
+        t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
+            submissions++;
+            assert.equal(request.commandId, "delete_file");
+            assert.equal(request.inputObservation, undefined);
+            assert.ok(request.beginWorkspaceCommand);
+            return {
+                cleanupVerified: true,
+                result: {
+                    commandId: request.commandId,
+                    status: "succeeded",
+                    exitCode: 0,
+                    durationMs: 1,
+                    stdout: "",
+                    stderr: "",
+                    outputTruncated: false
+                }
+            };
+        });
+        const created = createCommandsMcpServer({
+            role: "orchestrator",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({ version: 1, commands: { delete_file: deletion } }),
+            // The runner is mocked; provide an admitted executable identity so the
+            // server advertises the literal operation without launching a process.
+            scope: { ...base, executables: { ...base.executables, rm: PRINTF } },
+            taskDirectory,
+            scheduler,
+            isAuthorized: () => true,
+            allowGoalObservation: () => true,
+            beginWorkspaceCommand: () => () => {},
+            tryAcquireWorkspace: () => inertLease()
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "deletion-admission-test", version: "1" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            assert.deepEqual(created.commandIds, ["delete_file"]);
+            const response = await client.callTool({ name: "delete_file", arguments: { paths: ["tmp/diagnostic.txt"] } });
+            assert.equal(response.isError, false, JSON.stringify(response));
+            assert.partialDeepStrictEqual(response.structuredContent, {
                 status: "succeeded",
-                exitCode: 0,
-                durationMs: 1,
-                stdout: "",
-                stderr: "",
-                outputTruncated: false
-            }
-        };
-    });
-    const created = createCommandsMcpServer({
-        role: "orchestrator",
-        workspaceId: null,
-        catalogue: parseCommandCatalogue({ version: 1, commands: { delete_file: deletion } }),
-        // The runner is mocked; provide an admitted executable identity so the
-        // server advertises the literal operation without launching a process.
-        scope: { ...base, executables: { ...base.executables, rm: PRINTF } },
-        taskDirectory,
-        scheduler,
-        isAuthorized: () => true,
-        allowGoalObservation: () => true,
-        beginWorkspaceCommand: () => () => {},
-        tryAcquireWorkspace: () => inertLease()
-    });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "deletion-admission-test", version: "1" });
-    try {
-        await created.server.connect(serverTransport);
-        await client.connect(clientTransport);
-        const response = await client.callTool({ name: "delete_file", arguments: { paths: ["tmp/diagnostic.txt"] } });
-        assert.equal(response.isError, false);
-        assert.partialDeepStrictEqual(response.structuredContent, {
-            status: "succeeded",
-            workspaceMayHaveChanged: true,
-            cleanupVerified: true
-        });
-        assert.equal(submissions, 1);
-    } finally {
-        await created.close();
-        await client.close();
-        await scheduler.close();
-        rmSync(root, { recursive: true, force: true });
-        rmSync(taskDirectory, { recursive: true, force: true });
+                workspaceMayHaveChanged: true,
+                cleanupVerified: true
+            });
+            assert.equal(submissions, 1);
+        } finally {
+            await created.close();
+            await client.close();
+            await scheduler.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
+        }
     }
-});
+);
 
-test("an abandoned native creation RPC leaves its admitted task running until explicit cancellation", { timeout: 10_000 }, async (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "ad-detached-task-"));
-    const taskDirectory = taskDirectoryFixture();
-    const scheduler = new CommandScheduler();
-    const entered = Promise.withResolvers<AbortSignal>();
-    let launches = 0;
-    t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
-        launches++;
-        entered.resolve(request.signal);
-        if (!request.signal.aborted) await once(request.signal, "abort");
-        return {
-            cleanupVerified: true,
-            result: {
-                commandId: request.commandId,
-                status: "cancelled",
-                exitCode: null,
-                durationMs: 1,
-                stdout: "",
-                stderr: "",
-                outputTruncated: false
-            }
-        };
-    });
-    const created = createCommandsMcpServer({
-        role: "worker",
-        workspaceId: null,
-        catalogue: parseCommandCatalogue({ version: 1, commands: { test: fixture } }),
-        scope: scopeFixture(root),
-        taskDirectory,
-        scheduler,
-        isAuthorized: () => true,
-        tryAcquireWorkspace: () => inertLease()
-    });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "detached-task-test", version: "1" });
-    try {
-        const send = serverTransport.send.bind(serverTransport);
-        t.mock.method(serverTransport, "send", async (...arguments_: Parameters<typeof send>) => {
-            const message = arguments_[0];
-            // Fault injection: the admission was durable but its response never
-            // reached the client. Leave every other protocol message intact.
-            if ("result" in message && CreateTaskResultSchema.safeParse(message.result).success) return;
-            await send(...arguments_);
+test(
+    "[host] an abandoned native creation RPC leaves its admitted task running until explicit cancellation",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 10_000 },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "ad-detached-task-"));
+        const taskDirectory = taskDirectoryFixture();
+        const scheduler = new CommandScheduler();
+        const entered = Promise.withResolvers<AbortSignal>();
+        let launches = 0;
+        t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
+            launches++;
+            entered.resolve(request.signal);
+            if (!request.signal.aborted) await once(request.signal, "abort");
+            return {
+                cleanupVerified: true,
+                result: {
+                    commandId: request.commandId,
+                    status: "cancelled",
+                    exitCode: null,
+                    durationMs: 1,
+                    stdout: "",
+                    stderr: "",
+                    outputTruncated: false
+                }
+            };
         });
-        await created.server.connect(serverTransport);
-        await client.connect(clientTransport);
-        const cancellation = new AbortController();
-        const submission = client.request({ method: "tools/call", params: { name: "test", arguments: {}, task: {} } }, CreateTaskResultSchema, {
-            signal: cancellation.signal
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({ version: 1, commands: { test: fixture } }),
+            scope: scopeFixture(root),
+            taskDirectory,
+            scheduler,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => inertLease()
         });
-        const rejected = assert.rejects(submission);
-        const executionSignal = await entered.promise;
-        cancellation.abort();
-        await rejected;
-        const { tasks } = await client.request({ method: "tasks/list", params: {} }, ListTasksResultSchema);
-        assert.equal(tasks.length, 1);
-        assert.equal(tasks[0]!.status, "working");
-        assert.equal(executionSignal.aborted, false);
-        const taskId = tasks[0]!.taskId;
-        const cancelled = await client.request({ method: "tasks/cancel", params: { taskId } }, CancelTaskResultSchema);
-        assert.equal(cancelled.status, "cancelled");
-        assert.equal(executionSignal.aborted, true);
-        const result = await client.request({ method: "tasks/result", params: { taskId } }, CallToolResultSchema);
-        assert.partialDeepStrictEqual(result.structuredContent, { status: "cancelled", cleanupVerified: true });
-        assert.equal(launches, 1);
-    } finally {
-        await created.close();
-        await client.close();
-        await scheduler.close();
-        rmSync(root, { recursive: true, force: true });
-        rmSync(taskDirectory, { recursive: true, force: true });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "detached-task-test", version: "1" });
+        try {
+            const send = serverTransport.send.bind(serverTransport);
+            t.mock.method(serverTransport, "send", async (...arguments_: Parameters<typeof send>) => {
+                const message = arguments_[0];
+                // Fault injection: the admission was durable but its response never
+                // reached the client. Leave every other protocol message intact.
+                if ("result" in message && CreateTaskResultSchema.safeParse(message.result).success) return;
+                await send(...arguments_);
+            });
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            assert.deepEqual(created.commandIds, ["test"]);
+            const cancellation = new AbortController();
+            const submission = client.request({ method: "tools/call", params: { name: "test", arguments: {}, task: {} } }, CreateTaskResultSchema, {
+                signal: cancellation.signal
+            });
+            const rejected = assert.rejects(submission);
+            const executionSignal = await Promise.race([
+                entered.promise,
+                submission.then(() => {
+                    throw new Error("The injected creation acknowledgement was unexpectedly delivered.");
+                })
+            ]);
+            cancellation.abort();
+            await rejected;
+            const { tasks } = await client.request({ method: "tasks/list", params: {} }, ListTasksResultSchema);
+            assert.equal(tasks.length, 1);
+            assert.equal(tasks[0]!.status, "working");
+            assert.equal(executionSignal.aborted, false);
+            const taskId = tasks[0]!.taskId;
+            const cancelled = await client.request({ method: "tasks/cancel", params: { taskId } }, CancelTaskResultSchema);
+            assert.equal(cancelled.status, "cancelled");
+            assert.equal(executionSignal.aborted, true);
+            const result = await client.request({ method: "tasks/result", params: { taskId } }, CallToolResultSchema);
+            assert.partialDeepStrictEqual(result.structuredContent, { status: "cancelled", cleanupVerified: true });
+            assert.equal(launches, 1);
+        } finally {
+            await created.close();
+            await client.close();
+            await scheduler.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
+        }
     }
-});
+);
 
 test(
     "[host] Incur command help, OpenAPI, MCP task schema, validation and handler stay aligned",
@@ -1380,9 +1437,10 @@ test(
                 first.experimental.tasks.getTaskResult(one.task.taskId, CallToolResultSchema),
                 second.experimental.tasks.getTaskResult(two.task.taskId, CallToolResultSchema)
             ]);
-            // The goal completion path re-observes the coverage the run
-            // was measured under, so the comparison uses that same coverage.
-            const observedCoverage: CommandInputCoverage = { version: 1, roots: ["."], excluded: [] };
+            // The goal completion path re-observes the coverage the run was
+            // measured under, so the comparison uses that run's own coverage.
+            const observedCoverage = (results[0].structuredContent as CommandResult).inputCoverage;
+            assert.ok(observedCoverage, JSON.stringify(results[0].structuredContent));
             const observedRevision = (await observeCommandWorkspaceRevision(scope.workspace, undefined, true, observedCoverage)).revision;
             assert.ok(observedRevision);
             for (const response of results) {

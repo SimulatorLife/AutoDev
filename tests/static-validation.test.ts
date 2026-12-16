@@ -42,6 +42,11 @@ test("workspace-owned shell validation preserves warning, syntax and directive s
         const syntax = validate("shell", shell);
         assert.notEqual(syntax.status, 0, syntax.diagnostics);
         assert.match(syntax.diagnostics, /SC1073/u);
+
+        writeFileSync(shell, "#!/usr/bin/env bash\r\necho hello\r\n");
+        const crlf = validate("shell", shell);
+        assert.notEqual(crlf.status, 0, crlf.diagnostics);
+        assert.match(crlf.diagnostics, /SC1017/u);
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
