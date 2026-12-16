@@ -32,6 +32,7 @@ import {
     isPackageRegistryRequired
 } from "./commands-catalogue.ts";
 import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
+import { isSafeGitBranchName, parseGitHubRepositoryIdentity, type GitHubPushTransport } from "./commands-github-push-policy.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 /**
@@ -91,6 +92,11 @@ export interface ApprovedCommandScope {
   at. Absent means dependency installation is not available at all.
   */
     readonly registryEndpoint?: string;
+    /**
+  One execution's loopback GitHub transport. The broker creates and destroys
+  it around this command; it contains only an ephemeral client nonce.
+  */
+    readonly gitHubPushTransport?: GitHubPushTransport;
     /**
   The environment a command's Git commits are attributed through.
 
@@ -357,6 +363,7 @@ export function commandSandboxProfile(
     toolchainRoots: readonly string[],
     options: {
         readonly registryPort?: number;
+        readonly gitHubPushPort?: number;
         readonly readOnly?: boolean;
         /**
         pnpm owns the generated virtual store during an explicit install.
@@ -480,16 +487,20 @@ export function commandSandboxProfile(
               ]
             : [])
     ];
-    if (options.registryPort !== undefined) {
-        // The only reachable network peer is the trusted registry proxy, on one
+    if (options.registryPort !== undefined && options.gitHubPushPort !== undefined) {
+        throw new Error("A command may use only one broker network transport.");
+    }
+    const brokerPort = options.gitHubPushPort ?? options.registryPort;
+    if (brokerPort !== undefined) {
+        // The only reachable network peer is the trusted broker proxy, on one
         // known loopback port. Seatbelt cannot express "this host", so the
         // restriction is expressed as "this port", and the proxy is what
         // restricts the host. Seatbelt's `remote ip` filter accepts only `*` or
         // `localhost` as the host, so the loopback name is the only spelling
         // that parses.
         rules.push(
-            `(allow network-outbound (remote ip "localhost:${options.registryPort}"))`,
-            `(allow network-inbound (remote ip "localhost:${options.registryPort}"))`
+            `(allow network-outbound (remote ip "localhost:${brokerPort}"))`,
+            `(allow network-inbound (remote ip "localhost:${brokerPort}"))`
         );
     }
     if (options.allowsLocalListening) {
@@ -624,6 +635,79 @@ function commandCacheBoundary(
     return definition.cacheScope === "execution" ? { directory: scratch, excludedCacheRoot: persistentCache } : { directory: persistentCache };
 }
 
+export interface GitHubPushGitInvocation {
+    readonly arguments: readonly string[];
+    readonly gitHubPushPort: number;
+    readonly gitConfiguration: readonly (readonly [string, string])[];
+}
+
+/**
+Build the only Git invocation the push broker permits. The input is the
+catalogue's `push -- <branch>` tuple; URL, refspec and transport settings are
+constructed from trusted broker state.
+*/
+export function createGitHubPushGitInvocation(
+    transport: GitHubPushTransport | undefined,
+    requestedArguments: readonly string[]
+): GitHubPushGitInvocation {
+    const branch = requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
+    if (!branch || !isSafeGitBranchName(branch) || !transport) throw new Error("GitHub push transport is unavailable.");
+
+    const identity = parseGitHubRepositoryIdentity(transport.repository.owner + "/" + transport.repository.repository);
+    let endpoint: URL;
+    try {
+        endpoint = new URL(transport.endpoint);
+    } catch {
+        throw new Error("GitHub push transport is unavailable.");
+    }
+    if (
+        !identity ||
+        endpoint.protocol !== "http:" ||
+        endpoint.hostname !== "127.0.0.1" ||
+        endpoint.port.length === 0 ||
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.pathname !== "/" ||
+        endpoint.search ||
+        endpoint.hash ||
+        endpoint.origin !== transport.endpoint ||
+        transport.remoteUrl !== endpoint.origin + "/" + identity.owner + "/" + identity.repository + ".git" ||
+        !/^Bearer [A-Za-z0-9_-]{40,}$/u.test(transport.clientAuthorization)
+    ) {
+        throw new Error("GitHub push transport is unavailable.");
+    }
+
+    return {
+        arguments: [
+            "--no-pager",
+            "push",
+            "--porcelain",
+            "--no-verify",
+            "--no-follow-tags",
+            "--",
+            transport.remoteUrl,
+            "refs/heads/" + branch + ":refs/heads/" + branch
+        ],
+        gitHubPushPort: Number(endpoint.port),
+        gitConfiguration: [
+            ["core.hooksPath", "/dev/null"],
+            ["core.askPass", "/usr/bin/false"],
+            ["credential.helper", ""],
+            ["credential.interactive", "false"],
+            ["protocol.allow", "never"],
+            ["protocol.http.allow", "always"],
+            ["http.proxy", ""],
+            ["http.followRedirects", "false"],
+            ["http.extraHeader", ""],
+            ["http.extraHeader", "Authorization: " + transport.clientAuthorization],
+            ["push.followTags", "false"],
+            ["push.recurseSubmodules", "no"],
+            ["push.gpgSign", "false"],
+            ["push.pushOption", ""]
+        ]
+    };
+}
+
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
@@ -689,6 +773,7 @@ export function prepareCommand(
         return path.dirname(resolved);
     });
     const registryPort = resolveRegistryPort(scope, definition);
+    const gitHubPush = definition.requiresGitHubPushTransport ? createGitHubPushGitInvocation(scope.gitHubPushTransport, arguments_) : null;
     const hostInstall = resolveHostInstall(scope, definition);
     const isPnpmDependencyInstall = isConfinedPnpmInstall(workspace, definition);
     // pnpm and other installed scripts may use /usr/bin/env node. Include
@@ -743,9 +828,7 @@ export function prepareCommand(
         ...(hostInstall === null && { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }),
         // A host fsmonitor daemon is outside the command sandbox. Use Git's
         // ordinary index/worktree scan instead of attempting its IPC or hook.
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "core.fsmonitor",
-        GIT_CONFIG_VALUE_0: "false",
+        ...gitConfigurationEnvironment([["core.fsmonitor", "false"], ...(gitHubPush?.gitConfiguration ?? [])]),
         // A confined command has no terminal to answer a credential prompt on.
         GIT_TERMINAL_PROMPT: "0",
         // Inspection must not attempt optional index refreshes or other locks.
@@ -760,6 +843,7 @@ export function prepareCommand(
             "-p",
             commandSandboxProfile(workspace, scratch, cache, roots, {
                 ...(registryPort !== null && { registryPort }),
+                ...(gitHubPush && { gitHubPushPort: gitHubPush.gitHubPushPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
                 pnpmDependencyInstall: isPnpmDependencyInstall,
                 ...cacheBoundary,
@@ -771,7 +855,7 @@ export function prepareCommand(
                 })
             }),
             executable,
-            ...arguments_
+            ...(gitHubPush?.arguments ?? arguments_)
         ],
         cwd: workspace,
         env: {
@@ -780,6 +864,15 @@ export function prepareCommand(
             ...confinedDependencyEnvironment(cache, hostInstall !== null, isPnpmDependencyInstall, scope.isDependencyRepair === true)
         }
     };
+}
+
+function gitConfigurationEnvironment(entries: readonly (readonly [string, string])[]): Record<string, string> {
+    const environment: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length) };
+    for (const [index, [key, value]] of entries.entries()) {
+        environment[`GIT_CONFIG_KEY_${index}`] = key;
+        environment[`GIT_CONFIG_VALUE_${index}`] = value;
+    }
+    return environment;
 }
 
 function isConfinedPnpmInstall(workspace: string, definition: CommandDefinition): boolean {

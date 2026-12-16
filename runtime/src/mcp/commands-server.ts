@@ -44,7 +44,14 @@ import {
     type PostSettleStatus,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
-import { type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
+import {
+    createGitHubPushGitInvocation,
+    type ApprovedCommandScope,
+    prepareCommand,
+    runApprovedCommand
+} from "./commands-execution.ts";
+import { hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity, type GitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
     recordCommandCleanupOutcome,
     recordCommandDenial,
@@ -97,6 +104,12 @@ interface ActiveCommand {
     cancelling: boolean;
 }
 
+export interface GitHubPushAuthorization {
+    readonly repository: GitHubRepositoryIdentity;
+    /** Resolve the operator-approved runtime secret inside the trusted broker. */
+    readonly readToken: () => string | null;
+}
+
 export interface CommandsServerGrant {
     readonly role: string;
     /**
@@ -107,6 +120,10 @@ export interface CommandsServerGrant {
     readonly catalogue: CommandCatalogue;
     readonly catalogueRevision?: string;
     readonly scope: ApprovedCommandScope;
+    /**
+  Broker-only authorization for the orchestrator's scoped GitHub push.
+  */
+    readonly gitHubPushAuthorization?: GitHubPushAuthorization;
     /**
   The private directory this scope's task records live in. It belongs to
   the Runtime's own run directory, never to the workspace.
@@ -412,6 +429,29 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     // Do not advertise a tool the scope cannot actually launch.
     const isLaunchable = (definition: CommandDefinition): boolean => {
         try {
+            if (definition.requiresGitHubPushTransport) {
+                const authorization = grant.gitHubPushAuthorization;
+                const canonical = parseGitHubRepositoryIdentity(grant.workspaceId);
+                if (
+                    grant.role !== "orchestrator" ||
+                    !authorization ||
+                    !canonical ||
+                    authorization.repository.owner !== canonical.owner ||
+                    authorization.repository.repository !== canonical.repository ||
+                    !authorization.readToken()
+                ) {
+                    return false;
+                }
+                const transport = {
+                    repository: authorization.repository,
+                    endpoint: "http://127.0.0.1:1",
+                    remoteUrl: "http://127.0.0.1:1/" + canonical.owner + "/" + canonical.repository + ".git",
+                    clientAuthorization: "Bearer " + "A".repeat(43)
+                };
+                const invocation = createGitHubPushGitInvocation(transport, ["push", "--", "launch-check"]);
+                prepareCommand({ ...grant.scope, gitHubPushTransport: transport }, definition, ["push", "--", "launch-check"], grant.scope.scratch);
+                return invocation.gitHubPushPort === 1;
+            }
             prepareCommand(grant.scope, definition, [], grant.scope.scratch);
             return true;
         } catch {
@@ -511,8 +551,22 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 commandId,
                                 definition.executionClass,
                                 () =>
-                                    runWithDependencyState(grant.scope.dependencyStateRoot, definition, invocation.selection, (isDependencyRepair) =>
-                                        runApprovedCommand(
+                                    runWithDependencyState(grant.scope.dependencyStateRoot, definition, invocation.selection, (isDependencyRepair) => {
+                                        if (definition.requiresGitHubPushTransport) {
+                                            return runAuthorizedGitHubPush(
+                                                commandId,
+                                                invocation.argv,
+                                                { ...grant.scope, isDependencyRepair },
+                                                grant.gitHubPushAuthorization,
+                                                grant.workspaceId,
+                                                runSignal,
+                                                (pid) => lease.noteCommand(pid),
+                                                cleanupUncertain,
+                                                lease.supervisorDescriptor,
+                                                onProgress
+                                            );
+                                        }
+                                        return runApprovedCommand(
                                             commandId,
                                             definition,
                                             invocation.argv,
@@ -522,8 +576,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                             cleanupUncertain,
                                             lease.supervisorDescriptor,
                                             onProgress
-                                        )
-                                    ),
+                                        );
+                                    }),
                                 {
                                     metadata: context.mcp?._meta,
                                     admittedContext

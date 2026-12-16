@@ -17,6 +17,8 @@ handed to a shell.
 import { compareStrings, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
+import { isSafeGitBranchName } from "./commands-github-push-policy.ts";
+
 /**
 A command's name: its MCP tool name.
 */
@@ -338,6 +340,11 @@ const commandDefinitionSchema = z
     */
         requiresPackageRegistry: z.boolean().optional(),
         /**
+    The trusted broker must provide a one-execution GitHub receive-pack transport.
+    Only the canonical git_push operation may declare this capability.
+    */
+        requiresGitHubPushTransport: z.boolean().optional(),
+        /**
     Whether the command may serve local IPC: bind, accept and connect on
     loopback TCP, and on Unix sockets inside its own private scratch. Tests
     and builds with local worker processes may need this. It grants no route off the
@@ -369,6 +376,32 @@ const commandDefinitionSchema = z
     })
     .superRefine((definition, context) => {
         const isHostInstall = definition.executionClass === "host_install";
+        if (definition.requiresGitHubPushTransport) {
+            const branch = definition.parameters.branch;
+            const isFixedPush =
+                definition.executable === "git" &&
+                definition.executionClass === "workspace_mutation" &&
+                definition.concurrency === "exclusive" &&
+                definition.coalescing === undefined &&
+                definition.requiresPackageRegistry !== true &&
+                definition.allowsLocalListening !== true &&
+                Object.keys(definition.parameters).length === 1 &&
+                branch?.type === "string" &&
+                branch.optional !== true &&
+                branch.minLength >= 1 &&
+                branch.maxLength <= 128 &&
+                definition.args.length === 3 &&
+                definition.args[0] === "push" &&
+                definition.args[1] === "--" &&
+                definition.args[2] === "{branch}";
+            if (!isFixedPush) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["requiresGitHubPushTransport"],
+                    message: "The GitHub transport is limited to one exclusive push with one required branch parameter"
+                });
+            }
+        }
         if (isHostInstall !== (definition.hostWriteRoots !== undefined)) {
             context.addIssue({
                 code: "custom",
@@ -493,6 +526,32 @@ const commandDefinitionSchema = z
                 path: ["cacheScope"],
                 message: "Only validation commands may use execution-private caches"
             });
+        }
+        if (definition.requiresGitHubPushTransport) {
+            const branch = definition.parameters.branch;
+            const validPushDefinition =
+                definition.executable === "git" &&
+                definition.executionClass === "workspace_mutation" &&
+                definition.concurrency === "exclusive" &&
+                definition.coalescing === undefined &&
+                definition.requiresPackageRegistry !== true &&
+                definition.allowsLocalListening !== true &&
+                Object.keys(definition.parameters).length === 1 &&
+                branch?.type === "string" &&
+                branch.optional !== true &&
+                branch.minLength === 1 &&
+                branch.maxLength <= 128 &&
+                definition.args.length === 3 &&
+                definition.args[0] === "push" &&
+                definition.args[1] === "--" &&
+                definition.args[2] === "{branch}";
+            if (!validPushDefinition) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["requiresGitHubPushTransport"],
+                    message: "The GitHub push transport requires one explicit branch and an exclusive fixed git operation"
+                });
+            }
         }
     });
 
@@ -629,9 +688,10 @@ const commandMapSchema = z
     .refine(
         (commands) =>
             Object.entries(commands).every(([name, definition]) =>
-                name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git"
+                (name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git") &&
+                (name === "git_push") === (definition.requiresGitHubPushTransport === true)
             ),
-        "Exactly the commands that run git are named git_*"
+        "Exactly the commands that run git are named git_*, and only git_push declares the GitHub transport"
     );
 
 const commandProfileNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u);
@@ -948,6 +1008,11 @@ export function commandInputSchema(definition: CommandDefinition) {
             const regex = new RegExp(parameter.pattern, "u");
             field = field.refine((value) => regex.test(value), {
                 message: "A parameter must match its approved pattern"
+            });
+        }
+        if (definition.requiresGitHubPushTransport && name === "branch") {
+            field = field.refine(isSafeGitBranchName, {
+                message: "The branch must be a valid single Git branch name"
             });
         }
         if (parameter.enum !== undefined) {

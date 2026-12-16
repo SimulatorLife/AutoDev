@@ -317,6 +317,24 @@
             "executionClass": "workspace_mutation",
             "concurrency": "exclusive"
         },
+        "git_push": {
+            "description": "Push one local branch to the same branch of the authorized GitHub repository through the trusted broker.",
+            "executable": "git",
+            "args": ["push", "--", "{branch}"],
+            "parameters": {
+                "branch": {
+                    "description": "The local branch to publish.",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$",
+                    "forbidLeadingDash": true
+                }
+            },
+            "timeoutMs": 300000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive",
+            "requiresGitHubPushTransport": true
+        },
         "delete_file": {
             "description": "Delete exactly one existing workspace file. A selected in-workspace symbolic link is removed as a link, not followed.",
             "executable": "rm",

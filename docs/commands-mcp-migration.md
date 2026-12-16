@@ -293,9 +293,14 @@ launchd services and the live provider surfaces still carry the previous state.
   is disabled. Git subprocesses disable host fsmonitor via a process-local
   config override without changing repository settings. The expanded catalogue
   is a proposal until its exact revision is explicitly approved and installed.
-  No role holds `git push`, `git reset`,
-  `git config`, `git rebase` or `git clean`, and no read-only role holds a
-  command at all.
+  `git_push` is granted only to the orchestrator. The broker accepts one
+  explicit branch and forwards Git's receive-pack exchange through a per-run
+  loopback proxy pinned to the canonical `owner/repository` identity; workspace
+  Git configuration is checked only as a refusal condition. The GitHub token
+  remains in the trusted broker. The capability still requires the exact
+  catalogue revision to be explicitly approved and installed. No role holds
+  `git reset`, `git config`, `git rebase` or `git clean`, and no read-only role
+  holds a command at all.
 - `runtime/tests/command-workspace-lease.test.ts` covers the workspace lease:
   that it is exclusive across sessions and released on completion, that it is
   never taken over on the basis of its age, that it is taken over only with

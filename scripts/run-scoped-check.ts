@@ -41,7 +41,8 @@ format run covers only the part of a selection inside this scope.
 */
 const FORMAT_SCOPE: ReadonlyArray<{ readonly root: string; readonly files: string; readonly pattern: RegExp }> = [
     ...["tests", "core", "data", "console", "runtime"].map((root) => ({ root, files: "**/*.{ts,tsx}", pattern: TYPESCRIPT_FILE_PATTERN })),
-    { root: ".rulesync", files: "**/*.ts", pattern: /\.ts$/u }
+    { root: ".rulesync", files: "**/*.ts", pattern: /\.ts$/u },
+    { root: "scripts", files: "**/*.{js,mjs,cjs,ts}", pattern: /\.(?:[cm]?js|ts)$/u }
 ];
 const ROOT_FORMAT_FILES = "*.{js,ts}";
 const ROOT_FORMAT_PATTERN = /^[^/]+\.[jt]s$/u;
@@ -300,7 +301,12 @@ function main(): number {
         case "lint":
         case "lint:fix": {
             const isScoped = selection.workspaces.length > 0 || selection.paths.length > 0;
-            return run(repositoryTool("eslint"), [...TOOL_FLAGS[selection.check], ...(isScoped ? ["--no-warn-ignored"] : []), "--", ...lintTargets(selection)]);
+            return run(repositoryTool("eslint"), [
+                ...TOOL_FLAGS[selection.check],
+                ...(isScoped ? ["--no-warn-ignored"] : []),
+                "--",
+                ...lintTargets(selection)
+            ]);
         }
         case "format":
         case "format:check": {
