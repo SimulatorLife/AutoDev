@@ -106,9 +106,7 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         const server = new McpServer({ name: serverName, version: "1.0.0" });
         const toolName = serverName === "xacpx" ? TOOL_NAME : DOC_TOOLS[serverName as keyof typeof DOC_TOOLS];
         const inputSchema: Record<string, z.ZodString> =
-            serverName === "xacpx"
-                ? { targetAgent: z.string(), task: z.string(), workingDirectory: z.string() }
-                : { query: z.string() };
+            serverName === "xacpx" ? { targetAgent: z.string(), task: z.string(), workingDirectory: z.string() } : { query: z.string() };
         server.registerTool(toolName, { inputSchema }, (arguments_, extra) => {
             const token = extra._meta?.[SESSION_GRANT_META_KEY];
             observedCalls.push({
@@ -142,15 +140,15 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         omitDocumentationServer = scenario === "missing-docs";
         const delegationCall =
             scenario === "managed"
-            ? {
-                  id: "fc_delegation_probe",
-                  type: "function_call",
-                  call_id: CALL_ID,
-                  namespace: TOOL_NAMESPACE,
-                  name: TOOL_NAME,
-                  arguments: JSON.stringify(delegationArguments)
-              }
-            : undefined;
+                ? {
+                      id: "fc_delegation_probe",
+                      type: "function_call",
+                      call_id: CALL_ID,
+                      namespace: TOOL_NAMESPACE,
+                      name: TOOL_NAME,
+                      arguments: JSON.stringify(delegationArguments)
+                  }
+                : undefined;
         const calls = isDocs
             ? DOC_SERVERS.map((name, index) => ({
                   id: "fc_docs_" + index,
@@ -253,7 +251,11 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
                 );
                 const captured = readFileSync(record, "utf8").trim();
                 const requests = captured ? captured.split("\n").map((line) => JSON.parse(line) as CapturedRequest) : [];
-                assert.equal(requests.some((entry) => entry.url === "/v1/responses"), false, "no model request after missing required MCP");
+                assert.equal(
+                    requests.some((entry) => entry.url === "/v1/responses"),
+                    false,
+                    "no model request after missing required MCP"
+                );
                 continue;
             }
             const { sessionId } = await client.agent.request(
@@ -321,14 +323,20 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         assert.match(JSON.stringify(toolResult?.output ?? null), /delegation fixture/u);
     }
     assert.equal(observedCalls.length, 1 + DOC_SERVERS.length);
-    assert.partialDeepStrictEqual(observedCalls.find(({ server }) => server === "xacpx"), {
-        args: delegationArguments,
-        grant: { workspace, role: "orchestrator", session: "probe-managed", runtimeSession: true }
-    });
+    assert.partialDeepStrictEqual(
+        observedCalls.find(({ server }) => server === "xacpx"),
+        {
+            args: delegationArguments,
+            grant: { workspace, role: "orchestrator", session: "probe-managed", runtimeSession: true }
+        }
+    );
     for (const server of DOC_SERVERS) {
-        assert.partialDeepStrictEqual(observedCalls.find((call) => call.server === server), {
-            args: { query: "fixture documentation" },
-            grant: { workspace, role: "docs-researcher", session: "probe-docs", runtimeSession: true }
-        });
+        assert.partialDeepStrictEqual(
+            observedCalls.find((call) => call.server === server),
+            {
+                args: { query: "fixture documentation" },
+                grant: { workspace, role: "docs-researcher", session: "probe-docs", runtimeSession: true }
+            }
+        );
     }
 });

@@ -714,13 +714,7 @@ async function handleAcpStartupFailure(context: {
         let failureDetail = detail;
         if (configReason) failureDetail = `ACP startup rejected at ${stage}${configDetail}; executor settled.`;
         else if (diagnostic.failureClass === "tool_channel_unavailable") failureDetail = diagnostic.message;
-        throw new AcpStartupRejected(
-            failureDetail,
-            diagnostic.limit,
-            diagnostic.partialOutput,
-            diagnostic.failureClass,
-            diagnostic.status
-        );
+        throw new AcpStartupRejected(failureDetail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass, diagnostic.status);
     }
     if (isPrePromptFallback) {
         throw new AcpStartupRejected(`ACP startup failed at ${stage}; executor settled: ${detail}`, null, "", "unavailable");

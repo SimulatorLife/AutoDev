@@ -1275,9 +1275,7 @@ test("managed Codex ACP rejects incomplete MCP inventory before the first prompt
             }
         })),
         (error: unknown) =>
-            error instanceof AcpStartupRejected &&
-            error.failureClass === "tool_channel_unavailable" &&
-            !error.message.includes("private upstream")
+            error instanceof AcpStartupRejected && error.failureClass === "tool_channel_unavailable" && !error.message.includes("private upstream")
     );
     assert.equal(prompts, 0);
     assert.equal(closes, 1);

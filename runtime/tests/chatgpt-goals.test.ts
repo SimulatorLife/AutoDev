@@ -3321,7 +3321,10 @@ test("verified settlement preserves only matching coverage and digest across res
 
     // Another coverage's mutation fence cannot preserve the first proof.
     const otherProof = commandInputProofKey(DEFAULT_COVERAGE, revision);
-    assert.equal(restarted.recordWorkspaceMutation(BINDING_A, { observedAt: at(30), expectedGoalId: goalId, unchangedInputProofKey: otherProof }), true);
+    assert.equal(
+        restarted.recordWorkspaceMutation(BINDING_A, { observedAt: at(30), expectedGoalId: goalId, unchangedInputProofKey: otherProof }),
+        true
+    );
     assert.equal(stale("same"), true);
     assert.equal(record("new-other", 25, DEFAULT_COVERAGE), true);
     assert.equal(stale("new-other"), false);
@@ -3341,16 +3344,19 @@ test("durable command settlement preserves exact-root evidence but overlapping r
         const { goalId } = store.set(binding, setInput);
         assert.ok(goalId);
         const createdAt = store.get(binding).goal!.createdAt;
-        assert.equal(store.recordObservedCheck(binding, {
-            source: "gateway_command",
-            name: "test",
-            outcome: "passed",
-            expectedGoalId: goalId,
-            startedAt: createdAt,
-            observedAt: createdAt,
-            inputRevision: revision,
-            inputCoverage: coverage
-        }), true);
+        assert.equal(
+            store.recordObservedCheck(binding, {
+                source: "gateway_command",
+                name: "test",
+                outcome: "passed",
+                expectedGoalId: goalId,
+                startedAt: createdAt,
+                observedAt: createdAt,
+                inputRevision: revision,
+                inputCoverage: coverage
+            }),
+            true
+        );
     }
     const settle = store.beginWorkspaceCommand(BINDING_A.workspace);
     settle({ mayHaveChanged: true, cleanupVerified: true, unchangedInputProofKey: proofKey });

@@ -19,7 +19,8 @@ import {
     type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
     isSafeGitBranchName,
-    parseGitHubRepositoryIdentity} from "../src/mcp/commands-github-push-policy.ts";
+    parseGitHubRepositoryIdentity
+} from "../src/mcp/commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "../src/mcp/commands-github-push-proxy.ts";
 
 const OWNER = "AutoDev";
@@ -438,7 +439,10 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
         await policyProxy.close();
     }
 
-    const multiReferenceProxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN }, upstreamFor(backend.port));
+    const multiReferenceProxy = await startGitHubPushProxy(
+        { repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN },
+        upstreamFor(backend.port)
+    );
     try {
         const firstUpdate = pktLine(`${"1".repeat(40)} ${"2".repeat(40)} refs/heads/main\0report-status\n`);
         const secondUpdate = pktLine(`${"2".repeat(40)} ${"3".repeat(40)} refs/heads/other\n`);

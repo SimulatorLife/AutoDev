@@ -1,10 +1,10 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { type ClientRequest, createServer, type IncomingMessage, type Server,type ServerResponse } from "node:http";
+import { type ClientRequest, createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { type GitHubPushTransport, type GitHubRepositoryIdentity,isSafeGitBranchName } from "./commands-github-push-policy.ts";
+import { type GitHubPushTransport, type GitHubRepositoryIdentity, isSafeGitBranchName } from "./commands-github-push-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
 const MAX_RECEIVE_PACK_BYTES = 512 * 1024 * 1024;

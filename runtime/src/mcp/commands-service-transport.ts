@@ -1,7 +1,7 @@
 import { createConnection, type Socket } from "node:net";
 
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { type JSONRPCMessage,JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
+import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 export const COMMANDS_SERVICE_TRANSPORT_VERSION = 1;

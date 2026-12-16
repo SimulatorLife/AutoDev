@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, realpathSync, type Stats,unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, realpathSync, type Stats, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
@@ -11,7 +11,7 @@ import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
-import { type CommandsServerOptions, resolveCommandsScope, type ResolvedCommandsScope,startCommandsServer } from "./commands-main.ts";
+import { type CommandsServerOptions, resolveCommandsScope, type ResolvedCommandsScope, startCommandsServer } from "./commands-main.ts";
 import { CommandsServiceServerTransport, readCommandsServiceAuthenticationFrame, sendCommandsServiceReady } from "./commands-service-transport.ts";
 
 const COMMANDS_SERVICE_TOKEN_VERSION = "autodev-commands-service-v1";

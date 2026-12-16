@@ -446,10 +446,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                         mcp_servers: Object.fromEntries(
                             configuredRoleExposure("mcp")
                                 .filter(({ name }) => !mcpServers.includes(name))
-                                .map(({ name }) => [
-                                    name,
-                                    { enabled: false, command: process.execPath, args: [resolveGatewayClientPath(), name] }
-                                ])
+                                .map(({ name }) => [name, { enabled: false, command: process.execPath, args: [resolveGatewayClientPath(), name] }])
                         ),
                         // Keep native delegation disabled even if the model selects V2.
                         agents: { enabled: false },

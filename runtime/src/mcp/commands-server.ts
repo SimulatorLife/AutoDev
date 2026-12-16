@@ -46,7 +46,7 @@ import {
     resolveProfileCommands
 } from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, createGitHubPushGitInvocation, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
-import { type GitHubRepositoryIdentity,hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { type GitHubRepositoryIdentity, hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
     recordCommandCleanupOutcome,
@@ -711,7 +711,11 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         ...outcome.result,
                         ...(invocation.selection && { selection: invocation.selection }),
                         cleanupVerified: outcome.cleanupVerified,
-                        workspaceMayHaveChanged: isWorkspaceChangePossible(outcome.result, definition.concurrency === "read_only", outcome.cleanupVerified),
+                        workspaceMayHaveChanged: isWorkspaceChangePossible(
+                            outcome.result,
+                            definition.concurrency === "read_only",
+                            outcome.cleanupVerified
+                        ),
                         ...(outcome.cleanupVerified && { settledAt: outcome.settledAt ?? new Date().toISOString() }),
                         ...(postSettle && { postSettle })
                     };
