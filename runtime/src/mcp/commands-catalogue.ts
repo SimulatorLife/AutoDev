@@ -303,15 +303,16 @@ const commandDefinitionSchema = z
     */
         coalescing: z.literal("verified_inputs").optional(),
         /**
-    Exact workspace outputs produced by this validation command. The input
-    observer checks each path and kind, then excludes only those entries.
+    Approved generated files or directories that are not inputs to ordinary
+    validation. The observer checks each path and kind; explicit selections
+    inside a generated output make that output an input for the call.
     */
         generatedOutputs: z.array(generatedOutputSchema).max(16).optional(),
         /**
     Workspace paths this command can neither read nor write. The Seatbelt
-    profile denies them, so incidental activity there (agent scratch, reports
-    other commands write) is provably not an input, and the input observer
-    excludes them while still rejecting a symbolic link on their path.
+    profile denies them, so incidental activity there is provably not an
+    input. The observer excludes them while still rejecting a symbolic link
+    on their path.
     */
         isolatedPaths: z.array(generatedOutputPathSchema).max(16).optional(),
         /**
@@ -1098,9 +1099,14 @@ export type CommandResult = z.infer<typeof commandResultSchema>;
 The workspace entries a command's input observation leaves out, in the one
 canonical order every comparison of workspace digests uses.
 */
-export function excludedInputsOf(definition: Pick<CommandDefinition, "generatedOutputs" | "isolatedPaths">): readonly ExcludedInput[] {
+export function excludedInputsOf(
+    definition: Pick<CommandDefinition, "generatedOutputs" | "isolatedPaths">,
+    selectedPaths: readonly string[] = []
+): readonly ExcludedInput[] {
     return [
-        ...(definition.generatedOutputs ?? []),
+        ...(definition.generatedOutputs ?? []).filter(({ path: output }) =>
+            selectedPaths.every((selected) => selected !== output && !selected.startsWith(`${output}/`))
+        ),
         ...(definition.isolatedPaths ?? []).map((isolatedPath) => ({ path: isolatedPath, kind: "isolated" as const }))
     ];
 }

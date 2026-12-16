@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,16 +9,12 @@ import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { loadCodexCommands, materializeCommands } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 import { compareText } from "./support/ordering.ts";
-import { readRulesyncConfig, targetsOwningFeature } from "./support/rulesync-config.ts";
+import { readRulesyncConfig, runRulesync, targetsOwningFeature } from "./support/rulesync-config.ts";
 import { declaredTargets, readCommand, splitFrontmatter } from "./support/skill-document.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const catalogRoot = join(repositoryRoot, ".rulesync", "commands");
 const rulesyncConfigPath = join(repositoryRoot, "rulesync.jsonc");
-// The CLI entry run with this test's own Node, as the installer runs rulesync
-// in-process: the `.bin` shim finds `node` on PATH, and a pnpm-managed Node
-// there cannot locate its store once HOME is isolated.
-const rulesyncCli = join(repositoryRoot, "node_modules", "rulesync", "dist", "cli", "index.js");
 const installerPath = join(repositoryRoot, "scripts", "install.sh");
 const checkModulePath = join(repositoryRoot, "runtime", "src", "platform", "install-check.ts");
 const materializerPath = join(repositoryRoot, "runtime", "src", "platform", "install-materializer.ts");
@@ -48,10 +43,9 @@ function commandFeatureOwners(): string[] {
 }
 
 function generateGlobal(outputHome: string): void {
-    const result = spawnSync(
-        process.execPath,
+    const result = runRulesync(
+        repositoryRoot,
         [
-            rulesyncCli,
             "generate",
             "--global",
             "--input-roots",
@@ -63,9 +57,7 @@ function generateGlobal(outputHome: string): void {
             "--silent"
         ],
         {
-            cwd: repositoryRoot,
             env: { ...process.env, HOME: outputHome },
-            encoding: "utf8",
             timeout: 60_000
         }
     );
@@ -95,7 +87,11 @@ test("Data exposes the canonical RuleSync command catalog without a Runtime inve
     assert.equal(state.source, ".rulesync/commands");
 
     const onDisk = commandNames();
-    assert.deepEqual(state.commands.map((command) => command.name), onDisk, "Data's validated catalog must cover every canonical command file");
+    assert.deepEqual(
+        state.commands.map((command) => command.name),
+        onDisk,
+        "Data's validated catalog must cover every canonical command file"
+    );
 });
 
 test("Codex materialization selects only codexcli and wildcard RuleSync targets", () => {
@@ -159,10 +155,9 @@ test("RuleSync's codexcli projection contains exactly the canonical Codex comman
 test("RuleSync's project projection installs every command for Claude Code, Copilot, and Antigravity CLI", () => {
     const outputRoot = mkdtempSync(join(tmpdir(), "autodev-rulesync-project-commands-"));
     try {
-        const result = spawnSync(
-            process.execPath,
+        const result = runRulesync(
+            repositoryRoot,
             [
-                rulesyncCli,
                 "generate",
                 "--config",
                 rulesyncConfigPath,
@@ -176,7 +171,7 @@ test("RuleSync's project projection installs every command for Claude Code, Copi
                 commandFeatureOwners().join(","),
                 "--silent"
             ],
-            { cwd: repositoryRoot, encoding: "utf8", timeout: 60_000 }
+            { timeout: 60_000 }
         );
         assert.equal(result.status, 0, `Rulesync project commands generation failed:\nSTDOUT=${result.stdout}\nSTDERR=${result.stderr}`);
         const listed = (directory: string, suffix: string) =>
@@ -217,7 +212,7 @@ test("materializeCommands applies, reconciles, and reports real Codex prompt cha
             ["fixture-codex", "codexcli"],
             ["fixture-shared", "*"],
             ["fixture-other", "claudecode"]
-        ]) {
+        ] as const) {
             writeFileSync(join(commandsRoot, `${name}.md`), `---\ntargets: ["${target}"]\ndescription: Fixture command\n---\n${body(name)}\n`);
         }
         assert.deepEqual(materializeCommands(options, promptsDirectory), codexCommandNames, "a first install reports each projected Codex prompt");

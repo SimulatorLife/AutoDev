@@ -18,8 +18,8 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isRecord } from "@simulatorlife/autodev-core";
-import { hasModeBits, isPathWithin } from "@simulatorlife/autodev-data/files";
+import { hasModeBits, isRecord } from "@simulatorlife/autodev-core";
+import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import type { RoleMcpGrant, RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { parseTomlFile, type TomlTable, type TomlValue } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
@@ -719,7 +719,7 @@ function openSpecializedReceipt(file: string): number {
             !stat.isFile() ||
             stat.nlink !== 1 ||
             stat.size > 0 ||
-            hasModeBits(stat.mode, 0o077) ||
+            hasModeBits(stat.mode, 0o077, process.platform) ||
             (process.getuid && stat.uid !== process.getuid())
         ) {
             throw new Error("Specialized execution receipt is not a private, unused record.");

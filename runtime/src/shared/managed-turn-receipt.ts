@@ -6,7 +6,7 @@ inode survives lost IPC replies and ingress replacement.
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import path from "node:path";
 
-import { hasModeBits } from "@simulatorlife/autodev-data/files";
+import { hasModeBits } from "@simulatorlife/autodev-core";
 
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 
@@ -23,7 +23,7 @@ export function openManagedTurnReceipt(file: string, id: string): number {
             !stat.isFile() ||
             stat.nlink !== 1 ||
             stat.size > 0 ||
-            hasModeBits(stat.mode, 0o077) ||
+            hasModeBits(stat.mode, 0o077, process.platform) ||
             (process.getuid && stat.uid !== process.getuid())
         ) {
             throw new Error("Managed turn receipt must be a private unused file.");

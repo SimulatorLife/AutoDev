@@ -183,14 +183,20 @@ test("duplication reports are generated outputs, not isolated scratch or validat
     const duplicates = commands.duplicates!;
     assert.ok(config.reporters.includes("json"));
     assert.ok(config.ignore.includes(`**/${reportDirectory}/**`));
-    assert.ok(readFileSync(path.join(repository, ".gitignore"), "utf8").split(/\r?\n/u).includes(`/${reportDirectory}/`));
-    assert.ok(duplicates.isolatedPaths?.includes("tmp"));
-    assert.ok(duplicates.generatedOutputs?.some(({ path: output, kind }) => output === reportDirectory && kind === "directory"));
+    assert.equal(reportDirectory, "tmp");
+    assert.ok(readFileSync(path.join(repository, ".gitignore"), "utf8").split(/\r?\n/u).includes("tmp/"));
     const validations = Object.values(commands).filter((definition) => definition.coalescing === "verified_inputs");
     for (const definition of validations) {
-        if (definition === duplicates) continue;
-        assert.ok(definition.isolatedPaths?.includes(reportDirectory), definition.description);
+        assert.ok(!definition.isolatedPaths?.includes(reportDirectory), definition.description);
+        assert.ok(
+            definition.generatedOutputs?.some(({ path: output, kind }) => output === reportDirectory && kind === "directory"),
+            definition.description
+        );
     }
+    const sourceExclusions = excludedInputsOf(duplicates, ["src"]);
+    const scratchExclusions = excludedInputsOf(duplicates, [`${reportDirectory}/fixture.ts`]);
+    assert.ok(sourceExclusions.some((output) => output.path === reportDirectory));
+    assert.ok(scratchExclusions.every((output) => output.path !== reportDirectory));
 
     const { workspace, dispose } = fixture();
     try {
@@ -228,6 +234,14 @@ test("duplication reports are generated outputs, not isolated scratch or validat
         assert.ok(Array.isArray(report.duplicates));
         const after = exclusions.map((excluded) => revision([workspace], 1000, 100_000, excluded));
         assert.deepEqual(after, before);
+        const selected = excludedInputsOf(commands.test!, [`${reportDirectory}/fixture.test.ts`]);
+        const selectedFile = path.join(workspace, reportDirectory, "fixture.test.ts");
+        writeFileSync(selectedFile, "export const value = 1;");
+        const selectedBefore = revision([workspace], 1000, 100_000, selected);
+        writeFileSync(selectedFile, "export const value = 2;");
+        assert.notEqual(revision([workspace], 1000, 100_000, selected), selectedBefore);
+        const afterScratchEdit = exclusions.map((excluded) => revision([workspace], 1000, 100_000, excluded));
+        assert.deepEqual(afterScratchEdit, before);
     } finally {
         dispose();
     }
@@ -581,8 +595,11 @@ test(
             toolchainRoots: [path.dirname(shell), path.dirname(realpathSync(process.execPath))],
             executables: { sh: shell }
         };
+        const catalogueText = readFileSync(path.resolve(import.meta.dirname, "../../config/commands.json"), "utf8");
+        const duplicates = resolveProfileCommands(parseCommandCatalogueText(catalogueText), "autodev").duplicates!;
         const run = (script: string) => {
             const definition: CommandDefinition = {
+                ...duplicates,
                 description: "Probe isolation",
                 executable: "sh",
                 args: ["-c", script],
@@ -590,22 +607,28 @@ test(
                 timeoutMs: 3000,
                 executionClass: "validation",
                 concurrency: "exclusive",
-                coalescing: "verified_inputs",
-                isolatedPaths: ["tmp"]
+                coalescing: "verified_inputs"
             };
             return runApprovedCommand("isolation", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
         };
         try {
             mkdirSync(path.join(workspace, "tmp"));
-            writeFileSync(path.join(workspace, "tmp", "secret.txt"), "scratch");
+            mkdirSync(path.join(workspace, ".cocoindex_code"));
+            writeFileSync(path.join(workspace, "tmp", "scratch.txt"), "scratch");
+            writeFileSync(path.join(workspace, ".cocoindex_code", "index.txt"), "index");
             writeFileSync(path.join(workspace, "source.ts"), "export {};");
             assert.equal((await run("cat source.ts")).status, "succeeded");
-            const read = await run("cat tmp/secret.txt");
+            const scratchRead = await run("cat tmp/scratch.txt");
+            assert.equal(scratchRead.status, "succeeded", scratchRead.stderr);
+            assert.equal(scratchRead.stdout, "scratch");
+            assert.equal((await run("echo x > tmp/new.txt")).status, "succeeded");
+            assert.equal(readFileSync(path.join(workspace, "tmp", "new.txt"), "utf8"), "x\n");
+            const read = await run("cat .cocoindex_code/index.txt");
             assert.equal(read.status, "failed");
             assert.match(read.stderr, /not permitted/u);
-            assert.equal((await run("ls tmp")).status, "failed");
-            assert.equal((await run("echo x > tmp/new.txt")).status, "failed");
-            assert.equal(existsSync(path.join(workspace, "tmp", "new.txt")), false);
+            assert.equal((await run("ls .cocoindex_code")).status, "failed");
+            assert.equal((await run("echo x > .cocoindex_code/new.txt")).status, "failed");
+            assert.equal(existsSync(path.join(workspace, ".cocoindex_code", "new.txt")), false);
         } finally {
             dispose();
         }

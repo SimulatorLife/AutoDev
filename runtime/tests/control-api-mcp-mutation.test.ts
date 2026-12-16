@@ -424,7 +424,10 @@ test("the MCP declaration a write targets is the one the runtime applies", async
 
 const HEADER_SECRET = "Bearer FIXTURE_SECRET";
 
-for (const [lineEnding, newline] of [["LF", "\n"], ["CRLF", "\r\n"]] as const) {
+for (const [lineEnding, newline] of [
+    ["LF", "\n"],
+    ["CRLF", "\r\n"]
+] as const) {
     test(`a canonical MCP write preserves header values and publishes only header names (${lineEnding})`, async () => {
         // A server no role uses, so the role renderer is not asked to carry the
         // header value this test is about. Its registration is the gateway-facing
@@ -445,7 +448,7 @@ for (const [lineEnding, newline] of [["LF", "\n"], ["CRLF", "\r\n"]] as const) {
         const declaration = DECLARATION.replaceAll(/\r?\n/gu, "\n")
             .replaceAll(/("mcpServers": \{\n)/gu, (opening: string) => opening + adapter(" ".repeat(4)) + "\n")
             .replaceAll(/("gatewayBackends": \{\n)/gu, (opening: string) => opening + backend(" ".repeat(4)) + "\n")
-            .replaceAll("\n", newline);
+            .replaceAll("\n", () => newline);
         assert.ok(declaration.includes(HEADER_SECRET), "the fixture must contain its credential before exercising the mutation");
         const options = fixture(declaration);
         const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);

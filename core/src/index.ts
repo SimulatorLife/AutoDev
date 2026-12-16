@@ -21,6 +21,7 @@ export * from "./routing/quota-availability.ts";
 export * from "./routing/quota-report-schema.ts";
 export * from "./routing/types.ts";
 export * from "./shared/object-guards.ts";
+export * from "./shared/posix-file-mode.ts";
 export * from "./shared/search-words.ts";
 export * from "./shared/sha256.ts";
 export * from "./shared/sorting.ts";

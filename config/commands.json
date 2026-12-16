@@ -423,8 +423,12 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
+                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
+                    {
+                        "path": "tmp",
+                        "kind": "directory"
+                    },
                     {
                         "path": "console/.next",
                         "kind": "directory"
@@ -507,10 +511,14 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
+                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "requiresPackageRegistry": true,
                 "allowsLocalListening": true,
                 "generatedOutputs": [
+                    {
+                        "path": "tmp",
+                        "kind": "directory"
+                    },
                     {
                         "path": "node_modules/.pnpm-task-run-state-v1",
                         "kind": "directory"
@@ -566,8 +574,12 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
+                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
+                    {
+                        "path": "tmp",
+                        "kind": "directory"
+                    },
                     {
                         "path": ".eslintcache",
                         "kind": "file"
@@ -665,8 +677,12 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
+                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
+                    {
+                        "path": "tmp",
+                        "kind": "directory"
+                    },
                     {
                         "path": "node_modules/.pnpm-task-run-state-v1",
                         "kind": "directory"
@@ -777,8 +793,12 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
+                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
+                    {
+                        "path": "tmp",
+                        "kind": "directory"
+                    },
                     {
                         "path": "node_modules/.pnpm-task-run-state-v1",
                         "kind": "directory"
@@ -824,14 +844,14 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
                     {
-                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "path": "tmp",
                         "kind": "directory"
                     },
                     {
-                        "path": "jscpd-report",
+                        "path": "node_modules/.pnpm-task-run-state-v1",
                         "kind": "directory"
                     }
                 ],

@@ -7,7 +7,7 @@ here instead of keeping a copy of the map, so adding a target is a
 configuration change and not a test change.
 */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -67,14 +67,44 @@ export function configuredFeatures(config: RulesyncConfig): Set<string> {
 }
 
 /**
-The RuleSync executable this repository installs.
+The RuleSync entry script this repository installs.
+
+`rulesync` declares `dist/cli/index.js` as its binary, and the suites run
+that script with the Node binary that started the test rather than through
+the package manager's `.bin` shim: the shim finds `node` on PATH, and a
+pnpm-managed Node there cannot locate its store once HOME is isolated.
+
+A suite that reached RuleSync through `pnpm exec` would take the checkout's
+dependency-verification state into its own result. That state is not what
+these suites are about, so the tool is invoked directly and the checkout's
+package manager stays out of the result.
 */
-export function rulesyncBinary(repositoryRoot: string): string {
-    const binary = path.join(repositoryRoot, "node_modules", ".bin", "rulesync");
-    if (!existsSync(binary)) {
-        throw new Error(`missing-rulesync ${binary}; run pnpm install --frozen-lockfile`);
+export function rulesyncEntryScript(repositoryRoot: string): string {
+    const script = path.join(repositoryRoot, "node_modules", "rulesync", "dist", "cli", "index.js");
+    if (!existsSync(script)) {
+        throw new Error(`missing-rulesync ${script}; run pnpm install --frozen-lockfile`);
     }
-    return binary;
+    return script;
+}
+
+/**
+Run RuleSync from this repository's install.
+*/
+export function runRulesync(
+    repositoryRoot: string,
+    arguments_: readonly string[],
+    options: {
+        readonly cwd?: string;
+        readonly env?: NodeJS.ProcessEnv;
+        readonly timeout?: number;
+    } = {}
+): SpawnSyncReturns<string> {
+    return spawnSync(process.execPath, [rulesyncEntryScript(repositoryRoot), ...arguments_], {
+        cwd: options.cwd ?? repositoryRoot,
+        env: options.env ?? process.env,
+        encoding: "utf8",
+        timeout: options.timeout ?? 300_000
+    });
 }
 
 const WOULD_WRITE_PATTERN = /^\[DRY RUN\] Would (?:write|create directory|delete file): "?(?<path>[^"]+?)"?$/gmu;
@@ -88,7 +118,7 @@ generated trees are not tracked, so a drifted path only matters when the
 repository tracks it.
 */
 function rulesyncDriftedPaths(repositoryRoot: string): string[] {
-    const result = spawnSync(rulesyncBinary(repositoryRoot), ["generate", "--check"], { cwd: repositoryRoot, encoding: "utf8", timeout: 300_000 });
+    const result = runRulesync(repositoryRoot, ["generate", "--check"], { timeout: 300_000 });
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
     const root = path.resolve(repositoryRoot);
     const paths = new Set<string>();
@@ -126,8 +156,8 @@ and the trees it produced are read back.
 export function skillTreesWrittenBy(repositoryRoot: string, target: string): string[] {
     const outputRoot = mkdtempSync(path.join(tmpdir(), "autodev-rulesync-tree-"));
     try {
-        const result = spawnSync(
-            rulesyncBinary(repositoryRoot),
+        const result = runRulesync(
+            repositoryRoot,
             [
                 "generate",
                 "--config",
@@ -142,7 +172,7 @@ export function skillTreesWrittenBy(repositoryRoot: string, target: string): str
                 target,
                 "--silent"
             ],
-            { cwd: repositoryRoot, encoding: "utf8", timeout: 300_000 }
+            { timeout: 300_000 }
         );
         if (result.status !== 0) {
             throw new Error(`RuleSync generation for ${target} failed:\n${result.stderr ?? ""}`);

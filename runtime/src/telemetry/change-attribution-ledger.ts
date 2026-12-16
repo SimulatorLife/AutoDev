@@ -37,11 +37,11 @@ import {
     type CommitAttributionRecord,
     type FileMutationAttributionRecord,
     type FileMutationOperation,
+    hasModeBits,
     type LineMeasurementStatus,
     safeAutoDevelopmentSessionId,
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
-import { hasModeBits } from "@simulatorlife/autodev-data/files";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
@@ -159,7 +159,7 @@ function readPersistedEventIds(filePath: string, target: Set<string>): void {
     }
     try {
         const stats = fstatSync(fileDescriptor);
-        if (!stats.isFile() || stats.nlink !== 1 || hasModeBits(stats.mode, 0o077)) return;
+        if (!stats.isFile() || stats.nlink !== 1 || hasModeBits(stats.mode, 0o077, process.platform)) return;
         const raw = readFileSync(fileDescriptor, "utf8");
         const slice = Buffer.byteLength(raw, "utf8") > MAX_SEED_READ_BYTES ? raw.slice(-MAX_SEED_READ_BYTES) : raw;
         for (const line of slice.split("\n")) {
@@ -223,7 +223,7 @@ function isSafeRotationTarget(rotatedPath: string): boolean {
     if (!existsSync(rotatedPath)) return true;
     try {
         const stats = lstatSync(rotatedPath);
-        return !stats.isSymbolicLink() && stats.isFile() && stats.nlink === 1 && !hasModeBits(stats.mode, 0o077);
+        return !stats.isSymbolicLink() && stats.isFile() && stats.nlink === 1 && !hasModeBits(stats.mode, 0o077, process.platform);
     } catch {
         return false;
     }
@@ -243,11 +243,11 @@ function openPrivateLedgerForAppend(ledgerFile: string): { readonly fileDescript
             closeSync(fileDescriptor);
             return null;
         }
-        if (existedBefore && hasModeBits(stats.mode, 0o077)) {
+        if (existedBefore && hasModeBits(stats.mode, 0o077, process.platform)) {
             closeSync(fileDescriptor);
             return null;
         }
-        if (hasModeBits(stats.mode, 0o077)) {
+        if (hasModeBits(stats.mode, 0o077, process.platform)) {
             fchmodSync(fileDescriptor, 0o600);
         }
         return { fileDescriptor, size: stats.size };

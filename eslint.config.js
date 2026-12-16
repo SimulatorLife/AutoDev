@@ -79,6 +79,7 @@ const baseIgnorePatterns = [
     "**/.next/**",
     "**/.next-dev/**",
     "**/.next-*/**",
+    "tmp/**",
     ".tmp/**",
     "**/.probe/**",
     "**/.scratch-*/**",

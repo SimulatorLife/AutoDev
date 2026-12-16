@@ -473,7 +473,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         definition,
                         invocation.argv,
                         grant.scope,
-                        grant.allowGoalObservation?.(commandId)
+                        grant.allowGoalObservation?.(commandId),
+                        invocation.selection?.paths
                     );
                     const outcome = await scheduler.submit({
                         workspace: grant.scope.workspace,

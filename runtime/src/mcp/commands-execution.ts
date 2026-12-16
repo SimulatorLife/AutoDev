@@ -17,7 +17,8 @@ import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, s
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { arePathsOverlapping, hasModeBits, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { hasModeBits } from "@simulatorlife/autodev-core";
+import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -322,7 +323,7 @@ either, which insists on owning a directory it can create files in.
 */
 function assertPrivateCommandRoot(root: string): void {
     const stat = statSync(root);
-    if (hasModeBits(stat.mode, 0o077) || (stat.mode & 0o300) !== 0o300 || (process.getuid && stat.uid !== process.getuid())) {
+    if (hasModeBits(stat.mode, 0o077, process.platform) || (stat.mode & 0o300) !== 0o300 || (process.getuid && stat.uid !== process.getuid())) {
         throw new Error("Command scratch and cache must be private and owned by the Runtime user.");
     }
 }

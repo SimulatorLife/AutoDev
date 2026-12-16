@@ -10,7 +10,6 @@ own drift gate, owned by tests/rulesync-config.test.ts.
 */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -18,7 +17,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { compareText } from "./support/ordering.ts";
-import { readRulesyncConfig, targetsOwningFeature } from "./support/rulesync-config.ts";
+import { readRulesyncConfig, runRulesync, targetsOwningFeature } from "./support/rulesync-config.ts";
 import { splitFrontmatter } from "./support/skill-document.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -92,11 +91,9 @@ test("RuleSync owns root instructions and targets only the shared AGENTS.md outp
     assert.deepEqual(canonical.targets, ["agentsmd"]);
     assert.ok(canonical.body, "the canonical instruction body is present");
 
-    const result = spawnSync(
-        "pnpm",
+    const result = runRulesync(
+        repositoryRoot,
         [
-            "exec",
-            "rulesync",
             "generate",
             "--config",
             "rulesync.jsonc",
@@ -112,7 +109,7 @@ test("RuleSync owns root instructions and targets only the shared AGENTS.md outp
             "--delete",
             "--silent"
         ],
-        { cwd: repositoryRoot, encoding: "utf8", timeout: 60_000 }
+        { timeout: 60_000 }
     );
     assert.equal(result.status, 0, `RuleSync root-instruction generation failed:\n${result.stderr}`);
     assert.deepEqual(filesUnder(outputRoot), ["AGENTS.md"]);
@@ -126,13 +123,13 @@ test("RuleSync owns root instructions and targets only the shared AGENTS.md outp
 
 test("full project generation materializes the shared root instructions", () => {
     const canonical = readCanonicalRule();
-    const result = spawnSync(
-        "pnpm",
-        ["exec", "rulesync", "generate", "--config", "rulesync.jsonc", "--output-roots", projectOutputRoot, "--delete", "--silent"],
+    const result = runRulesync(
+        repositoryRoot,
+        ["generate", "--config", "rulesync.jsonc", "--output-roots", projectOutputRoot, "--delete", "--silent"],
         // A full generation walks every skill, command, rule, and hook the
         // repository projects, and the RuleSync suites run side by side, so this
         // subprocess needs more room than a single projection does.
-        { cwd: repositoryRoot, encoding: "utf8", timeout: 180_000 }
+        { timeout: 180_000 }
     );
     assert.equal(result.status, 0, `RuleSync project generation failed:\n${result.stderr}`);
 

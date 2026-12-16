@@ -12,6 +12,7 @@ import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex
 import { parse } from "smol-toml";
 
 import { compareText } from "./support/ordering.ts";
+import { runRulesync } from "./support/rulesync-config.ts";
 
 type JsonObject = Record<string, unknown>;
 type Hook = JsonObject & { type?: string; command?: string };
@@ -117,11 +118,9 @@ function groupedCommands(events: JsonObject): string[] {
     );
 }
 function generate(target: string, outputRoot: string): void {
-    const result = spawnSync(
-        "pnpm",
+    const result = runRulesync(
+        repositoryRoot,
         [
-            "exec",
-            "rulesync",
             "generate",
             "--input-roots",
             sourceRoot,
@@ -134,7 +133,7 @@ function generate(target: string, outputRoot: string): void {
             "--delete",
             "--silent"
         ],
-        { cwd: repositoryRoot, encoding: "utf8", timeout: 60_000 }
+        { timeout: 60_000 }
     );
     assert.equal(result.status, 0, `Rulesync ${target} hook generation failed:\nSTDOUT=${result.stdout}\nSTDERR=${result.stderr}`);
 }

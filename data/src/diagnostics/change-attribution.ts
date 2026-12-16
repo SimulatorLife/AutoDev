@@ -31,10 +31,9 @@ import {
     compareStrings,
     emptyChangeAttributionScopeCounts,
     type FileMutationAttributionRecord,
+    hasModeBits,
     type SessionChangeAttributionReport
 } from "@simulatorlife/autodev-core";
-
-import { hasModeBits } from "../files/posix-file-mode.ts";
 
 const LEDGER_FILENAME = "change-attribution.jsonl";
 const LEDGER_ROTATED_FILENAME = "change-attribution.1.jsonl";
@@ -65,7 +64,13 @@ function readPrivateLedgerFile(
     }
     try {
         const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || stat.nlink !== 1 || hasModeBits(stat.mode, 0o077)) {
+        if (
+            !stat.isFile() ||
+            stat.dev !== before.dev ||
+            stat.ino !== before.ino ||
+            stat.nlink !== 1 ||
+            hasModeBits(stat.mode, 0o077, process.platform)
+        ) {
             return { status: "unreadable", text: "", truncated: false };
         }
         const raw = readFileSync(descriptor, "utf8");

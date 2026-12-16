@@ -28,20 +28,13 @@ test("registry proxy keeps the client idle timeout beyond its upstream deadline"
     const proxy = await startRegistryProxy({ registry: `http://127.0.0.1:${address.port}` });
     t.after(() => proxy.close());
 
-    const observedTimeouts: number[] = [];
-    const originalSetTimeout = ServerResponse.prototype.setTimeout;
-    ServerResponse.prototype.setTimeout = function (milliseconds, callback) {
-        observedTimeouts.push(milliseconds ?? 0);
-        return originalSetTimeout.call(this, milliseconds, callback);
-    };
+    const setTimeout = t.mock.method(ServerResponse.prototype, "setTimeout");
+    const response = await fetch(`${proxy.endpoint}/pkg`);
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
 
-    try {
-        const response = await fetch(`${proxy.endpoint}/pkg`);
-        assert.equal(response.status, 200);
-        await response.arrayBuffer();
-    } finally {
-        ServerResponse.prototype.setTimeout = originalSetTimeout;
-    }
-
-    assert.deepEqual(observedTimeouts, [REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS]);
+    assert.deepEqual(
+        setTimeout.mock.calls.map((call) => call.arguments[0]),
+        [REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS]
+    );
 });

@@ -7,8 +7,12 @@ A disconnected generation is never evidence of settlement.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { ManagedTurnReservation, ManagedTurnReservations, SpecializedTurnRecoveryReportContract } from "@simulatorlife/autodev-core";
-import { hasModeBits } from "@simulatorlife/autodev-data/files";
+import {
+    hasModeBits,
+    type ManagedTurnReservation,
+    type ManagedTurnReservations,
+    type SpecializedTurnRecoveryReportContract
+} from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
@@ -87,7 +91,7 @@ function readPrivateReceipt(file: string, identity: z.infer<typeof receiptIdenti
         if (
             !stat.isFile() ||
             stat.nlink !== 1 ||
-            hasModeBits(stat.mode, 0o077) ||
+            hasModeBits(stat.mode, 0o077, process.platform) ||
             (process.getuid && stat.uid !== process.getuid()) ||
             stat.dev !== identity.dev ||
             stat.ino !== identity.ino ||

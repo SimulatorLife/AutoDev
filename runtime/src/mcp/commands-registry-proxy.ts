@@ -51,7 +51,7 @@ than the proxy serves.
 */
 export const REGISTRY_PROXY_MAX_ACTIVE_REQUESTS = 8;
 export const REGISTRY_PROXY_UPSTREAM_DEADLINE_MS = 120_000;
-export const REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS = REGISTRY_PROXY_UPSTREAM_DEADLINE_MS + 5_000;
+export const REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS = REGISTRY_PROXY_UPSTREAM_DEADLINE_MS + 5000;
 
 /**
 The failure a caller sees when the registry's response is larger than the

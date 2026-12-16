@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { type SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { compareStrings } from "@simulatorlife/autodev-core";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { parse } from "smol-toml";
+
+import { runRulesync } from "./support/rulesync-config.ts";
 
 type JsonObject = Record<string, unknown>;
 type McpServer = JsonObject;
@@ -20,10 +22,6 @@ const mcpSource = join(sourceRoot, "mcp.jsonc");
 const executionContract = join(repositoryRoot, "config/execution-contract.json");
 const portableConfig = join(repositoryRoot, "config/config.autodev.toml");
 const packageJson = join(repositoryRoot, "package.json");
-// The CLI entry run with this test's own Node, as the installer runs rulesync
-// in-process: the `.bin` shim finds `node` on PATH, and a pnpm-managed Node
-// there cannot locate its store once HOME is isolated.
-const rulesyncCli = join(repositoryRoot, "node_modules/rulesync/dist/cli/index.js");
 const launchCommand = 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" ';
 const userLevelFiles: Record<string, string> = {
     claudecode: ".claude.json",
@@ -59,16 +57,18 @@ function declared(target: string): Record<string, McpServer> {
     }
     return servers;
 }
-function runRulesync(arguments_: readonly string[], home?: string): RunResult {
-    return spawnSync(process.execPath, [rulesyncCli, "generate", "--input-roots", sourceRoot, "--features", "mcp", ...arguments_, "--silent"], {
-        cwd: repositoryRoot,
-        encoding: "utf8",
-        timeout: 60_000,
-        env: home === undefined ? process.env : { ...process.env, HOME: home }
-    });
+function generateMcpProjection(arguments_: readonly string[], home?: string): RunResult {
+    return runRulesync(
+        repositoryRoot,
+        ["generate", "--input-roots", sourceRoot, "--features", "mcp", ...arguments_, "--silent"],
+        {
+            timeout: 60_000,
+            env: home === undefined ? process.env : { ...process.env, HOME: home }
+        }
+    );
 }
 function generateUserLevel(home: string, ...extra: string[]): RunResult {
-    return runRulesync(["--global", "--targets", Object.keys(userLevelFiles).join(","), ...extra], home);
+    return generateMcpProjection(["--global", "--targets", Object.keys(userLevelFiles).join(","), ...extra], home);
 }
 function readMcpFile(path: string): Record<string, McpServer> {
     return serverMap(readJson(path).mcpServers);
@@ -86,7 +86,7 @@ writeFileSync(
     })
 );
 const portableBefore = readFileSync(portableConfig);
-for (const result of [runRulesync(["--targets", "codexcli", "--output-roots", codexRoot]), generateUserLevel(home)]) {
+for (const result of [generateMcpProjection(["--targets", "codexcli", "--output-roots", codexRoot]), generateUserLevel(home)]) {
     assert.equal(result.status, 0, `Rulesync MCP generation failed:\n${result.stdout}\n${result.stderr}`);
 }
 

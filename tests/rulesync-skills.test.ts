@@ -23,7 +23,7 @@ import { staleUserSkillLinks } from "@simulatorlife/autodev-runtime/platform/ins
 import { resolveUserLevelSkillSource, userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 
 import { compareText } from "./support/ordering.ts";
-import { readRulesyncConfig, rulesyncBinary, skillTreesWrittenBy, targetsOwningFeature } from "./support/rulesync-config.ts";
+import { readRulesyncConfig, runRulesync, skillTreesWrittenBy, targetsOwningFeature } from "./support/rulesync-config.ts";
 import { declaredTargets, frontmatterDescription, readSkill, splitFrontmatter } from "./support/skill-document.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -115,9 +115,9 @@ function expectedSkillsForTarget(target: string): string[] {
     return [...curatedSkillNames(), ...canonical].sort(compareText);
 }
 
-function runRulesync(outputRoot: string, ...mode: string[]): RunResult {
-    return spawnSync(
-        rulesyncBinary(repositoryRoot),
+function generateSkillProjection(outputRoot: string, ...mode: string[]): RunResult {
+    return runRulesync(
+        repositoryRoot,
         [
             "generate",
             "--config",
@@ -133,7 +133,7 @@ function runRulesync(outputRoot: string, ...mode: string[]): RunResult {
             ...mode,
             "--silent"
         ],
-        { cwd: repositoryRoot, encoding: "utf8", timeout: 300_000 }
+        { timeout: 300_000 }
     );
 }
 function files(directory: string): string[] {
@@ -152,13 +152,9 @@ function files(directory: string): string[] {
 
 const temporaryRoot = mkdtempSync(join(tmpdir(), "autodev-rulesync-skills-"));
 const generated = join(temporaryRoot, "generated");
-const installResult = spawnSync(rulesyncBinary(repositoryRoot), ["install", "--frozen", "--silent"], {
-    cwd: repositoryRoot,
-    encoding: "utf8",
-    timeout: 300_000
-});
+const installResult = runRulesync(repositoryRoot, ["install", "--frozen", "--silent"], { timeout: 300_000 });
 assert.equal(installResult.status, 0, `Rulesync frozen install failed: ${installResult.stdout}\n${installResult.stderr}`);
-const result = runRulesync(generated);
+const result = generateSkillProjection(generated);
 assert.equal(result.status, 0, `Rulesync skills generation failed: ${result.stdout}\n${result.stderr}`);
 test.after(() => rmSync(temporaryRoot, { recursive: true, force: true }));
 
@@ -364,7 +360,7 @@ test("generated documents preserve name, description, and body without targets",
 });
 
 test("Rulesync check detects edited, stale, and missing generated skills", () => {
-    assert.equal(runRulesync(generated, "--check").status, 0);
+    assert.equal(generateSkillProjection(generated, "--check").status, 0);
     const firstTree = skillTreeOwners().keys().next();
     assert.ok(!firstTree.done, "a skill tree exists");
     const tree = firstTree.value;
@@ -386,9 +382,9 @@ test("Rulesync check detects edited, stale, and missing generated skills", () =>
     ] as const) {
         const root = join(temporaryRoot, label);
         mkdirSync(root, { recursive: true });
-        assert.equal(runRulesync(root).status, 0, label);
+        assert.equal(generateSkillProjection(root).status, 0, label);
         damage(root);
-        assert.notEqual(runRulesync(root, "--check").status, 0, label);
+        assert.notEqual(generateSkillProjection(root, "--check").status, 0, label);
     }
 });
 

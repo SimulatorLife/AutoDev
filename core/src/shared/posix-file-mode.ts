@@ -9,8 +9,6 @@ is an ACL Node cannot read. The portable privacy checks read modes through this
 predicate, so it measures the platform's real permission model instead of
 refusing every Windows path as shared.
 */
-const HAS_POSIX_FILE_MODES = process.platform !== "win32";
-
-export function hasModeBits(mode: number, bits: number): boolean {
-    return HAS_POSIX_FILE_MODES && (mode & bits) !== 0;
+export function hasModeBits(mode: number, bits: number, platform: string): boolean {
+    return platform !== "win32" && (mode & bits) !== 0;
 }

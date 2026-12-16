@@ -5,10 +5,10 @@ import {
     ACP_PIN_LEDGER_SCHEMA,
     type AcpPinLedger,
     type AcpPinRecord,
+    hasModeBits,
     MAX_ACP_PIN_LEDGER_ENTRIES,
     parseAcpPinLedger
 } from "@simulatorlife/autodev-core";
-import { hasModeBits } from "@simulatorlife/autodev-data/files";
 
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isProcessAlive } from "../shared/subprocess.ts";
@@ -25,7 +25,7 @@ const COLLATOR = new Intl.Collator();
 function seedLedgerEntries(file: string, entries: Map<string, AcpPinRecord>): void {
     try {
         const stat = lstatSync(path.dirname(file));
-        if (!stat.isDirectory() || hasModeBits(stat.mode, 0o077)) return;
+        if (!stat.isDirectory() || hasModeBits(stat.mode, 0o077, process.platform)) return;
         const raw = privateRead(file);
         if (!raw) return;
         const parsed = parseAcpPinLedger(JSON.parse(raw));

@@ -21824,7 +21824,7 @@ export interface operations {
                 skill?: string[];
                 startDate?: string;
                 endDate?: string;
-                waitForResult?: boolean;
+                waitForResult?: boolean | string;
                 sessionId?: string;
                 goalId?: string;
                 spanId?: string;

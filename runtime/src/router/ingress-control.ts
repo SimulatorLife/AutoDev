@@ -5,8 +5,8 @@ import { lstat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
-import { isRecord } from "@simulatorlife/autodev-core";
-import { atomicWriteSync, hasModeBits } from "@simulatorlife/autodev-data/files";
+import { hasModeBits, isRecord } from "@simulatorlife/autodev-core";
+import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 
 import { errorMessage } from "../shared/error-message.ts";
@@ -289,7 +289,7 @@ export class RouterIngressSupervisor {
 
     private async assertPrivateSocketDirectory(): Promise<void> {
         const directory = await lstat(path.dirname(this.controlSocket));
-        if (!directory.isDirectory() || hasModeBits(directory.mode, 0o077) || directory.uid !== process.getuid?.()) {
+        if (!directory.isDirectory() || hasModeBits(directory.mode, 0o077, process.platform) || directory.uid !== process.getuid?.()) {
             throw new Error("Ingress control socket directory must be a private (0700) directory owned by this user");
         }
     }

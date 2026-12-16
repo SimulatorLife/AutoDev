@@ -82,6 +82,7 @@ const usageSpanIdSchema = z
 const usageSessionLimitSchema = z.coerce.number().int().min(1).max(200).default(50);
 const usageSessionOffsetSchema = z.coerce.number().int().min(0).max(100_000).default(0);
 const usageSessionSortDirectionSchema = z.enum(["desc", "asc"]).default("desc");
+const usageWaitForResultSchema = z.union([z.boolean(), z.stringbool({ truthy: ["true"], falsy: ["false"] })]).default(true);
 
 const DASHBOARD_READ_SCOPES: ReadonlySet<string> = new Set([SCOPE_SNAPSHOT, SCOPE_DASHBOARD_READ, SCOPE_DASHBOARD_REFRESH]);
 const DIRECT_TELEMETRY_SCOPES: ReadonlySet<string> = new Set([SCOPE_SESSION_SPANS, SCOPE_GOAL_USAGE, SCOPE_TRACE_DETAIL]);
@@ -252,10 +253,9 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
             skill: usageFilterValuesSchema.describe("Skill filter values; repeat the option to select several."),
             startDate: usageDateInputSchema.describe("Inclusive custom-range start date in YYYY-MM-DD form."),
             endDate: usageDateInputSchema.describe("Inclusive custom-range end date in YYYY-MM-DD form."),
-            waitForResult: z
-                .union([z.boolean(), z.stringbool({ truthy: ["true"], falsy: ["false"] })])
-                .default(true)
-                .describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting."),
+            waitForResult: usageWaitForResultSchema.describe(
+                "Wait for a cache miss to finish; set false to read the current snapshot without waiting."
+            ),
             sessionId: usageSessionIdSchema.optional().describe("Exact AutoDev session identity for session spans or goal binding."),
             goalId: usageGoalIdSchema.optional().describe("Exact goal UUID for goal usage."),
             spanId: usageSpanIdSchema.optional().describe("Selected OpenTelemetry span id for trace detail."),

@@ -2342,6 +2342,7 @@ test("the installed catalogue separates universal git commands from reusable too
 
     const autodevProfile = parsed.profiles.autodev!;
     assert.deepEqual(autodevProfile.typecheck?.generatedOutputs, [
+        { path: "tmp", kind: "directory" },
         { path: "console/.next", kind: "directory" },
         { path: "console/next-env.d.ts", kind: "file" },
         { path: "runtime/dist/browser-types", kind: "directory" },

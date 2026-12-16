@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { hasModeBits } from "@simulatorlife/autodev-data/files";
+import { hasModeBits } from "@simulatorlife/autodev-core";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -55,7 +55,7 @@ const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entr
 
 function isPrivateDirectory(directory: string): boolean {
     const stat = statSync(directory);
-    return !hasModeBits(stat.mode, 0o077) && (!process.getuid || stat.uid === process.getuid());
+    return !hasModeBits(stat.mode, 0o077, process.platform) && (!process.getuid || stat.uid === process.getuid());
 }
 
 function revisionCache(roots: readonly string[]):
@@ -834,11 +834,12 @@ export function commandInputObservation(
     definition: CommandDefinition,
     argv: readonly string[],
     scope: ApprovedCommandScope,
-    canUseGoalObservation = false
+    canUseGoalObservation = false,
+    selectedPaths: readonly string[] = []
 ): CommandInputObservation | null {
     const canCoalesce = definition.coalescing === "verified_inputs";
     if (!canCoalesce && !canUseGoalObservation) return null;
-    const excludedInputs = excludedInputsOf(definition);
+    const excludedInputs = excludedInputsOf(definition, selectedPaths);
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
@@ -855,6 +856,7 @@ export function commandInputObservation(
                     catalogueRevision,
                     commandId,
                     definition,
+                    excludedInputs,
                     prepared.executable,
                     prepared.args,
                     prepared.cwd,

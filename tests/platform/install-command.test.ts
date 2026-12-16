@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -33,43 +33,86 @@ test("global MCP projection targets follow installed CLI harnesses", () => {
     );
 });
 
-function runInstallerEntrypoint(arguments_: string[], isPackageScript = false): SpawnSyncReturns<string> {
-    return spawnSync(isPackageScript ? "pnpm" : "bash", [...(isPackageScript ? ["run", "install:autodev"] : [installerScriptPath]), ...arguments_], {
-        cwd: repositoryRoot,
-        env: {
-            ...process.env,
-            NODE_OPTIONS: "",
-            PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
-        },
-        encoding: "utf8",
-        timeout: 30_000
-    });
+/**
+The installer entrypoint, in a repository root of its own.
+
+The entrypoint runs from a temporary root that carries the install script, the
+package script that calls it, and the Runtime it dispatches to. `pnpm run`
+verifies the checkout's dependencies before it runs anything, and that
+verification is about the checkout rather than about the installer, so a suite
+that ran the package script inside the checkout would fail whenever the
+checkout's dependency state moved. The temporary root also keeps the
+installer's own repository root away from the operator's `.env` and from the
+checkout's configuration.
+*/
+function withInstallerEntrypointRoot<T>(run: (root: string) => T): T {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-install-entrypoint-"));
+    try {
+        const manifest = JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf8")) as { scripts: Record<string, string> };
+        mkdirSync(path.join(root, "scripts"), { recursive: true });
+        copyFileSync(installerScriptPath, path.join(root, "scripts", "install.sh"));
+        // The entrypoint resolves the Runtime CLI and the configuration from
+        // its own repository root, and both are the checkout's tracked inputs.
+        symlinkSync(path.join(repositoryRoot, "runtime"), path.join(root, "runtime"));
+        symlinkSync(path.join(repositoryRoot, "config"), path.join(root, "config"));
+        writeFileSync(
+            path.join(root, "package.json"),
+            JSON.stringify({ private: true, scripts: { "install:autodev": manifest.scripts["install:autodev"] } }, null, 2),
+            "utf8"
+        );
+        return run(root);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+}
+
+function runInstallerEntrypoint(root: string, arguments_: string[], isPackageScript = false): SpawnSyncReturns<string> {
+    return spawnSync(
+        isPackageScript ? "pnpm" : "bash",
+        [...(isPackageScript ? ["run", "install:autodev"] : [path.join(root, "scripts", "install.sh")]), ...arguments_],
+        {
+            cwd: root,
+            env: {
+                ...process.env,
+                NODE_OPTIONS: "",
+                PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`
+            },
+            encoding: "utf8",
+            timeout: 30_000
+        }
+    );
 }
 
 test("both installer entrypoints reach the canonical CLI and expose install help", () => {
-    for (const isPackageScript of [false, true]) {
-        const result = runInstallerEntrypoint(["--help"], isPackageScript);
-        assert.ifError(result.error);
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stdout, /--materialize-only/u);
-        assert.match(result.stdout, /--check/u);
-    }
+    withInstallerEntrypointRoot((root) => {
+        for (const isPackageScript of [false, true]) {
+            const result = runInstallerEntrypoint(root, ["--help"], isPackageScript);
+            assert.ifError(result.error);
+            assert.equal(result.status, 0, result.stderr);
+            assert.match(result.stdout, /--materialize-only/u);
+            assert.match(result.stdout, /--check/u);
+        }
+    });
 });
 
 test("both installer entrypoints reject incompatible options without installing", () => {
-    for (const isPackageScript of [false, true]) {
-        const result = runInstallerEntrypoint(["--enable-chatgpt-tunnel", "--materialize-only"], isPackageScript);
-        assert.ifError(result.error);
-        assert.notEqual(result.status, 0, result.stdout);
-        assert.match(result.stdout + result.stderr, /ChatGPT tunnel setup requires a normal install/u);
-    }
+    withInstallerEntrypointRoot((root) => {
+        for (const isPackageScript of [false, true]) {
+            const result = runInstallerEntrypoint(root, ["--enable-chatgpt-tunnel", "--materialize-only"], isPackageScript);
+            assert.ifError(result.error);
+            assert.notEqual(result.status, 0, result.stdout);
+            assert.match(result.stdout + result.stderr, /ChatGPT tunnel setup requires a normal install/u);
+        }
+    });
 });
 
 test("installer rejects unknown options before performing installation", () => {
-    const result = runInstallerEntrypoint(["--unknown"]);
-    assert.ifError(result.error);
-    assert.notEqual(result.status, 0, result.stdout);
-    assert.match(result.stdout + result.stderr, /unknown/u);
+    withInstallerEntrypointRoot((root) => {
+        const result = runInstallerEntrypoint(root, ["--unknown"]);
+        assert.ifError(result.error);
+        assert.notEqual(result.status, 0, result.stdout);
+        assert.match(result.stdout + result.stderr, /unknown/u);
+    });
 });
 
 test("an unqualified Browser Bridge fails the install with the route to a qualified one", () => {

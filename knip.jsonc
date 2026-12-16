@@ -8,6 +8,7 @@
     // default entries. The entries below are files started by a path string
     // (hooks, spawned servers, shell scripts) rather than an import, which Knip
     // cannot follow. A trailing `!` marks a pattern as production code.
+    "ignore": ["tmp/**"],
     "ignoreIssues": {
         // PLAYTESTS_MAX_ANALYSIS_SESSIONS names the analyst-dispatch bound, which
         // is defined as never exceeding the batch review ceiling it aliases.
