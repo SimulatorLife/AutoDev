@@ -28,9 +28,11 @@ import { isRecord } from "../shared/core-contract.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { type CommandOptions, type CommandOutcome, isProcessAlive, runCommandSync } from "../shared/subprocess.ts";
+import { type CommandOptions, type CommandOutcome, isProcessAlive, runCommand, runCommandSync } from "../shared/subprocess.ts";
 
 const WORKER_FLAG = "--worker";
+const CHECKOUT_STAMP_FLAG = "--checkout-stamp";
+const CGC_STAMP_TIMEOUT_MS = 60_000;
 const REPOSITORIES_QUERY =
     "MATCH (r:Repository) OPTIONAL MATCH (r)-[:CONTAINS*]->(f:File) OPTIONAL MATCH (f)-[:CONTAINS]->(s) RETURN r.path AS path, count(DISTINCT f) AS files, count(DISTINCT CASE WHEN f.language IS NOT NULL THEN f END) AS codeFiles, count(DISTINCT s) AS symbols";
 const JSON_RESULT_START = /^\[/m;
@@ -48,6 +50,9 @@ const STATE_STAMP_PATTERN = /^[0-9a-f]{64}$/u;
 const CGC_QUERY_COLUMNS = "10000";
 const CGC_PROBE_TIMEOUT_MS = 30_000;
 const CGC_INDEX_TIMEOUT_MS = 15 * 60_000;
+const CGC_RETRY_INTERVAL_MS = 30_000;
+const ATTEMPT_FILE = "failure.json";
+const RESERVATION_FILE = "launch.json";
 
 export interface CodeGraphState {
     stamp: string;
@@ -66,6 +71,9 @@ export interface CodeGraphRepositorySummary {
 export type CodeGraphWorkerResult = "indexed" | "updated" | "fresh" | "locked" | "failed";
 
 type CodeGraphAttemptStage = "checkout" | "backend" | "index" | "coverage" | "freshness";
+type CodeGraphAttemptStatus = "indexing" | "failed" | "recovery_required";
+
+const UNSETTLED_MUTATION_MESSAGE = "index/update process settlement is unverified; operator must reconcile the managed graph writer before retrying";
 
 const ATTEMPT_STAGE_MESSAGES: Readonly<Record<CodeGraphAttemptStage, string>> = {
     checkout: "checkout observation failed",
@@ -75,16 +83,29 @@ const ATTEMPT_STAGE_MESSAGES: Readonly<Record<CodeGraphAttemptStage, string>> = 
     freshness: "checkout changed while indexing"
 };
 
+const ATTEMPT_STAGE_NAMES: Readonly<Record<CodeGraphAttemptStage, string>> = {
+    checkout: "observing checkout",
+    backend: "checking graph backend",
+    index: "indexing or updating graph",
+    coverage: "verifying graph coverage",
+    freshness: "verifying checkout freshness"
+};
+
 /**
 The repository's git top level, or null outside a git checkout.
 */
-export function gitRoot(cwd: string): string | null {
-    const result = runCommandSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd,
-        timeoutMs: CGC_PROBE_TIMEOUT_MS,
-        stdio: ["ignore", "pipe", "ignore"]
-    });
+const GIT_ROOT_ARGUMENTS = ["rev-parse", "--show-toplevel"] as const;
+
+function gitRootOptions(cwd: string): CommandOptions {
+    return { cwd, timeoutMs: CGC_PROBE_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] };
+}
+
+function resolvedGitRoot(result: CommandOutcome): string | null {
     return result.status === 0 ? result.stdout.trim() : null;
+}
+
+export function gitRoot(cwd: string): string | null {
+    return resolvedGitRoot(runCommandSync("git", GIT_ROOT_ARGUMENTS, gitRootOptions(cwd)));
 }
 
 /**
@@ -141,6 +162,27 @@ export function checkoutStamp(root: string): string {
         }
     }
     return hash.digest("hex");
+}
+
+/**
+Run the same checkout observation as the indexing worker in a bounded child.
+Git inspection and hashing dirty files must not block the serving gateway.
+*/
+async function observeCheckoutStamp(root: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
+    const result = await runCommand(process.execPath, [fileURLToPath(import.meta.url), CHECKOUT_STAMP_FLAG, root], {
+        cwd: root,
+        env: environment,
+        timeoutMs: CGC_STAMP_TIMEOUT_MS,
+        maxOutput: 4096,
+        killSignal: "SIGKILL",
+        signal
+    });
+    signal?.throwIfAborted();
+    const stamp = result.stdout.trim();
+    if (result.status !== 0 || !STATE_STAMP_PATTERN.test(stamp)) {
+        throw new Error("CodeGraphContext checkout freshness could not be verified.");
+    }
+    return stamp;
 }
 
 function readState(file: string): CodeGraphState | null {
@@ -215,6 +257,7 @@ export function isCodeGraphRepositoryHealthy(summary: CodeGraphRepositorySummary
 function codeGraphRepositoryHealthError(root: string, summary: CodeGraphRepositorySummary | undefined): string {
     if (!summary) return `repository ${root} is missing from the graph`;
     if (summary.files === 0) return `repository ${root} has 0 indexed files`;
+    if (summary.codeFiles > summary.files) return `repository ${root} has inconsistent file coverage counts`;
     return `repository ${root} has ${summary.codeFiles} indexed code files (${summary.files} files) but 0 linked symbols`;
 }
 
@@ -247,7 +290,7 @@ function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): Co
     const start = output.search(JSON_RESULT_START);
     if (start < 0) throw new Error("codegraphcontext query returned no JSON result");
     const rows: unknown = JSON.parse(output.slice(start));
-    if (!Array.isArray(rows)) throw new Error("CodeGraphContext repository coverage is not a list.");
+    if (!Array.isArray(rows)) throw new TypeError("CodeGraphContext repository coverage is not a list.");
     return rows.map((row: unknown) => {
         if (!isRecord(row) || typeof row.path !== "string" || !path.isAbsolute(row.path))
             throw new Error("CodeGraphContext repository coverage has an invalid path.");
@@ -347,9 +390,110 @@ export function checkCodeGraphDatabase(environment: NodeJS.ProcessEnv = process.
     }
 }
 
+function isCurrentIndex(previous: CodeGraphState | null, existing: CodeGraphRepositorySummary | undefined, stamp: string): boolean {
+    return (
+        previous?.stamp === stamp &&
+        existing !== undefined &&
+        isCodeGraphRepositoryHealthy(existing) &&
+        previous.summary.path === existing.path &&
+        previous.summary.files === existing.files &&
+        previous.summary.codeFiles === existing.codeFiles &&
+        previous.summary.symbols === existing.symbols
+    );
+}
+
+function recordAttempt(file: string, at: string, stage: CodeGraphAttemptStage, status: CodeGraphAttemptStatus): void {
+    privateWrite(file, JSON.stringify({ status, at, stage }));
+}
+
+function parseAttempt(raw: string): Record<string, unknown> | null {
+    try {
+        const record: unknown = JSON.parse(raw);
+        if (
+            !isRecord(record) ||
+            typeof record.stage !== "string" ||
+            !Object.hasOwn(ATTEMPT_STAGE_MESSAGES, record.stage) ||
+            typeof record.status !== "string" ||
+            !["indexing", "failed", "recovery_required"].includes(record.status) ||
+            typeof record.at !== "string" ||
+            !Number.isFinite(Date.parse(record.at))
+        ) {
+            return null;
+        }
+        return record;
+    } catch {
+        return null;
+    }
+}
+
+function requiresMutationRecovery(raw: string): boolean {
+    if (!raw) return false;
+    const attempt = parseAttempt(raw);
+    if (!attempt || attempt.status === "recovery_required") return true;
+    return attempt.stage === "index" && attempt.status === "indexing";
+}
+
+class CodeGraphMutationUnsettledError extends Error {}
+
+interface CodeGraphRefresh {
+    readonly root: string;
+    readonly binary: string;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly stamp: string;
+    readonly isIndexed: boolean;
+    readonly advance: (stage: CodeGraphAttemptStage) => void;
+}
+
 /**
-Index or refresh `root`'s graph unless it is current and healthy or another
-run holds it.
+Run one upstream refresh; update is not a guaranteed incremental operation.
+*/
+function refreshCodeGraph({ root, binary, environment, stamp, isIndexed, advance }: CodeGraphRefresh): CodeGraphState {
+    const action = isIndexed ? "update" : "index";
+    advance("index");
+    let result: CommandOutcome;
+    try {
+        result = runCommandSync(binary, isIndexed ? ["update", "--quiet", root] : ["index", "--no-progress", root], {
+            cwd: root,
+            env: environment,
+            timeoutMs: CGC_INDEX_TIMEOUT_MS,
+            killSignal: "SIGKILL",
+            stdio: ["ignore", "inherit", "inherit"]
+        });
+    } catch (error) {
+        throw new CodeGraphMutationUnsettledError("CodeGraphContext mutation command outcome could not be established.", { cause: error });
+    }
+    // A timeout or signal is not evidence that all graph-writing work stopped.
+    // Never allow a second mutation after an ambiguous process termination.
+    if (result.status === null) throw new CodeGraphMutationUnsettledError(failureReason(result));
+    if (result.status !== 0) throw new Error(failureReason(result));
+    advance("coverage");
+    const refreshed = findRepositorySummary(indexedRepositories(binary, environment), root);
+    if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed)) throw new Error(codeGraphRepositoryHealthError(root, refreshed));
+    advance("freshness");
+    if (checkoutStamp(root) !== stamp) throw new Error("Checkout changed during indexing. Retry against a settled revision.");
+    return { stamp, refreshedAt: new Date().toISOString(), action, summary: refreshed };
+}
+
+function didRecordFailure(stateDirectory: string, startedAt: string, stage: CodeGraphAttemptStage, error: unknown): boolean {
+    try {
+        recordAttempt(
+            path.join(stateDirectory, ATTEMPT_FILE),
+            startedAt,
+            stage,
+            error instanceof CodeGraphMutationUnsettledError ? "recovery_required" : "failed"
+        );
+        // Back off from settlement, not launch.
+        privateWrite(path.join(stateDirectory, RESERVATION_FILE), String(Date.now()));
+        return true;
+    } catch (recordError) {
+        // Retain the interrupted lock if failure evidence cannot be persisted.
+        writeErrorLine(`code-graph-ensure: failure record could not be written: ${recordError instanceof Error ? recordError.message : recordError}`);
+        return false;
+    }
+}
+
+/**
+Index or refresh `root` unless its graph is current and healthy or another run holds it.
 */
 export function runCodeGraphWorker(workspace: string, environment: NodeJS.ProcessEnv = process.env): CodeGraphWorkerResult {
     const root = physicalPath(workspace);
@@ -359,80 +503,49 @@ export function runCodeGraphWorker(workspace: string, environment: NodeJS.Proces
     if (lease === null) return "locked";
     const lock = path.join(stateDirectory, "lock");
     const stateFile = path.join(stateDirectory, "state.json");
-    const failureFile = path.join(stateDirectory, "failure.json");
+    const failureFile = path.join(stateDirectory, ATTEMPT_FILE);
     let isLocked = false;
     let stage: CodeGraphAttemptStage = "checkout";
+    const startedAt = new Date().toISOString();
+    const advance = (next: CodeGraphAttemptStage): void => {
+        stage = next;
+        recordAttempt(failureFile, startedAt, stage, "indexing");
+    };
     try {
-        const interrupted = lstatSync(lock, { throwIfNoEntry: false }) !== undefined;
+        const previousAttempt = privateRead(failureFile, 4096);
+        if (requiresMutationRecovery(previousAttempt)) {
+            writeErrorLine(`code-graph-ensure: ${root}: ${UNSETTLED_MUTATION_MESSAGE}`);
+            return "failed";
+        }
+        const wasInterrupted = lstatSync(lock, { throwIfNoEntry: false }) !== undefined;
         isLocked = didAcquireLock(lock);
         if (!isLocked) return "locked";
+        const previous = readState(stateFile);
+        const wasPreviouslyFailed = Boolean(previousAttempt);
+        advance("checkout");
         const checkout = gitRoot(root);
         if (checkout === null || physicalPath(checkout) !== root) throw new Error("CodeGraphContext requires the repository root.");
-        const previous = readState(stateFile);
-        const previousFailure = Boolean(privateRead(failureFile, 4096));
         const stamp = checkoutStamp(root);
-        stage = "backend";
+        advance("backend");
         const binary = resolveCodeGraphContextBinary(environment);
         if (!binary) throw new Error("CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
         const graphEnvironment = codeGraphWorkspaceEnvironment(root, environment);
         const existing = findRepositorySummary(indexedRepositories(binary, graphEnvironment), root);
         const isIndexed = existing !== undefined;
-        if (
-            existing &&
-            isCodeGraphRepositoryHealthy(existing) &&
-            !interrupted &&
-            !previousFailure &&
-            previous?.stamp === stamp &&
-            previous.summary.path === existing.path &&
-            previous.summary.files === existing.files &&
-            previous.summary.codeFiles === existing.codeFiles &&
-            previous.summary.symbols === existing.symbols
-        ) {
+        if (!wasInterrupted && !wasPreviouslyFailed && isCurrentIndex(previous, existing, stamp)) {
             rmSync(failureFile, { force: true });
             return "fresh";
         }
-        const action = isIndexed ? "update" : "index";
-        // Retain the last successful record for diagnostics. An interrupted
-        // attempt (lock) or failed attempt (failure marker) invalidates it as
-        // readiness evidence until a subsequent successful refresh.
-        stage = "index";
-        privateWrite(failureFile, JSON.stringify({ status: "indexing", at: new Date().toISOString(), stage }));
-        commandOutput(binary, isIndexed ? ["update", "--quiet", root] : ["index", "--no-progress", root], {
-            cwd: root,
-            env: graphEnvironment,
-            timeoutMs: CGC_INDEX_TIMEOUT_MS,
-            killSignal: "SIGKILL",
-            stdio: ["ignore", "inherit", "inherit"]
-        });
-        stage = "coverage";
-        const refreshed = findRepositorySummary(indexedRepositories(binary, graphEnvironment), root);
-        if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed)) throw new Error(codeGraphRepositoryHealthError(root, refreshed));
-        stage = "freshness";
-        if (checkoutStamp(root) !== stamp) throw new Error("Checkout changed during indexing; retry against a settled revision.");
-        const state: CodeGraphState = {
-            stamp,
-            refreshedAt: new Date().toISOString(),
-            action,
-            summary: refreshed
-        };
+        // Retain last-success evidence, but do not certify it while an
+        // interrupted or failed attempt marker exists.
+        const state = refreshCodeGraph({ root, binary, environment: graphEnvironment, stamp, isIndexed, advance });
         atomicWriteSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
             mode: 0o600
         });
         rmSync(failureFile, { force: true });
         return isIndexed ? "updated" : "indexed";
     } catch (error) {
-        if (isLocked) {
-            try {
-                privateWrite(failureFile, JSON.stringify({ status: "failed", at: new Date().toISOString(), stage }));
-            } catch (recordError) {
-                // If the failure cannot be persisted, retain the interrupted
-                // attempt marker so an older success never becomes current.
-                isLocked = false;
-                writeErrorLine(
-                    `code-graph-ensure: failure record could not be written: ${recordError instanceof Error ? recordError.message : recordError}`
-                );
-            }
-        }
+        if (isLocked) isLocked = didRecordFailure(stateDirectory, startedAt, stage, error);
         writeErrorLine(`code-graph-ensure: ${root}: ${error instanceof Error ? error.message : error}`);
         return "failed";
     } finally {
@@ -452,23 +565,17 @@ function lastSuccessDescription(state: CodeGraphState | null): string {
     return state ? `last successful index ${state.refreshedAt}` : "no verified successful index";
 }
 
-function failureDescription(raw: string): string {
-    try {
-        const record: unknown = JSON.parse(raw);
-        if (isRecord(record)) {
-            const stage = record.stage;
-            const at = typeof record.at === "string" ? Date.parse(record.at) : NaN;
-            const reason =
-                typeof stage === "string" && Object.hasOwn(ATTEMPT_STAGE_MESSAGES, stage)
-                    ? ATTEMPT_STAGE_MESSAGES[stage as CodeGraphAttemptStage]
-                    : "failure stage unavailable";
-            const status = record.status === "indexing" ? "indexing was interrupted" : "last indexing attempt failed";
-            return `${status}: ${reason}${Number.isFinite(at) ? `; ${attemptAge(at)}` : ""}`;
-        }
-    } catch {
-        // A malformed attempt record is not readiness evidence.
+function attemptDescription(raw: string, isActive = false): string {
+    const record = parseAttempt(raw);
+    if (record && (!isActive || record.status === "indexing")) {
+        const stage = record.stage;
+        const at = typeof record.at === "string" ? Date.parse(record.at) : NaN;
+        const stages = isActive ? ATTEMPT_STAGE_NAMES : ATTEMPT_STAGE_MESSAGES;
+        const reason = typeof stage === "string" && Object.hasOwn(stages, stage) ? stages[stage as CodeGraphAttemptStage] : "stage unavailable";
+        const status = isActive ? "indexing in progress" : record.status === "indexing" ? "indexing was interrupted" : "last indexing attempt failed";
+        return `${status}: ${reason}${Number.isFinite(at) ? `; ${attemptAge(at)}` : ""}`;
     }
-    return "last indexing attempt failed; failure record unavailable";
+    return isActive ? "indexing pending or in progress; stage unavailable" : "last indexing attempt failed; failure record unavailable";
 }
 
 /**
@@ -476,39 +583,47 @@ Hold a shared lease for the complete graph read. An indexing worker cannot
 mutate the graph while a gateway query is in flight, and a repository
 registration by itself is never treated as a completed index.
 */
-export function acquireCodeGraphReadLease(
+export async function acquireCodeGraphReadLease(
     root: string,
-    environment: NodeJS.ProcessEnv = process.env
-): { readonly summary: CodeGraphRepositorySummary; verifyCurrent(): void; release(): void } {
+    environment: NodeJS.ProcessEnv = process.env,
+    signal?: AbortSignal
+): Promise<{ readonly summary: CodeGraphRepositorySummary; verifyCurrent(): Promise<void>; release(): void }> {
+    signal?.throwIfAborted();
     const stateDirectory = codeGraphStateDirectory(physicalPath(root), environment);
     const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "shared");
     if (lease === null) {
         const lock = lstatSync(path.join(stateDirectory, "lock"), { throwIfNoEntry: false });
         const state = readState(path.join(stateDirectory, "state.json"));
+        const attempt = privateRead(path.join(stateDirectory, ATTEMPT_FILE), 4096);
+        const progress = attempt
+            ? attemptDescription(attempt, true)
+            : `indexing is pending or in progress${lock ? `; ${attemptAge(lock.mtimeMs)}` : ""}`;
         throw new Error(
-            `CodeGraphContext indexing is pending or in progress; ${lock ? `${attemptAge(lock.mtimeMs)}; ` : ""}${lastSuccessDescription(state)}. Retry after indexing completes.`
+            `CodeGraphContext ${progress}; ${lastSuccessDescription(state)}. Retry after indexing completes; inspect the managed worker if the attempt exceeds its deadline.`
         );
     }
     try {
         const lock = lstatSync(path.join(stateDirectory, "lock"), { throwIfNoEntry: false });
         const state = readState(path.join(stateDirectory, "state.json"));
         const lastSuccess = lastSuccessDescription(state);
+        const failure = privateRead(path.join(stateDirectory, ATTEMPT_FILE), 4096);
+        if (requiresMutationRecovery(failure))
+            throw new Error(`CodeGraphContext ${UNSETTLED_MUTATION_MESSAGE}; ${lastSuccess}. See the managed graph worker log.`);
         if (lock)
             throw new Error(
                 `CodeGraphContext indexing is in progress or was interrupted; ${attemptAge(lock.mtimeMs)}; ${lastSuccess}. Retry after recovery; inspect the managed worker if the attempt does not settle.`
             );
-        const failure = privateRead(path.join(stateDirectory, "failure.json"), 4096);
         if (failure)
             throw new Error(
-                `CodeGraphContext ${failureDescription(failure)}; ${lastSuccess}. Retry on a subsequent call; see the managed graph worker log for details.`
+                `CodeGraphContext ${attemptDescription(failure)}; ${lastSuccess}. Retry on a subsequent call; see the managed graph worker log for details.`
             );
         if (!state || physicalPath(state.summary.path) !== physicalPath(root))
             throw new Error("CodeGraphContext has no verified completed index; indexing is pending.");
-        const verifyCurrent = (): void => {
-            if (checkoutStamp(root) !== state.stamp)
+        const verifyCurrent = async (): Promise<void> => {
+            if ((await observeCheckoutStamp(root, environment, signal)) !== state.stamp)
                 throw new Error(`CodeGraphContext index is stale; ${lastSuccess}. Retry after the checkout refresh completes.`);
         };
-        verifyCurrent();
+        await verifyCurrent();
         let isReleased = false;
         return {
             summary: state.summary,
@@ -557,21 +672,29 @@ export function ensureCodeGraph(
     const root = gitRoot(cwd);
     if (!root) return null;
     const canonical = physicalPath(root);
-    startCodeGraphWorker(canonical, environment, spawnWorker);
+    scheduleCodeGraphWorker(canonical, environment, spawnWorker, Date.now());
     return canonical;
 }
 
-function startCodeGraphWorker(root: string, environment: NodeJS.ProcessEnv, spawnWorker: SpawnCodeGraphWorker): boolean {
+function scheduleCodeGraphWorker(root: string, environment: NodeJS.ProcessEnv, spawnWorker: SpawnCodeGraphWorker, now: number): void {
     const stateDirectory = codeGraphStateDirectory(root, environment);
     ensurePrivateDirectory(stateDirectory);
-    // Avoid launching another worker while an existing index or graph read owns
-    // the directory. The worker acquires its own exclusive lease before any
-    // mutation, including when two launchers race this advisory check.
+    // The shared directory lease serializes reservation across gateway
+    // generations and CLI entrypoints. Keep the reservation until its bounded
+    // retry deadline, including if a launcher dies before spawning its worker.
     const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "exclusive");
-    if (lease === null) return false;
-    closeSync(lease);
+    if (lease === null) return;
+    try {
+        if (requiresMutationRecovery(privateRead(path.join(stateDirectory, ATTEMPT_FILE), 4096))) return;
+        const reservation = path.join(stateDirectory, RESERVATION_FILE);
+        const raw = privateRead(reservation, 128);
+        const previous = Number(raw);
+        if (raw && Number.isFinite(previous) && previous <= now && now - previous < CGC_RETRY_INTERVAL_MS) return;
+        privateWrite(reservation, String(now));
+    } finally {
+        closeSync(lease);
+    }
     spawnWorker(root, path.join(stateDirectory, "worker.log"), environment);
-    return true;
 }
 
 /**
@@ -584,34 +707,27 @@ export function createAdmittedCodeGraphEnsurer(
     environment: NodeJS.ProcessEnv,
     spawnWorker: SpawnCodeGraphWorker = spawnDetachedWorker,
     now: () => number = Date.now
-): (workspace: string) => void {
-    const lastAttempt = new Map<string, number>();
-    const retryIntervalMs = 30_000;
-    const maxRetainedWorkspaces = 256;
-    return (workspace) => {
+): (workspace: string, signal?: AbortSignal) => Promise<void> {
+    return async (workspace, signal) => {
+        signal?.throwIfAborted();
         const root = physicalPath(workspace);
-        const time = now();
-        const previous = lastAttempt.get(root);
-        if (previous !== undefined && time - previous < retryIntervalMs) return;
-        const checkout = gitRoot(root);
+        const checkout = resolvedGitRoot(await runCommand("git", GIT_ROOT_ARGUMENTS, { ...gitRootOptions(root), env: environment, signal }));
+        signal?.throwIfAborted();
         if (checkout === null || physicalPath(checkout) !== root) throw new Error("CodeGraphContext requires an admitted repository root.");
-        if (!startCodeGraphWorker(root, environment, spawnWorker)) return;
-        lastAttempt.delete(root);
-        lastAttempt.set(root, time);
-        if (lastAttempt.size <= maxRetainedWorkspaces) return;
-        const oldest = lastAttempt.keys().next();
-        if (!oldest.done) lastAttempt.delete(oldest.value);
+        scheduleCodeGraphWorker(root, environment, spawnWorker, now());
     };
 }
 
 function runEntryPoint(): void {
     const [flag, root] = process.argv.slice(2);
-    if (flag === WORKER_FLAG && root) {
+    if (flag === CHECKOUT_STAMP_FLAG && root) {
+        writeLine(checkoutStamp(root));
+    } else if (flag === WORKER_FLAG && root) {
         const result = runCodeGraphWorker(root);
         writeLine(`${new Date().toISOString()} ${root}: ${result}`);
         process.exitCode = result === "failed" ? 1 : 0;
     } else {
-        writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG} <repo-root>`);
+        writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG}|${CHECKOUT_STAMP_FLAG} <repo-root>`);
         process.exitCode = 2;
     }
 }

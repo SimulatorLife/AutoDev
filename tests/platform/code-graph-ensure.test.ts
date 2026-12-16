@@ -56,10 +56,15 @@ case "$1" in
     fi
     echo "Services initialized."; cat "${indexed}" ;;
   index|update)
+    if [ "\${FAKE_CGC_SIGNAL:-0}" = "1" ]; then
+      kill -TERM $$
+    fi
     if [ "\${FAKE_CGC_EXIT:-0}" != "0" ]; then
       exit "\${FAKE_CGC_EXIT}"
     fi
     if [ "\${FAKE_CGC_CHANGE_CHECKOUT:-0}" = "1" ]; then
+      printf "// concurrent edit\\n" >> "$3/changed.ts"
+    elif [ "\${FAKE_CGC_CHANGE_CHECKOUT:-0}" = "once" ] && [ ! -f "$3/changed.ts" ]; then
       printf "export const changed = 1;\\n" > "$3/changed.ts"
     fi
     if [ "\${FAKE_CGC_KEEP_INDEXED:-0}" != "1" ]; then
@@ -89,15 +94,15 @@ esac
     };
 }
 
-test("graph reads require a completed healthy index and exclude concurrent refresh", (t) => {
+test("graph reads require a completed healthy index and exclude concurrent refresh", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /pending/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /pending/u);
     f.setRepositories([{ path: f.root, files: 0, codeFiles: 0, symbols: 0 }]);
     assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_KEEP_INDEXED: "1" }), "failed");
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-    const reader = acquireCodeGraphReadLease(f.root, f.env);
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
     try {
         assert.equal(reader.summary.files, 1);
         assert.equal(reader.summary.symbols, 1);
@@ -111,16 +116,16 @@ test("graph reads require a completed healthy index and exclude concurrent refre
     assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
     const stateDirectory = codeGraphStateDirectory(f.root, f.env);
     writeFileSync(join(stateDirectory, "lock"), String(process.pid));
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /in progress or was interrupted/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /in progress or was interrupted/u);
 });
 
-test("the indexing worker refuses foreign graph membership before modifying a graph", (t) => {
+test("the indexing worker refuses foreign graph membership before modifying a graph", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     f.setIndexed([f.root, join(f.root, "..", "foreign")]);
     assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
     assert.equal(f.calls().length, 1);
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
 });
 
 test("a repository the graph does not list is indexed and stamped", (t) => {
@@ -172,45 +177,84 @@ test("a content edit to an already-dirty file invalidates the graph stamp", (t) 
     assert.equal(f.calls().at(-2), `update --quiet ${f.root}`);
 });
 
-test("staged rename, deletion and commit transitions invalidate the graph", (t) => {
+test("staged rename, deletion and commit transitions invalidate the graph", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
     execFileSync("git", ["mv", "a.ts", "renamed name.ts"], { cwd: f.root });
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "rename"], { cwd: f.root });
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
     rmSync(join(f.root, "renamed name.ts"));
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
 });
 
-test("a completed index rejects stale reads and edits during a graph query", (t) => {
+test("a completed index rejects stale reads and edits during a graph query", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
-    const reader = acquireCodeGraphReadLease(f.root, f.env);
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
     try {
         writeFileSync(join(f.root, "a.ts"), "export const a = 2;\n");
-        assert.throws(() => reader.verifyCurrent(), /index is stale/u);
+        await assert.rejects(() => reader.verifyCurrent(), /index is stale/u);
     } finally {
         reader.release();
     }
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-    const refreshed = acquireCodeGraphReadLease(f.root, f.env);
+    const refreshed = await acquireCodeGraphReadLease(f.root, f.env);
     refreshed.release();
 });
 
-test("a checkout changed during indexing cannot publish a completed index", (t) => {
+test("checkout freshness observation yields to the event loop and releases a cancelled lease", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    const controller = new AbortController();
+    const reading = acquireCodeGraphReadLease(f.root, f.env, controller.signal);
+    // The shared lease is held even while the asynchronous stamp is running.
+    assert.equal(runCodeGraphWorker(f.root, f.env), "locked");
+    const rejection = assert.rejects(reading, { name: "AbortError" });
+    controller.abort();
+    await rejection;
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
+});
+
+test("a checkout changed during indexing cannot publish a completed index", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_CHANGE_CHECKOUT: "1" }), "failed");
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+    assert.equal(f.calls().filter((call) => call.startsWith("index ")).length, 1);
+    assert.equal(f.calls().filter((call) => call.startsWith("update ")).length, 0);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /checkout changed while indexing/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-    const reader = acquireCodeGraphReadLease(f.root, f.env);
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
+});
+
+test("a checkout change backs off from failure settlement across gateway generations", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_CHANGE_CHECKOUT: "once" }), "failed");
+    const stateDirectory = codeGraphStateDirectory(f.root, f.env);
+    const reservation = Number(readFileSync(join(stateDirectory, "launch.json"), "utf8"));
+    assert.ok(Number.isFinite(reservation));
+    const launched: string[] = [];
+    const spawnWorker = (root: string): void => {
+        launched.push(root);
+    };
+    const ensure = createAdmittedCodeGraphEnsurer(f.env, spawnWorker, () => reservation + 29_999);
+    await ensure(f.root);
+    assert.deepEqual(launched, []);
+    await createAdmittedCodeGraphEnsurer(f.env, spawnWorker, () => reservation + 30_000)(f.root);
+    assert.deepEqual(launched, [f.root]);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
     reader.release();
 });
 
@@ -245,6 +289,36 @@ test("a lock left by an exited process is replaced", (t) => {
     assert.equal(existsSync(join(stateDirectory, "lock")), false);
 });
 
+test("an interrupted graph mutation cannot be overwritten or automatically replayed", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    const stateDirectory = codeGraphStateDirectory(f.root, f.env);
+    mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
+    const marker = join(stateDirectory, "failure.json");
+    const interrupted = JSON.stringify({ status: "indexing", stage: "index", at: new Date().toISOString() });
+    writeFileSync(marker, interrupted, { mode: 0o600 });
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /process settlement is unverified/u);
+    await createAdmittedCodeGraphEnsurer(f.env, () => assert.fail("uncertain graph mutation must not be replayed"))(f.root);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
+    assert.equal(readFileSync(marker, "utf8"), interrupted);
+    assert.deepEqual(f.calls(), []);
+    // Corrupt recovery evidence is equally insufficient to authorize a writer.
+    writeFileSync(marker, "invalid record");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /process settlement is unverified/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
+    assert.deepEqual(f.calls(), []);
+});
+
+test("a signalled index process records uncertain settlement and refuses automatic retry", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_SIGNAL: "1" }), "failed");
+    const calls = f.calls();
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /process settlement is unverified/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
+    assert.deepEqual(f.calls(), calls);
+});
+
 test("a failed index records no stamp, releases the lock, and retries next time", (t) => {
     const f = fixture();
     t.after(f.cleanup);
@@ -260,7 +334,7 @@ test("a failed index records no stamp, releases the lock, and retries next time"
     assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
 });
 
-test("admitted graph scheduling coalesces launches, retries and never widens a workspace", (t) => {
+test("admitted graph scheduling coalesces launches, retries and never widens a workspace", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     const nested = join(f.root, "nested");
@@ -276,15 +350,24 @@ test("admitted graph scheduling coalesces launches, retries and never widens a w
         },
         () => time
     );
-    assert.throws(() => ensure(nested), /admitted repository root/);
-    assert.deepEqual(started, []);
-    ensure(f.root);
-    ensure(f.root);
+    await assert.rejects(() => ensure(nested), /admitted repository root/);
+    assert.equal(started.length, 0);
+    await ensure(f.root);
+    await ensure(f.root);
+    const replacement = createAdmittedCodeGraphEnsurer(
+        f.env,
+        (root) => {
+            started.push(root);
+        },
+        () => time
+    );
+    await replacement(f.root);
     time += 29_999;
-    ensure(f.root);
+    await replacement(f.root);
     assert.deepEqual(started, [f.root]);
     time += 1;
-    ensure(f.root);
+    await replacement(f.root);
+    await ensure(f.root);
     assert.deepEqual(started, [f.root, f.root]);
 });
 
@@ -490,7 +573,7 @@ test("patchCodeGraphContextFalkorDatabase updates upstream and prior patches so 
     assert.equal(readFileSync(databasePath, "utf8"), "atexit.register(self.close_driver)\n");
 });
 
-test("zero linked symbols on indexed code files fails readiness and forces refresh", (t) => {
+test("zero linked symbols on indexed code files fails readiness and forces refresh", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     f.setIndexed([f.root]);
@@ -523,7 +606,7 @@ test("zero linked symbols on indexed code files fails readiness and forces refre
     });
     assert.match(failedRefresh.stderr, /0 linked symbols/u);
     assert.equal(existsSync(join(stateDirectory, "state.json")), true);
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /coverage could not be verified.*last successful index/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /coverage could not be verified.*last successful index/u);
     assert.equal(existsSync(join(stateDirectory, "lock")), false);
 
     // Once the underlying index produces linked symbols, refresh succeeds and
@@ -537,7 +620,7 @@ test("zero linked symbols on indexed code files fails readiness and forces refre
     assert.equal(healthyCheck.stderr, "");
 });
 
-test("failed update invalidates prior freshness while preserving the last success", (t) => {
+test("failed update invalidates prior freshness while preserving the last success", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     f.setIndexed([f.root]);
@@ -548,7 +631,7 @@ test("failed update invalidates prior freshness while preserving the last succes
     writeFileSync(join(f.root, "b.ts"), "export const b = 2;\n");
     assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_EXIT: "1" }), "failed");
     assert.equal(existsSync(join(stateDirectory, "state.json")), true);
-    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed.*attempt age.*last successful index/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed.*attempt age.*last successful index/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
     assert.equal(existsSync(join(stateDirectory, "failure.json")), false);
 });

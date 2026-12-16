@@ -12,7 +12,8 @@ import {
     type CommandInputObservationDiagnostics,
     type CommandInputObservationFailure,
     type CommandResult,
-    isWorkspaceChangePossible
+    isWorkspaceChangePossible,
+    unchangedCommandInputProofKey
 } from "./commands-catalogue.ts";
 import type { CommandWorkspaceLease } from "./commands-server.ts";
 
@@ -40,7 +41,12 @@ export interface CommandInputObservation {
 
 export type CommandSchedulingEvent = "queued" | "observing_inputs" | "execute" | "join" | "reject" | "detach" | "settle";
 
-export type SettleWorkspaceCommand = (result: { readonly mayHaveChanged: boolean; readonly cleanupVerified: boolean }) => void;
+export type SettleWorkspaceCommand = (result: {
+    readonly mayHaveChanged: boolean;
+    readonly cleanupVerified: boolean;
+    readonly unchangedInputProofKey?: string;
+    readonly settledAt?: string;
+}) => void;
 
 export interface ScheduledCommand {
     readonly workspace: string;
@@ -71,6 +77,7 @@ export interface ScheduledCommandOutcome {
   For a detached subscriber, this describes its own settlement only.
   */
     readonly cleanupVerified: boolean;
+    readonly settledAt?: string;
 }
 
 interface PendingCommand {
@@ -621,12 +628,17 @@ export class CommandScheduler {
         outcome: ScheduledCommandOutcome
     ): ScheduledCommandOutcome {
         let settled = outcome;
+        const settledAt = new Date().toISOString();
         try {
             // Preserve the launch receipt until physical execution settles,
             // independently of who reads the command result.
+            const mayHaveChanged = isWorkspaceChangePossible(settled.result, false, state.isCleanupVerified);
+            const proofKey = mayHaveChanged ? unchangedCommandInputProofKey(settled.result, state.isCleanupVerified) : undefined;
             state.settleWorkspaceCommand?.({
-                mayHaveChanged: !state.isCleanupVerified || isWorkspaceChangePossible(settled.result, false),
-                cleanupVerified: state.isCleanupVerified
+                mayHaveChanged,
+                cleanupVerified: state.isCleanupVerified,
+                settledAt,
+                ...(proofKey && { unchangedInputProofKey: proofKey })
             });
         } catch {
             state.isCleanupVerified = false;
@@ -649,7 +661,7 @@ export class CommandScheduler {
             }
         }
         this.running.delete(execution);
-        return settled;
+        return state.isCleanupVerified ? { ...settled, settledAt } : settled;
     }
 
     /**

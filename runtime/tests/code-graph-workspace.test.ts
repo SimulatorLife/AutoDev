@@ -166,14 +166,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         },
         {
             gatewayEnv: {},
-            ensureCodeGraphWorkspace: (workspace) => {
+            ensureCodeGraphWorkspace: async (workspace) => {
                 scheduled.push(workspace);
             },
-            acquireCodeGraphReadLease: () => {
+            acquireCodeGraphReadLease: async () => {
                 if (!isReady) throw new Error("indexing is pending");
                 activeReadLeases += 1;
                 return {
-                    verifyCurrent() {},
+                    async verifyCurrent() {},
                     release() {
                         activeReadLeases -= 1;
                     }

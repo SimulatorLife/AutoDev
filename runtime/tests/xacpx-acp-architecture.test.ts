@@ -39,14 +39,14 @@ import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { filesystemMcpBareToolName, identifySkillRead } from "../src/shared/skill-reads.ts";
-import { AcpTurnFailure, verifyAcpTurnCompletion, type XacpxTurnEvent } from "../src/xacpx/acp-errors.ts";
+import { AcpStartupRejected, AcpTurnFailure, verifyAcpTurnCompletion, type XacpxTurnEvent } from "../src/xacpx/acp-errors.ts";
 import {
     createAcpRoleClient,
     resolveAcpPermissionResponse,
     validateDelegatedRole,
     validateDelegatedWorkspace
 } from "../src/xacpx/acp-permissions.ts";
-import { acpExecutorProgram, resolveXacpxBinaries } from "../src/xacpx/acp-session-connect.ts";
+import { acpExecutorProgram, connectLiveAcpSession, resolveXacpxBinaries } from "../src/xacpx/acp-session-connect.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
@@ -273,6 +273,15 @@ test("ACP MCP tools are checked against canonical role permissions", () => {
         ["explorer", "mcp__commands__test", "reject"],
         ["worker", "mcp__playwright__browser_navigate", "reject"],
         ["docs-researcher", "mcp__exa__web_search_exa", "allow"],
+        ["docs-researcher", "mcp__context7__resolve-library-id", "allow"],
+        ["docs-researcher", "mcp__googleDeveloperKnowledge__search_documents", "allow"],
+        ["docs-researcher", "mcp__openaiDeveloperDocs__search_openai_docs", "allow"],
+        ["docs-researcher", "mcp__filesystem__write_file", "reject"],
+        ["docs-researcher", "mcp__commands__git_push", "reject"],
+        ["docs-researcher", "mcp__commands__test", "reject"],
+        ["docs-researcher", "mcp__lsp__lsp_rename", "reject"],
+        ["docs-researcher", "mcp__xacpx__delegate_request", "reject"],
+        ["docs-researcher", "mcp__custom__lookup", "reject"],
         ["smart", "mcp__exa__web_fetch_exa", "allow"],
         ["worker", "mcp__exa__web_search_exa", "reject"],
         ["docs-researcher", "web_search", "reject"],
@@ -1161,7 +1170,11 @@ test("Codex ACP disables native multi-agent tools and keeps XACPX available", ()
                 .filter(({ name }) => !roleContract("orchestrator").mcp.includes(name))
                 .map(({ name }) => [
                     name,
-                    { enabled: false, command: process.execPath, args: [realpathSync(new URL("../src/mcp/gateway-client.ts", import.meta.url)), name] }
+                    {
+                        enabled: false,
+                        command: process.execPath,
+                        args: [realpathSync(new URL("../src/mcp/gateway-client.ts", import.meta.url)), name]
+                    }
                 ])
         ),
         agents: { enabled: false },
@@ -1173,7 +1186,8 @@ test("Codex ACP disables native multi-agent tools and keeps XACPX available", ()
 });
 
 test("Codex native config merging replaces a disabled registration with the managed ACP session registration", () => {
-    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-codex-mcp-merge-")));
+    const tempPrefix = path.join(tmpdir(), "autodev-codex-mcp-merge-");
+    const home = realpathSync(mkdtempSync(tempPrefix));
     try {
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(home, "workspace");
@@ -1207,7 +1221,10 @@ test("Codex native config merging replaces a disabled registration with the mana
         const config = JSON.parse(spec.env.CODEX_CONFIG!) as { mcp_servers: Record<string, { command: string; args: string[]; enabled?: boolean }> };
         const servers = { ...config.mcp_servers, context7: { command: server.command, args: server.args, enabled: true } };
         const table = Object.entries(servers)
-            .map(([name, entry]) => `${JSON.stringify(name)} = { command = ${JSON.stringify(entry.command)}, args = ${JSON.stringify(entry.args)}${entry.enabled === undefined ? "" : `, enabled = ${entry.enabled}` } }`)
+            .map(
+                ([name, entry]) =>
+                    `${JSON.stringify(name)} = { command = ${JSON.stringify(entry.command)}, args = ${JSON.stringify(entry.args)}${entry.enabled === undefined ? "" : `, enabled = ${entry.enabled}`} }`
+            )
             .join(", ");
         const result = spawnSync(spec.env.CODEX_PATH, ["-c", `mcp_servers={ ${table} }`, "mcp", "list", "--json"], {
             cwd: workspace,
@@ -1222,6 +1239,48 @@ test("Codex native config merging replaces a disabled registration with the mana
     } finally {
         rmSync(home, { recursive: true, force: true });
     }
+});
+
+test("managed Codex ACP rejects incomplete MCP inventory before the first prompt and settles the executor", async () => {
+    const request = {
+        sessionId: "codex-required-mcp",
+        role: "docs-researcher",
+        cwd: REPO_ROOT,
+        systemPrompt: "Research",
+        promptOrTask: "Read documentation"
+    };
+    const launch = buildAcpProviderLaunchSpec({ ...request, provider: "codex", model: "gpt-6-luna" });
+    let prompts = 0;
+    let closes = 0;
+    await assert.rejects(
+        connectLiveAcpSession(request, launch, () => ({
+            target: new AgentApp({ name: "required-mcp-fixture" })
+                .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                .onRequest(AGENT_METHODS.session_new, async ({ params }) => {
+                    assert.deepEqual(
+                        params.mcpServers.map((server) => server.name),
+                        roleContract("docs-researcher").mcp
+                    );
+                    throw RequestError.internalError({
+                        autodevFailureClass: "tool_channel_unavailable",
+                        details: "private upstream diagnostics must not be published"
+                    });
+                })
+                .onRequest(AGENT_METHODS.session_prompt, async () => {
+                    prompts++;
+                    return { stopReason: "end_turn" };
+                }),
+            close: async () => {
+                closes++;
+            }
+        })),
+        (error: unknown) =>
+            error instanceof AcpStartupRejected &&
+            error.failureClass === "tool_channel_unavailable" &&
+            !error.message.includes("private upstream")
+    );
+    assert.equal(prompts, 0);
+    assert.equal(closes, 1);
 });
 
 test("Codex ACP confirms routed model before prompting and retires a provider-failed worker", async () => {
@@ -2361,27 +2420,36 @@ test("a prompt-time ACP RPC model rejection cannot trigger fallback after submis
                     .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
                     .onRequest(AGENT_METHODS.session_new, async () => ({
                         sessionId: "post-prompt-rejection",
-                        configOptions: [{
-                            id: "model",
-                            name: "Model",
-                            type: "select" as const,
-                            currentValue: launch.model,
-                            options: [{ value: launch.model, name: launch.model }]
-                        }, ...(launch.reasoningEffort ? [{
-                            id: "reasoning_effort",
-                            name: "Effort",
-                            type: "select" as const,
-                            currentValue: launch.reasoningEffort,
-                            options: [{ value: launch.reasoningEffort, name: launch.reasoningEffort }]
-                        }] : [])]
+                        configOptions: [
+                            {
+                                id: "model",
+                                name: "Model",
+                                type: "select" as const,
+                                currentValue: launch.model,
+                                options: [{ value: launch.model, name: launch.model }]
+                            },
+                            ...(launch.reasoningEffort
+                                ? [
+                                      {
+                                          id: "reasoning_effort",
+                                          name: "Effort",
+                                          type: "select" as const,
+                                          currentValue: launch.reasoningEffort,
+                                          options: [{ value: launch.reasoningEffort, name: launch.reasoningEffort }]
+                                      }
+                                  ]
+                                : [])
+                        ]
                     }))
                     .onRequest(AGENT_METHODS.session_prompt, async () => {
                         prompts += 1;
-                        throw new Error(JSON.stringify({
-                            type: "error",
-                            status: 400,
-                            error: { code: "model_not_found", message: "Model unavailable after accepted prompt." }
-                        }));
+                        throw new Error(
+                            JSON.stringify({
+                                type: "error",
+                                status: 400,
+                                error: { code: "model_not_found", message: "Model unavailable after accepted prompt." }
+                            })
+                        );
                     })
                     .onRequest(AGENT_METHODS.session_close, async () => ({})),
                 close: async () => {}
@@ -2389,13 +2457,16 @@ test("a prompt-time ACP RPC model rejection cannot trigger fallback after submis
         }
     });
     try {
-        await assert.rejects(manager.executeTurn({
-            sessionId: "post-prompt-rejection",
-            role: "worker",
-            cwd: REPO_ROOT,
-            systemPrompt: "Worker",
-            promptOrTask: "Perform one logical operation"
-        }), /model_not_found/u);
+        await assert.rejects(
+            manager.executeTurn({
+                sessionId: "post-prompt-rejection",
+                role: "worker",
+                cwd: REPO_ROOT,
+                systemPrompt: "Worker",
+                promptOrTask: "Perform one logical operation"
+            }),
+            /model_not_found/u
+        );
         assert.equal(prompts, 1);
         assert.deepEqual(launches, ["codex"]);
     } finally {
@@ -3098,7 +3169,9 @@ test("MiniMax ACP requires model and effort confirmation and reports redacted pr
             const provider = "minimax";
             const model = "MiniMax-M3.1-Flash";
             const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
-            policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: model, routeability: { status: "supported" } }], { status: "observed" });
+            policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: model, routeability: { status: "supported" } }], {
+                status: "observed"
+            });
             for (const candidate of policy.providerIds()) {
                 policy.setProviderAssignment(candidate, "subagent", {
                     priority: candidate === provider ? 1 : "disabled",
@@ -3112,7 +3185,7 @@ test("MiniMax ACP requires model and effort confirmation and reports redacted pr
             let selected = other;
             let effort = "medium";
             let promptCount = 0;
-            let closed = false;
+            let isClosed = false;
             const progress: string[] = [];
             const events: XacpxTurnEvent[] = [];
             const configOptions = () => [
@@ -3159,7 +3232,7 @@ test("MiniMax ACP requires model and effort confirmation and reports redacted pr
                         }))
                         .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
                             if (params.configId === "model") selected = String(params.value);
-                            if (params.configId === "thinkingEffort") {
+                            else if (params.configId === "thinkingEffort") {
                                 if (scenario === "rejected-effort") throw new Error("private-provider-token-fixture");
                                 effort = String(params.value);
                             }
@@ -3176,7 +3249,7 @@ test("MiniMax ACP requires model and effort confirmation and reports redacted pr
                             return { stopReason: "end_turn" as const };
                         }),
                     close: async () => {
-                        closed = true;
+                        isClosed = true;
                     }
                 })
             });
@@ -3207,7 +3280,7 @@ test("MiniMax ACP requires model and effort confirmation and reports redacted pr
                               : "effort_request_rejected";
                     await assert.rejects(result);
                     assert.equal(promptCount, 0);
-                    assert.equal(closed, true);
+                    assert.equal(isClosed, true);
                     assert.ok(progress.some((summary) => summary.includes(reason)));
                     const failure = events.find((event) => event.type === "turn_failed");
                     assert.equal(failure?.started, false);

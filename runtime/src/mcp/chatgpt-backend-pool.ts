@@ -530,14 +530,17 @@ export interface ChatgptBackendPoolOptions {
     /**
   Schedule graph refresh only for an authorized workspace tool call.
   */
-    readonly ensureCodeGraphWorkspace?: (workspace: string) => void;
+    readonly ensureCodeGraphWorkspace?: (workspace: string, signal?: AbortSignal) => Promise<void>;
     /**
   A production graph query holds this lease until all backend reads settle.
   */
-    readonly acquireCodeGraphReadLease?: (workspace: string) => {
-        verifyCurrent(): void;
+    readonly acquireCodeGraphReadLease?: (
+        workspace: string,
+        signal?: AbortSignal
+    ) => Promise<{
+        verifyCurrent(): Promise<void>;
         release(): void;
-    };
+    }>;
     /**
   Ensure the unsandboxed host `ccc run-daemon` is listening before starting or calling a Seatbelt-confined CocoIndex backend.
   */
@@ -911,7 +914,7 @@ class PooledBackendController {
   */
     private readonly hostedCommandTasks = new Map<string, string>();
     private readonly hostedCommandCreations = new Map<string, Promise<HostedCommandCreationOutcome>>();
-    private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
+    private readonly ensureCodeGraphWorkspace: ChatgptBackendPoolOptions["ensureCodeGraphWorkspace"];
     private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
     private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
 
@@ -2805,10 +2808,10 @@ changes the tool reply.
             isGoalControlBackend
         } = options;
         const startedAt = performance.now();
-        let graphLease: ReturnType<NonNullable<ChatgptBackendPoolOptions["acquireCodeGraphReadLease"]>> | undefined;
-        let needsGraphRecovery = false;
+        let graphLease: Awaited<ReturnType<NonNullable<ChatgptBackendPoolOptions["acquireCodeGraphReadLease"]>>> | undefined;
+        let shouldRecoverGraph = false;
         try {
-            if (graphWorkspace !== undefined) graphLease = this.acquireCodeGraphReadLease?.(graphWorkspace);
+            if (graphWorkspace !== undefined) graphLease = await this.acquireCodeGraphReadLease?.(graphWorkspace, signal);
             if (this.spec.kind === "stdio" && this.spec.command === "/usr/bin/sandbox-exec" && this.spec.server === MCP_SERVER_COCOINDEX) {
                 await this.ensureCocoIndexDaemon?.();
             }
@@ -2858,17 +2861,24 @@ changes the tool reply.
             response = await this.retryAfterXacpxGenerationLost(response, backend, sendToolCall, signal);
             response = this.offlineXacpxUnavailableResponse(response, id, toolName, parameters);
             this.verifyCodeGraphToolResponse(graphWorkspace, toolName, response, graphLease);
-            graphLease?.verifyCurrent();
+            await graphLease?.verifyCurrent();
             return {
                 response,
                 outcome: this.toolCallOutcome(toolName, parameters, response, isGoalMutation, isGoalControlBackend)
             };
         } catch (error) {
-            needsGraphRecovery = true;
+            shouldRecoverGraph = true;
             throw error;
         } finally {
             graphLease?.release();
-            if (needsGraphRecovery && graphWorkspace !== undefined && !signal?.aborted) this.ensureCodeGraphWorkspace?.(graphWorkspace);
+            if (shouldRecoverGraph && graphWorkspace !== undefined && !signal?.aborted) {
+                try {
+                    await this.ensureCodeGraphWorkspace?.(graphWorkspace, signal);
+                } catch {
+                    // Recovery scheduling must not replace the original graph error.
+                    if (!signal?.aborted) process.stderr.write("CodeGraphContext recovery scheduling failed.\n");
+                }
+            }
         }
     }
 

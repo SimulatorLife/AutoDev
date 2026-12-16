@@ -151,7 +151,10 @@ test("workspace verification history must settle before command lease release", 
         request("/workspace/b", "test", {
             acquire,
             beginWorkspaceCommand,
-            run: async () => ({ ...result("test"), inputFreshness: "unchanged" })
+            inputObservation: {
+                coverage: { version: 1, roots: ["."], excluded: [] },
+                revision: async () => "a".repeat(64)
+            }
         })
     );
     assert.equal(unchanged.result.status, "succeeded");

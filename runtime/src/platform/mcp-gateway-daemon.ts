@@ -116,7 +116,7 @@ export async function runMcpGatewayDaemon(
                 gatewayEnv: gatewayEnvironment,
                 commandsScheduler,
                 ensureCodeGraphWorkspace: createAdmittedCodeGraphEnsurer(gatewayEnvironment),
-                acquireCodeGraphReadLease: (workspace) => acquireCodeGraphReadLease(workspace, gatewayEnvironment),
+                acquireCodeGraphReadLease: (workspace, signal) => acquireCodeGraphReadLease(workspace, gatewayEnvironment, signal),
                 ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
                 secretEnv: daemonEnvironment,
                 observations: ledger.observations,

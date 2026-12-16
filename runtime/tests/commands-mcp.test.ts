@@ -1262,8 +1262,10 @@ test(
                     status: "succeeded",
                     inputFreshness: "unchanged",
                     cleanupVerified: true,
-                    workspaceMayHaveChanged: false
+                    workspaceMayHaveChanged: true
                 });
+                // Without a comparable coverage, settlement cannot exempt
+                // any goal check from conservative mutation invalidation.
                 // The build reads the persistent cache, so its coverage is
                 // not workspace-relative. It projects no goal evidence at all:
                 // a goal completion path cannot re-observe the cache.

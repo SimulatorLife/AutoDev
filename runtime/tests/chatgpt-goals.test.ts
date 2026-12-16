@@ -23,6 +23,7 @@ import {
     parseChatgptGoalCommand,
     summarizeGoalEvidence
 } from "../src/mcp/chatgpt-goals.ts";
+import { commandInputProofKey } from "../src/mcp/commands-catalogue.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
 
 /**
@@ -3274,6 +3275,94 @@ test("completion waits for settled work and current evidence, then records the g
             ),
         /completed goal must be cleared/u
     );
+});
+
+test("verified settlement preserves only matching coverage and digest across restart and late receipts", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-coverage-fence-"));
+    const store = createChatgptGoalStore(root.path);
+    const { goalId } = store.set(BINDING_A, setInput);
+    assert.ok(goalId);
+    const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    const at = (offset: number) => new Date(opened + offset).toISOString();
+    const coverage = { ...DEFAULT_COVERAGE, excluded: [{ path: "tmp", kind: "directory" as const }] };
+    const revision = "a".repeat(64);
+    const proofKey = commandInputProofKey(coverage, revision);
+    const record = (name: string, started: number, inputCoverage = coverage, inputRevision = revision) =>
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name,
+            outcome: "passed",
+            startedAt: at(started),
+            observedAt: at(100),
+            expectedGoalId: goalId,
+            inputCoverage,
+            inputRevision
+        });
+    assert.equal(record("same", 5), true);
+    assert.equal(record("different-coverage", 5, DEFAULT_COVERAGE), true);
+    assert.equal(record("different-revision", 5, coverage, "b".repeat(64)), true);
+    assert.equal(store.recordWorkspaceMutation(BINDING_A, { observedAt: at(20), expectedGoalId: goalId, unchangedInputProofKey: proofKey }), true);
+    const restarted = createChatgptGoalStore(root.path);
+    const stale = (name: string) => restarted.get(BINDING_A).goal?.observedChecks.find((check) => check.name === name)?.stale;
+    assert.equal(stale("same"), false);
+    assert.equal(stale("different-coverage"), true);
+    assert.equal(stale("different-revision"), true);
+
+    // An older unknown mutation cannot overwrite the later preservation
+    // fence, but it does invalidate a matching check that predated it.
+    assert.equal(restarted.recordWorkspaceMutation(BINDING_A, { observedAt: at(4), expectedGoalId: goalId }), true);
+    assert.equal(stale("same"), false);
+    assert.equal(record("late-matching", 10), true);
+    assert.equal(record("late-older", 3), true);
+    assert.equal(record("late-different", 10, DEFAULT_COVERAGE), true);
+    assert.equal(stale("late-matching"), false);
+    assert.equal(stale("late-older"), true);
+    assert.equal(stale("late-different"), true);
+
+    // Another coverage's mutation fence cannot preserve the first proof.
+    const otherProof = commandInputProofKey(DEFAULT_COVERAGE, revision);
+    assert.equal(restarted.recordWorkspaceMutation(BINDING_A, { observedAt: at(30), expectedGoalId: goalId, unchangedInputProofKey: otherProof }), true);
+    assert.equal(stale("same"), true);
+    assert.equal(record("new-other", 25, DEFAULT_COVERAGE), true);
+    assert.equal(stale("new-other"), false);
+    assert.equal(restarted.recordWorkspaceMutation(BINDING_A, { observedAt: at(30), expectedGoalId: goalId }), true);
+    assert.equal(stale("new-other"), true, "an equally timed unknown mutation must win");
+});
+
+test("durable command settlement preserves exact-root evidence but overlapping roots and recovery remain conservative", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-shared-coverage-fence-"));
+    const nested = { ...BINDING_B, workspace: path.join(BINDING_A.workspace, "nested") };
+    const options = { listBindings: () => [BINDING_A, nested] };
+    const store = createChatgptGoalStore(root.path, options);
+    const coverage = { ...DEFAULT_COVERAGE, excluded: [{ path: "tmp", kind: "directory" as const }] };
+    const revision = "c".repeat(64);
+    const proofKey = commandInputProofKey(coverage, revision);
+    for (const binding of [BINDING_A, nested]) {
+        const { goalId } = store.set(binding, setInput);
+        assert.ok(goalId);
+        const createdAt = store.get(binding).goal!.createdAt;
+        assert.equal(store.recordObservedCheck(binding, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "passed",
+            expectedGoalId: goalId,
+            startedAt: createdAt,
+            observedAt: createdAt,
+            inputRevision: revision,
+            inputCoverage: coverage
+        }), true);
+    }
+    const settle = store.beginWorkspaceCommand(BINDING_A.workspace);
+    settle({ mayHaveChanged: true, cleanupVerified: true, unchangedInputProofKey: proofKey });
+    const restarted = createChatgptGoalStore(root.path, options);
+    assert.deepEqual(restarted.pendingWorkspaceCommands(BINDING_A.workspace), []);
+    assert.equal(restarted.get(BINDING_A).goal?.observedChecks[0]?.stale, false);
+    assert.equal(restarted.get(nested).goal?.observedChecks[0]?.stale, true);
+    restarted.beginWorkspaceCommand(BINDING_A.workspace);
+    const pending = restarted.pendingWorkspaceCommands(BINDING_A.workspace);
+    assert.equal(pending.length, 1);
+    restarted.recoverWorkspaceCommands(pending);
+    assert.equal(createChatgptGoalStore(root.path, options).get(BINDING_A).goal?.observedChecks[0]?.stale, true);
 });
 
 test("a late mutation receipt only invalidates checks that had already started", () => {

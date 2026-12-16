@@ -37,9 +37,9 @@ import {
     type AcpStartupFailureKind,
     AcpStartupRejected,
     type AcpStartupStage,
-    AcpTurnFailure,
     type AcpTransportConnection,
     type AcpTransportFactory,
+    AcpTurnFailure,
     classifyAcpError,
     type LiveAcpSessionHandle,
     type PlanSessionRequest,
@@ -359,7 +359,9 @@ function confirmedAcpModel(options: readonly SessionConfigOption[] | null | unde
     return launch.provider === "mcode" ? (parseMcodeModelValue(option.currentValue)?.model ?? null) : option.currentValue;
 }
 
-/** Resolve the allocated route to the actual provider-qualified option value. */
+/**
+Resolve the allocated route to the actual provider-qualified option value.
+*/
 function mcodeModelValue(candidate: SessionConfigOption | undefined, launch: AcpProviderLaunchSpec): string | undefined {
     const current = candidate?.type === "select" ? candidate.currentValue : undefined;
     return selectMcodeModelValue(acpOptionValues(candidate), current, launch.model, launch.routingProvider, launch.reasoningEffort);
@@ -658,9 +660,9 @@ async function handleAcpStartupFailure(context: {
 }): Promise<never> {
     const { error, stage, request, launch, transport, connection, signal, startupSignal, observe } = context;
     const kind: AcpStartupFailureKind = signal?.aborted ? "cancelled" : startupSignal.aborted ? "deadline" : "rejected";
-    const configurationReason = error instanceof AcpConfigRejected ? error.reason : undefined;
-    const configurationDetail = configurationReason ? ` (${configurationReason})` : "";
-    observe(`ACP startup ${kind} at ${stage}${configurationDetail}; verifying executor cleanup`);
+    const configReason = error instanceof AcpConfigRejected ? error.reason : undefined;
+    const configDetail = configReason ? ` (${configReason})` : "";
+    observe(`ACP startup ${kind} at ${stage}${configDetail}; verifying executor cleanup`);
     try {
         await disposeAcpTransport(transport, connection, undefined, error);
     } catch (cleanupError) {
@@ -672,7 +674,7 @@ async function handleAcpStartupFailure(context: {
             failureClass: "cleanup_failed",
             cleanup: "failed",
             fallback: "not_eligible",
-            ...(configurationReason && { configurationReason })
+            ...(configReason && { configurationReason: configReason })
         });
         throw new AcpSessionCleanupFailure(cleanupError, { stage, kind, error });
     }
@@ -706,11 +708,14 @@ async function handleAcpStartupFailure(context: {
         failureClass: effectiveFailureClass,
         cleanup: "verified",
         fallback: isPrePromptFallback ? "eligible" : "not_eligible",
-        ...(configurationReason && { configurationReason })
+        ...(configReason && { configurationReason: configReason })
     });
     if (isClassifiedRetryable && diagnostic) {
+        let failureDetail = detail;
+        if (configReason) failureDetail = `ACP startup rejected at ${stage}${configDetail}; executor settled.`;
+        else if (diagnostic.failureClass === "tool_channel_unavailable") failureDetail = diagnostic.message;
         throw new AcpStartupRejected(
-            configurationReason ? `ACP startup rejected at ${stage}${configurationDetail}; executor settled.` : detail,
+            failureDetail,
             diagnostic.limit,
             diagnostic.partialOutput,
             diagnostic.failureClass,

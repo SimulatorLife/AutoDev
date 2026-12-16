@@ -5,10 +5,14 @@ import { isMcodeModelValueForModel, parseMcodeModelValue, selectMcodeModelValue 
 
 test("MiniMax Code 0.8.8 advertises qualified model values with optional variants", () => {
     assert.deepEqual(parseMcodeModelValue("minimax/MiniMax-M3.1-Flash"), {
-        provider: "minimax", model: "MiniMax-M3.1-Flash", variant: null
+        provider: "minimax",
+        model: "MiniMax-M3.1-Flash",
+        variant: null
     });
     assert.deepEqual(parseMcodeModelValue("minimax/MiniMax-M3.1-Flash#thinking"), {
-        provider: "minimax", model: "MiniMax-M3.1-Flash", variant: "thinking"
+        provider: "minimax",
+        model: "MiniMax-M3.1-Flash",
+        variant: "thinking"
     });
     assert.equal(isMcodeModelValueForModel("minimax/MiniMax-M3.1-Flash#thinking", "MiniMax-M3", "minimax"), false);
     assert.equal(isMcodeModelValueForModel("custom_provider:lattice/pylon-qwen4-35b-a3b", "pylon-qwen4-35b-a3b", "lattice"), true);

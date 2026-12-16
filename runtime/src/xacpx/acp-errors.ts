@@ -433,6 +433,22 @@ export function acpErrorDetail(error: unknown): string {
 
 export function classifyAcpError(executor: string, error: unknown, routedProvider?: string): AcpTurnFailure | null {
     if (error instanceof AcpTurnFailure) return error;
+    if (
+        executor === "codex" &&
+        error instanceof RequestError &&
+        error.code === RequestError.internalError().code &&
+        isRecord(error.data) &&
+        error.data.autodevFailureClass === "tool_channel_unavailable"
+    ) {
+        // The managed adapter emits a structured pre-prompt inventory failure.
+        // Do not publish arbitrary upstream error details or credentials.
+        return new AcpTurnFailure(
+            "Managed MCP session inventory incomplete or unauthorized; inspect gateway and native session discovery.",
+            null,
+            "",
+            "tool_channel_unavailable"
+        );
+    }
     if (error instanceof RequestError && error.code === RequestError.authRequired().code)
         return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
     return classifyAcpDiagnostic(executor, acpErrorDetail(error), routedProvider);

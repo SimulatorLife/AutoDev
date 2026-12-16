@@ -18,8 +18,8 @@ export function parseMcodeModelValue(value: string): McodeModelValue | null {
     if (variantSeparator === 0 || variantSeparator === modelValue.length - 1) return null;
     return {
         provider,
-        model: variantSeparator < 0 ? modelValue : modelValue.slice(0, variantSeparator),
-        variant: variantSeparator < 0 ? null : modelValue.slice(variantSeparator + 1)
+        model: variantSeparator === -1 ? modelValue : modelValue.slice(0, variantSeparator),
+        variant: variantSeparator === -1 ? null : modelValue.slice(variantSeparator + 1)
     };
 }
 

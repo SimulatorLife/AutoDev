@@ -232,6 +232,7 @@ overrides:
   quota-axi>@toon-format/toon: ^2.3.1
 
 patchedDependencies:
+  '@agentclientprotocol/codex-acp@2.14.1': d5464d9e431c48a943a4ef4c25ccb94516b2ed5b1aae681e01e2200d22c4dcff
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
   '@jackwener/opencli@2.0.3': e7e7525c7570bdc08b821cd98a775e146c11093238abba3411fc149548b80b65
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
@@ -482,7 +483,7 @@ importers:
         version: 0.117.1(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.14.1
-        version: 2.14.1(@modelcontextprotocol/server@2.4.0)
+        version: 2.14.1(patch_hash=d5464d9e431c48a943a4ef4c25ccb94516b2ed5b1aae681e01e2200d22c4dcff)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/sdk':
         specifier: 2.15.0
         version: 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
@@ -6280,7 +6281,7 @@ snapshots:
       - '@modelcontextprotocol/sdk'
       - '@modelcontextprotocol/server'
 
-  '@agentclientprotocol/codex-acp@2.14.1(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/codex-acp@2.14.1(patch_hash=d5464d9e431c48a943a4ef4c25ccb94516b2ed5b1aae681e01e2200d22c4dcff)(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.14.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@openai/codex': 0.177.4

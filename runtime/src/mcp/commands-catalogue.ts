@@ -1295,6 +1295,30 @@ export function excludedInputsOf(
     ]);
 }
 
-export function isWorkspaceChangePossible(result: CommandResult, isReadOnly: boolean): boolean {
-    return !isReadOnly && result.status !== "startup_failure" && result.inputFreshness !== "unchanged";
+/**
+An unchanged observation proves only its measured coverage and revision.
+Use this identity for mutation fences, never for command authorization or
+reuse of a completed execution.
+*/
+export function commandInputProofKey(coverage: CommandInputCoverage, revision: string): string {
+    return sha256Hex(JSON.stringify([commandInputCoverageKey(coverage), revision]));
+}
+
+export function unchangedCommandInputProofKey(result: CommandResult, cleanupVerified: boolean): string | undefined {
+    return cleanupVerified && result.inputFreshness === "unchanged" && result.inputCoverage && result.inputRevision
+        ? commandInputProofKey(result.inputCoverage, result.inputRevision)
+        : undefined;
+}
+
+export function isWorkspaceChangePossible(result: CommandResult, isReadOnly: boolean, cleanupVerified = true): boolean {
+    if (isReadOnly) return false;
+    if (!cleanupVerified) return true;
+    if (result.status === "startup_failure") return false;
+    const coverage = result.inputCoverage;
+    return (
+        unchangedCommandInputProofKey(result, cleanupVerified) === undefined ||
+        coverage?.roots.length !== 1 ||
+        coverage.roots[0] !== "." ||
+        coverage.excluded.length > 0
+    );
 }

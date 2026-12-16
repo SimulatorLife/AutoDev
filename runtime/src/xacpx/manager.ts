@@ -810,9 +810,8 @@ export class XacpxSessionManager {
         // Only the execution owner can attest that no prompt was submitted.
         // A failure classification or settled subprocess alone cannot prove
         // that an accepted turn performed no work.
-        const refusedWithoutWork =
-            !isExecutorStarted && (error instanceof AcpStartupRejected || error instanceof OpencliRoleTurnRejected);
-        if (isProvisional && !isCancelled && refusedWithoutWork && !this.pins.has(request.sessionId)) {
+        const isRefusedWithoutWork = !isExecutorStarted && (error instanceof AcpStartupRejected || error instanceof OpencliRoleTurnRejected);
+        if (isProvisional && !isCancelled && isRefusedWithoutWork && !this.pins.has(request.sessionId)) {
             throw new AllocationAttemptRejected(plan.session, error, providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection");
         }
         if (error instanceof RequestError && error.code === -32_603 && detail !== error.message) {

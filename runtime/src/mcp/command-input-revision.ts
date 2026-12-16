@@ -5,8 +5,7 @@ Workspace code cannot supply a digest, probe source, exclusion list or
 executable. Results expose only redacted counters and a digest.
 */
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 
@@ -550,7 +549,11 @@ async function visitLink(entry) {
     entry.isolatedLink = true;
     return;
   }
-  if (!roots.some((candidate) => within(candidate, resolved) || within(resolved, candidate)))
+  // A readable alias into excluded generated output can make those bytes
+  // inputs after all. A directory target is covered only when its entire
+  // subtree is observed, not when one selected descendant is observed.
+  if (excluded.some((output) => within(output.file, resolved))) fail("uncovered_link", file);
+  if (!roots.some((candidate) => within(candidate, resolved)))
     entry.deniedLinkIdentity = deniedExternalFile(resolved);
 }
 
@@ -1043,6 +1046,16 @@ export function observeCommandWorkspaceRevision(
         });
     }
     const canonical = parsedCoverage?.success ? canonicalCommandInputCoverage(parsedCoverage.data) : undefined;
+    // Existing command confinement grants reads across the workspace.
+    // A historical partial descriptor does not establish that its original
+    // command was confined to those roots; do not re-certify it.
+    if (canonical && (canonical.roots.length !== 1 || canonical.roots[0] !== ".")) {
+        return Promise.resolve({
+            revision: null,
+            failure: "unsupported_input",
+            diagnostics: observationDiagnostics(purpose, "coverage", "unknown")
+        });
+    }
     const key = JSON.stringify(["workspace", workspace, canonical]);
     return batchInputObservation(key, purpose, signal, (sharedSignal) =>
         observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, canonical)
@@ -1166,171 +1179,6 @@ export function commandInputRoots(
     return [scope.workspace, ...(definition.cacheScope === "execution" ? [] : [scope.cache])].map((root) => realpathSync(root));
 }
 
-/** Return whether file is the root itself or a path below it. */
-function isWithinPath(root: string, file: string): boolean {
-    return file === root || file.startsWith(root + path.sep);
-}
-
-function workspaceRelativePath(workspace: string, file: string): string | undefined {
-    const relative = path.relative(workspace, file).split(path.sep).join("/");
-    if (relative === "") return ".";
-    if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) return undefined;
-    return relative;
-}
-
-function readJsonObject(file: string): Record<string, unknown> | undefined {
-    try {
-        if (!lstatSync(file).isFile()) return undefined;
-        const value: unknown = JSON.parse(readFileSync(file, "utf8"));
-        return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-function packageRootForFile(file: string, name: string, workspace: string): string | undefined {
-    let current = path.dirname(realpathSync(file));
-    while (isWithinPath(workspace, current)) {
-        const manifest = readJsonObject(path.join(current, "package.json"));
-        if (manifest?.name === name) return current;
-        const parent = path.dirname(current);
-        if (parent === current) break;
-        current = parent;
-    }
-    return undefined;
-}
-function recordMissingDependencyPaths(
-    requireFromPackage: ReturnType<typeof createRequire>,
-    name: string,
-    workspace: string,
-    coveredPackages: readonly string[],
-    roots: Set<string>
-): boolean {
-    for (const searchPath of requireFromPackage.resolve.paths(name) ?? []) {
-        if (!isWithinPath(workspace, searchPath)) continue;
-        const candidate = path.join(searchPath, name);
-        if (coveredPackages.some((packageRoot) => isWithinPath(packageRoot, candidate))) continue;
-        if (existsSync(searchPath) && realpathSync(searchPath) !== searchPath) return false;
-        if (existsSync(candidate)) return false;
-        const observedPath = existsSync(searchPath) ? candidate : searchPath;
-        const relative = workspaceRelativePath(workspace, observedPath);
-        if (!relative) return false;
-        roots.add(relative);
-        if (roots.size > 64) return false;
-    }
-    // Candidate paths above the workspace are denied by the command's
-    // read boundary and cannot supply a package to this invocation.
-    return true;
-}
-
-
-/**
-Resolve the selected check's actual workspace-installed tool and its declared
-runtime dependency closure. Package roots are covered by path and their links
-are checked by the probe; if resolution leaves the workspace or is ambiguous,
-the caller falls back to whole-workspace observation.
-*/
-function commandToolCoverageRoots(workspace: string, tool: string): string[] | undefined {
-    const roots = new Set<string>();
-    const queue: Array<{ readonly directory: string; readonly expectedName: string }> = [];
-    const alias = path.join(workspace, "node_modules", tool);
-    const executableLink = path.join(workspace, "node_modules", ".bin", tool);
-    if (!existsSync(alias) || !existsSync(executableLink)) return undefined;
-    for (const file of [alias, executableLink]) {
-        const relative = workspaceRelativePath(workspace, file);
-        if (!relative) return undefined;
-        roots.add(relative);
-    }
-    const physical = realpathSync(alias);
-    const relativePhysical = workspaceRelativePath(workspace, physical);
-    if (!relativePhysical) return undefined;
-    queue.push({ directory: physical, expectedName: tool });
-    const visited = new Set<string>();
-    while (queue.length > 0) {
-        const item = queue.shift()!;
-        const directory = realpathSync(item.directory);
-        const relative = workspaceRelativePath(workspace, directory);
-        if (!relative) return undefined;
-        roots.add(relative);
-        if (visited.has(directory)) continue;
-        visited.add(directory);
-        if (roots.size > 64) return undefined;
-        const manifestPath = path.join(directory, "package.json");
-        const manifest = readJsonObject(manifestPath);
-        if (!manifest || manifest.name !== item.expectedName) return undefined;
-        const requireFromPackage = createRequire(manifestPath);
-        const dependencyNames = (value: unknown): string[] =>
-            value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
-        const optionalNames = new Set(dependencyNames(manifest.optionalDependencies));
-        const peerMetadata = manifest.peerDependenciesMeta;
-        if (peerMetadata !== null && typeof peerMetadata === "object" && !Array.isArray(peerMetadata)) {
-            for (const [name, metadata] of Object.entries(peerMetadata)) {
-                if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata) &&
-                    (metadata as Record<string, unknown>).optional === true) optionalNames.add(name);
-            }
-        }
-        const dependencies = [
-            ...dependencyNames(manifest.dependencies),
-            ...dependencyNames(manifest.optionalDependencies),
-            ...dependencyNames(manifest.peerDependencies)
-        ];
-        for (const dependency of [...new Set(dependencies)].sort(compareStrings)) {
-            let entry: string;
-            try {
-                entry = requireFromPackage.resolve(dependency);
-            } catch {
-                if (!optionalNames.has(dependency) ||
-                    !recordMissingDependencyPaths(requireFromPackage, dependency, workspace, [...visited, directory], roots))
-                    return undefined;
-                continue;
-            }
-            const dependencyRoot = packageRootForFile(entry, dependency, workspace);
-            if (!dependencyRoot) return undefined;
-            const dependencyRelative = workspaceRelativePath(workspace, dependencyRoot);
-            if (!dependencyRelative) return undefined;
-            roots.add(dependencyRelative);
-            if (!visited.has(dependencyRoot)) queue.push({ directory: dependencyRoot, expectedName: dependency });
-
-            const resolvedEntry = realpathSync(entry);
-            let resolvedLinkCovered = false;
-            const coveredPackages = [...visited, directory];
-            for (const searchPath of requireFromPackage.resolve.paths(dependency) ?? []) {
-                const candidate = path.join(searchPath, dependency);
-                if (coveredPackages.some((packageRoot) => isWithinPath(packageRoot, candidate))) {
-                    if (existsSync(candidate) && isWithinPath(realpathSync(candidate), resolvedEntry)) {
-                        resolvedLinkCovered = true;
-                        break;
-                    }
-                    continue;
-                }
-                if (!isWithinPath(workspace, searchPath)) return undefined;
-                if (existsSync(searchPath) && realpathSync(searchPath) !== searchPath) return undefined;
-                const candidateExists = existsSync(candidate);
-                const observedPath = candidateExists || existsSync(searchPath) ? candidate : searchPath;
-                const observedRelative = workspaceRelativePath(workspace, observedPath);
-                if (!observedRelative) return undefined;
-                roots.add(observedRelative);
-                if (candidateExists) {
-                    const candidatePhysical = realpathSync(candidate);
-                    if (!isWithinPath(workspace, candidatePhysical)) return undefined;
-                    const candidateTarget = workspaceRelativePath(workspace, candidatePhysical);
-                    if (!candidateTarget) return undefined;
-                    roots.add(candidateTarget);
-                    if (isWithinPath(candidatePhysical, resolvedEntry)) {
-                        resolvedLinkCovered = true;
-                        break;
-                    }
-                }
-                if (roots.size > 64) return undefined;
-            }
-            if (!resolvedLinkCovered || roots.size > 64) return undefined;
-        }
-    }
-    return [...roots].sort(compareStrings);
-}
-
-const jscpdConfigNames = [".jscpd.json", ".jscpd.yaml", ".jscpd.yml", ".jscpdrc", ".config/jscpd.json", ".config/.jscpd.json"] as const;
-
 function hasUncoveredGitExcludeConfiguration(workspace: string): boolean {
     try {
         const gitDirectory = path.join(workspace, ".git");
@@ -1343,10 +1191,10 @@ function hasUncoveredGitExcludeConfiguration(workspace: string): boolean {
             configurationStat.size > 1024 * 1024) return true;
         const descriptor = openSync(configurationPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
-            const before = statSync(descriptor, { bigint: true });
+            const before = fstatSync(descriptor, { bigint: true });
             if (!before.isFile() || before.size > 1024n * 1024n) return true;
             const configuration = readFileSync(descriptor, "utf8");
-            const after = statSync(descriptor, { bigint: true });
+            const after = fstatSync(descriptor, { bigint: true });
             const identity = (stat: typeof before) =>
                 [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs, stat.nlink].map(String).join(":");
             if (identity(before) !== identity(after)) return true;
@@ -1359,135 +1207,18 @@ function hasUncoveredGitExcludeConfiguration(workspace: string): boolean {
     }
 }
 
-function configHasDynamicDependencies(workspace: string, roots: readonly string[]): boolean {
-    const hasDynamicOption = (configuration: Record<string, unknown>): boolean => {
-        const plugins = configuration.plugins;
-        if (plugins !== undefined && !(Array.isArray(plugins) && plugins.length === 0)) return true;
-        const reporters = configuration.reporters;
-        if (reporters === undefined) return false;
-        const allowedReporters = new Set(["console", "csv", "html", "json", "xml"]);
-        return !Array.isArray(reporters) || reporters.some((reporter) => typeof reporter !== "string" || !allowedReporters.has(reporter));
-    };
-    for (const relative of roots) {
-        const name = path.basename(relative);
-        const isPackage = name === "package.json";
-        const isToolConfig = jscpdConfigNames.includes(relative as (typeof jscpdConfigNames)[number]);
-        if (!isPackage && !isToolConfig) continue;
-        const file = path.resolve(workspace, relative);
-        if (!existsSync(file)) continue;
-        const manifest = isPackage ? readJsonObject(file) : undefined;
-        if (isPackage && !manifest) return true;
-        const configuration = isPackage ? manifest?.jscpd : readJsonObject(file);
-        if (isPackage && (configuration === undefined || configuration === null)) continue;
-        if (!configuration || typeof configuration !== "object" || Array.isArray(configuration) ||
-            hasDynamicOption(configuration as Record<string, unknown>)) return true;
-    }
-    return false;
-}
-
 /**
-Build a re-observable coverage only for explicit jscpd selections. The scoped
-runner reads the root manifest, lock and ignore configuration, plus jscpd and
-its installed dependency graph. Other checks stay on whole-workspace coverage.
+The exact workspace coverage currently enforced by command confinement.
+Selectors describe invocation arguments, not a read boundary. Until a
+narrower boundary is independently enforced, goal evidence must cover the
+entire readable workspace; a persistent cache cannot be projected away.
 */
 export function commandInputCoverage(
     definition: Pick<CommandDefinition, "cacheScope" | "generatedOutputs" | "isolatedPaths">,
-    selectedPaths: readonly string[] = [],
-    commandId?: string,
-    workspace?: string,
-    argv: readonly string[] = []
+    selectedPaths: readonly string[] = []
 ): CommandInputCoverage | undefined {
-    const excluded = [...excludedInputsOf(definition, selectedPaths)];
     if (definition.cacheScope !== "execution") return undefined;
-    const fullCoverage: CommandInputCoverage = { version: 1, roots: ["."], excluded };
-    if (!workspace || commandId !== "duplicates") return fullCoverage;
-
-    const selected = [...new Set([
-        ...selectedPaths,
-        ...argv.filter((argument) => argument.startsWith("--path=")).map((argument) => argument.slice("--path=".length))
-    ])];
-    const selectedWorkspaces = argv.filter((argument) => argument.startsWith("--workspace="));
-    if (selectedWorkspaces.length > 0 || selected.length === 0) return fullCoverage;
-
-    const physicalWorkspace = realpathSync(workspace);
-    const roots = new Set<string>([
-        "package.json",
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "scripts/run-scoped-check.ts",
-        ".gitignore",
-        ".git/config",
-        ".git/info/exclude",
-        "node_modules/.modules.yaml",
-        "node_modules/.pnpm/lock.yaml",
-        ...jscpdConfigNames
-    ]);
-    const toolRoots = commandToolCoverageRoots(physicalWorkspace, "jscpd");
-    if (!toolRoots) return fullCoverage;
-    for (const root of toolRoots) roots.add(root);
-
-    for (const selectedPath of selected) {
-        if (!/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u.test(selectedPath) ||
-            selectedPath.split("/").some((segment) => segment === "." || segment === ".."))
-            return fullCoverage;
-        const file = path.resolve(physicalWorkspace, selectedPath);
-        if (!isWithinPath(physicalWorkspace, file)) return fullCoverage;
-        let stat;
-        try {
-            stat = statSync(file);
-        } catch {
-            return fullCoverage;
-        }
-        if (!stat.isFile() && !stat.isDirectory()) return fullCoverage;
-        const relative = workspaceRelativePath(physicalWorkspace, file);
-        if (!relative || relative === ".") return fullCoverage;
-        roots.add(relative);
-        let current = physicalWorkspace;
-        const segments = relative.split("/");
-        let firstSymlinkIndex: number | undefined;
-        for (const [index, segment] of segments.entries()) {
-            current = path.join(current, segment);
-            try {
-                if (lstatSync(current).isSymbolicLink()) {
-                    roots.add(segments.slice(0, index + 1).join("/"));
-                    firstSymlinkIndex ??= index;
-                }
-            } catch {
-                return fullCoverage;
-            }
-        }
-        const physical = realpathSync(file);
-        const physicalRelative = workspaceRelativePath(physicalWorkspace, physical);
-        if (!physicalRelative) return fullCoverage;
-        roots.add(physicalRelative);
-
-        const logicalDirectorySegments = stat.isDirectory() ? segments : segments.slice(0, -1);
-        const logicalDirectoryDepth = firstSymlinkIndex === undefined
-            ? logicalDirectorySegments.length
-            : Math.min(logicalDirectorySegments.length, firstSymlinkIndex);
-        const logicalDirectory = logicalDirectorySegments.slice(0, logicalDirectoryDepth).join("/") || ".";
-        const physicalDirectory = stat.isDirectory() ? physicalRelative : path.posix.dirname(physicalRelative);
-        for (const directory of new Set([logicalDirectory, physicalDirectory])) {
-            let ancestor = directory;
-            for (;;) {
-                roots.add(path.posix.join(ancestor, ".gitignore"));
-                roots.add(path.posix.join(ancestor, ".ignore"));
-                if (ancestor === ".") break;
-                ancestor = path.posix.dirname(ancestor);
-            }
-        }
-    }
-
-    if (configHasDynamicDependencies(physicalWorkspace, [...roots])) return fullCoverage;
-    for (const root of roots) {
-        const resolved = path.resolve(physicalWorkspace, root);
-        if (!isWithinPath(physicalWorkspace, resolved)) return fullCoverage;
-    }
-    // The scoped runner calls jscpd with explicit paths. Its configured
-    // gitignore behavior reads .gitignore and .git/info/exclude; neither the
-    // runner nor jscpd consults Git objects, so those objects are not inputs.
-    const candidate = { version: 1 as const, roots: [...roots].sort(compareStrings), excluded };
-    return commandInputCoverageSchema.safeParse(candidate).success ? candidate : fullCoverage;
+    return { version: 1, roots: ["."], excluded: [...excludedInputsOf(definition, selectedPaths)] };
 }
 
 export function commandInputObservation(
@@ -1502,7 +1233,7 @@ export function commandInputObservation(
     const canCoalesce = definition.coalescing === "verified_inputs";
     if (!canCoalesce && !canUseGoalObservation) return null;
     const excludedInputs = excludedInputsOf(definition, selectedPaths);
-    const coverage = commandInputCoverage(definition, selectedPaths, commandId, scope.workspace, argv);
+    const coverage = commandInputCoverage(definition, selectedPaths);
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
@@ -1511,20 +1242,8 @@ export function commandInputObservation(
         failure: () => "execution_identity_unavailable",
         diagnostics: () => lastDiagnostics
     };
-    if (commandId === "duplicates" && hasUncoveredGitExcludeConfiguration(scope.workspace)) {
-        lastDiagnostics = observationDiagnostics(purpose, "coverage", "unknown");
-        return {
-            ...unavailable,
-            failure: () => "unsupported_input",
-            diagnostics: () => lastDiagnostics
-        };
-    }
-    const expectedCoverage = coverage && canonicalCommandInputCoverage(coverage);
     const effectiveKey = (): string | undefined => {
-        if (expectedCoverage) {
-            const currentCoverage = commandInputCoverage(definition, selectedPaths, commandId, scope.workspace, argv);
-            if (!currentCoverage || canonicalCommandInputCoverage(currentCoverage) !== expectedCoverage) return undefined;
-        }
+        if (commandId === "duplicates" && hasUncoveredGitExcludeConfiguration(scope.workspace)) return undefined;
         const prepared = prepareCommand(scope, definition, argv, scope.scratch);
         return createHash("sha256")
             .update(
@@ -1534,7 +1253,6 @@ export function commandInputObservation(
                     definition,
                     excludedInputs,
                     coverage && canonicalCommandInputCoverage(coverage),
-                    commandId === "duplicates" && hasUncoveredGitExcludeConfiguration(scope.workspace),
                     prepared.executable,
                     prepared.args,
                     prepared.cwd,

@@ -192,190 +192,68 @@ test("a coverage revision is the digest of the covered inputs", () => {
     assert.equal(coverageDigestFromCommandInputs(JSON.stringify({ revision: "not a digest" })), undefined);
 });
 
-test("explicit duplicate checks cover selected source, tool dependencies and runner inputs", async () => {
+test("selectors alone never narrow the command's readable coverage", () => {
+    const definition = {
+        cacheScope: "execution" as const,
+        generatedOutputs: [{ path: "tmp", kind: "directory" as const }],
+        isolatedPaths: [".pnpm-store"]
+    };
+    assert.deepEqual(commandInputCoverage(definition, ["src/input.ts"]), {
+        version: 1,
+        roots: ["."],
+        excluded: [{ path: ".pnpm-store", kind: "isolated" }, { path: "tmp", kind: "directory" }]
+    });
+    assert.deepEqual(commandInputCoverage(definition, ["tmp/input.ts"]), {
+        version: 1,
+        roots: ["."],
+        excluded: [{ path: ".pnpm-store", kind: "isolated" }]
+    });
+    assert.equal(commandInputCoverage({ ...definition, cacheScope: undefined }), undefined);
+});
+
+test("a file symlink is only covered when its complete target is observed", () => {
     const { workspace, dispose } = fixture();
-    const jscpd = path.join(workspace, "node_modules", "jscpd");
-    const dependency = path.join(jscpd, "node_modules", "jscpd-runtime");
-    const selected = path.join(workspace, "src", "input.ts");
+    const target = path.join(workspace, "target.ts");
+    const alternate = path.join(workspace, "alternate.ts");
+    const link = path.join(workspace, "selected.ts");
     try {
-        mkdirSync(path.dirname(selected), { recursive: true });
-        mkdirSync(path.join(jscpd, "bin"), { recursive: true });
-        mkdirSync(path.join(dependency, "dist"), { recursive: true });
-        mkdirSync(path.join(workspace, "node_modules", ".bin"), { recursive: true });
-        mkdirSync(path.join(workspace, "node_modules", ".pnpm"), { recursive: true });
-        mkdirSync(path.join(workspace, "scripts"), { recursive: true });
-        mkdirSync(path.join(workspace, ".git", "info"), { recursive: true });
-        writeFileSync(path.join(workspace, "package.json"), JSON.stringify({
-            name: "fixture",
-            jscpd: { reporters: ["console", "json"] }
-        }));
-        writeFileSync(path.join(workspace, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
-        writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages: []\n");
-        writeFileSync(path.join(workspace, ".gitignore"), "tmp/\n");
-        writeFileSync(path.join(workspace, ".git", "config"), "[core]\n");
-        writeFileSync(path.join(workspace, ".git", "info", "exclude"), "private.tmp\n");
-        writeFileSync(path.join(workspace, ".jscpd.json"), JSON.stringify({ gitignore: true, reporters: ["console", "json"] }));
-        writeFileSync(path.join(workspace, "scripts", "run-scoped-check.ts"), "export {};\n");
-        writeFileSync(path.join(workspace, "node_modules", ".modules.yaml"), "layoutVersion: 1\n");
-        writeFileSync(path.join(workspace, "node_modules", ".pnpm", "lock.yaml"), "lockfileVersion: '9.0'\n");
-        writeFileSync(path.join(jscpd, "package.json"), JSON.stringify({ name: "jscpd", dependencies: { "jscpd-runtime": "1" } }));
-        writeFileSync(path.join(jscpd, "bin", "jscpd.cjs"), "module.exports = {};\n");
-        writeFileSync(path.join(dependency, "package.json"), JSON.stringify({ name: "jscpd-runtime" }));
-        writeFileSync(path.join(dependency, "dist", "index.cjs"), "module.exports = {};\n");
-        symlinkSync("../jscpd/bin/jscpd.cjs", path.join(workspace, "node_modules", ".bin", "jscpd"));
-        writeFileSync(selected, "export {};\n");
-
-        const coverage = commandInputCoverage(
-            { cacheScope: "execution" },
-            ["src/input.ts"],
-            "duplicates",
-            workspace,
-            ["--path=src/input.ts"]
+        writeFileSync(target, "export const input = 1;\n");
+        writeFileSync(alternate, "export const input = 1;\n");
+        symlinkSync("target.ts", link);
+        const roots = [link, target];
+        const first = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace);
+        writeFileSync(alternate, "export const input = 2;\n");
+        assert.equal(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, first.revision);
+        rmSync(link);
+        symlinkSync("alternate.ts", link);
+        assert.throws(
+            () => runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace),
+            { stderr: "uncovered_link" }
         );
-        assert.ok(coverage);
-        assert.notDeepEqual(coverage.roots, ["."]);
-        assert.ok(coverage.roots.includes("src/input.ts"));
-        assert.ok(coverage.roots.includes("node_modules/jscpd"));
-        assert.ok(coverage.roots.includes("node_modules/jscpd/node_modules/jscpd-runtime"));
-        assert.ok(coverage.roots.includes("node_modules/.bin/jscpd"));
-        assert.ok(coverage.roots.includes(".gitignore"));
-        assert.ok(coverage.roots.includes(".ignore"));
-        assert.ok(coverage.roots.includes(".git/config"));
-        assert.ok(coverage.roots.includes(".git/info/exclude"));
-        assert.ok(coverage.roots.includes(".jscpd.json"));
-        assert.ok(coverage.roots.includes(".config/jscpd.json"));
-        assert.ok(coverage.roots.includes(".config/.jscpd.json"));
-        assert.equal(coverage.roots.includes(".git"), false, "coverage includes Git ignore inputs but not the object database");
-        assert.deepEqual(
-            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "test", workspace, ["--path=src/input.ts"])?.roots,
-            ["."]
+        assert.notEqual(
+            runProbe([link, alternate], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision,
+            first.revision
         );
-        assert.deepEqual(
-            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "format_check", workspace, ["--path=src/input.ts"])?.roots,
-            ["."]
-        );
-        const directoryCoverage = commandInputCoverage({ cacheScope: "execution" }, ["src"], "duplicates", workspace, ["--path=src"]);
-        assert.ok(directoryCoverage);
-        assert.ok(directoryCoverage.roots.includes("src"));
-        assert.ok(directoryCoverage.roots.includes("src/.ignore"));
-
-        writeFileSync(path.join(workspace, ".jscpd.yml"), "reporters: [custom-plugin]\n");
-        assert.deepEqual(
-            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "duplicates", workspace, ["--path=src/input.ts"])?.roots,
-            ["."]
-        );
-        mkdirSync(path.join(workspace, ".config"));
-        writeFileSync(path.join(workspace, ".config", "jscpd.json"), JSON.stringify({ plugins: ["custom-plugin"] }));
-        assert.deepEqual(
-            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "duplicates", workspace, ["--path=src/input.ts"])?.roots,
-            ["."],
-            "the installed tool's alternate configuration path also forces complete coverage"
-        );
-
-        rmSync(path.join(workspace, ".jscpd.yml"));
-        rmSync(path.join(workspace, ".config"), { recursive: true });
-        const node = realpathSync(process.execPath);
-        const scratch = path.join(path.dirname(workspace), "scratch");
-        const cache = path.join(path.dirname(workspace), "cache");
-        mkdirSync(scratch, { mode: 0o700 });
-        mkdirSync(cache, { mode: 0o700 });
-        const definition: CommandDefinition = {
-            description: "Scoped duplicate observation",
-            executable: "node",
-            args: ["--version"],
-            parameters: {},
-            timeoutMs: 3000,
-            executionClass: "validation",
-            concurrency: "exclusive",
-            coalescing: "verified_inputs",
-            cacheScope: "execution"
-        };
-        const scope: ApprovedCommandScope = {
-            workspace,
-            scratch,
-            cache,
-            toolchainRoots: [path.dirname(node)],
-            executables: { node }
-        };
-        const observation = commandInputObservation(
-            "fixture",
-            "duplicates",
-            definition,
-            [],
-            scope,
-            false,
-            ["src/input.ts"]
-        );
-        assert.ok(observation?.coverage);
-        writeFileSync(path.join(jscpd, "package.json"), JSON.stringify({
-            name: "jscpd",
-            dependencies: { "jscpd-runtime": "1", "new-runtime-dependency": "1" }
-        }));
-        assert.equal(await observation.revision(AbortSignal.timeout(1000)), null);
-        assert.equal(observation.failure?.(), "unsupported_input", "a changed dependency closure cannot reuse stale roots");
     } finally {
         dispose();
     }
 });
 
-test("a selected file reached through a symlink keeps only its target file covered", () => {
+test("a directory alias cannot be certified by observing just one descendant", () => {
     const { workspace, dispose } = fixture();
-    const realDirectory = path.join(workspace, "real");
-    const alternateDirectory = path.join(workspace, "alternate");
-    const link = path.join(workspace, "selected");
-    const logicalFile = path.join(link, "input.ts");
-    const realFile = path.join(realDirectory, "input.ts");
     try {
-        mkdirSync(realDirectory);
-        mkdirSync(alternateDirectory);
-        writeFileSync(realFile, "export const input = 1;\\n");
-        writeFileSync(path.join(realDirectory, "unselected.ts"), "export const other = 1;\\n");
-        writeFileSync(path.join(alternateDirectory, "input.ts"), "export const input = 1;\\n");
-        symlinkSync("real", link);
-        const coverage = commandInputCoverage(
-            { cacheScope: "execution" },
-            ["selected/input.ts"],
-            "duplicates",
-            workspace,
-            ["--path=selected/input.ts"]
-        );
-        assert.ok(coverage);
-        assert.ok(coverage.roots.includes("selected"));
-        assert.ok(coverage.roots.includes("selected/input.ts"));
-        assert.ok(coverage.roots.includes("real/input.ts"));
-        assert.ok(coverage.roots.includes("real/.ignore"));
-        assert.equal(coverage.roots.includes("selected/.ignore"), false);
-
-        const roots = [logicalFile, link, realFile];
-        const first = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace);
-        writeFileSync(path.join(realDirectory, "unselected.ts"), "export const other = 2;\\n");
-        assert.equal(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, first.revision);
-        rmSync(link);
-        symlinkSync("alternate", link);
+        const directory = path.join(workspace, "target");
+        const alias = path.join(workspace, "alias");
+        mkdirSync(directory);
+        const selected = path.join(directory, "selected.ts");
+        writeFileSync(selected, "export {};");
+        writeFileSync(path.join(directory, "other.ts"), "export const other = 1;");
+        symlinkSync("target", alias);
         assert.throws(
-            () => runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace),
-            { stderr: "uncovered_link" },
-            "a stale target root cannot establish a revision"
+            () => runProbe([alias, selected], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace),
+            { stderr: "uncovered_link" }
         );
-        const updatedCoverage = commandInputCoverage(
-            { cacheScope: "execution" },
-            ["selected/input.ts"],
-            "duplicates",
-            workspace,
-            ["--path=selected/input.ts"]
-        );
-        assert.ok(updatedCoverage?.roots.includes("alternate/input.ts"));
-        const updated = runProbe(
-            [logicalFile, link, path.join(alternateDirectory, "input.ts")],
-            100,
-            100_000,
-            [],
-            COMMAND_INPUT_PROBE,
-            [],
-            "symlink-scope",
-            workspace
-        );
-        assert.notEqual(updated.revision, first.revision);
+        assert.match(runProbe([alias, directory], 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, /^[a-f0-9]{64}$/u);
     } finally {
         dispose();
     }
@@ -404,11 +282,11 @@ test("covered roots stay proportional and reusable while unrelated dependencies 
         }
 
         const cold = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
-        assert.equal(cold.diagnostics.entriesInspected, 6);
+        assert.equal(cold.diagnostics.entriesInspected, 7);
         assert.equal(cold.diagnostics.bytesProcessed, Buffer.byteLength("export const input = 1;\nmodule.exports = 1;\nref: refs/heads/main\n"));
         const warm = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
         assert.equal(warm.revision, cold.revision);
-        assert.equal(warm.diagnostics.entriesInspected, 6);
+        assert.equal(warm.diagnostics.entriesInspected, 7);
         assert.equal(warm.diagnostics.bytesProcessed, 0);
         assert.equal(warm.diagnostics.cacheHits, 3);
         assert.equal(warm.diagnostics.directoryListingsReused, 3);
@@ -926,6 +804,38 @@ test("declared generated outputs are excluded only from their command workspace 
         const restoredSource = revision([workspace, cache], 1000, 100_000, outputs);
         writeFileSync(cachedInput, "type Dependency = 2;");
         assert.notEqual(revision([workspace, cache], 1000, 100_000, outputs), restoredSource);
+    } finally {
+        dispose();
+    }
+});
+
+test("a readable alias into excluded generated outputs prevents a false unchanged revision", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        mkdirSync(path.join(workspace, "tmp"));
+        writeFileSync(path.join(workspace, "tmp", "input.ts"), "export const value = 1;");
+        symlinkSync("tmp/input.ts", path.join(workspace, "alias.ts"));
+        assert.throws(
+            () => revision([workspace], 1000, 100_000, [{ path: "tmp", kind: "directory" }]),
+            { stderr: "uncovered_link" }
+        );
+    } finally {
+        dispose();
+    }
+});
+
+test("historical partial coverage cannot be independently re-certified without confinement", async () => {
+    const { workspace, dispose } = fixture();
+    try {
+        writeFileSync(path.join(workspace, "input.ts"), "export {};");
+        const observed = await observeCommandWorkspaceRevision(workspace, undefined, true, {
+            version: 1,
+            roots: ["input.ts"],
+            excluded: []
+        });
+        assert.equal(observed.revision, null);
+        assert.equal(observed.failure, "unsupported_input");
+        assert.equal(observed.diagnostics?.entriesInspected, 0);
     } finally {
         dispose();
     }

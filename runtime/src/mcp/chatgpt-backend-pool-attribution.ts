@@ -37,7 +37,13 @@ import {
     GOAL_CONTINUE_TOOL,
     requestContinuationOutputSchema
 } from "./chatgpt-goals.ts";
-import { type CommandInputCoverage, type CommandResult, commandResultSchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
+import {
+    type CommandInputCoverage,
+    type CommandResult,
+    commandResultSchema,
+    isGoalEvidenceCommand,
+    unchangedCommandInputProofKey
+} from "./commands-catalogue.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { continuationBridgeOutputSchema, type WorkspaceControl } from "./workspace-control.ts";
 
@@ -351,9 +357,11 @@ export function recordGoalCommandResult(
     const parsed = commandResultSchema.safeParse(result);
     const command = parsed.success && parsed.data.commandId === tool ? parsed.data : null;
     if (command?.workspaceMayHaveChanged === true) {
+        const proofKey = observation.isGoalWorkspaceRoot ? unchangedCommandInputProofKey(command, command.cleanupVerified === true) : undefined;
         goals.recordWorkspaceMutation(observation.scope, {
             ...(command.settledAt && { observedAt: command.settledAt }),
-            expectedGoalId: observation.attempt.expectedGoalId
+            expectedGoalId: observation.attempt.expectedGoalId,
+            ...(proofKey && { unchangedInputProofKey: proofKey })
         });
     }
     if (!observation.isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return command;

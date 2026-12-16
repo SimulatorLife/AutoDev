@@ -1,11 +1,33 @@
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -40011,7 +40011,12 @@
+@@ -39984,9 +39984,20 @@
+     const localServers = overrides["mcp_servers"];
+     const requestedServers = normalizeMcpServers(mcpServers, this.verifiedMcpBridge);
+     let serversToConfigure = requestedServers;
++    let sessionServers = localServers;
+     if (shouldDeduplicateMcpConflicts()) {
+       const existingNames = this.getConfigMcpServerNames(effectiveConfig, localServers);
+       serversToConfigure = requestedServers.filter((mcp) => !existingNames.has(mcp.name));
++    } else {
++      // A managed session owns the complete registration set. Disable inherited
++      // custom and project MCPs as well as the ungranted managed entries.
++      const requestedNames = new Set(requestedServers.map((server) => server.name));
++      sessionServers = {
++        ...isJsonObject4(localServers) ? localServers : {},
++        ...Object.fromEntries([...this.getConfigMcpServerNames(effectiveConfig, localServers)]
++          .filter((name) => !requestedNames.has(name))
++          .map((name) => [name, { ...localServers?.[name], enabled: false }]))
++      };
+     }
+     const skippedMcpServers = requestedServers.filter((mcp) => !serversToConfigure.includes(mcp)).map((mcp) => mcp.name);
+     if (skippedMcpServers.length > 0) {
+@@ -40011,7 +40022,12 @@
          },
          ...configured.length > 0 && { mcp_servers: {
-           ...isJsonObject4(localServers) ? localServers : {},
+-          ...isJsonObject4(localServers) ? localServers : {},
 -          ...Object.fromEntries(configured.map(({ name, config: config2 }) => [name, config2]))
++          ...isJsonObject4(sessionServers) ? sessionServers : {},
 +          // Managed ACP registrations own their enablement and startup policy;
 +          // a disabled native entry must not override the incoming session.
 +          ...Object.fromEntries(configured.map(({ name, config: config2 }) => [
@@ -15,3 +37,58 @@ diff --git a/dist/index.js b/dist/index.js
          } }
        },
        skippedMcpServers,
+@@ -50751,7 +50767,7 @@
+ }
+ 
+ // src/mcp/McpServerStatusList.ts
+-async function listMcpServerStatus(codexAcpClient, threadId) {
++async function listMcpServerStatus(codexAcpClient, threadId, requireComplete = false) {
+   const servers = [];
+   const seenCursors = /* @__PURE__ */ new Set();
+   let cursor = null;
+@@ -50765,6 +50781,7 @@
+     cursor = page.nextCursor;
+     if (cursor !== null) {
+       if (seenCursors.has(cursor)) {
++        if (requireComplete) throw new Error("Incomplete MCP server status pagination");
+         logger.log(`MCP server status list repeated the cursor ${cursor}`);
+         break;
+       }
+@@ -56375,14 +56392,36 @@
+     const canPublishSessionUpdates = operation !== "fork";
+     if (requestedMcpServers.length > 0 && mcpServerStartupVersion !== null) {
++      const managed = !shouldDeduplicateMcpConflicts();
+       const startupWait = this.peer.mcpStartup.begin(sessionId, requestedMcpServers, mcpServerStartupVersion, {
+         publish: canPublishSessionUpdates || this.protocolVersion === 2 || !!sessionMetadata.mcpStartupFailures?.length,
+-        awaitTimeoutMs: parseMcpStartupAwaitTimeoutMs(request._meta),
++        awaitTimeoutMs: managed ? 20000 : parseMcpStartupAwaitTimeoutMs(request._meta),
+         skippedServers: sessionMetadata.skippedMcpServers,
+         failures: sessionMetadata.mcpStartupFailures
+       });
+       if (startupWait !== null) {
+         try {
+           await startupWait;
++          if (managed) {
++            // Startup notifications alone are not proof of the model's native
++            // session inventory. Read the actual thread, never the global list.
++            const expected = getRequestedMcpServerNames(requestedMcpServers);
++            const unavailable = () => RequestError.internalError(
++              { autodevFailureClass: "tool_channel_unavailable" },
++              "Managed MCP session inventory incomplete or unauthorized; inspect gateway and native session discovery."
++            );
++            let servers;
++            try {
++              servers = await this.runWithProcessCheck(() => listMcpServerStatus(this.codexAcpClient, sessionId, true));
++            } catch {
++              throw unavailable();
++            }
++            const active = servers.filter((server) => server.runtimeStatus !== "disabled");
++            if (active.some((server) => !expected.includes(server.name)) ||
++                expected.some((name) => !active.some((server) => server.name === name &&
++                  server.runtimeStatus === "connected" && !server.toolsError && Object.keys(server.tools ?? {}).length > 0))) {
++              throw unavailable();
++            }
++          }
+         } catch (err) {
+           await this.closeSession({ sessionId }).catch((closeError) => {
+             logger.error(`Failed to close session ${sessionId} after a failed MCP startup wait`, closeError);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
-import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
+import { commandInputProofKey, type CommandResult } from "../src/mcp/commands-catalogue.ts";
 
 function result(): CommandResult {
     return {
@@ -259,6 +259,34 @@ test("execution equivalence alone cannot project goal evidence without a coverag
     assert.equal(covered.result.inputFreshness, "unchanged");
     assert.equal(covered.result.inputRevision, revision);
     assert.deepEqual(covered.result.inputCoverage, coverage);
+});
+
+test("settlement preserves only the measured proof when other workspace inputs may have changed", async () => {
+    const scheduler = new CommandScheduler();
+    const revision = "a".repeat(64);
+    const coverage = { version: 1 as const, roots: ["."], excluded: [{ path: "tmp", kind: "directory" as const }] };
+    const settlements: unknown[] = [];
+    const beginWorkspaceCommand: NonNullable<ScheduledCommand["beginWorkspaceCommand"]> = () => (settlement) => {
+        settlements.push(settlement);
+    };
+    const run = (inputObservation: NonNullable<ScheduledCommand["inputObservation"]>) =>
+        scheduler.submit(request({ beginWorkspaceCommand, inputObservation }));
+    const partial = await run({ coverage, revision: async () => revision });
+    assert.ok(partial.settledAt);
+    assert.deepEqual(settlements.shift(), {
+        mayHaveChanged: true,
+        cleanupVerified: true,
+        settledAt: partial.settledAt,
+        unchangedInputProofKey: commandInputProofKey(coverage, revision)
+    });
+    const sharedCache = await run({ revision: async () => revision });
+    assert.deepEqual(settlements.shift(), { mayHaveChanged: true, cleanupVerified: true, settledAt: sharedCache.settledAt });
+    const unverified = await run({ coverage, revision: async () => null });
+    assert.deepEqual(settlements.shift(), { mayHaveChanged: true, cleanupVerified: true, settledAt: unverified.settledAt });
+    const complete = await run({ coverage: { ...coverage, excluded: [] }, revision: async () => revision });
+    assert.deepEqual(settlements.shift(), { mayHaveChanged: false, cleanupVerified: true, settledAt: complete.settledAt });
+    assert.equal(settlements.length, 0);
+    await scheduler.close();
 });
 
 test("an unverified start revision preserves its reason and skips a redundant end scan", async () => {

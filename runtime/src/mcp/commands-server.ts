@@ -711,8 +711,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         ...outcome.result,
                         ...(invocation.selection && { selection: invocation.selection }),
                         cleanupVerified: outcome.cleanupVerified,
-                        workspaceMayHaveChanged: isWorkspaceChangePossible(outcome.result, definition.concurrency === "read_only"),
-                        ...(outcome.cleanupVerified && { settledAt: new Date().toISOString() }),
+                        workspaceMayHaveChanged: isWorkspaceChangePossible(outcome.result, definition.concurrency === "read_only", outcome.cleanupVerified),
+                        ...(outcome.cleanupVerified && { settledAt: outcome.settledAt ?? new Date().toISOString() }),
                         ...(postSettle && { postSettle })
                     };
                 } finally {
