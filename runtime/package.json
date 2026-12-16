@@ -162,7 +162,7 @@
         "cockatiel": "catalog:",
         "execa": "10.2.1",
         "fs-ext": "2.1.1",
-        "incur": "0.12.1",
+        "incur": "catalog:",
         "lsp-mcp-server": "^1.1.28",
         "p-queue": "^10.0.0",
         "playwright-core": "catalog:",

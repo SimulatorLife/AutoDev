@@ -77,7 +77,10 @@ export async function runMcpGatewayDaemon(
         process.stderr.write("AutoDev MCP gateway configuration or local auth files are missing\n");
         return 1;
     }
-    const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, state.workspace, state.node, state.servicePath, { role: state.role });
+    const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, state.workspace, state.node, state.servicePath, {
+        role: state.role,
+        environment: daemonEnvironment
+    });
     // Commands and every agent executor this gateway serves use the managed
     // toolchain; report a missing or incompatible executable once, here.
     try {

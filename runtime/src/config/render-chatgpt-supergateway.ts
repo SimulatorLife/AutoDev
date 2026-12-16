@@ -15,6 +15,7 @@ import {
 import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
 import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
+import { pnpmHome } from "../shared/managed-toolchain.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import {
     MCP_FILESYSTEM_READ_ONLY_ENV,
@@ -746,6 +747,10 @@ export interface ChatgptSupergatewayEnvironmentOptions {
   Optional explicit XACPX orchestration Unix socket path.
   */
     readonly xacpxSocketPath?: string;
+    /**
+  Trusted host environment, used only to resolve the managed package-manager installation.
+  */
+    readonly environment?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -792,6 +797,7 @@ export function chatgptSupergatewayEnvironment(
         HOME: paths.home,
         CODEX_HOME: paths.codexHome,
         PATH: servicePath,
+        PNPM_HOME: pnpmHome(options.environment ?? process.env, paths.home),
         AUTODEV_REPO_ROOT: paths.repositoryRoot,
         AUTODEV_NODE_BIN: node,
         AUTODEV_MCP_WORKSPACE: workspace,

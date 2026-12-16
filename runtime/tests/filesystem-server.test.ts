@@ -8,11 +8,17 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import { externalMcpBackend, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { filesystemMcpServer, localFilesystemReadOnlyDirectories } from "../src/mcp/filesystem-server.ts";
 import { filesystemDirectoryArguments } from "../src/mcp/launcher.ts";
 
 const LAUNCHER = fileURLToPath(new URL("../src/mcp/launcher.ts", import.meta.url));
+
+test("a host without Seatbelt cannot supply goal filesystem observations", { skip: process.platform === "darwin" }, async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "fs-observation-"));
+    writeFileSync(path.join(root.path, "file.txt"), "fixture");
+    assert.equal(await observeGoalFilesystemPaths(root.path, ["file.txt"]), null);
+});
 
 test("a bridge's filesystem server runs the typed launcher, scoped to the turn", () => {
     const writable = filesystemMcpServer({ workspace: "/work/repo", readOnly: false, codexHome: "/codex", userHome: "/home/user" });

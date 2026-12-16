@@ -59,7 +59,7 @@ could not offer, and the credential each one needs.
 */
 export function unavailableServersMessage(role: string, unavailable: ReadonlyMap<string, readonly string[]>): string {
     const details = Array.from(unavailable, ([server, names]) => `${server} (needs ${names.join(", ")})`).join("; ");
-    return `MCP gateway (${role}): unavailable MCP server(s) -- the credential they need is not configured: ${details}.`;
+    return `MCP gateway (${role}): unavailable MCP server(s) -- could not resolve the required credential: ${details}. This is a local credential lookup failure, not an upstream authentication check.`;
 }
 
 interface ReviewedPolicy {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,7 +11,7 @@ import { loadCodexCommands, materializeCommands } from "@simulatorlife/autodev-r
 
 import { compareText } from "./support/ordering.ts";
 import { readRulesyncConfig, targetsOwningFeature } from "./support/rulesync-config.ts";
-import { readCommand } from "./support/skill-document.ts";
+import { declaredTargets, readCommand, splitFrontmatter } from "./support/skill-document.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const catalogRoot = join(repositoryRoot, ".rulesync", "commands");
@@ -23,9 +23,19 @@ const rulesyncCli = join(repositoryRoot, "node_modules", "rulesync", "dist", "cl
 const installerPath = join(repositoryRoot, "scripts", "install.sh");
 const checkModulePath = join(repositoryRoot, "runtime", "src", "platform", "install-check.ts");
 const materializerPath = join(repositoryRoot, "runtime", "src", "platform", "install-materializer.ts");
-const codexCommandNames = loadCodexCommands(repositoryRoot)
-    .map((command) => command.name)
-    .sort(compareText);
+function commandNames(): string[] {
+    return readdirSync(catalogRoot)
+        .filter((file) => file.endsWith(".md"))
+        .map((file) => file.slice(0, -3))
+        .sort(compareText);
+}
+
+function commandsForTarget(target: string): string[] {
+    return commandNames().filter((name) => {
+        const targets = declaredTargets(readCommand(repositoryRoot, name).front);
+        return targets === null || targets.includes("*") || targets.includes(target);
+    });
+}
 
 /**
 The targets that own a feature, read from the configuration.
@@ -84,15 +94,8 @@ test("Data exposes the canonical RuleSync command catalog without a Runtime inve
     assert.equal(state.valid, true);
     assert.equal(state.source, ".rulesync/commands");
 
-    const onDisk = readdirSync(catalogRoot)
-        .filter((file) => file.endsWith(".md"))
-        .map((file) => file.replace(/\.md$/u, ""))
-        .sort(compareText);
-    assert.deepEqual(
-        state.commands.map((command) => command.name),
-        onDisk,
-        "Data's validated catalog must cover every canonical command file"
-    );
+    const onDisk = commandNames();
+    assert.deepEqual(state.commands.map((command) => command.name), onDisk, "Data's validated catalog must cover every canonical command file");
 });
 
 test("Codex materialization selects only codexcli and wildcard RuleSync targets", () => {
@@ -128,6 +131,7 @@ test("RuleSync's codexcli projection contains exactly the canonical Codex comman
     const outputHome = mkdtempSync(join(tmpdir(), "autodev-rulesync-commands-"));
     try {
         generateGlobal(outputHome);
+        const codexCommandNames = commandsForTarget("codexcli");
         const promptsDirectory = join(outputHome, ".codex", "prompts");
         const projected = readdirSync(promptsDirectory)
             .filter((file) => file.endsWith(".md"))
@@ -140,6 +144,7 @@ test("RuleSync's codexcli projection contains exactly the canonical Codex comman
         for (const name of codexCommandNames) {
             const text = readFileSync(join(promptsDirectory, `${name}.md`), "utf8");
             assert.match(text, /^---\ndescription:/mu, `${name} must keep its description in projected frontmatter`);
+            assert.equal(splitFrontmatter(text).body, readCommand(repositoryRoot, name).body, `${name} must preserve its canonical body`);
             assert.doesNotMatch(
                 text,
                 /^targets:/mu,
@@ -179,21 +184,18 @@ test("RuleSync's project projection installs every command for Claude Code, Copi
                 .filter((entry) => entry.endsWith(suffix))
                 .map((entry) => entry.slice(0, -suffix.length))
                 .sort(compareText);
-        // Every canonical command targets `*`, so each project target receives
-        // the whole catalog in its native command surface. Copilot (since
-        // Rulesync 47) and Antigravity CLI project commands as skills.
-        assert.deepEqual(listed(".claude/commands", ".md"), codexCommandNames);
-        assert.deepEqual(readdirSync(join(outputRoot, ".github", "skills")).sort(compareText), codexCommandNames);
-        assert.deepEqual(readdirSync(join(outputRoot, ".agents", "skills")).sort(compareText), codexCommandNames);
-        for (const name of codexCommandNames) {
-            assert.ok(
-                readFileSync(join(outputRoot, ".github", "skills", name, "SKILL.md"), "utf8").startsWith(`---\nname: ${name}\ndescription:`),
-                `${name} must project as a named Copilot skill`
-            );
-            assert.ok(
-                readFileSync(join(outputRoot, ".agents", "skills", name, "SKILL.md"), "utf8").startsWith(`---\nname: ${name}\ndescription:`),
-                `${name} must project as a named Antigravity skill`
-            );
+        assert.deepEqual(listed(".claude/commands", ".md"), commandsForTarget("claudecode"));
+        // Copilot and Antigravity CLI project commands as skills.
+        for (const [target, directory] of [
+            ["copilot", ".github/skills"],
+            ["antigravity-cli", ".agents/skills"]
+        ] as const) {
+            const names = commandsForTarget(target);
+            assert.deepEqual(readdirSync(join(outputRoot, directory)).sort(compareText), names);
+            for (const name of names) {
+                const text = readFileSync(join(outputRoot, directory, name, "SKILL.md"), "utf8");
+                assert.ok(text.startsWith(`---\nname: ${name}\ndescription:`), `${name} must project as a named ${target} skill`);
+            }
         }
     } finally {
         rmSync(outputRoot, { recursive: true, force: true });
@@ -202,14 +204,23 @@ test("RuleSync's project projection installs every command for Claude Code, Copi
 
 test("materializeCommands applies, reconciles, and reports real Codex prompt changes", () => {
     const codexHome = mkdtempSync(join(tmpdir(), "autodev-commands-codex-"));
+    const fixtureRoot = join(codexHome, "repository");
+    const commandsRoot = join(fixtureRoot, ".rulesync", "commands");
     const promptsDirectory = join(codexHome, "prompts");
-    const canonicalCommands = new Map(new RuleSyncRepository(repositoryRoot).loadCommands().commands.map((command) => [command.name, command]));
+    const codexCommandNames = ["fixture-codex", "fixture-shared"];
+    const body = (name: string) => `A controlled command prompt for ${name}.`;
+    const options = { repositoryRoot: fixtureRoot };
     try {
-        assert.deepEqual(
-            materializeCommands({ repositoryRoot }, promptsDirectory),
-            codexCommandNames,
-            "a first install reports each projected Codex prompt"
-        );
+        mkdirSync(commandsRoot, { recursive: true });
+        symlinkSync(join(repositoryRoot, "node_modules"), join(fixtureRoot, "node_modules"), "junction");
+        for (const [name, target] of [
+            ["fixture-codex", "codexcli"],
+            ["fixture-shared", "*"],
+            ["fixture-other", "claudecode"]
+        ]) {
+            writeFileSync(join(commandsRoot, `${name}.md`), `---\ntargets: ["${target}"]\ndescription: Fixture command\n---\n${body(name)}\n`);
+        }
+        assert.deepEqual(materializeCommands(options, promptsDirectory), codexCommandNames, "a first install reports each projected Codex prompt");
         assert.deepEqual(
             readdirSync(promptsDirectory).sort(compareText),
             codexCommandNames.map((name) => `${name}.md`),
@@ -222,26 +233,19 @@ test("materializeCommands applies, reconciles, and reports real Codex prompt cha
             assert.equal(stat.isSymbolicLink(), false, `${name} must not be a symlink`);
             assert.equal(stat.mode & 0o777, 0o644, `${name} must be mode 0o644`);
 
-            const source = canonicalCommands.get(name);
-            assert.ok(source, `missing canonical source for ${name}`);
-            const sourceBody = source.content.replace(/^---\n[\s\S]*?\n---\n/u, "");
-            const installedBody = readFileSync(target, "utf8").replace(/^---\n[\s\S]*?\n---\n/u, "");
-            assert.equal(
-                installedBody.replace(/^\n/u, "").replace(/\n?$/u, ""),
-                sourceBody.replace(/^\n/u, "").replace(/\n?$/u, ""),
-                `${name} body must survive the canonical Rulesync projection`
-            );
+            assert.equal(splitFrontmatter(readFileSync(target, "utf8")).body, body(name), `${name} must preserve the fixture body`);
         }
-        assert.deepEqual(materializeCommands({ repositoryRoot }, promptsDirectory), [], "an unchanged install reports no prompt changes");
+        assert.deepEqual(materializeCommands(options, promptsDirectory), [], "an unchanged install reports no prompt changes");
 
-        writeFileSync(join(promptsDirectory, "bug-fix.md"), "old wording\n");
+        writeFileSync(join(promptsDirectory, "fixture-codex.md"), "old wording\n");
         writeFileSync(join(promptsDirectory, "retired.md"), "# retired\n");
         assert.deepEqual(
-            materializeCommands({ repositoryRoot }, promptsDirectory),
-            ["bug-fix", "retired"],
+            materializeCommands(options, promptsDirectory),
+            ["fixture-codex", "retired"],
             "a rewritten prompt and removed stale prompt are both reported"
         );
-        assert.notEqual(readFileSync(join(promptsDirectory, "bug-fix.md"), "utf8"), "old wording\n");
+        const repaired = readFileSync(join(promptsDirectory, "fixture-codex.md"), "utf8");
+        assert.equal(splitFrontmatter(repaired).body, body("fixture-codex"));
         assert.equal(existsSync(join(promptsDirectory, "retired.md")), false);
         assert.deepEqual(
             readdirSync(promptsDirectory).sort(compareText),

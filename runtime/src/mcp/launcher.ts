@@ -15,7 +15,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { declaredDelegatedRoleNames } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { type KeychainDependencies, readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { resolveSkillRoots } from "@simulatorlife/autodev-runtime/shared/skill-reads";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -90,6 +90,23 @@ export function requiredLaunchSecretNames(server: string): readonly string[] {
 }
 
 /**
+Resolve only the credentials declared by this local backend in the trusted gateway.
+*/
+export function localMcpCredentialEnvironment(
+    server: string,
+    environment: NodeJS.ProcessEnv,
+    dependencies: KeychainDependencies = {}
+): Record<string, string> {
+    return Object.fromEntries(
+        requiredLaunchSecretNames(server).map((name) => {
+            const value = readRuntimeSecret(name, environment, dependencies);
+            if (!value) throw new Error(`AutoDev MCP server ${server} needs ${name} in the runtime secrets`);
+            return [name, value];
+        })
+    );
+}
+
+/**
 The environment the GitHub MCP server runs with: the launcher's own, without
 any inherited tool or credential selection, plus the token from the runtime
 secret as the one variable the server reads it from.
@@ -97,8 +114,8 @@ secret as the one variable the server reads it from.
 A missing token fails closed. There is no `gh auth` or OAuth fallback, so the
 server never acts with a credential the operator did not give AutoDev.
 */
-export function githubMcpEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-    const token = readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment);
+export function githubMcpEnvironment(environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): NodeJS.ProcessEnv {
+    const token = readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment, dependencies);
     if (!token) throw new Error(`AutoDev GitHub MCP server needs ${GITHUB_MCP_TOKEN_SECRET} in the runtime secrets; it will not start without it`);
     const child: NodeJS.ProcessEnv = { ...environment };
     for (const name of GITHUB_MCP_CONTROLLED_ENVIRONMENT) delete child[name];

@@ -241,7 +241,8 @@ function authorizePlaytestingService(
     const authorization = header(request, "authorization");
     if (!authorization) return PLAYTEST_SERVICE_NOT_MATCHED;
     const configuredRole = process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() || "playtester";
-    const configuredToken = process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN?.trim() || readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN") || "";
+    const configuredToken =
+        process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN?.trim() || readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN", process.env) || "";
     if (
         !configuredToken ||
         !["playtester", "validator", "root", "operator"].includes(configuredRole) ||

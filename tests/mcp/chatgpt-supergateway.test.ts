@@ -448,12 +448,14 @@ test("Supergateway receives an explicit credential-free role-aware process envir
         },
         "/project",
         "/bin/node",
-        "/bin"
+        "/bin",
+        { environment: { PNPM_HOME: "/trusted/pnpm", OPENAI_API_KEY: "must-not-forward" } }
     );
     assert.deepEqual(orchestratorEnvironment, {
         HOME: "/home/test",
         CODEX_HOME: "/home/test/.codex",
         PATH: "/bin",
+        PNPM_HOME: "/trusted/pnpm",
         AUTODEV_REPO_ROOT: "/project",
         AUTODEV_NODE_BIN: "/bin/node",
         AUTODEV_MCP_WORKSPACE: "/project",

@@ -554,6 +554,9 @@ try {
 `;
 
 export async function observeGoalFilesystemPaths(workspace: string, paths: readonly string[], signal?: AbortSignal): Promise<string | null> {
+    // Without the qualified confinement mechanism there is no authorized
+    // observation. Do not attempt to spawn a POSIX sandbox on another host.
+    if (process.platform !== "darwin" || !existsSync(sandboxExecutable)) return null;
     const targets = paths.map((target) => path.resolve(workspace, target));
     if (targets.length === 0 || targets.some((target) => !isPathWithin(workspace, target))) {
         return null;

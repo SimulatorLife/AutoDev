@@ -953,7 +953,7 @@ async function reconcileGateway(
     const supergateway = dependencies.supergateway(GATEWAY_RUNTIME_SOURCE);
     const mcpPort = servicePort(environment[MCP_GATEWAY_PORT_ENV]?.trim() || prior?.mcpPort, DEFAULT_CHATGPT_MCP_PORT, MCP_GATEWAY_PORT_ENV);
     const servicePath = serviceSearchPath(paths.home, [node, supergateway]);
-    const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, workspace, node, servicePath, { role });
+    const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, workspace, node, servicePath, { role, environment });
     const policyOverride = environment[MCP_GATEWAY_POLICY_FILE_ENV]?.trim();
     const discovered = new Map<string, Promise<string[]>>();
     const discoveredRemote = new Map<string, Promise<DiscoveredToolEntry[]>>();

@@ -27,7 +27,8 @@ export const KEYCHAIN_SECRET_NAMES = [
     "LATTICE_API_KEY",
     "CONTEXT7_API_KEY",
     "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY",
-    "AUTODEV_CHATGPT_TUNNEL_API_KEY"
+    "AUTODEV_CHATGPT_TUNNEL_API_KEY",
+    "AUTODEV_GITHUB_TOKEN"
 ] as const;
 
 export type KeychainSecretName = (typeof KEYCHAIN_SECRET_NAMES)[number];
@@ -254,13 +255,13 @@ export function readEnvironmentFileValue(filePath: string, name: string): string
 }
 
 /**
-Read an exact secret without logging it. Runtime services use this for
-role-scoped MCP children so a credential need not be copied into a model
-process environment or MCP command-line argument.
+Resolve an exact runtime secret without logging it. Explicit environment
+values take precedence over managed Keychain items, followed by the private
+runtime secret file. Only registered managed secrets may access Keychain.
 */
-export function readRuntimeSecret(name: string, environment: NodeJS.ProcessEnv = process.env): string | null {
-    const direct = environment[name]?.trim();
-    if (direct) return direct;
+export function readRuntimeSecret(name: string, environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): string | null {
+    const managed = resolveManagedSecret(name, environment, dependencies);
+    if (managed) return managed;
     const home = environment.HOME?.trim() || homedir();
     const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
     const secretFile = environment.AUTODEV_OPENLIT_SECRET_FILE?.trim() || path.join(codexHome, "openlit-secrets.env");

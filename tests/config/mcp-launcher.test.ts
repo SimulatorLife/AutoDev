@@ -10,6 +10,7 @@ import {
     findCocoindexProjectRoot,
     GITHUB_MCP_TOOLSETS,
     githubMcpEnvironment,
+    localMcpCredentialEnvironment,
     resolveCocoindexInitRoot,
     resolveMcpCommand,
     resolveMcpWorkspace,
@@ -605,6 +606,7 @@ test("the GitHub MCP server gets the runtime token as its only credential and no
         const inherited = {
             HOME: directory,
             AUTODEV_OPENLIT_SECRET_FILE: secretFile,
+            AUTODEV_DISABLE_KEYCHAIN: "1",
             GITHUB_TOOLSETS: "all",
             GITHUB_TOOLS: "delete_repository",
             GITHUB_READ_ONLY: "0",
@@ -626,6 +628,26 @@ test("the GitHub MCP server gets the runtime token as its only credential and no
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test("GitHub gateway discovery and backend launch resolve Keychain credentials only for the GitHub server", () => {
+    const environment = { USER: "fixture", AUTODEV_DISABLE_KEYCHAIN: "0" };
+    const calls: string[][] = [];
+    const dependencies = {
+        platform: "darwin" as const,
+        runSecurity: (arguments_: readonly string[]) => {
+            calls.push([...arguments_]);
+            return "keychain-token";
+        }
+    };
+    assert.deepEqual(localMcpCredentialEnvironment("commands", environment, dependencies), {});
+    assert.equal(calls.length, 0);
+    const scoped = localMcpCredentialEnvironment("github", environment, dependencies);
+    assert.deepEqual(scoped, { AUTODEV_GITHUB_TOKEN: "keychain-token" });
+    assert.ok(calls[0]?.includes("AUTODEV_GITHUB_TOKEN"));
+    assert.equal(githubMcpEnvironment({ ...environment, ...scoped }, dependencies).GITHUB_PERSONAL_ACCESS_TOKEN, "keychain-token");
+    assert.equal(calls.length, 1, "the launcher must use the scoped token without accessing Keychain again");
+    assert.equal(githubMcpEnvironment(environment, dependencies).GITHUB_PERSONAL_ACCESS_TOKEN, "keychain-token");
 });
 
 test("runMcp starts the GitHub MCP server with the granted toolsets and the runtime token", () => {

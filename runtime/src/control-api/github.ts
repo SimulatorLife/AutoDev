@@ -34,6 +34,7 @@ import {
 } from "@simulatorlife/autodev-data";
 
 import { errorMessage } from "../shared/error-message.ts";
+import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 
 const GITHUB_WORKFLOW_YAML_SOURCE = ".github/workflows";
@@ -283,7 +284,10 @@ function resolveGithubRuntimeBinding(
     }
     const consumerGithub = consumerRead.config.github;
     const tokenSecretName = consumerGithub.tokenSecretName;
-    const configuredToken = options.token ?? process.env[tokenSecretName] ?? process.env.AUTODEV_GITHUB_TOKEN;
+    const configuredToken =
+        options.token ??
+        readRuntimeSecret(tokenSecretName, process.env) ??
+        (tokenSecretName === "AUTODEV_GITHUB_TOKEN" ? null : readRuntimeSecret("AUTODEV_GITHUB_TOKEN", process.env));
     const token = configuredToken?.trim() ? configuredToken.trim() : undefined;
     const repository =
         options.repository ??

@@ -370,6 +370,10 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     // A non-writable approval directory is valid for a provider-only MCP session.
     mkdirSync(path.dirname(approvalRoot), { recursive: true, mode: 0o700 });
     mkdirSync(approvalRoot, { mode: 0o500 });
+    const approvalMode = statSync(approvalRoot).mode;
+    // Node synthesizes mode bits on Windows; POSIX is the host where 0500
+    // expresses the non-writable directory fixture.
+    if (process.platform !== "win32") assert.equal(approvalMode & 0o777, 0o500);
     admitExternalWorkspace({
         codexHome,
         env: { HOME: home, CODEX_HOME: codexHome },
@@ -467,7 +471,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     resources.transport = transport;
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.equal(statSync(approvalRoot).mode & 0o777, 0o500, "gateway discovery must not chmod the approval root");
+    assert.equal(statSync(approvalRoot).mode, approvalMode, "gateway discovery must not chmod the approval root");
     assert.deepEqual(
         tools.tools.map((tool) => tool.name),
         ["autodev__list-model-providers", "autodev__update-provider-routing"]

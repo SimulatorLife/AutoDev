@@ -138,6 +138,7 @@ test("a server the role holds but whose credential is missing is reported", () =
     const message = unavailableServersMessage("docs-researcher", new Map([["exa", ["EXA_API_KEY"]]]));
     assert.match(message, /MCP gateway \(docs-researcher\)/u);
     assert.match(message, /exa \(needs EXA_API_KEY\)/u);
+    assert.match(message, /local credential lookup failure, not an upstream authentication check/u);
     // The message names the credential, never its value.
     assert.doesNotMatch(message, /Bearer|secret-value/iu);
 });

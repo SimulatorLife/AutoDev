@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -11,6 +10,7 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
+import { startServiceFallback } from "./service-fallback.ts";
 import { sleep } from "./sleep.ts";
 
 export const LABEL_AUTODEV_CONSOLE = "com.codex.autodev-console";
@@ -75,21 +75,11 @@ function defaultDependencies(options: ConsoleEnsureOptions): ConsoleEnsureDepend
         plistExists: () => existsSync(options.plist),
         launcherExists: () => existsSync(options.launcher),
         startFallback: (launcher, logPath) => {
-            const runDirectory = path.dirname(logPath);
-            mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-            chmodSync(runDirectory, 0o700);
-            const fd = openSync(logPath, "a", 0o600);
-            chmodSync(logPath, 0o600);
-            const child = spawn("/bin/bash", [launcher], {
-                detached: true,
-                stdio: ["ignore", fd, fd],
-                env: {
-                    ...process.env,
-                    AUTODEV_NODE_BIN: options.nodeBin,
-                    AUTODEV_CONSOLE_PORT: String(options.port)
-                }
+            startServiceFallback(launcher, logPath, {
+                ...process.env,
+                AUTODEV_NODE_BIN: options.nodeBin,
+                AUTODEV_CONSOLE_PORT: String(options.port)
             });
-            child.unref();
         }
     };
 }

@@ -76,6 +76,76 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
 });
 
+test("the pool injects GitHub's runtime credential only into its declared backend", async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-github-credential-"));
+    const script = path.join(temporary, "backend.mjs");
+    writeFileSync(
+        script,
+        String.raw`import { createInterface } from "node:readline";
+
+const expected = process.argv[2] === "github" ? "fixture-runtime-token" : undefined;
+if (process.env.AUTODEV_GITHUB_TOKEN !== expected) process.exit(1);
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\n");
+  if (request.method === "initialize") {
+    reply({
+      protocolVersion: request.params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "credential-isolation-fixture", version: "1" }
+    });
+  } else if (request.method === "tools/list") {
+    reply({ tools: [{ name: "echo", inputSchema: { type: "object" } }] });
+  }
+});
+`,
+        "utf8"
+    );
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: Object.fromEntries(
+                    ["github", "fixture"].map((server) => [
+                        server,
+                        {
+                            kind: "stdio" as const,
+                            server,
+                            command: process.execPath,
+                            args: [script, server],
+                            cwd: temporary,
+                            tools: ["echo"]
+                        }
+                    ])
+                )
+            },
+            {
+                gatewayEnv: { AUTODEV_GITHUB_TOKEN: "must-not-leak" },
+                secretEnv: { AUTODEV_GITHUB_TOKEN: "fixture-runtime-token" }
+            }
+        );
+        for (const server of ["github", "fixture"]) {
+            const client = new Client({ name: "credential-isolation-fixture", version: "1.0.0" });
+            const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/${server}`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            });
+            try {
+                await client.connect(transport);
+                assert.deepEqual(
+                    (await client.listTools()).tools.map((tool) => tool.name),
+                    ["echo"]
+                );
+            } finally {
+                await Promise.allSettled([client.close(), transport.close()]);
+            }
+        }
+    } finally {
+        await pool?.close();
+        rmSync(temporary, { recursive: true, force: true });
+    }
+});
+
 test("permission diagnostics identify the denied operation without leaking paths", () => {
     for (const operation of ["chmod", "mkdir", "open"]) {
         assert.equal(

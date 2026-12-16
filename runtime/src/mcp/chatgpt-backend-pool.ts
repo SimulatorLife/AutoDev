@@ -142,6 +142,7 @@ import {
     HostedCommandIndex,
     type NativeHostedRecovery
 } from "./hosted-command-index.ts";
+import { localMcpCredentialEnvironment } from "./launcher.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import {
     MCP_ATTRIBUTION_CONTEXT_META_KEY,
@@ -1547,7 +1548,7 @@ class PooledBackendController {
         ]) {
             delete childEnvironment[secretName];
         }
-        return childEnvironment;
+        return { ...childEnvironment, ...localMcpCredentialEnvironment(server, this.secretEnv) };
     }
 
     private async spawnLiveBackend(): Promise<LiveBackend> {

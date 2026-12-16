@@ -24,13 +24,13 @@ import {
 } from "../config/render-chatgpt-supergateway.ts";
 import { describeMcpBackendStartupFailure } from "../mcp/backend-startup-diagnostics.ts";
 import { type externalMcpBackend, hasExternalMcpProfile } from "../mcp/chatgpt-filesystem-sandbox.ts";
-import { requiredLaunchSecretNames } from "../mcp/launcher.ts";
+import { localMcpCredentialEnvironment, requiredLaunchSecretNames } from "../mcp/launcher.ts";
 import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { AUTODEV_DISABLE_KEYCHAIN_ENV, readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
+import { AUTODEV_DISABLE_KEYCHAIN_ENV, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
@@ -210,6 +210,7 @@ function discoverServerTools(
                                     }
                                   : {
                                         ...discoveryEnvironment,
+                                        ...localMcpCredentialEnvironment(server, environment),
                                         ...(server === MCP_SERVER_AUTODEV && { AUTODEV_INTERNAL_REPO_ROOT: paths.repositoryRoot })
                                     },
                           stderr: "pipe"
@@ -352,9 +353,7 @@ export async function resolveReviewedFromRoleContract(
     reviewed: Record<string, string[]>;
 }> {
     const hasSecret =
-        dependencies.hasSecret ??
-        ((name: string, currentEnvironment: NodeJS.ProcessEnv) =>
-            Boolean(resolveManagedSecret(name, currentEnvironment) ?? readRuntimeSecret(name, currentEnvironment)));
+        dependencies.hasSecret ?? ((name: string, currentEnvironment: NodeJS.ProcessEnv) => Boolean(readRuntimeSecret(name, currentEnvironment)));
     // The Commands backend serves only the operator-approved catalogue of the
     // Runtime home it runs from, and refuses to start without one. Its revision
     // is part of the reviewed policy, so approving one re-reviews the grants.

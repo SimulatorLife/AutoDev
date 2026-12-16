@@ -223,7 +223,9 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
         AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
-        AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
+        AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN,
+        AUTODEV_DISABLE_KEYCHAIN: process.env.AUTODEV_DISABLE_KEYCHAIN,
+        AUTODEV_OPENLIT_SECRET_FILE: process.env.AUTODEV_OPENLIT_SECRET_FILE
     };
     const root = createFixtureRepository();
 
@@ -405,7 +407,9 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         });
         assert.equal(extraFieldsWf.statusCode, 400);
 
-        // 7. Missing server token refuses workflow write with 403
+        // 7. Missing server token refuses workflow write with 403, even on a host with a real token.
+        process.env.AUTODEV_DISABLE_KEYCHAIN = "1";
+        process.env.AUTODEV_OPENLIT_SECRET_FILE = path.join(root, "fixture-secrets.env");
         delete process.env.AUTODEV_GITHUB_TOKEN;
         const noTokenWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
@@ -414,6 +418,12 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         });
         assert.equal(noTokenWf.statusCode, 403);
         assert.equal((noTokenWf.body.error as { readonly code: string }).code, "autodev_control_github_token_required");
+        // The shared runtime resolver also supplies the server token without an environment override.
+        writeFileSync(process.env.AUTODEV_OPENLIT_SECRET_FILE, "AUTODEV_GITHUB_TOKEN=ghp_server_write_token\n", { mode: 0o600 });
+        const fileTokenRead = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
+        assert.equal(fileTokenRead.statusCode, 200);
+        const fileTokenData = controlApiGithubResponseSchema.parse(operationData(fileTokenRead.body));
+        assert.equal(fileTokenData.capabilities.workflowEnablement.available, true);
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
 
         // 8. Managed job enablement writes weights.json with CAS and rejects stale revision

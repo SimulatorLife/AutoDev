@@ -91,6 +91,32 @@ test("resolveManagedSecret prefers explicit environment overrides over Keychain"
     assert.equal(calls.length, 1);
 });
 
+test("readRuntimeSecret resolves GitHub credentials in environment, Keychain, then runtime-file order", () => {
+    const f = fixture();
+    try {
+        const environment = { HOME: f.root, USER: "tester", AUTODEV_DISABLE_KEYCHAIN: "0" };
+        const calls: string[][] = [];
+        const dependencies = {
+            platform: "darwin" as const,
+            runSecurity: (arguments_: readonly string[]) => {
+                calls.push([...arguments_]);
+                return "keychain-token";
+            }
+        };
+        const name = "AUTODEV_GITHUB_TOKEN";
+        assert.equal(readRuntimeSecret(name, environment, dependencies), "keychain-token");
+        assert.ok(calls[0]?.includes(name));
+        writeFileSync(path.join(f.codexHome, "openlit-secrets.env"), `${name}=file-token\n`, { mode: 0o600 });
+        assert.equal(readRuntimeSecret(name, environment, dependencies), "keychain-token");
+        assert.equal(readRuntimeSecret(name, { ...environment, [name]: "env-token" }, dependencies), "env-token");
+        assert.equal(readRuntimeSecret(name, { ...environment, AUTODEV_DISABLE_KEYCHAIN: "1" }, dependencies), "file-token");
+        assert.equal(readRuntimeSecret("UNMANAGED_SECRET", environment, dependencies), null);
+        assert.equal(calls.length, 2);
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
 test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr/bin/security", () => {
     const invocations: Array<{ args: string[]; input?: string }> = [];
     const store = new Map<string, string>();
@@ -157,10 +183,12 @@ test("[host] real macOS security CLI round-trips Keychain items unattended in an
             ["MINIMAX_API_KEY", "sk-minimax-real-test"],
             ["CONTEXT7_API_KEY", "ctx7sk-real-test"],
             ["GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY", "gdev-real-test"],
-            ["AUTODEV_CHATGPT_TUNNEL_API_KEY", "sk-tunnel-real-test"]
+            ["AUTODEV_CHATGPT_TUNNEL_API_KEY", "sk-tunnel-real-test"],
+            ["AUTODEV_GITHUB_TOKEN", "github-real-test"]
         ] as const) {
             writeKeychainSecret(name, value, environment);
             assert.equal(readKeychainSecret(name, environment), value);
+            assert.equal(readRuntimeSecret(name, environment), value);
             assert.equal(
                 resolveManagedSecret(name, {
                     ...environment,

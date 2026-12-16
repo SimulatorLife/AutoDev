@@ -1095,7 +1095,7 @@ disturb the sandbox the roles run in.
   If Node is missing or outdated, provision it from the repository root with
   `pnpm runtime set node "$(cat .node-version)" -g`
   and rerun the installer.
-- Keep OAuth/PAT/API credentials outside the repository. On macOS, store `MINIMAX_API_KEY`, `LATTICE_API_KEY`, `CONTEXT7_API_KEY`, and `AUTODEV_CHATGPT_TUNNEL_API_KEY` in macOS Keychain via `/usr/bin/security` (or `node runtime/src/platform/install-state.ts keychain set <NAME>` reading from stdin); explicit environment variables always override Keychain. Normal runs of `scripts/install.sh` check that required API keys (`MINIMAX_API_KEY`, `CONTEXT7_API_KEY`) are present in macOS Keychain without modifying Keychain or migrating `.env` automatically (and `scripts/install.sh --check` reports missing Keychain items or leftover plaintext entries in `$CODEX_HOME/.env`). Each secret is injected only into processes that require it (`MINIMAX_API_KEY` into the Model Router and `mcode`, `LATTICE_API_KEY` into a Lattice turn's executor, `CONTEXT7_API_KEY` into roles enabling `context7`, `AUTODEV_CHATGPT_TUNNEL_API_KEY` into `tunnel-client`). Background services keep other internal router/bridge credentials in mode-0600 `$CODEX_HOME/.env` and `$CODEX_HOME/openlit-secrets.env`.
+- Keep OAuth/PAT/API credentials outside the repository. On macOS, store `MINIMAX_API_KEY`, `LATTICE_API_KEY`, `CONTEXT7_API_KEY`, `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`, `AUTODEV_CHATGPT_TUNNEL_API_KEY`, and `AUTODEV_GITHUB_TOKEN` in macOS Keychain via `/usr/bin/security` (or `node runtime/src/platform/install-state.ts keychain set <NAME>` reading from stdin); explicit environment variables always override Keychain. Normal runs of `scripts/install.sh` check that required API keys (`MINIMAX_API_KEY`, `CONTEXT7_API_KEY`) are present in macOS Keychain without modifying Keychain or migrating `.env` automatically (and `scripts/install.sh --check` reports missing Keychain items or leftover plaintext entries in `$CODEX_HOME/.env`). Each secret is injected only into processes that require it (`MINIMAX_API_KEY` into the Model Router and `mcode`, `LATTICE_API_KEY` into a Lattice turn's executor, `CONTEXT7_API_KEY` into roles enabling `context7`, `AUTODEV_CHATGPT_TUNNEL_API_KEY` into `tunnel-client`, and `AUTODEV_GITHUB_TOKEN` into the GitHub MCP backend only, with server-side resolution for the Control API). Background services keep other internal router/bridge credentials in mode-0600 `$CODEX_HOME/.env` and `$CODEX_HOME/openlit-secrets.env`.
 - Treat proxy and router logs as local-only operational data. The Model Router's
   launchd service is the canonical supervisor when loaded; the typed
   session-start platform owner refuses to start a duplicate unmanaged process
@@ -1310,11 +1310,17 @@ is not executable is an error, never a fall-through to another copy.
 server runs as `github-mcp-server stdio --toolsets context,repos,issues,pull_requests,users`,
 the server's own default set, named so that a release changing its default cannot
 change the granted surface. It acts only with `AUTODEV_GITHUB_TOKEN` from the
-runtime secrets (the process environment, else `$CODEX_HOME/openlit-secrets.env`),
+runtime secrets (explicit process environment, then macOS Keychain service
+`AUTODEV_GITHUB_TOKEN`, then `$CODEX_HOME/openlit-secrets.env`),
 passed to it as `GITHUB_PERSONAL_ACCESS_TOKEN`; an inherited `GITHUB_TOOLSETS`,
 `GITHUB_TOOLS`, `GITHUB_READ_ONLY` or `GITHUB_PERSONAL_ACCESS_TOKEN` is dropped.
 Without the token the server does not start (the launcher exits 2): there is no
-`gh auth` or OAuth fallback. Only the `github-worker` role enables it.
+`gh auth` or OAuth fallback. Only the `github-worker` role enables it. The gateway
+resolves the token in its trusted process and supplies it only to the GitHub
+backend at discovery and execution; generated manifests never contain it.
+The installer warning reports resolution failure, not GitHub authentication or
+permission validation. Store the token as a generic-password Keychain item with
+the service name `AUTODEV_GITHUB_TOKEN`, then rerun the installer.
 
 Playwright's Chromium is a browser build in Playwright's own cache, not a
 package, so no package manager installs it. The installer adopts the revision

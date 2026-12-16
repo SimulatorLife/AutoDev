@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -12,6 +11,7 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
+import { startServiceFallback } from "./service-fallback.ts";
 import { sleep } from "./sleep.ts";
 
 export const OPENCLI_PROXY_LABEL = "com.codex.opencli-proxy";
@@ -60,18 +60,7 @@ export function defaultOpencliEnsureDependencies(options: Pick<OpencliEnsureOpti
         launchd: new LaunchdClient(),
         probe: httpHealthProbe(endpoint),
         sleep,
-        startFallback: (launcher, logPath) => {
-            const runDirectory = path.dirname(logPath);
-            mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-            chmodSync(runDirectory, 0o700);
-            const fd = openSync(logPath, "a", 0o600);
-            chmodSync(logPath, 0o600);
-            const child = spawn("/bin/bash", [launcher], {
-                detached: true,
-                stdio: ["ignore", fd, fd]
-            });
-            child.unref();
-        }
+        startFallback: startServiceFallback
     };
 }
 

@@ -22,6 +22,7 @@ catalog:
     "@playwright/test": 1.66.0
     "@types/node": ^26.6.12
     cockatiel: 4.0.0
+    incur: 0.12.1
     playwright-core: 1.66.0
     smol-toml: ^1.9.1
     typescript: 7.0.2
