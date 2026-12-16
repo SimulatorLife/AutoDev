@@ -446,6 +446,13 @@ export const controlApiPlaytestingRunStartedResponseSchema = z
 
 export type ControlApiPlaytestingRunStartedResponse = z.infer<typeof controlApiPlaytestingRunStartedResponseSchema>;
 
+export const controlApiPlaytestingRunStartedOperationOutputSchema = controlApiPlaytestingRunStartedResponseSchema
+    .unwrap()
+    .omit({ schema: true, workspaceId: true })
+    .loose();
+
+export type ControlApiPlaytestingRunStartedOperationOutput = z.infer<typeof controlApiPlaytestingRunStartedOperationOutputSchema>;
+
 export const controlApiPlaytestingRunRequestLookupResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_PLAYTESTING_RUN_REQUEST_SCHEMA_ID),
@@ -485,6 +492,13 @@ export const controlApiPlaytestingRunRequestLookupResponseSchema = z
     }, "Run request lookup fields must agree with the request state.");
 
 export type ControlApiPlaytestingRunRequestLookupResponse = z.infer<typeof controlApiPlaytestingRunRequestLookupResponseSchema>;
+
+export const controlApiPlaytestingRunRequestLookupOperationOutputSchema = controlApiPlaytestingRunRequestLookupResponseSchema
+    .unwrap()
+    .omit({ schema: true, workspaceId: true })
+    .loose();
+
+export type ControlApiPlaytestingRunRequestLookupOperationOutput = z.infer<typeof controlApiPlaytestingRunRequestLookupOperationOutputSchema>;
 
 export const controlApiPlaytestingRunStatusResponseSchema = z
     .object({

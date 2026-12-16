@@ -7,6 +7,7 @@ import { Button } from "../../components/forms/Button.ts";
 import { SELECT_CONTROL_BLOCK_WRAPPER_CLASS, SelectChevron } from "../../components/forms/SelectChevron.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { isPlaytestingComparisonDecision } from "./playtesting-client-guards.ts";
 
 export interface PlaytestComparisonDecisionFormProperties {
     readonly workspaceId: string;
@@ -62,17 +63,14 @@ export function PlaytestComparisonDecisionForm({ workspaceId, comparison, enable
             });
             const payload = (await response.json()) as {
                 kind?: unknown;
-                data?: { comparison?: PlaytestComparison };
+                data?: unknown;
                 message?: unknown;
             };
-            const updated = payload.data?.comparison;
+            const updated = payload.data;
             if (
-                !updated ||
                 !response.ok ||
                 payload.kind !== "ok" ||
-                updated.comparisonId !== current.comparisonId ||
-                updated.version !== current.version + 1 ||
-                updated.ownerDisposition !== disposition
+                !isPlaytestingComparisonDecision(updated, { workspaceId, comparisonId: current.comparisonId, expectedVersion: current.version, disposition })
             ) {
                 setMessage(
                     typeof payload.message === "string"

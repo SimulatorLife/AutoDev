@@ -920,6 +920,22 @@ workspace suites (execution `b10f4ede78b14cfa9cceb4cf60c4c831`).
 The gateway returned `UNAVAILABLE` on rejoin and on a separate root-suite
 retry, so terminal results and specific failing tests could not be
 recovered. Full regression and build qualification are not signed off.
+
+**Refreshed gateway follow-up:** Both interrupted receipts were recovered
+as unknown outcomes, not replayed; another root-suite attempt returned
+`UNAVAILABLE`. Targeted catalogue, generated operation type, RuleSync,
+Commands integration and 137 observer/scheduler/goal regression tests
+passed with unchanged inputs; full typecheck passed again. Fresh warm
+observations continued to inspect zero persistent-cache entries. The
+digest audit also found that the old disposable file-hash cache could
+persist a denial marker as a content digest. Cache format 2 retains only
+actual content hashes, hashes access-denial state separately and rechecks
+denied access; old cache records are discarded, requiring one cold scan
+after deployment. A controlled access-boundary regression verifies denial
+followed by readable content and warm reuse. Full build reached the
+Console's Turbopack production build but failed when its PostCSS worker
+attempted to bind a local IPC port under the Commands sandbox. This is
+distinct from the input observation capacity defect.
 Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle
@@ -1044,17 +1060,39 @@ Use native task functionality where the installed SDK, gateway and actual client
 
 Required lifecycle: authorized submission, bounded queue, execution, terminal result (success/nonzero exit/cancel/timeout or explicit uncertainty), bounded result retention and cleanup. Use native task status semantics rather than inventing a new transport schema.
 
-The warm backend pool must account for tasks that remain running after the initial tools/call returns. It must not reap a backend with active tasks based only on the active request count. Reconcile task TTL, command deadline, transport request deadline, session expiry and idle reaping. Ensure task list/get/result/cancel are ownership-scoped, not merely forwarded by method name.
+Current implementation: the warm backend pool pins running native Tasks and retains terminal task handles; it must not reap a backend solely because no request is active. The target moves execution ownership out of the pool entirely, while preserving scoped list/get/result/cancel and distinct command, subscription, transport, grant and retention deadlines.
 
 Source progress: the pool now pins native task handles through execution and observed terminal result retention, and prevents idle/LRU/timeout-driven reaping while pinned. Unknown creation outcomes fail closed; missing/expired records alone do not prove execution stopped. SDK task schemas and terminal-state semantics remain authoritative. Retention bookkeeping is bounded by count, but unknown or unlimited lifetimes require explicit recovery. This is not a task authorization store; actual session ownership, recovery, negotiation and live acceptance are still open.
 
-Define disconnect/reconnect, cancellation, process crash, backend shutdown, Runtime restart and policy revocation behavior. In-memory stores do not provide restart durability. Choose explicit safe termination on restart or a proven recovery/reconciliation strategy using maintained facilities; never report lost tasks as completed or replay uncertain mutations. Retention and logs must be bounded by time and size.
+Target: distinguish transport/frontend loss from execution-owner failure. Commands survive ordinary gateway, session and frontend restart under a valid durable execution grant. A crash of the execution owner itself still requires verified safe termination or independently proven recovery. Never report lost tasks as completed or replay uncertain mutations. Retention and logs remain bounded by time and size.
 
-Source progress: the chosen strategy is explicit safe termination with a durable record. The backend's own task store implements the SDK's `TaskStore` extension point over the Runtime's private run directory, so a task outlives the process that created it. A task that was still running when its backend ended is reconciled as **failed** with the reason, its result states that the outcome is unknown, and the command is never replayed. A task that had already finished keeps its result for a reconnecting client. Reconciliation is judged by the owning process: a live sibling backend's tasks are left alone, so a second backend never cancels a running command it does not own. Cancellation waits for the subprocess to settle before the task is reported as cancelled, and a backend that closes records its outstanding commands as failed rather than completed.
+Current implementation (before durable ownership migration): explicit safe termination with a durable record. The backend's own task store implements the SDK's `TaskStore` extension point over the Runtime's private run directory, so a task outlives the process that created it. A task that was still running when its backend ended is reconciled as **failed** with the reason, its result states that the outcome is unknown, and the command is never replayed. A task that had already finished keeps its result for a reconnecting client. Reconciliation is judged by the owning process: a live sibling backend's tasks are left alone, so a second backend never cancels a running command it does not own. Cancellation waits for the subprocess to settle before the task is reported as cancelled, and a backend that closes records its outstanding commands as failed rather than completed.
 
 If native asynchronous operations are unavailable, synchronous calls may be enabled only when they fit the complete independently enforced request deadline and cleanup contract. Otherwise refuse with an actionable capability-gap diagnostic. Do not solve long commands solely by raising gateway timeouts. A provider that cannot support required operations remains a parity gap until live acceptance, not grounds for a direct connection or unsandboxed path.
 
-### Why a regression run never came back
+### Durable execution ownership — pending
+
+The [canonical durable lifecycle contract](autodev-console-target-state.md#durable-command-execution-lifecycle) supersedes backend-owned execution and destructive hosted-result delivery as the target. The existing native Tasks, durable receipts, coalescing and recovery guards are the foundation, not a second system to retain alongside a new job manager.
+
+**Observed incident (2026-12-15):** Full-suite execution `b10f4ede78b14cfa9cceb4cf60c4c831` returned a running receipt and subsequently `UNAVAILABLE` on rejoin. Root-suite execution `54b19824d53d49dba1ac9a2b45925676` also became interrupted/unknown. After a tool refresh both receipts reconciled without replay; a fresh root-suite attempt returned `UNAVAILABLE` again. Scoped tests and full typecheck succeeded. The exact transport/process failure and original commands' terminal outcomes are unconfirmed. Do not attribute this incident to the hosted deadline, installation, idle reaping, OOM or sandbox failure without evidence.
+
+Confirmed source-level gaps (independent of incident causation):
+
+- `chatgpt-backend-pool.ts`: hosted requests may wait 100 s inside the documented 120 s tunnel deadline; preparation, routing and delivery also consume headroom. Rejoin keys combine caller, command and normalized arguments, conflating retry/retrieval and deliberate new submission. The terminal response path consumes the index mapping before confirmed client delivery.
+- `command-task-store.ts` and `hosted-command-index.ts`: native records retain terminal results and protect uncertain admission, but a dead task-owning backend reconciles a nonterminal run to an interrupted unknown outcome. Hosted acknowledgement is internal storage transfer, not proof of client receipt.
+- `command-supervisor.ts`: loss of the private broker IPC channel aborts an active command. It records independent cleanup/non-start evidence through a protected recovery descriptor, not a durable command result independently recoverable after broker loss.
+- `platform/mcp-gateway-daemon.ts` and `platform/mcp-gateway-replacement.ts`: the gateway owns backend/pool lifetime and planned replacement currently drains commands. Gateway failure remains an execution failure domain; preserve the existing authenticated drain mechanism for replacement of the actual execution owner.
+
+Implementation order (keep one authority at each boundary):
+
+1. **P0 diagnose and reproduce:** Recover available private execution/receipt/lease records and correlated gateway, backend, supervisor, tunnel and installer lifecycle events for the incident IDs. Record process identities/generations, request/admission/queue/start/deadline, exit or signal, disconnect/revocation reason, result commit/delivery and recovery decisions. Distinguish transport failure from actual subprocess exit, and missing evidence from definite non-start. If historical data is insufficient, reproduce using a controlled long real command and capture bounded redacted events at each boundary. Do not expose private output or use IDs as metric labels.
+2. **Durable lifecycle identity and delivery:** Extend the existing native task/hosted record owner, not an additional store. Persist scoped submission/idempotency keys before forwarding, separate subscription and physical run identity, reject mismatched reuse, and preserve unresolved admission fences across retention expiry. Expose non-destructive terminal retrieval by ID; do not consume on send or implicitly resubmit to retrieve. Define bounded retention, capacity/backpressure and independently authorized lookup/list/cancel. Use explicit new submission keys for intentional reruns; no automatic replay of uncertain commands.
+3. **Persistent execution owner:** Move the existing scheduler, approved catalogue enforcement, task persistence, supervisor orchestration, registry proxy, workspace leases, observation and revocation ownership into one independently supervised Runtime Commands service. Gateway/backends become authorized projections; no per-workspace service, duplicate scheduler or alternate provider path. Pin execution/grant generation and enforce revocation/expiry without relying on the frontend connection. Preserve platform sandbox and process-tree semantics. Ordinary gateway/frontend replacement reconnects; execution-owner replacement drains using the existing authenticated generation-bound handshake or a separately proven safe handoff. On owner crash, reconcile protected non-start/settlement and terminal results, cancel safely if ownership cannot be recovered, and fail closed on uncertain cleanup.
+4. **Canonical operations and deadlines:** Implement the target lifecycle get/result/list/cancel operations in the shared Incur catalogue and project consistently to CLI, API, MCP and Console, backed by native Tasks. Make short hosted waits return a typed durable receipt within the end-to-end response budget (initial 5–10 s target, measured with admission and delivery); status/result requests must be bounded too. Distinguish explicit cancellation from request abandonment; do not shorten actual execution deadlines, raise transport limits as a fix, or add duplicate task protocols. Keep native client capability negotiation and hosted structured non-success results.
+5. **Goal and operational integration:** Persist and reconcile original admission provenance and one settlement per physical run independently of result collection. Deduplicate evidence per execution/subscription, distinguish unknown/transport error from observed failed test, preserve unaffected freshness evidence, and keep conflicting admissions and goal completion fenced until verified settlement. Update installer health/reconciliation, service readiness, authorization, Console activity, recovery diagnostics, generated operation contracts and docs; remove superseded ownership and identical-call rejoin paths on cutover.
+6. **Qualification:** Implement deterministic fault injection plus real-process installed tests: initial/terminal reply loss, repeated retrieval, intentional rerun, disconnect/reconnect, gateway/frontend kill or tool refresh during long execution, planned service replacement, execution-owner crash, simultaneous authorized joins, cancellation/revocation, timeout, cleanup uncertainty, retention and capacity, foreign scope and stale grant refusal. Verify observed exit/output, one physical run per admitted execution (authorized coalescing excepted), no duplicate goal credit/replay or premature lease release. Capture measured submission/retrieval latency and run real root/full suites through the installed gateway and supported platform/client matrix. Keep diagnosis and architecture tasks open in [TODO](TODO.md) until evidence is recorded.
+
+### Why a regression run never came back (historical investigation)
 
 The remote Commands MCP repeatedly failed to return the regression result. The command's own budget was never the problem: `config/commands.json` gives `test` 900 000 ms, and the unconfined workspace suite finishes inside that. Three ceilings sat between the client and the result, and they compound:
 

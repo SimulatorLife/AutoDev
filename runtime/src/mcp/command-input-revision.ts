@@ -16,6 +16,7 @@ import { compareStrings } from "../shared/sorting.ts";
 import { runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
 import {
+    canonicalExcludedInputs,
     type CommandDefinition,
     type CommandInputObservationDiagnostics,
     commandInputObservationDiagnosticsSchema,
@@ -212,6 +213,7 @@ const checkDeadline = () => {
 };
 const observed = [];
 const cachedFiles = new Map();
+const cachedDirectories = new Map();
 let stage = "coverage";
 let entriesInspected = 0;
 const entriesByInputClass = { source: 0, dependencies: 0, vcs: 0, cache: 0 };
@@ -219,6 +221,7 @@ let bytesProcessed = 0;
 let cacheHits = 0;
 let cacheMisses = 0;
 let directoryRechecksAvoided = 0;
+let directoryListingsReused = 0;
 const identity = (stat) => [
   stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs,
   stat.birthtimeNs, stat.nlink
@@ -242,38 +245,35 @@ const located = (error, file) => {
   if (error !== null && typeof error === "object" && error.inputPath === undefined) error.inputPath = file;
   return error;
 };
-// Bounded parallelism: metadata calls overlap in the thread pool, so a
-// loaded host is not walked one blocking system call at a time. A slot is
-// handed directly to the next waiter, so the bound is never exceeded.
-// The queue is consumed by index: a whole-tree pass queues one waiter per
-// entry, and shifting an array of that size would make the pass quadratic.
-function limiter(concurrency) {
-  let active = 0;
-  let waiting = [];
-  let head = 0;
-  return async (operation) => {
-    if (active < concurrency) active++;
-    else await new Promise((resolve) => waiting.push(resolve));
-    try {
-      return await operation();
-    } finally {
-      if (head < waiting.length) {
-        const next = waiting[head];
-        waiting[head++] = undefined;
-        if (head === waiting.length) {
-          waiting = [];
-          head = 0;
+// Bound pending work as well as filesystem concurrency. Never allocate
+// one waiting promise per file. Workers stop admitting operations after a
+// failure and settle the operations already in flight before returning.
+const METADATA_CONCURRENCY = 32;
+const HASH_CONCURRENCY = 16;
+async function forEachBounded(entries, concurrency, operation) {
+  let next = 0;
+  let failed = false;
+  let failure;
+  async function worker() {
+    while (!failed && next < entries.length) {
+      const entry = entries[next++];
+      try {
+        await operation(entry);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          failure = error;
         }
-        next();
-      } else {
-        active--;
       }
     }
-  };
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, worker));
+  if (failed) throw failure;
 }
-const io = limiter(32);
-const fileSlot = limiter(16);
 const HASH_CHUNK_BYTES = 1024 * 1024;
+// This cache is disposable. Only the current format supplies reusable
+// content and directory identities; older records are never interpreted.
+const digestCacheVersion = 3;
 const readableRoots = JSON.parse(readRootsJson).map((root) => {
   try { return realpathSync(root); } catch { return root; }
 });
@@ -290,6 +290,11 @@ const excluded = JSON.parse(excludedJson).map((output) => {
 });
 const excludedByPath = new Map(excluded.map((output) => [output.file, output]));
 const isolated = excluded.filter((output) => output.kind === "isolated");
+// Directory membership depends on the effective read boundary. Content
+// digests can cross boundaries only after confirming current readability.
+const readScope = createHash("sha256").update(JSON.stringify([
+  readableRoots.slice().sort(), isolated.map((output) => output.file).sort()
+])).digest("hex");
 
 function validateExcluded(output) {
   const segments = path.relative(workspaceRoot, output.file).split(path.sep);
@@ -331,12 +336,21 @@ function readCachedFiles() {
     }).toString("utf8"));
     // Do not discard a cache written under a larger budget: every entry is still
     // verified against live stat identity and recheck, and visit() enforces maxEntries.
-    if (parsed?.version !== 1 || !Array.isArray(parsed.files) ||
-        parsed.files.length > 500_000) return;
-    for (const [file, signature, digest] of parsed.files) {
+    if (parsed?.version !== digestCacheVersion || !Array.isArray(parsed.files) ||
+        !Array.isArray(parsed.directories) || parsed.files.length > 500_000 ||
+        parsed.directories.length > 225_000) return;
+    for (const [file, signature, digest, scope] of parsed.files) {
       if (typeof file === "string" && typeof signature === "string" &&
-          typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest))
-        cachedFiles.set(file, { signature, digest });
+          typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest) &&
+          typeof scope === "string")
+        cachedFiles.set(file, { signature, digest, scope });
+    }
+    for (const [file, signature, names, scope] of parsed.directories) {
+      if (typeof file === "string" && typeof signature === "string" &&
+          typeof scope === "string" && Array.isArray(names) &&
+          names.every((name) => typeof name === "string" && name !== "." &&
+            name !== ".." && name.length > 0 && !name.includes(path.sep) && !name.includes("\0")))
+        cachedDirectories.set(file, { signature, names, scope });
     }
   } catch {
     // A missing or corrupt cache costs time; it cannot supply proof.
@@ -349,21 +363,37 @@ function writeCache() {
   try {
     let addedOrUpdated = 0;
     for (const entry of observed) {
-      if (!entry.regularFile || !/^[a-f0-9]{64}$/u.test(entry.contentDigest)) continue;
-      const existing = cachedFiles.get(entry.file);
-      if (existing?.signature !== entry.signature || existing?.digest !== entry.contentDigest) {
-        cachedFiles.set(entry.file, { signature: entry.signature, digest: entry.contentDigest });
-        addedOrUpdated++;
+      if (entry.regularFile && !entry.deniedFile && /^[a-f0-9]{64}$/u.test(entry.contentDigest)) {
+        const existing = cachedFiles.get(entry.file);
+        if (existing?.signature !== entry.signature || existing?.digest !== entry.contentDigest ||
+            existing?.scope !== readScope) {
+          cachedFiles.set(entry.file, { signature: entry.signature, digest: entry.contentDigest, scope: readScope });
+          addedOrUpdated++;
+        }
+      }
+      // Directory membership is reusable only after its own metadata
+      // recheck succeeded. A partial coverage/hash pass cannot cache it.
+      if (entry.membershipVerified && entry.rawNames) {
+        const existing = cachedDirectories.get(entry.file);
+        if (existing?.signature !== entry.membershipSignature || existing?.scope !== readScope) {
+          cachedDirectories.set(entry.file, { signature: entry.membershipSignature, names: entry.rawNames, scope: readScope });
+          addedOrUpdated++;
+        }
       }
     }
     // An unchanged cache needs no rewrite: every digest was a hit.
     if (addedOrUpdated === 0) return;
     const files = [];
-    for (const [file, { signature, digest }] of cachedFiles) {
-      files.push([file, signature, digest]);
+    for (const [file, { signature, digest, scope }] of cachedFiles) {
+      files.push([file, signature, digest, scope]);
       if (files.length >= 500_000) break;
     }
-    const compressed = gzipSync(JSON.stringify({ version: 1, files }), { level: 1 });
+    const directories = [];
+    for (const [file, { signature, names, scope }] of cachedDirectories) {
+      directories.push([file, signature, names, scope]);
+      if (directories.length >= 225_000) break;
+    }
+    const compressed = gzipSync(JSON.stringify({ version: digestCacheVersion, files, directories }), { level: 1 });
     if (compressed.length > 32 * 1024 * 1024) return;
     temporary = cacheFile + "." + process.pid + "." + Date.now() + ".tmp";
     writeFileSync(temporary, compressed, { flag: "wx", mode: 0o600 });
@@ -428,6 +458,7 @@ function emit(revision, failure, kind, inputPath) {
       cacheHits: Math.min(225_000, cacheHits),
       cacheMisses: Math.min(225_000, cacheMisses),
       directoryRechecksAvoided,
+      directoryListingsReused,
       ...(inputClass && { inputClass })
     }
   }));
@@ -450,10 +481,10 @@ function deniedExternalFile(resolved) {
 
 async function visitLink(entry) {
   const { file } = entry;
-  entry.rawLink = await io(() => readlink(file));
+  entry.rawLink = await readlink(file);
   let resolved;
   try {
-    resolved = await io(() => realpath(file));
+    resolved = await realpath(file);
   } catch (error) {
     if (!unresolvable(error)) throw error;
     entry.unresolvedLink = error.code;
@@ -476,18 +507,26 @@ async function visit(file, root, hash, inputClass) {
   entriesInspected++;
   entriesByInputClass[inputClass]++;
   try {
-    const initial = await io(() => lstat(file, { bigint: true }));
+    const initial = await lstat(file, { bigint: true });
     const directory = initial.isDirectory();
-    const entry = { file, root, signature: directory ? directoryIdentity(initial) : identity(initial), hash, directory };
+    const entry = { file, root, signature: directory ? directoryIdentity(initial) : identity(initial), hash, directory, inputClass };
     if (initial.isSymbolicLink()) {
       await visitLink(entry);
       return entry;
     }
     if (directory) {
-      if (!within(root, await io(() => realpath(file)))) fail("input_changed", file);
+      if (!within(root, await realpath(file))) fail("input_changed", file);
       let names;
       try {
-        names = visibleNames(file, (await io(() => readdir(file))).sort(), root);
+        const cached = cachedDirectories.get(file);
+        const signature = identity(initial);
+        if (cached?.signature === signature && cached.scope === readScope) {
+          entry.rawNames = cached.names;
+          directoryListingsReused++;
+        } else {
+          entry.rawNames = (await readdir(file)).sort();
+        }
+        names = visibleNames(file, entry.rawNames, root);
       } catch (error) {
         if (!inaccessible(error)) throw error;
         entry.signature = identity(initial);
@@ -499,12 +538,7 @@ async function visit(file, root, hash, inputClass) {
       // excluded output churn does not invalidate checks. Keep the full
       // stat separately to avoid rereading unchanged directory membership.
       entry.membershipSignature = identity(initial);
-      entry.children = await Promise.all(names.map((name) => {
-        const childClass = inputClass !== "source" ? inputClass :
-          name === "node_modules" ? "dependencies" :
-          file === workspaceRoot && name === ".git" ? "vcs" : "source";
-        return visit(path.join(file, name), root, hash, childClass);
-      }));
+      entry.children = [];
       return entry;
     }
     if (initial.isSocket()) return entry;
@@ -514,6 +548,39 @@ async function visit(file, root, hash, inputClass) {
   } catch (error) {
     throw located(error, file);
   }
+}
+
+// Keep only directory cursors and one bounded metadata batch pending.
+// The sorted child order is retained in the tree, so the digest is independent
+// of I/O completion order and unchanged from the depth-first hash format.
+async function walkRoot(root, hash, inputClass) {
+  const entry = await visit(root, root, hash, inputClass);
+  const cursors = entry.names?.length ? [{ entry, next: 0 }] : [];
+  let head = 0;
+  while (head < cursors.length) {
+    checkDeadline();
+    const batch = [];
+    while (batch.length < METADATA_CONCURRENCY && head < cursors.length) {
+      const cursor = cursors[head];
+      const parent = cursor.entry;
+      const name = parent.names[cursor.next++];
+      if (cursor.next === parent.names.length) {
+        cursors[head++] = undefined;
+      }
+      const childClass = parent.inputClass !== "source" ? parent.inputClass :
+        name === "node_modules" ? "dependencies" :
+        parent.file === workspaceRoot && name === ".git" ? "vcs" : "source";
+      batch.push({ parent, name, childClass });
+    }
+    await forEachBounded(batch, METADATA_CONCURRENCY, async (item) => {
+      item.child = await visit(path.join(item.parent.file, item.name), root, hash, item.childClass);
+    });
+    for (const { parent, child } of batch) {
+      parent.children.push(child);
+      if (child.names?.length) cursors.push({ entry: child, next: 0 });
+    }
+  }
+  return entry;
 }
 
 function flatten(entry) {
@@ -526,86 +593,106 @@ async function hashFile(entry) {
   // private cache maps exactly that identity to its digest; the recheck pass
   // still proves the identity held to the end.
   const cached = cachedFiles.get(entry.file);
-  if (cached?.signature === entry.signature) {
+  if (cached?.signature === entry.signature && cached.scope === readScope) {
     entry.contentDigest = cached.digest;
     cacheHits++;
     return;
   }
-  await fileSlot(async () => {
-    checkDeadline();
-    let handle;
-    try {
-      handle = await open(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch (error) {
-      if (!inaccessible(error)) throw located(error, entry.file);
-      entry.contentDigest = createHash("sha256").update("denied-file").digest("hex");
+  checkDeadline();
+  let handle;
+  try {
+    handle = await open(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (!inaccessible(error)) throw located(error, entry.file);
+    // Access denial describes this probe's boundary, not the file bytes.
+    entry.deniedFile = true;
+    return;
+  }
+  try {
+    const before = await handle.stat({ bigint: true });
+    if (identity(before) !== entry.signature || !before.isFile()) fail("input_changed", entry.file);
+    if (cached?.signature === entry.signature) {
+      // The same inode/content identity is reusable after this read
+      // boundary has independently admitted the file.
+      entry.contentDigest = cached.digest;
+      cacheHits++;
       return;
     }
-    try {
-      const before = await handle.stat({ bigint: true });
-      if (identity(before) !== entry.signature || !before.isFile()) fail("input_changed", entry.file);
-      cacheMisses++;
-      if (before.size > BigInt(maxBytes - bytesProcessed)) fail("byte_limit", entry.file);
-      const content = createHash("sha256");
-      // One read per file up to 1 MiB, then 1 MiB chunks: every read is a
-      // thread-pool round trip, which dominates hashing under CPU contention.
-      const buffer = Buffer.allocUnsafe(Math.min(Number(before.size) + 1, HASH_CHUNK_BYTES));
-      let length = 0;
-      for (;;) {
-        checkDeadline();
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
-        if (bytesRead === 0) break;
-        bytesProcessed += bytesRead;
-        length += bytesRead;
-        if (bytesProcessed > maxBytes) fail("byte_limit", entry.file);
-        content.update(buffer.subarray(0, bytesRead));
-      }
-      if (BigInt(length) !== before.size ||
-          identity(await handle.stat({ bigint: true })) !== entry.signature)
-        fail("input_changed", entry.file);
-      entry.contentDigest = content.digest("hex");
-    } catch (error) {
-      throw located(error, entry.file);
-    } finally {
-      await handle.close();
+    cacheMisses++;
+    if (before.size > BigInt(maxBytes - bytesProcessed)) fail("byte_limit", entry.file);
+    const content = createHash("sha256");
+    // One read per file up to 1 MiB, then 1 MiB chunks: every read is a
+    // thread-pool round trip, which dominates hashing under CPU contention.
+    const buffer = Buffer.allocUnsafe(Math.min(Number(before.size) + 1, HASH_CHUNK_BYTES));
+    let length = 0;
+    for (;;) {
+      checkDeadline();
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      bytesProcessed += bytesRead;
+      length += bytesRead;
+      if (bytesProcessed > maxBytes) fail("byte_limit", entry.file);
+      content.update(buffer.subarray(0, bytesRead));
     }
-  });
+    if (BigInt(length) !== before.size ||
+        identity(await handle.stat({ bigint: true })) !== entry.signature)
+      fail("input_changed", entry.file);
+    entry.contentDigest = content.digest("hex");
+  } catch (error) {
+    throw located(error, entry.file);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function recheck(entry) {
   checkDeadline();
   const { file, signature, resolvedLink, deniedLinkIdentity, unresolvedLink, directory, deniedDirectory } = entry;
   try {
-    const current = await io(() => lstat(file, { bigint: true }));
+    const current = await lstat(file, { bigint: true });
     const currentSignature = directory && !deniedDirectory ? directoryIdentity(current) : identity(current);
     if (currentSignature !== signature) fail("input_changed", file);
     if (unresolvedLink !== undefined) {
       try {
-        await io(() => realpath(file));
+        await realpath(file);
       } catch (error) {
         if (unresolvable(error) && error.code === unresolvedLink) return;
         if (!unresolvable(error)) throw error;
       }
       fail("input_changed", file);
     }
-    if ((resolvedLink !== undefined && await io(() => realpath(file)) !== resolvedLink) ||
+    if ((resolvedLink !== undefined && await realpath(file) !== resolvedLink) ||
         (deniedLinkIdentity !== undefined &&
           deniedExternalFile(resolvedLink) !== deniedLinkIdentity))
       fail("input_changed", file);
+    if (entry.deniedFile) {
+      let handle;
+      try {
+        handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      } catch (error) {
+        if (inaccessible(error)) return;
+        throw error;
+      }
+      await handle.close();
+      fail("input_changed", file);
+    }
     if (directory) {
       if (!current.isDirectory()) fail("input_changed", file);
       if (deniedDirectory) {
         try {
-          await io(() => readdir(file));
+          await readdir(file);
           fail("input_changed", file);
         } catch (error) {
           if (error instanceof ObservationFailure || !inaccessible(error)) throw error;
         }
       } else if (identity(current) === entry.membershipSignature) {
         directoryRechecksAvoided++;
+        entry.membershipVerified = true;
       } else {
-        const names = visibleNames(file, (await io(() => readdir(file))).sort(), entry.root);
+        const rawNames = (await readdir(file)).sort();
+        const names = visibleNames(file, rawNames, entry.root);
         if (JSON.stringify(names) !== JSON.stringify(entry.names)) fail("input_changed", file);
+        // Do not cache a raced membership snapshot under an old identity.
       }
     }
   } catch (error) {
@@ -621,13 +708,13 @@ try {
     if (realpathSync(root) !== root) fail("input_changed", root);
     const hash = createHash("sha256");
     hashes.push(hash);
-    flatten(await visit(root, root, hash, root === workspaceRoot ? "source" : "cache"));
+    flatten(await walkRoot(root, hash, root === workspaceRoot ? "source" : "cache"));
   }
   stage = "hash";
-  await Promise.all(observed.filter((entry) => entry.regularFile).map(hashFile));
+  await forEachBounded(observed.filter((entry) => entry.regularFile), HASH_CONCURRENCY, hashFile);
   for (const entry of observed) {
     const {
-      file, signature, hash, rawLink, deniedDirectory, regularFile,
+      file, signature, hash, rawLink, deniedDirectory, deniedFile, regularFile,
       deniedLinkIdentity, resolvedLink, unresolvedLink, isolatedLink
     } = entry;
     hash.update(JSON.stringify([file, signature]));
@@ -641,12 +728,14 @@ try {
       hash.update(JSON.stringify(["link", rawLink]));
     } else if (deniedDirectory) {
       hash.update("denied-directory");
+    } else if (deniedFile) {
+      hash.update("denied-file");
     } else if (regularFile) {
       hash.update(entry.contentDigest);
     }
   }
   stage = "recheck";
-  await Promise.all(observed.map(recheck));
+  await forEachBounded(observed, METADATA_CONCURRENCY, recheck);
   for (const output of excluded) validateExcluded(output);
   const digests = hashes.map((hash) => hash.digest("hex"));
   const combined = createHash("sha256").update(JSON.stringify(digests)).digest("hex");
@@ -837,9 +926,10 @@ export function observeCommandWorkspaceRevision(
     excludedInputs: readonly ExcludedInput[] = []
 ): Promise<WorkspaceRevisionObservation> {
     const purpose = canUseGoalObservation ? "goal_validation" : "command_coalescing";
-    const key = JSON.stringify(["workspace", workspace, excludedInputs]);
+    const coverage = canonicalExcludedInputs(excludedInputs);
+    const key = JSON.stringify(["workspace", workspace, coverage]);
     return batchInputObservation(key, purpose, signal, (sharedSignal) =>
-        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, excludedInputs)
+        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, coverage)
     );
 }
 
@@ -871,6 +961,7 @@ function observeWorkspaceRevision(
                 const cache = revisionCache([physicalWorkspace]);
                 const profile = commandSandboxProfile(workspace, "/dev/null", "/dev/null", toolchainRoots, {
                     readOnly: true,
+                    isolatedPaths: excludedInputs.filter((entry) => entry.kind === "isolated").map((entry) => entry.path),
                     ...(cache && { observationCacheRoot: cache.directory })
                 });
                 const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots);

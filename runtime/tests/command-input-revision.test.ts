@@ -49,7 +49,8 @@ function runProbe(
     maxEntries = 1000,
     maxBytes = 100_000,
     generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = [],
-    probe = COMMAND_INPUT_PROBE
+    probe = COMMAND_INPUT_PROBE,
+    readRoots: readonly string[] = []
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
     const arguments_ = [
@@ -60,7 +61,7 @@ function runProbe(
         String(maxBytes),
         "60000",
         cacheFile,
-        "[]",
+        JSON.stringify(readRoots),
         JSON.stringify(generatedOutputs),
         ...roots
     ];
@@ -341,6 +342,10 @@ test("unchanged directory membership avoids redundant listing without missing co
         writeFileSync(path.join(workspace, "source", "index.ts"), "export {};");
         const baseline = runProbe([workspace]);
         assert.equal(baseline.diagnostics.directoryRechecksAvoided, 2);
+        assert.equal(baseline.diagnostics.directoryListingsReused, 0);
+        const warm = runProbe([workspace]);
+        assert.equal(warm.revision, baseline.revision);
+        assert.equal(warm.diagnostics.directoryListingsReused, 2);
         const inject = (relativePath: string) => {
             // Insert a deterministic mutation after coverage and before recheck.
             const marker = '  stage = "recheck";';
@@ -358,6 +363,76 @@ test("unchanged directory membership avoids redundant listing without missing co
         const changedOutput = runProbe([workspace], 1000, 100_000, generated, inject("source/generated.txt"));
         assert.equal(changedOutput.revision, withExclusion.revision);
         assert.equal(changedOutput.diagnostics.directoryRechecksAvoided, 1);
+    } finally {
+        dispose();
+    }
+});
+
+test("wide nested directory coverage is bounded and warm snapshots detect additions and removals", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        const dependencies = path.join(workspace, "node_modules");
+        mkdirSync(dependencies);
+        for (let group = 0; group < 8; group++) {
+            const directory = path.join(dependencies, `package-${group}`);
+            mkdirSync(directory);
+            for (let index = 0; index < 20; index++) {
+                writeFileSync(path.join(directory, `file-${index}.js`), `export default ${index};`);
+            }
+        }
+        assert.throws(() => runProbe([workspace], 100), { stderr: "entry_limit" });
+        const cold = runProbe([workspace]);
+        assert.equal(cold.diagnostics.entriesInspected, 170);
+        assert.equal(cold.diagnostics.directoryListingsReused, 0);
+        const warm = runProbe([workspace]);
+        assert.equal(warm.revision, cold.revision);
+        assert.equal(warm.diagnostics.directoryListingsReused, 10);
+        assert.equal(warm.diagnostics.bytesProcessed, 0);
+        const directory = path.join(dependencies, "package-4");
+        rmSync(path.join(directory, "file-1.js"));
+        writeFileSync(path.join(directory, "replacement.js"), "export default 99;");
+        const changed = runProbe([workspace]);
+        assert.notEqual(changed.revision, warm.revision);
+        assert.equal(changed.diagnostics.directoryListingsReused, 9);
+        assert.equal(changed.diagnostics.cacheHits, 159);
+        assert.equal(changed.diagnostics.cacheMisses, 1);
+        assert.equal(runProbe([workspace]).revision, changed.revision);
+    } finally {
+        dispose();
+    }
+});
+
+test("a denied file never supplies a reusable content digest across read boundaries", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        const file = path.join(workspace, "protected.txt");
+        writeFileSync(file, "denied-file");
+        // Simulate a sandbox denial without changing the file's stat identity.
+        const marker = 'import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";';
+        const deniedProbe = COMMAND_INPUT_PROBE.replace(
+            marker,
+            () => `import { lstat, open as actualOpen, readdir, readlink, realpath } from "node:fs/promises";
+const open = (file, ...args) => file === ${JSON.stringify(file)}
+    ? Promise.reject(Object.assign(new Error("fixture denied"), { code: "EACCES" }))
+    : actualOpen(file, ...args);`
+        );
+        assert.notEqual(deniedProbe, COMMAND_INPUT_PROBE);
+        const denied = runProbe([workspace], 1000, 100_000, [], deniedProbe);
+        assert.equal(denied.diagnostics.bytesProcessed, 0);
+        const readable = runProbe([workspace]);
+        assert.notEqual(readable.revision, denied.revision);
+        assert.equal(readable.diagnostics.cacheHits, 0);
+        assert.equal(readable.diagnostics.bytesProcessed, Buffer.byteLength("denied-file"));
+        const warm = runProbe([workspace]);
+        assert.equal(warm.revision, readable.revision);
+        assert.equal(warm.diagnostics.cacheHits, 1);
+        assert.equal(warm.diagnostics.bytesProcessed, 0);
+        // A readable hash cannot bypass a later boundary denying that file.
+        const deniedAgain = runProbe([workspace], 1000, 100_000, [], deniedProbe, [workspace]);
+        assert.equal(deniedAgain.revision, denied.revision);
+        assert.equal(deniedAgain.diagnostics.cacheHits, 0);
+        assert.equal(deniedAgain.diagnostics.directoryListingsReused, 0);
+        assert.equal(runProbe([workspace]).revision, readable.revision);
     } finally {
         dispose();
     }
@@ -709,8 +784,7 @@ test(
             assert.equal(commandObservation.diagnostics?.classification, "capacity_limit");
             // Distinct coverage sets cannot share a pre-launch observation.
             // The absent excluded paths do not change the actual digest.
-            const observeDistinct = (name: string) =>
-                observeCommandWorkspaceRevision(workspace, undefined, true, [{ path: name, kind: "file" }]);
+            const observeDistinct = (name: string) => observeCommandWorkspaceRevision(workspace, undefined, true, [{ path: name, kind: "file" }]);
             const results = await Promise.all([observeDistinct("a"), observeDistinct("b"), observeDistinct("c")]);
             assert.match(results[0].revision ?? "", /^[a-f0-9]{64}$/u);
             assert.equal(results[1].revision, results[0].revision);

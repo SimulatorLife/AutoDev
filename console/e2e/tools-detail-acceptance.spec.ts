@@ -73,7 +73,7 @@ test("the tool detail reports the catalog's source authority for an MCP tool", a
     const roleLinks = page.locator('[data-section="tool-role-exposure"] a');
     await expect(roleLinks).toHaveCount(1);
     await expect(roleLinks.first()).toHaveText("worker");
-    await expect(roleLinks.first()).toHaveAttribute("href", "/tools?role=worker");
+    await expect(roleLinks.first()).toHaveAttribute("href", "/agents/worker");
 
     expect(consoleErrors).toEqual([]);
 });
@@ -91,7 +91,7 @@ test("the tool detail does not invent a usage count for an unobserved tool", asy
         "not-observed"
     );
     await expect(historicalUse).toContainText("No recorded tool calls");
-    await expect(historicalUse).toContainText("the count is not rendered as zero");
+    await expect(historicalUse).toContainText("missing evidence is not rendered as zero");
     // The measured fields are absent rather than present and empty: a field
     // labelled "Calls (24h)" with a blank value would read as zero to anyone
     // scanning the page.

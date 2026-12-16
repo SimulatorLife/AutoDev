@@ -10,7 +10,7 @@ A terminal transition refreshes the server-rendered evidence and recent result.
 import {
     type ControlApiPlaytestingPolicyReadiness,
     type ControlApiPlaytestingRunRecord,
-    type ControlApiPlaytestingRunStartedResponse,
+    type ControlApiPlaytestingRunStartedOperationOutput,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestVisualPolicyId,
     type WorkspaceVisualPlaytestTargetApproval
@@ -780,7 +780,7 @@ function VisualPlaytestLaunchCockpit({
 }: {
     readonly setup: PlaytestingRunSetup;
     readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }): React.JSX.Element {
     const launchRecovery = usePlaytestingLaunchRecovery({
         setup,
@@ -986,7 +986,7 @@ interface PlaytestingLaunchDialogProperties {
     readonly isVisualReady: boolean;
     readonly selectedMode: PlaytestingDashboardMode;
     readonly onSelectMode: (mode: PlaytestingDashboardMode) => void;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }
 
 function PlaytestingLaunchDialogHeader({ onClose }: { readonly onClose: () => void }): React.JSX.Element {
@@ -1056,7 +1056,7 @@ function AdapterPlaytestLaunchPanel({
 }: {
     readonly setup: PlaytestingRunSetup;
     readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }): React.JSX.Element {
     return React.createElement(
         "section",
@@ -1088,7 +1088,7 @@ function PlaytestingLaunchModePanel({
     readonly selectedMode: PlaytestingDashboardMode;
     readonly setup: PlaytestingRunSetup;
     readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }): React.JSX.Element {
     const LaunchPanel = selectedMode === AUTONOMOUS_VISUAL_MODE ? VisualPlaytestLaunchCockpit : AdapterPlaytestLaunchPanel;
     return React.createElement("div", { className: "p-5 sm:p-6" }, React.createElement(LaunchPanel, { setup, workspaceId, onRunStarted }));
@@ -1244,7 +1244,7 @@ export function PlaytestingRunDashboard({
     const [selectedMode, setSelectedMode] = useState<PlaytestingDashboardMode>(isVisualReady ? AUTONOMOUS_VISUAL_MODE : ADAPTER_ACCELERATED_MODE);
 
     const onRunStarted = useCallback(
-        (started: ControlApiPlaytestingRunStartedResponse) => {
+        (started: ControlApiPlaytestingRunStartedOperationOutput) => {
             const record: ControlApiPlaytestingRunRecord = {
                 batchId: started.batchId,
                 status: started.status,

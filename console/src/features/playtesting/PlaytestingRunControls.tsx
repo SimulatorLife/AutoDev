@@ -2,14 +2,12 @@
 
 import {
     type ControlApiPlaytestingCapabilitiesOperationOutput,
-    type ControlApiPlaytestingRunRequestLookupResponse,
-    type ControlApiPlaytestingRunStartedResponse,
-    isControlApiPlaytestingRunState,
+    type ControlApiPlaytestingRunRequestLookupOperationOutput,
+    type ControlApiPlaytestingRunStartedOperationOutput,
     isRecord,
     isWorkspaceVisualPlaytestLimits,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    type PlaytestLaunchRequest,
-    type PlaytestSessionReference
+    type PlaytestLaunchRequest
 } from "@simulatorlife/autodev-core";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
@@ -22,6 +20,7 @@ import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS, SECTION_LABEL_CLASS } from "../../components/ui/text-classes.ts";
+import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "./playtesting-client-guards.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import { initialPlaytestingSeed, isAdmissiblePlaytestingSeed, nextPlaytestingSeed } from "./playtesting-run-seeds.ts";
 
@@ -618,46 +617,12 @@ const PENDING_LAUNCH_STORAGE_PREFIX = "autodev.playtesting.pending-launch.";
 const LAST_ACCEPTED_LAUNCH_STORAGE_PREFIX = "autodev.playtesting.last-accepted.";
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
-const ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
-const EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
-const BATCH_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 type AdapterPlaytestLaunchRequest = Extract<PlaytestLaunchRequest, { readonly mode: "adapter-accelerated" }>;
 type AdapterPlaytestLaunchRequestDraft = Omit<AdapterPlaytestLaunchRequest, "requestId">;
 type AutonomousVisualPlaytestLaunchRequest = Extract<PlaytestLaunchRequest, { readonly mode: "autonomous-visual" }>;
 type RecoverablePlaytestLaunchRequest = AdapterPlaytestLaunchRequest | AutonomousVisualPlaytestLaunchRequest;
 export type PlaytestLaunchRequestDraft = AdapterPlaytestLaunchRequestDraft | Omit<AutonomousVisualPlaytestLaunchRequest, "requestId">;
-
-function isSessionReferenceList(
-    value: unknown,
-    expectedCount: number,
-    assignmentIds?: readonly string[]
-): value is readonly PlaytestSessionReference[] {
-    if (!Array.isArray(value) || value.length !== expectedCount) return false;
-    const expectedAssignments = assignmentIds === undefined ? null : new Set(assignmentIds);
-    if (assignmentIds !== undefined && expectedAssignments?.size !== assignmentIds.length) {
-        return false;
-    }
-    const seenAssignments = new Set<string>();
-    const seenEpisodes = new Set<string>();
-    for (const entry of value) {
-        if (
-            !isRecord(entry) ||
-            typeof entry.assignmentId !== "string" ||
-            !ASSIGNMENT_ID_PATTERN.test(entry.assignmentId) ||
-            typeof entry.episodeId !== "string" ||
-            !EPISODE_ID_PATTERN.test(entry.episodeId) ||
-            seenAssignments.has(entry.assignmentId) ||
-            seenEpisodes.has(entry.episodeId) ||
-            (expectedAssignments !== null && !expectedAssignments.has(entry.assignmentId))
-        ) {
-            return false;
-        }
-        seenAssignments.add(entry.assignmentId);
-        seenEpisodes.add(entry.episodeId);
-    }
-    return expectedAssignments === null || seenAssignments.size === expectedAssignments.size;
-}
 
 function restorePendingLaunch(serialized: string, workspaceId: string): RecoverablePlaytestLaunchRequest | null {
     let value: unknown;
@@ -722,74 +687,6 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Recovera
     return value as unknown as AutonomousVisualPlaytestLaunchRequest;
 }
 
-function isRunRequestLookup(value: unknown, workspaceId: string, requestId: string): value is ControlApiPlaytestingRunRequestLookupResponse {
-    if (
-        !isRecord(value) ||
-        value.schema !== "autodev-control-playtesting-run-request-v2" ||
-        value.workspaceId !== workspaceId ||
-        value.requestId !== requestId ||
-        !["not-found", "expired", "pending", "accepted"].includes(String(value.state)) ||
-        !Array.isArray(value.assignmentIds) ||
-        value.assignmentIds.some((id) => typeof id !== "string" || !ASSIGNMENT_ID_PATTERN.test(id))
-    ) {
-        return false;
-    }
-    const sessions = value.sessions;
-    if (value.state === "not-found" || value.state === "expired") {
-        return (
-            isSessionReferenceList(sessions, 0) &&
-            value.batchId === null &&
-            value.assignmentCount === null &&
-            value.assignmentIds.length === 0 &&
-            value.createdAt === null &&
-            value.status === null
-        );
-    }
-    if (
-        typeof value.batchId !== "string" ||
-        !BATCH_ID_PATTERN.test(value.batchId) ||
-        !Number.isSafeInteger(value.assignmentCount) ||
-        typeof value.assignmentCount !== "number" ||
-        value.assignmentCount < 1 ||
-        typeof value.createdAt !== "string" ||
-        !Number.isFinite(Date.parse(value.createdAt))
-    ) {
-        return false;
-    }
-    if (value.state === "pending") {
-        return value.assignmentIds.length === 0 && isSessionReferenceList(sessions, 0) && value.status === null;
-    }
-    return (
-        value.assignmentIds.length === value.assignmentCount &&
-        new Set(value.assignmentIds).size === value.assignmentIds.length &&
-        isSessionReferenceList(sessions, value.assignmentCount, value.assignmentIds as string[]) &&
-        isControlApiPlaytestingRunState(value.status)
-    );
-}
-
-function isStartedResponse(value: unknown, workspaceId: string): value is ControlApiPlaytestingRunStartedResponse {
-    if (
-        !isRecord(value) ||
-        value.schema !== "autodev-control-playtesting-run-started-v3" ||
-        value.workspaceId !== workspaceId ||
-        typeof value.batchId !== "string" ||
-        !BATCH_ID_PATTERN.test(value.batchId) ||
-        typeof value.assignmentCount !== "number" ||
-        !Number.isSafeInteger(value.assignmentCount) ||
-        value.assignmentCount < 1 ||
-        !Array.isArray(value.assignmentIds) ||
-        value.assignmentIds.length !== value.assignmentCount ||
-        new Set(value.assignmentIds).size !== value.assignmentIds.length ||
-        value.assignmentIds.some((id) => typeof id !== "string" || !ASSIGNMENT_ID_PATTERN.test(id)) ||
-        typeof value.createdAt !== "string" ||
-        !Number.isFinite(Date.parse(value.createdAt)) ||
-        !isControlApiPlaytestingRunState(value.status)
-    ) {
-        return false;
-    }
-    return isSessionReferenceList(value.sessions, value.assignmentCount, value.assignmentIds as string[]);
-}
-
 function payloadFingerprint(request: RecoverablePlaytestLaunchRequest): string {
     const { requestId: _requestId, ...payload } = request;
     return JSON.stringify(payload);
@@ -830,7 +727,7 @@ async function readRunRequest(
 ): Promise<
     | {
           readonly kind: "ok";
-          readonly data: ControlApiPlaytestingRunRequestLookupResponse;
+          readonly data: ControlApiPlaytestingRunRequestLookupOperationOutput;
       }
     | { readonly kind: "error"; readonly message: string }
 > {
@@ -844,7 +741,7 @@ async function readRunRequest(
         if (!response.ok || !isRecord(payload) || payload.kind !== "ok") {
             return { kind: "error", message: responseMessage(payload) };
         }
-        if (!isRunRequestLookup(payload.data, workspaceId, requestId)) {
+        if (!isPlaytestingRunRequestLookup(payload.data, requestId)) {
             return {
                 kind: "error",
                 message: "Runtime returned an incompatible request-recovery receipt."
@@ -862,7 +759,7 @@ async function readRunRequest(
 type LaunchPostResult =
     | {
           readonly kind: "accepted";
-          readonly receipt: ControlApiPlaytestingRunStartedResponse;
+          readonly receipt: ControlApiPlaytestingRunStartedOperationOutput;
       }
     | { readonly kind: "stale-capabilities" }
     | { readonly kind: "rejected"; readonly message: string }
@@ -890,7 +787,7 @@ async function postRunLaunch(launchRequest: RecoverablePlaytestLaunchRequest): P
         if (!isRecord(payload) || payload.kind !== "ok") {
             return { kind: "invalid-receipt" };
         }
-        return isStartedResponse(payload.data, launchRequest.workspaceId) ? { kind: "accepted", receipt: payload.data } : { kind: "invalid-receipt" };
+        return isPlaytestingRunStarted(payload.data) ? { kind: "accepted", receipt: payload.data } : { kind: "invalid-receipt" };
     } catch {
         return { kind: "unreachable" };
     }
@@ -906,7 +803,7 @@ async function submitPlaytestLaunch(input: {
     readonly setPendingLaunch: (launch: RecoverablePlaytestLaunchRequest | null) => void;
     readonly requestIdRef: { current: string | null };
     readonly clearPendingLaunch: () => void;
-    readonly onRunStarted: (receipt: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (receipt: ControlApiPlaytestingRunStartedOperationOutput) => void;
     readonly refresh: () => void;
 }): Promise<void> {
     const { capabilities, launchRequest } = input;
@@ -1033,9 +930,9 @@ async function recoverPlaytestLaunch(input: {
     readonly setPending: (isPending: boolean) => void;
     readonly setFailure: (failure: string | null) => void;
     readonly setNotice: (notice: string | null) => void;
-    readonly setRequestLookup: (lookup: ControlApiPlaytestingRunRequestLookupResponse | null) => void;
+    readonly setRequestLookup: (lookup: ControlApiPlaytestingRunRequestLookupOperationOutput | null) => void;
     readonly clearPendingLaunch: () => void;
-    readonly onRunStarted: (receipt: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (receipt: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }): Promise<void> {
     const { pendingLaunch, workspaceId } = input;
     if (!pendingLaunch || !workspaceId || pendingLaunch.workspaceId !== workspaceId) return;
@@ -1051,9 +948,7 @@ async function recoverPlaytestLaunch(input: {
     const found = result.data;
     input.setRequestLookup(found);
     if (found.state === "accepted") {
-        const receipt: ControlApiPlaytestingRunStartedResponse = {
-            schema: "autodev-control-playtesting-run-started-v3",
-            workspaceId,
+        const receipt: ControlApiPlaytestingRunStartedOperationOutput = {
             batchId: found.batchId!,
             assignmentCount: found.assignmentCount!,
             assignmentIds: found.assignmentIds,
@@ -1076,7 +971,7 @@ async function recoverPlaytestLaunch(input: {
 
 function pendingRunPanel(input: {
     readonly launch: RecoverablePlaytestLaunchRequest | null;
-    readonly lookup: ControlApiPlaytestingRunRequestLookupResponse | null;
+    readonly lookup: ControlApiPlaytestingRunRequestLookupOperationOutput | null;
     readonly pending: boolean;
     readonly workspaceId: string | null;
     readonly onRetry: () => void;
@@ -1161,7 +1056,7 @@ export function usePlaytestingLaunchRecovery({
 }: {
     readonly setup: PlaytestingRunSetup;
     readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }): {
     readonly pending: boolean;
     readonly recoveryReady: boolean;
@@ -1179,7 +1074,7 @@ export function usePlaytestingLaunchRecovery({
     const [notice, setNotice] = useState<string | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
     const [pendingLaunch, setPendingLaunch] = useState<RecoverablePlaytestLaunchRequest | null>(null);
-    const [requestLookup, setRequestLookup] = useState<ControlApiPlaytestingRunRequestLookupResponse | null>(null);
+    const [requestLookup, setRequestLookup] = useState<ControlApiPlaytestingRunRequestLookupOperationOutput | null>(null);
     const launchRequestId = useRef<string | null>(null);
 
     function clearPendingLaunch(): void {
@@ -1345,7 +1240,7 @@ export function PlaytestingRunControls({
 }: {
     readonly setup: PlaytestingRunSetup;
     readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedResponse) => void;
+    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }): React.JSX.Element {
     const capabilities = setup.kind === "available" ? setup.capabilities : null;
     const launchRecovery = usePlaytestingLaunchRecovery({

@@ -14,7 +14,7 @@ it is never spliced into the middle of another argument, and a positional
 value only ever follows an end-of-options `--`. Nothing declared here is ever
 handed to a shell.
 */
-import { isHomeRelativeRoot } from "@simulatorlife/autodev-core";
+import { compareStrings, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 /**
@@ -1028,6 +1028,7 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
     cacheHits: z.number().int().nonnegative().max(225_000),
     cacheMisses: z.number().int().nonnegative().max(225_000),
     directoryRechecksAvoided: z.number().int().nonnegative().max(225_000).optional(),
+    directoryListingsReused: z.number().int().nonnegative().max(225_000).optional(),
     /**
   Observation passes this measurement took. A pass that met a concurrent
   change is repeated a bounded number of times; the last pass decides.
@@ -1122,19 +1123,26 @@ export const commandResultSchema = z.strictObject({
 export type CommandResult = z.infer<typeof commandResultSchema>;
 
 /**
-The workspace entries a command's input observation leaves out, in the one
-canonical order every comparison of workspace digests uses.
+Canonical order for independently approved coverage sets. Order in a
+catalogue or persisted check is not part of its filesystem coverage.
+*/
+export function canonicalExcludedInputs(inputs: readonly ExcludedInput[]): ExcludedInput[] {
+    return [...inputs].sort((left, right) => compareStrings(left.path, right.path) || compareStrings(left.kind, right.kind));
+}
+
+/**
+The workspace entries a command's input observation leaves out.
 */
 export function excludedInputsOf(
     definition: Pick<CommandDefinition, "generatedOutputs" | "isolatedPaths">,
     selectedPaths: readonly string[] = []
 ): readonly ExcludedInput[] {
-    return [
+    return canonicalExcludedInputs([
         ...(definition.generatedOutputs ?? []).filter(({ path: output }) =>
             selectedPaths.every((selected) => selected !== output && !selected.startsWith(`${output}/`))
         ),
         ...(definition.isolatedPaths ?? []).map((isolatedPath) => ({ path: isolatedPath, kind: "isolated" as const }))
-    ];
+    ]);
 }
 
 export function isWorkspaceChangePossible(result: CommandResult, isReadOnly: boolean): boolean {

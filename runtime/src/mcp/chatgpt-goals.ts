@@ -22,6 +22,7 @@ import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lea
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
+    canonicalExcludedInputs,
     type CommandInputObservationFailure,
     commandInputObservationFailureSchema,
     type ExcludedInput,
@@ -1105,7 +1106,7 @@ export interface ChatgptGoalUpdateOptions {
 The key a check's workspace digest is compared under: its exclusions.
 */
 export function workspaceExclusionKey(exclusions: readonly ExcludedInput[] | undefined): string {
-    return JSON.stringify((exclusions ?? []).map(({ path: entryPath, kind }) => [entryPath, kind]));
+    return JSON.stringify(canonicalExcludedInputs(exclusions ?? []).map(({ path: entryPath, kind }) => [entryPath, kind]));
 }
 
 export interface ChatgptGoalProviderBlocker {

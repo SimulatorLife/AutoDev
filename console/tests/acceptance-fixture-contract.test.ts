@@ -4,15 +4,24 @@ import { once } from "node:events";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { readActiveRuns } from "../src/features/playtesting/active-runs/state.ts";
+import { isPlaytestingComparisonDecision, isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "../src/features/playtesting/playtesting-client-guards.ts";
 import {
+    cancelPlaytestingRun,
+    decidePlaytestingComparison,
     dispatchPlaytestingAnalysis,
     fetchGithubWorkflows,
     fetchMcps,
+    fetchPlaytestingActiveRuns,
     fetchPlaytestingAnalystRuns,
     fetchWorkspacePlaytestApproval,
     fetchWorkspaces,
+    lookupPlaytestingRequest,
     patchMcpServer,
-    updateWorkspaceCatalogEntry
+    postWorkspacePlaytestApproval,
+    startPlaytestingRun,
+    updateWorkspaceCatalogEntry,
+    waitForPlaytestingRun
 } from "../src/lib/server/control-api.ts";
 
 const WORKSPACE_ID = "fixture/game";
@@ -84,4 +93,81 @@ test("the browser acceptance fixture serves the actual Console operation client"
     const runs = await fetchPlaytestingAnalystRuns(WORKSPACE_ID, config);
     assert.equal(runs.kind, "ok", JSON.stringify(runs));
     assert.equal(runs.data.runs.length, 1);
+
+    const approved = await postWorkspacePlaytestApproval(
+        WORKSPACE_ID,
+        {
+            expectedRevision: null,
+            checkoutRoot: "/tmp/synthetic-game",
+            adapterImageDigest: "sha256:" + "a".repeat(64),
+            workingDirectory: "server",
+            adapterCommand: ["node", "adapter.mjs"],
+            allowedScenarios: ["tutorial"],
+            allowedPolicies: ["random"],
+            limits: {
+                cpuCores: 1,
+                memoryBytes: 134_217_728,
+                processCount: 2,
+                wallTimeMs: 60_000,
+                artifactBytes: 1_048_576,
+                workerCount: 1,
+                episodeCount: 10,
+                maxStepsPerEpisode: 20,
+                critiqueCount: 0
+            },
+            retentionDays: 30,
+            issueReporting: "disabled",
+            humanStudyAllowed: false
+        },
+        config
+    );
+    assert.equal(approved.kind, "ok", JSON.stringify(approved));
+    const requestId = "contract-run-1";
+    const launch = await startPlaytestingRun(
+        {
+            launchRequest: {
+                schema: "autodev-playtest-launch-v1",
+                mode: "adapter-accelerated",
+                workspaceId: WORKSPACE_ID,
+                requestId,
+                capabilityRevision: "e".repeat(64),
+                operation: { kind: "batch", assignments: [{ scenario: "tutorial", policy: "random", seed: "hold-1", maxSteps: 20 }] }
+            }
+        },
+        config
+    );
+    assert.equal(launch.kind, "ok", JSON.stringify(launch));
+    assert.ok(isPlaytestingRunStarted(launch.data));
+    assert.equal(isPlaytestingRunStarted({ ...launch.data, sessions: [] }), false);
+    const batchId = launch.data.batchId;
+    const active = await fetchPlaytestingActiveRuns(WORKSPACE_ID, config);
+    assert.equal(active.kind, "ok", JSON.stringify(active));
+    assert.equal(active.data.runs[0]?.batchId, batchId);
+    assert.equal(readActiveRuns(active)?.[0]?.batchId, batchId);
+    const lookup = await lookupPlaytestingRequest({ workspaceId: WORKSPACE_ID, requestId }, config);
+    assert.equal(lookup.kind, "ok", JSON.stringify(lookup));
+    assert.equal(lookup.data.batchId, batchId);
+    assert.ok(isPlaytestingRunRequestLookup(lookup.data, requestId));
+    assert.equal(isPlaytestingRunRequestLookup(lookup.data, "other-request"), false);
+    assert.equal(isPlaytestingRunRequestLookup({ ...lookup.data, assignmentCount: 2 }, requestId), false);
+    const waiting = await waitForPlaytestingRun({ workspaceId: WORKSPACE_ID, batchId, waitMs: 0 }, config);
+    assert.equal(waiting.kind, "ok", JSON.stringify(waiting));
+    assert.equal(waiting.data.status, "running");
+    const cancelled = await cancelPlaytestingRun({ workspaceId: WORKSPACE_ID, batchId }, config);
+    assert.equal(cancelled.kind, "ok", JSON.stringify(cancelled));
+    const decision = await decidePlaytestingComparison(
+        {
+            workspaceId: WORKSPACE_ID,
+            comparisonId: "comparison-1",
+            expectedVersion: 1,
+            disposition: "hold",
+            reason: "Wait for a fresh confirmation cohort."
+        },
+        config
+    );
+    assert.equal(decision.kind, "ok", JSON.stringify(decision));
+    const expectedDecision = { workspaceId: WORKSPACE_ID, comparisonId: "comparison-1", expectedVersion: 1, disposition: "hold" } as const;
+    assert.ok(isPlaytestingComparisonDecision(decision.data, expectedDecision));
+    assert.equal(isPlaytestingComparisonDecision(decision.data, { ...expectedDecision, workspaceId: "fixture/other" }), false);
+    assert.equal(isPlaytestingComparisonDecision(decision.data, { ...expectedDecision, expectedVersion: 2 }), false);
 });

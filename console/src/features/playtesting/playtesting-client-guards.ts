@@ -9,13 +9,140 @@ import {
     type ControlApiPlaytestingAnalysisDispatchResponse,
     type ControlApiPlaytestingAnalystRun,
     type ControlApiPlaytestingRunRecord,
+    type ControlApiPlaytestingRunRequestLookupOperationOutput,
+    type ControlApiPlaytestingRunStartedOperationOutput,
     isControlApiPlaytestingRunState,
     isRecord,
     type PlaytestBatchCancellationReason,
+    type PlaytestComparison,
     type PlaytestJsonValue,
+    PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_BATCH_CANCELLATION_REASONS,
+    type PlaytestSessionReference,
     REVIEW_EVIDENCE_STATUS_VALUES
 } from "@simulatorlife/autodev-core";
+
+const ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+const EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
+const BATCH_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+
+function isSessionReferenceList(
+    value: unknown,
+    expectedCount: number,
+    assignmentIds?: readonly string[]
+): value is readonly PlaytestSessionReference[] {
+    if (!Array.isArray(value) || value.length !== expectedCount) return false;
+    const expectedAssignments = assignmentIds === undefined ? null : new Set(assignmentIds);
+    if (assignmentIds !== undefined && expectedAssignments?.size !== assignmentIds.length) {
+        return false;
+    }
+    const seenAssignments = new Set<string>();
+    const seenEpisodes = new Set<string>();
+    for (const entry of value) {
+        if (
+            !isRecord(entry) ||
+            typeof entry.assignmentId !== "string" ||
+            !ASSIGNMENT_ID_PATTERN.test(entry.assignmentId) ||
+            typeof entry.episodeId !== "string" ||
+            !EPISODE_ID_PATTERN.test(entry.episodeId) ||
+            seenAssignments.has(entry.assignmentId) ||
+            seenEpisodes.has(entry.episodeId) ||
+            (expectedAssignments !== null && !expectedAssignments.has(entry.assignmentId))
+        ) {
+            return false;
+        }
+        seenAssignments.add(entry.assignmentId);
+        seenEpisodes.add(entry.episodeId);
+    }
+    return expectedAssignments === null || seenAssignments.size === expectedAssignments.size;
+}
+
+export function isPlaytestingRunRequestLookup(value: unknown, requestId: string): value is ControlApiPlaytestingRunRequestLookupOperationOutput {
+    if (
+        !isRecord(value) ||
+        value.requestId !== requestId ||
+        !["not-found", "expired", "pending", "accepted"].includes(String(value.state)) ||
+        !Array.isArray(value.assignmentIds) ||
+        value.assignmentIds.some((id) => typeof id !== "string" || !ASSIGNMENT_ID_PATTERN.test(id))
+    ) {
+        return false;
+    }
+    const sessions = value.sessions;
+    if (value.state === "not-found" || value.state === "expired") {
+        return (
+            isSessionReferenceList(sessions, 0) &&
+            value.batchId === null &&
+            value.assignmentCount === null &&
+            value.assignmentIds.length === 0 &&
+            value.createdAt === null &&
+            value.status === null
+        );
+    }
+    if (
+        typeof value.batchId !== "string" ||
+        !BATCH_ID_PATTERN.test(value.batchId) ||
+        !Number.isSafeInteger(value.assignmentCount) ||
+        typeof value.assignmentCount !== "number" ||
+        value.assignmentCount < 1 ||
+        typeof value.createdAt !== "string" ||
+        !Number.isFinite(Date.parse(value.createdAt))
+    ) {
+        return false;
+    }
+    if (value.state === "pending") {
+        return value.assignmentIds.length === 0 && isSessionReferenceList(sessions, 0) && value.status === null;
+    }
+    return (
+        value.assignmentIds.length === value.assignmentCount &&
+        new Set(value.assignmentIds).size === value.assignmentIds.length &&
+        isSessionReferenceList(sessions, value.assignmentCount, value.assignmentIds as string[]) &&
+        isControlApiPlaytestingRunState(value.status)
+    );
+}
+
+export function isPlaytestingRunStarted(value: unknown): value is ControlApiPlaytestingRunStartedOperationOutput {
+    if (
+        !isRecord(value) ||
+        typeof value.batchId !== "string" ||
+        !BATCH_ID_PATTERN.test(value.batchId) ||
+        typeof value.assignmentCount !== "number" ||
+        !Number.isSafeInteger(value.assignmentCount) ||
+        value.assignmentCount < 1 ||
+        !Array.isArray(value.assignmentIds) ||
+        value.assignmentIds.length !== value.assignmentCount ||
+        new Set(value.assignmentIds).size !== value.assignmentIds.length ||
+        value.assignmentIds.some((id) => typeof id !== "string" || !ASSIGNMENT_ID_PATTERN.test(id)) ||
+        typeof value.createdAt !== "string" ||
+        !Number.isFinite(Date.parse(value.createdAt)) ||
+        !isControlApiPlaytestingRunState(value.status)
+    ) {
+        return false;
+    }
+    return isSessionReferenceList(value.sessions, value.assignmentCount, value.assignmentIds as string[]);
+}
+
+/**
+The decision operation returns the comparison itself. The new revision must
+belong to the requested workspace and comparison, and record the exact
+owner disposition before the client presents a successful mutation.
+*/
+export function isPlaytestingComparisonDecision(
+    value: unknown,
+    expected: { readonly workspaceId: string; readonly comparisonId: string; readonly expectedVersion: number; readonly disposition: "hold" | "promote" }
+): value is PlaytestComparison {
+    return (
+        isRecord(value) &&
+        value.schema === PLAYTESTS_COMPARISON_SCHEMA &&
+        isRecord(value.provenance) &&
+        value.provenance.workspaceId === expected.workspaceId &&
+        value.comparisonId === expected.comparisonId &&
+        value.version === expected.expectedVersion + 1 &&
+        value.ownerDisposition === expected.disposition &&
+        isNonEmptyString(value.ownerDecisionBy) &&
+        isNonEmptyString(value.ownerDecisionReason) &&
+        isNonEmptyString(value.ownerDecisionAt)
+    );
+}
 
 const MAX_JSON_VALUE_DEPTH = 64;
 const ANALYST_RUN_STATUSES = ["running", "completed", "partial", "failed"] as const;

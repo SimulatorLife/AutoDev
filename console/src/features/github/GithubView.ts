@@ -548,9 +548,9 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
             cell: ({ row: { original: entry } }) =>
                 React.createElement(
                     "div",
-                    { className: "flex flex-col items-start gap-1" },
+                    { className: "flex min-w-0 max-w-full flex-col items-start gap-1" },
                     eligibilityBadge(entry),
-                    React.createElement("span", { className: MUTED_META_CLASS }, entry.eligibilityReason)
+                    React.createElement("span", { className: `${MUTED_META_CLASS} min-w-0 max-w-full wrap-anywhere` }, entry.eligibilityReason)
                 ),
             meta: { align: "tokens", weight: 160 }
         },

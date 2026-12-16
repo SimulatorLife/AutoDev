@@ -2888,6 +2888,13 @@ test("completion is model-directed: asserted criteria complete docs-only goals, 
     assert.equal(goal.stopReason?.code, "completed_verified");
 });
 
+test("goal coverage keys are independent of declaration order but preserve exclusion kinds", () => {
+    const left = [{ path: "tmp", kind: "directory" }, { path: ".pnpm-store", kind: "isolated" }] as const;
+    assert.equal(workspaceExclusionKey(left), workspaceExclusionKey([...left].reverse()));
+    assert.notEqual(workspaceExclusionKey(left), workspaceExclusionKey([{ path: "tmp", kind: "isolated" }, left[1]]));
+    assert.notEqual(workspaceExclusionKey(left), workspaceExclusionKey([left[0]]));
+});
+
 test("completion observes only the latest eligible run of each check and scope", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-current-checks-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));

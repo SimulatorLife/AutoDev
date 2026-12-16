@@ -8,8 +8,8 @@ import {
     controlApiPlaytestingActiveRunsOperationOutputSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
-    controlApiPlaytestingRunRequestLookupResponseSchema,
-    controlApiPlaytestingRunStartedResponseSchema,
+    controlApiPlaytestingRunRequestLookupOperationOutputSchema,
+    controlApiPlaytestingRunStartedOperationOutputSchema,
     controlApiPlaytestingRunStatusResponseSchema,
     PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     playtestArtifactReferenceSchema,
@@ -676,18 +676,12 @@ const confirmatoryPacketOutputSchema = z
         }
     });
 
-export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
-    .unwrap()
-    .omit({ schema: true, workspaceId: true })
-    .loose();
+export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedOperationOutputSchema;
 
 export const playtestActiveRunsOutputSchema: z.ZodType<{ readonly runs: readonly PlaytestActiveRunSummary[] }> =
     controlApiPlaytestingActiveRunsOperationOutputSchema;
 
-export const playtestRunRequestLookupOutputSchema: z.ZodType<PlaytestRunRequestLookup> = controlApiPlaytestingRunRequestLookupResponseSchema
-    .unwrap()
-    .omit({ schema: true, workspaceId: true })
-    .loose();
+export const playtestRunRequestLookupOutputSchema: z.ZodType<PlaytestRunRequestLookup> = controlApiPlaytestingRunRequestLookupOperationOutputSchema;
 
 export const playtestRunStatusOutputSchema: z.ZodType<PlaytestRunStatus> = controlApiPlaytestingRunStatusResponseSchema.unwrap().shape.run;
 
