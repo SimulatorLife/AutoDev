@@ -1186,8 +1186,8 @@ test("Codex ACP disables native multi-agent tools and keeps XACPX available", ()
 });
 
 test("Codex native config merging replaces a disabled registration with the managed ACP session registration", () => {
-    const tempPrefix = path.join(tmpdir(), "autodev-codex-mcp-merge-");
-    const home = realpathSync(mkdtempSync(tempPrefix));
+    const temporaryPrefix = path.join(tmpdir(), "autodev-codex-mcp-merge-");
+    const home = realpathSync(mkdtempSync(temporaryPrefix));
     try {
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(home, "workspace");

@@ -88,7 +88,7 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
     assert.ok(admission);
     const delegationArguments = { targetAgent: "explorer", task: "Return the fixture result.", workingDirectory: workspace };
     const observedCalls: Array<{ server: string; args: unknown; grant: unknown }> = [];
-    let omitDocumentationServer = false;
+    let isOmitDocumentationServer = false;
 
     // The fixture replaces the gateway service. AutoDev's production gateway client,
     // authentication header and signed role grant still travel over loopback.
@@ -97,7 +97,7 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         const serverName = request.url === GATEWAY_PATH ? "xacpx" : docsServer;
         if (
             !serverName ||
-            (omitDocumentationServer && serverName === "googleDeveloperKnowledge") ||
+            (isOmitDocumentationServer && serverName === "googleDeveloperKnowledge") ||
             request.headers.authorization !== "Bearer " + admission.key
         ) {
             response.writeHead(404).end();
@@ -137,7 +137,7 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         const isDocs = scenario === "docs" || scenario === "missing-docs";
         const isManaged = isDocs || scenario === "managed";
         const role = isDocs ? "docs-researcher" : "orchestrator";
-        omitDocumentationServer = scenario === "missing-docs";
+        isOmitDocumentationServer = scenario === "missing-docs";
         const delegationCall =
             scenario === "managed"
                 ? {
@@ -242,7 +242,7 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         const requestOptions = { cancellationSignal: t.signal, stopWaitingOnCancel: true };
         try {
             await client.agent.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION }, requestOptions);
-            if (omitDocumentationServer) {
+            if (isOmitDocumentationServer) {
                 await assert.rejects(
                     client.agent.request(AGENT_METHODS.session_new, { cwd: workspace, mcpServers: registrations }, requestOptions),
                     (error: unknown) =>
