@@ -936,6 +936,52 @@ followed by readable content and warm reuse. Full build reached the
 Console's Turbopack production build but failed when its PostCSS worker
 attempted to bind a local IPC port under the Commands sandbox. This is
 distinct from the input observation capacity defect.
+
+**Incremental coverage follow-up:** The digest cache now also retains
+verified raw directory membership, keyed by full directory stat identity
+and read boundary. The current cache format (3) rejects prior formats
+without a compatibility path. Warm coverage reuses unchanged listings;
+it still stats every entry, reapplies the approved exclusions, and
+performs the closing metadata verification. Content digests crossing read
+boundaries require an independent successful file open and identity check.
+Goal-only probes enforce the same declared isolated paths as the
+corresponding workspace coverage. The observer records
+`directoryListingsReused` separately from closing directory rechecks.
+Coverage uses directory cursors and at most 32 concurrent metadata
+operations; hashing and recheck use bounded workers rather than promises
+queued per entry. Workers stop admission on failure and settle admitted
+operations. No entry, byte or time limit was raised.
+
+A 170-entry nested dependency fixture verified that a 100-entry allowance
+fails, full coverage succeeds, all ten directory listings are reused on a
+warm pass, and replacing one dependency file relists exactly one directory
+and rehashes exactly one file (159 unchanged content hashes reused).
+Read-boundary transitions, generated-output churn and changes during
+observation retain their regression coverage.
+
+Goal coverage sets now have one canonical order independent of catalogue
+declaration order. Completion-time revision observations are bound to a
+trusted snapshot of the current goal, its mutation fence and latest
+checks, rechecked under the store's writer lock. A concurrent check or
+mutation requires new observation rather than certifying newer evidence
+from older measurements. When capacity is exhausted partway through
+multiple exclusion sets, completed measurements are retained, changed
+measured checks are marked stale, unmeasured checks remain pending
+reobservation and completion remains held. Unknown workspace mutations
+still invalidate conservatively; this does not implement complete
+path-aware mutation invalidation or transitive command input confinement.
+
+The combined observer/scheduler/Commands/goal/CLI-MCP parity suite passed
+142/142 with unchanged inputs; the deployed observer still inspected zero
+persistent-cache entries and took 3,444/3,722 ms on warm pre/post scans.
+These live measurements precede deployment of the new directory-cache
+format and bounded traversal implementation; they are not a production
+benchmark of those changes. Scoped lint and formatting passed. Full
+typecheck was blocked by the concurrent workflow validation change
+(`tests/workflows.test.ts:339`, TS7022); the earlier manifest/lockfile
+mismatch was resolved by the concurrent dependency work. Full repository
+regression, production build, host-only confinement and installed goal
+completion qualification remain open.
 Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle
@@ -1076,7 +1122,9 @@ The [canonical durable lifecycle contract](autodev-console-target-state.md#durab
 
 **Observed incident (2026-12-15):** Full-suite execution `b10f4ede78b14cfa9cceb4cf60c4c831` returned a running receipt and subsequently `UNAVAILABLE` on rejoin. Root-suite execution `54b19824d53d49dba1ac9a2b45925676` also became interrupted/unknown. After a tool refresh both receipts reconciled without replay; a fresh root-suite attempt returned `UNAVAILABLE` again. Scoped tests and full typecheck succeeded. The exact transport/process failure and original commands' terminal outcomes are unconfirmed. Do not attribute this incident to the hosted deadline, installation, idle reaping, OOM or sandbox failure without evidence.
 
-Confirmed source-level gaps (independent of incident causation):
+**Source progress (2026-12-15):** The existing hosted/native task path now binds an explicit caller-scoped `idempotencyKey` to the canonical command request before forwarding, rejects mismatched reuse, adopts pre-cutover durable receipts rather than bypassing them, and retains terminal results non-destructively for repeat retrieval. Verified terminal records expire under the existing 15-minute retention policy; uncertain settlement records remain fenced and consume bounded capacity until reconciled. Hosted calls with an approved timeout over 30 s require a key; shorter hosted calls can opt in with a key. The hosted wait budget is 8 s, including the remaining wait for native creation acknowledgement and final attribution, without changing the approved execution deadline. Script-specific approved deadlines are resolved from the trusted script catalogue. Source-level validation: 29 recovery/goal tests and 60 Commands/gateway tests passed (9 host-dependent tests skipped), scoped lint passed. Full typecheck remains blocked by TS7022 in `tests/workflows.test.ts:339`, outside these changes. The independent service, authenticated operation-to-native-owner bridge, explicit cancellation versus abandoned request separation, and installed fault-injection qualification are still pending. This is not a verified resolution of the observed `UNAVAILABLE` incident.
+
+Confirmed pre-change source-level gaps (independent of incident causation):
 
 - `chatgpt-backend-pool.ts`: hosted requests may wait 100 s inside the documented 120 s tunnel deadline; preparation, routing and delivery also consume headroom. Rejoin keys combine caller, command and normalized arguments, conflating retry/retrieval and deliberate new submission. The terminal response path consumes the index mapping before confirmed client delivery.
 - `command-task-store.ts` and `hosted-command-index.ts`: native records retain terminal results and protect uncertain admission, but a dead task-owning backend reconciles a nonterminal run to an interrupted unknown outcome. Hosted acknowledgement is internal storage transfer, not proof of client receipt.

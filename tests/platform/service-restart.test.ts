@@ -131,6 +131,7 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
             calls.push("ensure-usage-stack");
             return true;
         },
+        verifyControlApi: async () => ({ kind: "ready" }),
         run: (_command, arguments_, input, environment) => {
             runs.push({
                 args: arguments_,
@@ -331,6 +332,105 @@ test("a Console that stopped because a backend did not answer is not a crash loo
     assert.doesNotMatch(stderr, /exited with code 75/u, "a job waiting for a backend is not a crash loop");
     assert.match(stderr, /did not become ready within/u);
     assert.match(stderr, /a backend it reads did not answer/u);
+});
+
+test("the Console waits until the Model Router Control API is compatible", async () => {
+    const base = dependencies({});
+    const order: string[] = [];
+    let controlApiChecks = 0;
+    const [status] = await captureStderr(() =>
+        restartServices(options({ readyAttempts: 4 }), {
+            ...base,
+            launchd: {
+                ...base.launchd,
+                bootstrap: (plist) => {
+                    if (plist.endsWith(`${LABEL_AUTODEV_CONSOLE}.plist`)) order.push("console-bootstrap");
+                    base.launchd.bootstrap(plist);
+                }
+            },
+            verifyControlApi: async () => {
+                controlApiChecks += 1;
+                if (controlApiChecks < 3) {
+                    order.push("control-api-unavailable");
+                    return { kind: "unavailable", reason: "Providers endpoint returned HTTP 500" };
+                }
+                order.push("control-api-ready");
+                return { kind: "ready" };
+            }
+        })
+    );
+
+    assert.equal(status, 0);
+    assert.ok(controlApiChecks >= 3, "temporary Providers failures are retried");
+    assert.ok(
+        order.indexOf("control-api-ready") < order.indexOf("console-bootstrap"),
+        "the Console is bootstrapped only after its API dependency is ready"
+    );
+});
+
+test("a Model Router Control API that keeps returning 500 leaves the Console unbootstrapped", async () => {
+    const base = dependencies({});
+    const bootstrapped: string[] = [];
+    let controlApiChecks = 0;
+    const [status, stderr] = await captureStderr(() =>
+        restartServices(options({ readyAttempts: 3, readyDelayMs: 5 }), {
+            ...base,
+            launchd: {
+                ...base.launchd,
+                bootstrap: (plist) => {
+                    bootstrapped.push(plist);
+                    base.launchd.bootstrap(plist);
+                }
+            },
+            verifyControlApi: async () => {
+                controlApiChecks += 1;
+                return {
+                    kind: "unavailable",
+                    reason: "Providers endpoint returned HTTP 500"
+                };
+            }
+        })
+    );
+
+    assert.equal(status, 1);
+    assert.equal(controlApiChecks, 3, "the Control API is retried for the configured readiness attempts");
+    assert.equal(
+        bootstrapped.some((plist) => plist.includes(LABEL_AUTODEV_CONSOLE)),
+        false,
+        "the Console is not started while Providers is unavailable"
+    );
+    assert.match(stderr, /Control API did not become compatible within 15ms \(Providers endpoint returned HTTP 500\)/u);
+});
+
+test("an incompatible Model Router Control API leaves the Console unbootstrapped and fails immediately", async () => {
+    const base = dependencies({});
+    const bootstrapped: string[] = [];
+    let controlApiChecks = 0;
+    const [status, stderr] = await captureStderr(() =>
+        restartServices(options({ readyAttempts: 40 }), {
+            ...base,
+            launchd: {
+                ...base.launchd,
+                bootstrap: (plist) => {
+                    bootstrapped.push(plist);
+                    base.launchd.bootstrap(plist);
+                }
+            },
+            verifyControlApi: async () => {
+                controlApiChecks += 1;
+                return { kind: "incompatible", reason: "service credential was rejected" };
+            }
+        })
+    );
+
+    assert.equal(status, 1);
+    assert.equal(controlApiChecks, 1, "an incompatible API fails without retrying the readiness budget");
+    assert.equal(
+        bootstrapped.some((plist) => plist.includes(LABEL_AUTODEV_CONSOLE)),
+        false,
+        "the Console must not start against an incompatible Control API"
+    );
+    assert.match(stderr, /Control API is incompatible: service credential was rejected/u);
 });
 
 test("a Model Router that never serves leaves the Console unbootstrapped", async () => {

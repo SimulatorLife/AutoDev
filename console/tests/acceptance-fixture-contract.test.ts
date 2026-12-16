@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { OpenLITUsageClient } from "@simulatorlife/autodev-data/usage";
+
 import { readActiveRuns } from "../src/features/playtesting/active-runs/state.ts";
-import { isPlaytestingComparisonDecision, isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "../src/features/playtesting/playtesting-client-guards.ts";
+import {
+    isPlaytestingComparisonDecision,
+    isPlaytestingRunRequestLookup,
+    isPlaytestingRunStarted
+} from "../src/features/playtesting/playtesting-client-guards.ts";
 import {
     cancelPlaytestingRun,
     decidePlaytestingComparison,
@@ -26,14 +32,9 @@ import {
 
 const WORKSPACE_ID = "fixture/game";
 
-test("the browser acceptance fixture serves the actual Console operation client", { timeout: 30_000 }, async (t) => {
-    const child = fork(fileURLToPath(new URL("../e2e/playtesting-control-api-fixture.ts", import.meta.url)), [], {
-        env: {
-            ...process.env,
-            AUTODEV_PLAYTEST_FIXTURE_PORT: "0",
-            AUTODEV_OPENLIT_USAGE_URL: "http://127.0.0.1:1",
-            AUTODEV_OPENLIT_USAGE_TOKEN: "acceptance-contract-fixture-token"
-        },
+async function startAcceptanceFixture(t: TestContext, fixture: string, environment: Readonly<Record<string, string>>): Promise<string> {
+    const child = fork(fileURLToPath(new URL("../e2e/" + fixture, import.meta.url)), [], {
+        env: { ...process.env, ...environment },
         execArgv: [],
         stdio: ["ignore", "ignore", "inherit", "ipc"]
     });
@@ -48,7 +49,16 @@ test("the browser acceptance fixture serves the actual Console operation client"
     };
     const [ready] = await Promise.race([once(child, "message"), prematureExit()]);
     assert.ok(typeof ready.port === "number" && ready.port > 0);
-    const config = { baseUrl: `http://127.0.0.1:${ready.port}`, serviceToken: "acceptance-contract-fixture-token" };
+    return `http://127.0.0.1:${ready.port}`;
+}
+
+test("the browser acceptance fixture serves the actual Console operation client", { timeout: 30_000 }, async (t) => {
+    const baseUrl = await startAcceptanceFixture(t, "playtesting-control-api-fixture.ts", {
+        AUTODEV_PLAYTEST_FIXTURE_PORT: "0",
+        AUTODEV_OPENLIT_USAGE_URL: "http://127.0.0.1:1",
+        AUTODEV_OPENLIT_USAGE_TOKEN: "acceptance-contract-fixture-token"
+    });
+    const config = { baseUrl, serviceToken: "acceptance-contract-fixture-token" };
 
     const workspaces = await fetchWorkspaces(config);
     assert.equal(workspaces.kind, "ok", JSON.stringify(workspaces));
@@ -170,4 +180,14 @@ test("the browser acceptance fixture serves the actual Console operation client"
     assert.ok(isPlaytestingComparisonDecision(decision.data, expectedDecision));
     assert.equal(isPlaytestingComparisonDecision(decision.data, { ...expectedDecision, workspaceId: "fixture/other" }), false);
     assert.equal(isPlaytestingComparisonDecision(decision.data, { ...expectedDecision, expectedVersion: 2 }), false);
+});
+
+test("Usage acceptance telemetry proves the complete MCP zero-call interval", { timeout: 30_000 }, async (t) => {
+    const baseUrl = await startAcceptanceFixture(t, "openlit-usage-fixture.ts", { AUTODEV_OPENLIT_USAGE_FIXTURE_PORT: "0" });
+    const client = new OpenLITUsageClient({ baseUrl, serviceToken: "acceptance-contract-fixture-token" });
+    const snapshot = await client.query({ range: "24H", values: {} });
+    assert.equal(snapshot.kind, "ok", JSON.stringify(snapshot));
+    assert.equal(snapshot.data.metrics.mcpCalls, 0);
+    assert.deepEqual(snapshot.data.metrics.mcpCallsByServer, []);
+    assert.equal(snapshot.data.metrics.mcpCallsByServerPartial, false);
 });

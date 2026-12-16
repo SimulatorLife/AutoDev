@@ -307,6 +307,90 @@ test("AutoDev CI ships reusable validation profiles separate from consumer targe
     assert.match(gates, /node-version-file: \.node-version/);
 });
 
+test("Console acceptance path filtering handles large diffs and fails open on Git errors", async () => {
+    const block = extractRunBlocks(await readWorkflow("gates.yml")).find(({ body }) => body.includes("PR_BASE_SHA"));
+    assert.ok(block);
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-console-filter-"));
+    try {
+        const output = path.join(directory, "output");
+        const mockGit = String.raw`git() {
+    case "$1" in
+        cat-file) return 0 ;;
+        diff)
+            case "$DIFF_MODE" in
+                large)
+                    printf '%s\n' 'console/changed.ts'
+                    for ((i = 0; i < 10000; i++)); do printf 'docs/file-%d.md\n' "$i"; done
+                    ;;
+                unrelated) printf '%s\n' 'docs/README.md' ;;
+                failed) return 128 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+`;
+        for (const [mode, expected] of [
+            ["large", "true"],
+            ["unrelated", "false"],
+            ["failed", "true"]
+        ]) {
+            await writeFile(output, "");
+            const result = spawnSync("bash", ["-s"], {
+                input: mockGit + block.body,
+                encoding: "utf8",
+                env: {
+                    ...process.env,
+                    EVENT_NAME: "pull_request",
+                    PR_BASE_SHA: "base",
+                    PR_HEAD_SHA: "head",
+                    DIFF_MODE: mode,
+                    GITHUB_OUTPUT: output
+                }
+            });
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal((await readFile(output, "utf8")).trim(), `console=${expected}`, mode);
+        }
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("agent invocation accepts a long valid comment without a pipefail race", async () => {
+    const block = extractRunBlocks(await readWorkflow("agent-invoke.yml")).find(({ body }) => body.includes("normalized_comment="));
+    assert.ok(block);
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-agent-comment-"));
+    try {
+        const output = path.join(directory, "output");
+        const setup = String.raw`gh() { printf '%s\n' '{}'; }
+jq() {
+    case "$2" in
+        '.headRefName // empty') printf '%s\n' 'test-branch' ;;
+        '.headRefOid // empty') printf '%s\n' 'test-sha' ;;
+        '.title // empty') printf '%s\n' 'Test title' ;;
+        *) return 1 ;;
+    esac
+}
+RAW_COMMENT="$(
+    printf '%s\n' '@claude task'
+    for ((i = 0; i < 10000; i++)); do printf 'context line %d\n' "$i"; done
+)"
+`;
+        const result = spawnSync("bash", ["-s"], {
+            input: setup + block.body,
+            encoding: "utf8",
+            env: { ...process.env, AGENT_NAME: "claude", PR_NUMBER: "1", REPOSITORY: "example/repo", GITHUB_OUTPUT: output }
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const context = await readFile(output, "utf8");
+        assert.match(context, /additional_context<<EOF\ntask\ncontext line 0\n/u);
+        assert.match(context, /context line 9999\nEOF\n/u);
+        assert.match(context, /head_sha=test-sha/u);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("Gates provisions host test dependencies even when an independent check fails", async () => {
     const workflow = await readWorkflow("gates.yml");
     for (const id of ["setup-uv", "install-chromium", "install-codegraphcontext"]) {

@@ -147,7 +147,7 @@ jobs:
               '
             )"
 
-            if ! printf '%s' "${normalized_comment}" | grep -qE "^${mention}([[:space:]]|$)"; then
+            if ! grep -qE "^${mention}([[:space:]]|$)" <<< "${normalized_comment}"; then
               echo "Comment does not start with ${mention} after optional marker lines; aborting." >&2
               exit 1
             fi

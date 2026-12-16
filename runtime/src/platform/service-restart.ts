@@ -18,6 +18,11 @@ import {
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
+import {
+    ControlApiUnavailableError,
+    readControlApiConfig,
+    verifyControlApiCompatibility
+} from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 
 import {
     isRuntimeSourceGenerationName,
@@ -92,6 +97,11 @@ export interface ServiceRestartOptions {
     readonly readyDelayMs: number;
 }
 
+export type RouterControlApiReadiness =
+    | { readonly kind: "ready" }
+    | { readonly kind: "unavailable"; readonly reason: string }
+    | { readonly kind: "incompatible"; readonly reason: string };
+
 export interface ServiceRestartDependencies {
     readonly launchd: Pick<LaunchdClient, "isLoaded" | "print" | "bootout" | "bootstrap" | "enable">;
     readonly fileExists: (filePath: string) => boolean;
@@ -123,6 +133,11 @@ export interface ServiceRestartDependencies {
   merely starting.
   */
     readonly ensureUsageStack: () => Promise<boolean>;
+    /**
+  Verify the authenticated Control API operations that the Console requires.
+  Temporary backend failures are retried before the Console is bootstrapped.
+  */
+    readonly verifyControlApi: () => Promise<RouterControlApiReadiness>;
     /**
   Attempt zero-downtime generation activation against an already-running Router ingress.
   Returns `"activated"` (generation cut over or already active), `"unavailable"`
@@ -197,13 +212,12 @@ function serviceSpecs(options: ServiceRestartOptions): readonly ServiceSpec[] {
 Which service has to be serving before another one may be reloaded.
 
 The Console reads the Model Router's private Control API when it starts and
-refuses to serve traffic without it, so the Router has to be answering
-before the Console's job is bootstrapped. Reloading the two back to back
-races that dependency: the Console starts while the Router is still
-binding its ports, spends its own startup budget waiting, exits, and only
-comes back after launchd's throttle interval — long after the installer's
-readiness budget is gone, so the install reports a failure for a stack that
-is in fact healthy.
+refuses to serve traffic without it, so the Router's authenticated operations
+must be compatible before the Console's job is bootstrapped. HTTP readiness
+alone does not prove that the Control API can serve the operations the Console
+reads. Reloading the two back to back races that dependency: the Console starts
+against an incomplete API, spends its own startup budget retrying, exits, and
+only comes back after launchd's throttle interval.
 */
 const SERVICE_DEPENDENCIES: Partial<Record<ManagedServiceLabel, ManagedServiceLabel>> = {
     [CONSOLE_SERVICE_LABEL]: LABEL_MODEL_ROUTER
@@ -339,6 +353,21 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
             } catch (error) {
                 writeErrorLine(`the OpenLIT and ClickHouse Usage services are not serving: ${errorText(error)}`);
                 return false;
+            }
+        },
+        verifyControlApi: async () => {
+            try {
+                await verifyControlApiCompatibility(readControlApiConfig(options.repositoryRoot), undefined, {
+                    timeoutMs: 1000,
+                    retryDelayMs: 1
+                });
+                return { kind: "ready" };
+            } catch (error) {
+                if (error instanceof ControlApiUnavailableError) {
+                    const reason = /^The configured AutoDev Control API could not be reached \((.+)\)\./u.exec(error.message)?.[1] ?? error.message;
+                    return { kind: "unavailable", reason };
+                }
+                return { kind: "incompatible", reason: errorMessage(error) };
             }
         },
         tryActivateRouterGeneration: async (restartOptions) => {
@@ -771,8 +800,27 @@ answer.
 */
 function checkService(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions, spec: ServiceSpec): Promise<ServiceCheck> {
     // Each attempt observes the same job, so the attempts are sequential.
+    let controlApiFailure: string | null = null;
     const checkAttempt = async (currentAttempt: number): Promise<ServiceCheck> => {
-        if (await dependencies.probe(spec.probe, spec.jsonBody)) return confirmOwner(dependencies, spec);
+        if (await dependencies.probe(spec.probe, spec.jsonBody)) {
+            if (spec.label === LABEL_MODEL_ROUTER) {
+                const controlApi = await dependencies.verifyControlApi();
+                if (controlApi.kind === "incompatible") {
+                    return {
+                        ready: false,
+                        reason: `Control API is incompatible: ${controlApi.reason}`,
+                        stderrPath: null
+                    };
+                }
+                if (controlApi.kind === "unavailable") {
+                    controlApiFailure = controlApi.reason;
+                } else {
+                    return confirmOwner(dependencies, spec);
+                }
+            } else {
+                return confirmOwner(dependencies, spec);
+            }
+        }
         const isLastAttempt = currentAttempt + 1 >= options.readyAttempts;
         if (isLastAttempt || currentAttempt % JOB_STATE_EVERY_ATTEMPTS === 0) {
             const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
@@ -781,7 +829,10 @@ function checkService(dependencies: ServiceRestartDependencies, options: Service
             if (isLastAttempt)
                 return {
                     ready: false,
-                    reason: `did not become ready within ${options.readyAttempts * options.readyDelayMs}ms${retryingReason(job)}`,
+                    reason:
+                        controlApiFailure === null
+                            ? `did not become ready within ${options.readyAttempts * options.readyDelayMs}ms${retryingReason(job)}`
+                            : `Control API did not become compatible within ${options.readyAttempts * options.readyDelayMs}ms (${controlApiFailure})`,
                     stderrPath: job.stderrPath
                 };
         }

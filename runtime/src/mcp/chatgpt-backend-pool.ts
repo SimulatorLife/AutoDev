@@ -56,6 +56,7 @@ import { z } from "zod";
 
 import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
+import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
@@ -94,7 +95,8 @@ import {
     type GoalToolAttempt,
     goalToolAttempt,
     hasOverlappingFilesystemMutation,
-    hostedCommandRejoinKey,
+    hostedCommandRequestDigest,
+    hostedCommandSubmissionIdentity,
     isTaskPinActiveWork,
     type PendingChangeAttribution,
     recordGoalCommandResult,
@@ -124,7 +126,13 @@ import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, has
 import { chatgptGoalMutationOutputSchema, type ChatgptGoalScope, GOAL_CONTINUE_TOOL, goalBindingDigests } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
-import { type CommandResult, commandResultSchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
+import {
+    type CommandResult,
+    commandResultSchema,
+    HOSTED_COMMAND_SUBMISSION_KEY,
+    hostedCommandSubmissionKeySchema,
+    isGoalEvidenceCommand
+} from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
 import {
     collectNativeTaskEvidence,
@@ -199,7 +207,11 @@ typed receipt before the tunnel would cut it off. The task keeps running; the
 same call from the same conversation waits on that same task again, so a
 retry never starts a second run and a dropped connection loses nothing.
 */
-const HOSTED_RESPONSE_BUDGET_MS = 100_000;
+const HOSTED_RESPONSE_BUDGET_MS = 8000;
+// A short approved command (including bounded settlement) can still use
+// the ordinary request path. Do not pin every fast Git inspection merely
+// because the interactive receipt budget is much shorter than its deadline.
+const HOSTED_ASYNC_COMMAND_TIMEOUT_MS = 30_000;
 /**
 The `_meta` key of a hosted receipt for a command still running.
 */
@@ -282,7 +294,7 @@ function hostedCommandRunningResult(tool: string, run: HostedCommandRun, progres
                 type: "text",
                 text:
                     `commands__${tool} is still running (${state}). It continues without this request. ` +
-                    `Call commands__${tool} again with the same arguments to keep waiting for this same run and receive its result; ` +
+                    `Call commands__${tool} again with the same idempotencyKey and arguments to retrieve this run's result; ` +
                     "no second run is started. Do not report a result until one is returned."
             }
         ],
@@ -708,7 +720,7 @@ interface LiveBackend {
     /**
   Only the trusted Commands frontend can supply an approved deadline.
   */
-    commandTimeoutMs?(tool: string): number | undefined;
+    commandTimeoutMs?(tool: string, arguments_?: unknown): number | undefined;
     readonly hostedRecovery?: CommandsServer["hostedRecovery"];
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
@@ -741,6 +753,9 @@ interface TaskPin {
 }
 
 interface HostedCommandRequest {
+    readonly submissionKey: string;
+    readonly requestDigest: string;
+    readonly startedAt: number;
     readonly backend: LiveBackend;
     readonly toolName: string;
     readonly parameters: JsonRecord;
@@ -1075,11 +1090,11 @@ class PooledBackendController {
                         undefined,
                         pin
                     );
-                    await pin.changeCaptureSettlement;
                     if (isHosted && isRecord(reply.result)) {
                         const index = this.hostedIndex();
                         if (index) this.persistHostedResult(index, backend, task.taskId, reply.result);
                     }
+                    await pin.changeCaptureSettlement;
                 } catch {
                     // A background settle must not fail the task that triggered it.
                 }
@@ -1640,7 +1655,7 @@ class PooledBackendController {
     }
 
     private rejoinHostedCommand(index: HostedCommandIndex, persisted: DurableHostedCommandEntry, request: HostedCommandRequest): JsonRecord {
-        const { backend, toolName, id, goalCommand, signal } = request;
+        const { backend, toolName, id, goalCommand, signal, parameters } = request;
         let recovered = persisted;
         if (["preparing", "creating", "working"].includes(persisted.status)) {
             if (!backend.hostedRecovery) return errorResponse(id, "Hosted native recovery is unavailable.", -32_603);
@@ -1654,7 +1669,7 @@ class PooledBackendController {
             }
             recovered = outcome.entry;
             if (outcome.status === "working") {
-                const deadlineMs = backend.commandTimeoutMs?.(toolName);
+                const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments);
                 return {
                     jsonrpc: "2.0",
                     id,
@@ -1678,7 +1693,6 @@ class PooledBackendController {
         }
         if (recovered.submissionId) backend.hostedRecovery?.acknowledgeHostedTask(recovered.submissionId, toolName);
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
-        index.consume(recovered.key, recovered.taskId);
         return hostedSettledResponse(id, recovered.settledResult, recovered.taskId, recovered.createdAt);
     }
 
@@ -1695,6 +1709,7 @@ class PooledBackendController {
         const createdAt = Date.now();
         const preparation: DurableHostedCommandEntry = {
             key,
+            requestDigest: request.requestDigest,
             owner,
             toolName,
             taskId: "",
@@ -1739,7 +1754,7 @@ class PooledBackendController {
         // No native dispatch may occur before durable preparation and authorization.
         if (!this.canCreateTask()) return { kind: "reply", response: errorResponse(id, "Backend task retention capacity unavailable") };
         if (!backend.hostedRecovery) return { kind: "reply", response: errorResponse(id, "Hosted native admission identity unavailable.", -32_603) };
-        const deadlineMs = backend.commandTimeoutMs?.(toolName) ?? 900_000;
+        const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments) ?? 900_000;
         const intent = this.prepareHostedCommand(index, key, request, deadlineMs);
         const created = await this.sendRawRequest(
             backend,
@@ -1761,8 +1776,7 @@ class PooledBackendController {
             // A validated invalid-arguments response is a pre-admission rejection.
             // Retain all ambiguous acknowledgements until independently reconciled.
             if (isRecord(created.error) && created.error.code === -32_602) {
-                const rejected = index.reconcileNative(intent, backend.hostedRecovery);
-                if (rejected.status === "settled") index.consume(key, rejected.entry.taskId);
+                index.reconcileNative(intent, backend.hostedRecovery);
             }
             return { kind: "reply", response: created };
         }
@@ -1781,12 +1795,36 @@ class PooledBackendController {
         return { kind: "created", taskId, pin };
     }
 
+    private hostedWaitRemaining(startedAt: number): number {
+        return Math.max(0, Math.ceil(this.hostedResponseBudgetMs - (performance.now() - startedAt)));
+    }
+
+    private hostedPendingResponse(request: HostedCommandRequest, taskId: string, createdAt: number, phase?: string): JsonRecord {
+        const { backend, toolName, id, parameters } = request;
+        const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments);
+        return {
+            jsonrpc: "2.0",
+            id,
+            result: hostedCommandRunningResult(
+                toolName,
+                { status: "working", taskId, createdAt },
+                {
+                    elapsedMs: Math.max(0, Date.now() - createdAt),
+                    ...(phase !== undefined && { phase }),
+                    ...(deadlineMs !== undefined && { deadlineMs })
+                }
+            )
+        };
+    }
+
     private async hostedCommandCall(request: HostedCommandRequest): Promise<JsonRecord> {
-        const { backend, toolName, parameters, id, owner, changeCapture } = request;
+        const { backend, toolName, id, owner, changeCapture, submissionKey, requestDigest, startedAt } = request;
+        if (request.signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
         const index = this.hostedIndex();
         if (!index) throw new Error("Hosted command recovery index is unavailable.");
-        const startedAt = performance.now();
-        const key = hostedCommandRejoinKey(owner, toolName, parameters.arguments);
+        const key = hostedCommandSubmissionIdentity(owner, submissionKey);
+        // Validate before following any in-memory creation or task pin.
+        const persisted = index.lookupSubmission(key, requestDigest, owner, toolName);
         const discardRejoinCapture = () => {
             if (!changeCapture || changeCapture.handedOff) return;
             changeCapture.handedOff = true;
@@ -1805,22 +1843,36 @@ class PooledBackendController {
         if (creation) {
             discardRejoinCapture();
         } else {
-            const persisted = index.read().get(key);
             if (persisted) {
                 discardRejoinCapture();
-                if (persisted.owner !== owner || persisted.toolName !== toolName)
-                    return errorResponse(id, "Hosted command recovery identity mismatch.", -32_603);
                 return this.rejoinHostedCommand(index, persisted, request);
             }
             creation = this.createHostedCommandTask(index, key, request);
             this.hostedCommandCreations.set(key, creation);
+            const pendingCreation = creation;
+            // The hosted request does not own the lifetime of native admission.
+            // Keep concurrent retries single-flighted until it actually settles.
+            void afterSettled(pendingCreation, () => {
+                if (this.hostedCommandCreations.get(key) === pendingCreation) this.hostedCommandCreations.delete(key);
+            });
         }
-        let outcome: HostedCommandCreationOutcome;
-        try {
-            outcome = await creation;
-        } finally {
-            if (this.hostedCommandCreations.get(key) === creation) this.hostedCommandCreations.delete(key);
+        if (!(await didSettleWithin(creation, this.hostedWaitRemaining(startedAt), request.signal))) {
+            if (request.signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+            const retained = index.read().get(key);
+            if (!retained || retained.owner !== owner || retained.toolName !== toolName || !retained.submissionId) {
+                return errorResponse(id, "Native command admission is unverified; no retry was started.", -32_603);
+            }
+            // A durable submission identifies the eventual native task even
+            // before its creation acknowledgement arrives. Do not imply that
+            // the subprocess started, and do not abandon the admission fence.
+            return this.hostedPendingResponse(
+                request,
+                retained.submissionId.replaceAll("-", ""),
+                retained.createdAt,
+                "Native admission acknowledgement pending; command start is not yet confirmed."
+            );
         }
+        const outcome = await creation;
         if (outcome.kind === "reply") return outcome.response;
         return this.waitHostedCommand(index, key, request, { taskId: outcome.taskId, pin: outcome.pin, startedAt });
     }
@@ -1835,11 +1887,10 @@ class PooledBackendController {
             readonly startedAt: number;
         }
     ): Promise<JsonRecord> {
-        const { backend, toolName, id, sessionId, owner, signal } = request;
+        const { backend, toolName, id, sessionId, owner, signal, parameters } = request;
         const { taskId, pin, startedAt } = run;
         const budget = new AbortController();
-        const remainingMs = this.hostedResponseBudgetMs - (performance.now() - startedAt);
-        const timer = setTimeout(() => budget.abort(), Math.max(0, remainingMs));
+        const timer = setTimeout(() => budget.abort(), this.hostedWaitRemaining(startedAt));
         timer.unref();
         try {
             const waitSignal = signal ? AbortSignal.any([signal, budget.signal]) : budget.signal;
@@ -1849,34 +1900,25 @@ class PooledBackendController {
                 { taskId },
                 id,
                 sessionId,
-                commandRequestTimeout(this.toolCallTimeoutMs, backend.commandTimeoutMs?.(toolName)),
+                commandRequestTimeout(this.toolCallTimeoutMs, backend.commandTimeoutMs?.(toolName, parameters.arguments)),
                 owner,
                 waitSignal,
                 pin
             );
             if (budget.signal.aborted && !signal?.aborted) {
-                const deadlineMs = backend.commandTimeoutMs?.(toolName);
-                return {
-                    jsonrpc: "2.0",
-                    id,
-                    result: hostedCommandRunningResult(
-                        toolName,
-                        { status: "working", taskId, createdAt: pin.createdAt },
-                        {
-                            elapsedMs: Date.now() - pin.createdAt,
-                            ...(pin.statusMessage !== undefined && { phase: pin.statusMessage }),
-                            ...(deadlineMs !== undefined && { deadlineMs })
-                        }
-                    )
-                };
+                return this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage);
             }
             if (signal?.aborted || !isRecord(reply.result)) return reply;
-            await pin.changeCaptureSettlement;
-            // Persist settlement before consuming the delivery mapping.
+            // The native terminal outcome is authoritative. Persist it
+            // before waiting for ancillary attribution or sending a reply.
             this.persistHostedResult(index, backend, taskId, reply.result);
+            if (pin.changeCaptureSettlement && !(await didSettleWithin(pin.changeCaptureSettlement, this.hostedWaitRemaining(startedAt), signal))) {
+                if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+                return this.hostedPendingResponse(request, taskId, pin.createdAt, "Command result retained; final attribution settlement pending.");
+            }
+            await pin.changeCaptureSettlement;
             if (signal?.aborted) return reply;
             this.hostedCommandTasks.delete(key);
-            index.consume(key, taskId);
             return hostedSettledResponse(id, reply.result, taskId, pin.createdAt);
         } finally {
             clearTimeout(timer);
@@ -2088,7 +2130,28 @@ class PooledBackendController {
         for (const tool of rawTools) {
             if (!isRecord(tool) || typeof tool.name !== "string" || !this.allowed.has(tool.name) || seen.has(tool.name)) continue;
             seen.add(tool.name);
-            collected.push(tool);
+            if (
+                this.spec.kind === "stdio" &&
+                this.spec.server === MCP_SERVER_COMMANDS &&
+                !this.name.startsWith("local.") &&
+                isRecord(tool.inputSchema) &&
+                tool.inputSchema.type === "object"
+            ) {
+                const { $schema: _, ...submissionSchema } = z.toJSONSchema(hostedCommandSubmissionKeySchema);
+                collected.push({
+                    ...tool,
+                    description: `${typeof tool.description === "string" ? tool.description : ""} Hosted commands with an approved timeout over 30 seconds require idempotencyKey; use a new key for an intentional rerun. Native MCP Tasks do not take this argument.`,
+                    inputSchema: {
+                        ...tool.inputSchema,
+                        properties: {
+                            ...(isRecord(tool.inputSchema.properties) && tool.inputSchema.properties),
+                            [HOSTED_COMMAND_SUBMISSION_KEY]: submissionSchema
+                        }
+                    }
+                });
+            } else {
+                collected.push(tool);
+            }
         }
         return collected;
     }
@@ -2616,6 +2679,7 @@ changes the tool reply.
             isGoalMutation,
             isGoalControlBackend
         } = options;
+        const startedAt = performance.now();
         if (graphWorkspace !== undefined) this.ensureCodeGraphWorkspace?.(graphWorkspace);
         const graphLease = graphWorkspace === undefined ? undefined : this.acquireCodeGraphReadLease?.(graphWorkspace);
         try {
@@ -2651,32 +2715,20 @@ changes the tool reply.
                     goalCommand,
                     changeCapture ?? undefined
                 );
-            // Only hosted ChatGPT requests carry the tunnel deadline;
-            // local clients wait on their own terms.
-            const isHostedCommand =
-                !this.name.startsWith("local.") &&
-                chatgptConversationKey(parameters?._meta) !== null &&
-                owner !== null &&
-                parameters?.task === undefined &&
-                ((backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs ||
-                    this.hostedIndex()
-                        ?.read()
-                        .has(hostedCommandRejoinKey(owner, toolName, forwardedParameters?.arguments)) === true);
             let response =
-                isHostedCommand && forwardedParameters
-                    ? await this.hostedCommandCall({
-                          backend,
-                          toolName,
-                          parameters: forwardedParameters,
-                          id,
-                          sessionId,
-                          owner,
-                          signal,
-                          invocation,
-                          ...(goalCommand && { goalCommand }),
-                          ...(changeCapture && { changeCapture })
-                      })
-                    : await sendToolCall(backend);
+                (await this.dispatchHostedCommand({
+                    startedAt,
+                    backend,
+                    toolName,
+                    parameters: forwardedParameters,
+                    id,
+                    sessionId,
+                    owner,
+                    signal,
+                    invocation,
+                    ...(goalCommand && { goalCommand }),
+                    ...(changeCapture && { changeCapture })
+                })) ?? (await sendToolCall(backend));
             response = await this.retryAfterXacpxGenerationLost(response, backend, sendToolCall, signal);
             response = this.offlineXacpxUnavailableResponse(response, id, toolName, parameters);
             this.verifyCodeGraphToolResponse(graphWorkspace, toolName, response, graphLease);
@@ -2687,6 +2739,43 @@ changes the tool reply.
         } finally {
             graphLease?.release();
         }
+    }
+
+    private dispatchHostedCommand(
+        request: Omit<HostedCommandRequest, "submissionKey" | "requestDigest" | "owner" | "parameters"> & {
+            readonly owner: string | null;
+            readonly parameters: JsonRecord | null;
+        }
+    ): Promise<JsonRecord> | JsonRecord | null {
+        const { owner, parameters, backend, toolName, id } = request;
+        if (
+            owner === null ||
+            parameters === null ||
+            parameters.task !== undefined ||
+            this.name.startsWith("local.") ||
+            chatgptConversationKey(parameters._meta) === null
+        ) {
+            return null;
+        }
+        const deadline = backend.commandTimeoutMs?.(toolName, parameters.arguments);
+        if (deadline === undefined) return null;
+        const arguments_ = parameters.arguments;
+        const hasSubmissionKey = isRecord(arguments_) && Object.hasOwn(arguments_, HOSTED_COMMAND_SUBMISSION_KEY);
+        if (!hasSubmissionKey && deadline <= HOSTED_ASYNC_COMMAND_TIMEOUT_MS) return null;
+        const submissionKey = hostedCommandSubmissionKeySchema.safeParse(
+            isRecord(arguments_) ? arguments_[HOSTED_COMMAND_SUBMISSION_KEY] : undefined
+        );
+        if (!submissionKey.success) {
+            return errorResponse(id, "A valid idempotencyKey is required for a hosted command submission; no command was started.", -32_602);
+        }
+        const { [HOSTED_COMMAND_SUBMISSION_KEY]: _submission, ...commandArguments } = arguments_ as JsonRecord;
+        return this.hostedCommandCall({
+            ...request,
+            owner,
+            parameters: { ...parameters, arguments: commandArguments },
+            submissionKey: submissionKey.data,
+            requestDigest: hostedCommandRequestDigest(owner, toolName, commandArguments)
+        });
     }
 
     private offlineXacpxStartupResponse(id: JsonRpcId, toolName: string, parameters: JsonRecord | null, message: string): JsonRecord | null {
@@ -2730,7 +2819,7 @@ changes the tool reply.
         if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && XACPX_WATCH_TOOLS.has(toolName)) {
             return Math.max(this.toolCallTimeoutMs, XACPX_WATCH_POOL_TIMEOUT_MS);
         }
-        return commandRequestTimeout(this.toolCallTimeoutMs, targetBackend.commandTimeoutMs?.(toolName));
+        return commandRequestTimeout(this.toolCallTimeoutMs, targetBackend.commandTimeoutMs?.(toolName, parameters?.arguments));
     }
 
     private async retryAfterXacpxGenerationLost(

@@ -4521,16 +4521,17 @@ test(
             // An ungated run's hosted outcome: its result, or -- on a host too
             // loaded to settle within the budget -- the same run rejoined until
             // it settles. The gated runs below prove the budget boundary itself.
-            const settledRun = async (pending: ReturnType<typeof callPrimary>) => {
-                let reply = await pending;
+            const testCall = (idempotencyKey: string) => ({ name: "commands__test", arguments: { idempotencyKey } });
+            const settledRun = async (key: string) => {
+                let reply = await callPrimary(testCall(key), undefined, { timeout: 30_000 });
                 for (let rejoins = 0; (reply.structuredContent as { status?: string } | undefined)?.status === "running"; rejoins++) {
                     assert.ok(rejoins < 5, JSON.stringify(reply));
-                    reply = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
+                    reply = await callPrimary(testCall(key), undefined, { timeout: 30_000 });
                 }
                 return reply;
             };
             const start = performance.now();
-            const execution = settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const execution = settledRun("first-ungated");
             void execution.catch(() => undefined);
             const status = await callInspector({
                 name: "commands__git_status",
@@ -4548,7 +4549,7 @@ test(
             assert.match(JSON.stringify(result), /approved-command-completed/u);
             assert.ok(performance.now() - start >= 1500);
             // The actual mutation guard must settle, not merely allow inspection.
-            const followup = await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const followup = await settledRun("second-ungated");
             assert.notEqual(followup.isError, true, JSON.stringify(followup));
             assert.match(JSON.stringify(followup), /approved-command-completed/u);
 
@@ -4607,21 +4608,22 @@ test(
                     JSON.stringify(receipt)
                 );
                 assert.match(JSON.stringify(receipt.content), /approved \d+s deadline/u);
-                assert.match(JSON.stringify(receipt.content), /call commands__test again with the same arguments/iu);
+                assert.match(JSON.stringify(receipt.content), /call commands__test again with the same idempotencyKey and arguments/iu);
                 return meta!.taskId!;
             };
-            const firstReceipt = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const firstReceipt = receiptOf(await callPrimary(testCall("gated"), undefined, { timeout: 30_000 }));
             // The goal checks recorded for that one run.
             const runChecks = () =>
                 goals.get(deadlineBinding).goal!.observedChecks.filter((check) => check.name === "test" && check.executionId === firstReceipt);
             const dropping = await connect();
-            const dropped = inConversation(dropping, "command-deadline-conv")({ name: "commands__test", arguments: {} }, undefined, {
+            const dropped = inConversation(dropping, "command-deadline-conv")(testCall("gated"), undefined, {
                 timeout: 30_000
             });
             void dropped.catch(() => undefined);
             await delay(300);
             await dropping.close();
-            assert.equal(receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })), firstReceipt);
+            const rejoined = await callPrimary(testCall("gated"), undefined, { timeout: 30_000 });
+            assert.equal(receiptOf(rejoined), firstReceipt);
             assert.equal(runs(), runsBefore + 1);
             // Every receipt for the run observes one goal check, not one per call.
             const pendingChecks = runChecks();
@@ -4631,7 +4633,9 @@ test(
                 JSON.stringify(goals.get(deadlineBinding).goal!.observedChecks)
             );
             writeFileSync(hostedRelease, "");
-            const recovered = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
+            const recovered = await settledRun("gated");
+            const repeated = await settledRun("gated");
+            assert.deepEqual(repeated.structuredContent, recovered.structuredContent, "terminal retrieval must not consume the execution");
             assert.notEqual(recovered.isError, true, JSON.stringify(recovered));
             assert.match(JSON.stringify(recovered), /approved-command-completed/u);
             assert.equal(runs(), runsBefore + 1);
@@ -4657,21 +4661,21 @@ test(
             // call's reply does not authorize another command invocation.
             const beforeCancel = runs();
             const cancelling = new AbortController();
-            const cancelledCall = callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000, signal: cancelling.signal });
+            const cancelledCall = callPrimary(testCall("cancelled"), undefined, { timeout: 30_000, signal: cancelling.signal });
             void cancelledCall.catch(() => undefined);
             await delay(1000);
             cancelling.abort();
             await delay(500);
-            const cancelledHosted = await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const cancelledHosted = await settledRun("cancelled");
             assert.partialDeepStrictEqual(cancelledHosted.structuredContent, { commandId: "test", status: "cancelled", cleanupVerified: true });
             const cancelledId = (cancelledHosted.structuredContent as { executionId?: string }).executionId;
             assert.ok(cancelledId);
             assert.notEqual(cancelledId, firstReceipt);
             assert.equal(runs(), beforeCancel + 1, "rejoining a cancelled execution cannot launch another command");
-            const afterCancel = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const afterCancel = receiptOf(await callPrimary(testCall("after-cancel"), undefined, { timeout: 30_000 }));
             assert.notEqual(afterCancel, cancelledId, "a new call after result collection may start a new execution");
             writeFileSync(hostedRelease, "");
-            const releasedRun = await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const releasedRun = await settledRun("after-cancel");
             assert.match(JSON.stringify(releasedRun), /approved-command-completed/u);
             rmSync(hostedRelease);
             rmSync(hostedGate);

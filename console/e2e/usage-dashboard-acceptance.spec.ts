@@ -155,11 +155,19 @@ for (const width of [390, 768, 2048]) {
             items.map((item) => {
                 const [label, bar, value] = Array.from(item.children) as [HTMLElement, HTMLElement, HTMLElement];
                 const range = document.createRange();
-                range.selectNodeContents(label);
+                // Inline links yield multiple Range rectangles even on the same
+                // visual line. Measure text fragments and group their vertical
+                // positions rather than counting link boxes as additional lines.
+                const fragments: DOMRect[] = [];
+                const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+                    range.selectNodeContents(node);
+                    fragments.push(...Array.from(range.getClientRects()));
+                }
                 const rect = label.getBoundingClientRect();
                 return {
-                    textFits: Array.from(range.getClientRects()).every((line) => line.right <= rect.right + 1 && line.bottom <= rect.bottom + 1),
-                    lines: range.getClientRects().length,
+                    textFits: fragments.every((line) => line.right <= rect.right + 1 && line.bottom <= rect.bottom + 1),
+                    lines: new Set(fragments.map((line) => Math.round(line.top))).size,
                     barLeft: bar.getBoundingClientRect().left,
                     barWidth: bar.getBoundingClientRect().width,
                     unusedWidth: item.getBoundingClientRect().right - value.getBoundingClientRect().right

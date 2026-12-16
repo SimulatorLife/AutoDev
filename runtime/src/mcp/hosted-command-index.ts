@@ -14,6 +14,7 @@ import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/pri
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
 import { commandNotAdmittedResult, type DurableCommandTaskStore } from "./command-task-store.ts";
+import { commandResultSchema } from "./commands-catalogue.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -28,6 +29,13 @@ const hostedGoalAdmissionSchema = z.strictObject({
 const hostedCommandEntrySchema = z
     .strictObject({
         key: z.string().regex(/^[a-f0-9]{64}$/u),
+        // Older on-disk records predate explicit caller submission keys.
+        // Their original key is the request digest and is safely adopted
+        // under the directory lease before a replacement can be admitted.
+        requestDigest: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/u)
+            .optional(),
         owner: z.string().min(1),
         toolName: z.string().min(1),
         taskId: z.string(),
@@ -79,7 +87,19 @@ function nativeCancellationResult(toolName: string, createdAt: number): JsonReco
 }
 
 function isRetained(entry: DurableHostedCommandEntry, now: number): boolean {
-    return entry.status === "preparing" || entry.status === "creating" || entry.status === "working" || entry.expiresAt > now;
+    if (entry.status === "preparing" || entry.status === "creating" || entry.status === "working" || entry.expiresAt > now) return true;
+    // A missing or uncertain settlement must not become permission to
+    // replay the original submission merely because a retention timer ran.
+    const envelope = CallToolResultSchema.safeParse(entry.settledResult);
+    const result = commandResultSchema.safeParse(envelope.success ? envelope.data.structuredContent : undefined);
+    return (
+        entry.status === "settled" &&
+        (!result.success ||
+            result.data.commandId !== entry.toolName ||
+            result.data.cleanupVerified !== true ||
+            result.data.status === "running" ||
+            result.data.status === "infrastructure_error")
+    );
 }
 
 export class HostedCommandIndex {
@@ -146,9 +166,46 @@ export class HostedCommandIndex {
         return result;
     }
 
+    /**
+    Bind a caller's explicit submission identity to its canonical request.
+    A pre-cutover durable receipt must be recovered, not bypassed by a new
+    key. Only the protected index lease may migrate that record's key.
+    */
+    lookupSubmission(key: string, requestDigest: string, owner: string, toolName: string): DurableHostedCommandEntry | undefined {
+        const find = (entries: Map<string, DurableHostedCommandEntry>): DurableHostedCommandEntry | undefined => {
+            const existing = entries.get(key);
+            if (existing && (existing.owner !== owner || existing.toolName !== toolName || existing.requestDigest !== requestDigest)) {
+                throw new Error("Command submission key is already bound to a different request.");
+            }
+            return existing;
+        };
+        const current = this.read();
+        const existing = find(current);
+        if (existing) return existing;
+        const prior = current.get(requestDigest);
+        let recovered: DurableHostedCommandEntry | undefined;
+        if (prior && prior.requestDigest === undefined) {
+            this.mutate((entries) => {
+                recovered = find(entries);
+                if (recovered) return false;
+                const original = entries.get(requestDigest);
+                if (!original || original.requestDigest !== undefined) return false;
+                if (original.owner !== owner || original.toolName !== toolName) throw new Error("Command recovery scope mismatch.");
+                recovered = { ...original, key, requestDigest };
+                entries.delete(requestDigest);
+                entries.set(key, recovered);
+                return true;
+            });
+        }
+        return recovered;
+    }
+
     upsert(entry: DurableHostedCommandEntry): void {
         this.mutate((entries) => {
             const previous = entries.get(entry.key);
+            if (previous && previous.requestDigest !== entry.requestDigest) {
+                throw new Error("Command submission request identity changed.");
+            }
             if (
                 previous &&
                 (entry.status === "preparing" || entry.status === "creating") &&
@@ -230,19 +287,6 @@ export class HostedCommandIndex {
         this.settle(task.taskId, result);
         recovery.acknowledgeHostedTask(entry.submissionId, entry.toolName);
         return { status: "settled", entry: { ...recovered, status: "settled", settledResult: result } };
-    }
-
-    consume(key: string, expectedTaskId: string, expectedSubmissionId?: string): void {
-        this.mutate((entries) => {
-            const entry = entries.get(key);
-            if (
-                !entry ||
-                entry.taskId !== expectedTaskId ||
-                ((entry.status === "creating" || entry.status === "preparing") && entry.submissionId !== expectedSubmissionId)
-            )
-                return false;
-            return entries.delete(key);
-        });
     }
 
     settle(taskId: string, settledResult: JsonRecord): void {

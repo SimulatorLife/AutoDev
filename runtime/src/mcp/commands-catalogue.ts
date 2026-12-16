@@ -25,6 +25,13 @@ const commandName = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u);
 An option's name, and the placeholder that refers to it in an argument.
 */
 const parameterName = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,31}$/u);
+export const HOSTED_COMMAND_SUBMISSION_KEY = "idempotencyKey";
+export const hostedCommandSubmissionKeySchema = z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/u)
+    .describe("Unique key for a new hosted command submission; reuse the same key and arguments only to recover that execution.");
 /**
 One argument element. A NUL byte is rejected outright: it truncates a C
 string, so an argument carrying one would not reach the program the
@@ -470,6 +477,13 @@ const commandDefinitionSchema = z
         for (const issue of argumentTemplateIssues(definition)) context.addIssue({ code: "custom", ...issue });
     })
     .superRefine((definition, context) => {
+        if (Object.hasOwn(definition.parameters, HOSTED_COMMAND_SUBMISSION_KEY)) {
+            context.addIssue({
+                code: "custom",
+                path: ["parameters", HOSTED_COMMAND_SUBMISSION_KEY],
+                message: "The hosted command submission key is reserved for execution identity."
+            });
+        }
         if (definition.cacheScope && definition.executionClass !== "validation") {
             context.addIssue({
                 code: "custom",

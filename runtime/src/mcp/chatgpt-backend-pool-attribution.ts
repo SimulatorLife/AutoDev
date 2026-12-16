@@ -747,22 +747,33 @@ function canonicalJsonValue(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(canonicalJsonValue);
     if (value !== null && typeof value === "object") {
         const record = value as Record<string, unknown>;
-        const sorted: Record<string, unknown> = {};
-        for (const key of Object.keys(record).sort(compareStrings)) {
-            const entry = record[key];
-            if (entry !== undefined) sorted[key] = canonicalJsonValue(entry);
-        }
-        return sorted;
+        return Object.fromEntries(
+            Object.keys(record)
+                .sort(compareStrings)
+                .filter((key) => record[key] !== undefined)
+                .map((key) => [key, canonicalJsonValue(record[key])])
+        );
     }
     return value;
 }
 
 /**
-Compute a stable owner+tool+arguments rejoin digest for a hosted Commands task.
+Compute a canonical request digest independently of the caller's submission
+key. This also identifies persisted pre-cutover admission records.
 */
-export function hostedCommandRejoinKey(owner: string, toolName: string, arguments_: unknown): string {
+export function hostedCommandRequestDigest(owner: string, toolName: string, arguments_: unknown): string {
     return createHash("sha256")
         .update(JSON.stringify([owner, toolName, canonicalJsonValue(arguments_ ?? {})]))
+        .digest("hex");
+}
+
+/**
+A submission key is scoped to its authorized caller, not its arguments:
+reusing it for a different command or arguments must conflict, never launch.
+*/
+export function hostedCommandSubmissionIdentity(owner: string, submissionKey: string): string {
+    return createHash("sha256")
+        .update(JSON.stringify(["hosted-submission", owner, submissionKey]))
         .digest("hex");
 }
 

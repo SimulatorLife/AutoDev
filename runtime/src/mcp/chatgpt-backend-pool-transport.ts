@@ -23,6 +23,7 @@ import { requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
+import { RUN_SCRIPT_COMMAND_ID } from "./command-scripts.ts";
 import { type ExcludedInput, isGoalEvidenceCommand } from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
 import type * as McpTelemetry from "./mcp-telemetry.ts";
@@ -36,7 +37,7 @@ type JsonRecord = Record<string, unknown>;
 const PROCESS_KILL_GRACE_MS = 5000;
 
 export interface PooledLiveBackend {
-    commandTimeoutMs?(tool: string): number | undefined;
+    commandTimeoutMs?(tool: string, arguments_?: unknown): number | undefined;
     readonly hostedRecovery?: CommandsServer["hostedRecovery"];
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
@@ -112,7 +113,7 @@ async function connectSdkTransportBackend(
     client: Transport,
     closeServer: () => Promise<void>,
     failureMessage: string,
-    commandTimeoutMs?: (tool: string) => number | undefined,
+    commandTimeoutMs?: (tool: string, arguments_?: unknown) => number | undefined,
     hostedRecovery?: CommandsServer["hostedRecovery"]
 ): Promise<PooledLiveBackend> {
     let closing: Promise<void> | undefined;
@@ -360,7 +361,13 @@ export async function connectCommandsInMemoryBackend(
         client,
         () => running.close(),
         "Commands transport closed",
-        (tool) => effective.get(tool)?.timeoutMs,
+        (tool, toolArguments) => {
+            if (tool !== RUN_SCRIPT_COMMAND_ID) return effective.get(tool)?.timeoutMs;
+            if (isRecord(toolArguments) && typeof toolArguments.script === "string") {
+                return resolved.scripts.get(toolArguments.script)?.timeoutMs;
+            }
+            return resolved.scripts.size > 0 ? Math.max(...Array.from(resolved.scripts.values(), (script) => script.timeoutMs)) : undefined;
+        },
         running.server.hostedRecovery
     );
 }

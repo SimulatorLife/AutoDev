@@ -16,8 +16,8 @@ import {
     type PlaytestBatchCancellationReason,
     type PlaytestComparison,
     type PlaytestJsonValue,
-    PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_BATCH_CANCELLATION_REASONS,
+    PLAYTESTS_COMPARISON_SCHEMA,
     type PlaytestSessionReference,
     REVIEW_EVIDENCE_STATUS_VALUES
 } from "@simulatorlife/autodev-core";
@@ -128,7 +128,12 @@ owner disposition before the client presents a successful mutation.
 */
 export function isPlaytestingComparisonDecision(
     value: unknown,
-    expected: { readonly workspaceId: string; readonly comparisonId: string; readonly expectedVersion: number; readonly disposition: "hold" | "promote" }
+    expected: {
+        readonly workspaceId: string;
+        readonly comparisonId: string;
+        readonly expectedVersion: number;
+        readonly disposition: "hold" | "promote";
+    }
 ): value is PlaytestComparison {
     return (
         isRecord(value) &&

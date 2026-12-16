@@ -1098,6 +1098,11 @@ export interface ChatgptGoalUpdateOptions {
   where that observation could not be completed.
   */
     readonly workspaceRevisions?: Readonly<Record<string, string | null>>;
+    /**
+  Trusted evidence snapshot captured before completion-time observations.
+  Changes to the goal's validation evidence or mutation fence require a new observation.
+  */
+    readonly workspaceRevisionSnapshot?: string;
     readonly workspaceRevisionFailure?: CommandInputObservationFailure;
     readonly now?: number;
 }
@@ -1459,6 +1464,17 @@ export function goalChecksRequiringRevision(goal: Pick<ChatgptGoal, "observedChe
                 check.source === "gateway_command" && check.outcome === "passed" && !isGoalCheckStale(check) && check.workspaceRevision !== undefined
         )
         .toArray();
+}
+
+/**
+Bind asynchronous revision observations to the exact latest evidence and
+mutation fence they were collected against. The store recomputes this
+under its writer lock, not from an agent-supplied completion report.
+*/
+export function goalRevisionObservationSnapshot(goal: Pick<ChatgptGoal, "id" | "lastWorkspaceMutationAt" | "observedChecks">): string {
+    const checks = latestGoalChecks(goal.observedChecks);
+    const ordered = Array.from(checks.values()).sort(compareGoalChecks);
+    return sha256Hex(canonical([goal.id, goal.lastWorkspaceMutationAt, ordered]));
 }
 
 function isGoalCheckStale(check: ChatgptGoalObservedCheck): boolean {
@@ -2013,24 +2029,28 @@ Mark passing command observations stale when the workspace no longer has
 the input revision they were measured against.
 */
 function refreshObservationFreshness(goal: ChatgptGoal, options: ChatgptGoalUpdateOptions, nowIso: string): ChatgptGoal {
-    if (options.workspaceRevisionFailure === "observation_capacity") {
-        return { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure };
-    }
     const revisions = options.workspaceRevisions;
-    if (revisions === undefined) return goal;
+    const isCapacityLimited = options.workspaceRevisionFailure === "observation_capacity";
+    if (revisions === undefined) {
+        return isCapacityLimited ? { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure } : goal;
+    }
+    if (options.workspaceRevisionSnapshot !== undefined && options.workspaceRevisionSnapshot !== goalRevisionObservationSnapshot(goal)) {
+        throw new Error("Goal validation evidence changed during input observation; retry completion against the current evidence.");
+    }
+    const observedChecks = new Set(goalChecksRequiringRevision(goal).map((check) => check.id));
     const isUnobserved = Object.values(revisions).includes(null);
     return {
         ...goal,
         workspaceRevisionFailure: options.workspaceRevisionFailure ?? (isUnobserved ? goal.workspaceRevisionFailure : undefined),
-        observedChecks: goal.observedChecks.map((check) =>
-            check.source === "gateway_command" &&
-            check.outcome === "passed" &&
-            !check.stale &&
-            check.workspaceRevision !== undefined &&
-            check.workspaceRevision !== (revisions[workspaceExclusionKey(check.workspaceExclusions)] ?? null)
-                ? { ...check, stale: true, invalidatedAt: nowIso }
-                : check
-        )
+        observedChecks: goal.observedChecks.map((check) => {
+            if (!observedChecks.has(check.id)) return check;
+            const key = workspaceExclusionKey(check.workspaceExclusions);
+            // A capacity-limited pass may have proved some coverage sets
+            // before reaching the limit. Preserve its measured results,
+            // leave unmeasured sets pending reobservation, and hold completion.
+            if (isCapacityLimited && !Object.hasOwn(revisions, key)) return check;
+            return check.workspaceRevision === (revisions[key] ?? null) ? check : { ...check, stale: true, invalidatedAt: nowIso };
+        })
     };
 }
 

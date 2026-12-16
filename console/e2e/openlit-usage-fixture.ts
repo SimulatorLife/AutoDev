@@ -99,6 +99,15 @@ the breakdown is internally consistent with the count it sits beside.
 function observedWidgets(): readonly UsageWidget[] {
     return [
         {
+            // Complete zero-call evidence must reconcile with the global total.
+            key: "mcp-calls",
+            querySucceeded: true,
+            observed: true,
+            partial: false,
+            rows: [{ calls: "0" }],
+            valuePath: "0.calls"
+        },
+        {
             // The durable MCP read answered for the range and saw no calls, so a
             // server the live ledger has not served either reads "No calls
             // observed" rather than unobserved.
@@ -684,7 +693,10 @@ const server = createServer((request, response) => {
         respond(requestedScope(body), response);
     });
 });
-server.listen(PORT, "127.0.0.1");
+server.listen(PORT, "127.0.0.1", () => {
+    const address = server.address();
+    if (address && typeof address !== "string") process.send?.({ port: address.port });
+});
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => server.close(() => process.exit(0)));

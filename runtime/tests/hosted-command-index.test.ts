@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { hostedCommandRequestDigest, hostedCommandSubmissionIdentity } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
 import { DurableCommandTaskStore, observeCurrentOwnerStart } from "../src/mcp/command-task-store.ts";
 import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
 
@@ -31,7 +32,6 @@ test("write-ahead submission survives a restart before task acknowledgement and 
     assert.deepEqual(recovered.read().get(original.key), original);
     assert.throws(() => recovered.upsert(intent()), /already has a durable recovery record/u);
     assert.throws(() => recovered.upsert({ ...original, submissionId: randomUUID(), taskId: "foreign", status: "working" }), /identity changed/u);
-    recovered.consume(original.key, "", randomUUID());
     assert.deepEqual(recovered.read().get(original.key), original);
     const working = { ...original, taskId: "native-task", status: "working" as const };
     recovered.upsert(working);
@@ -40,10 +40,95 @@ test("write-ahead submission survives a restart before task acknowledgement and 
     recovered.settle(working.taskId, result);
     const settled = new HostedCommandIndex(file);
     assert.deepEqual(settled.read().get(original.key)?.settledResult, result);
-    settled.consume(original.key, "other-task");
+    // Reading terminal results is non-destructive across gateway instances.
+    assert.deepEqual(new HostedCommandIndex(file).read().get(original.key)?.settledResult, result);
     assert.equal(settled.read().get(original.key)?.status, "settled");
-    settled.consume(original.key, working.taskId);
-    assert.equal(settled.read().size, 0);
+    assert.throws(() => settled.upsert(intent()), /already has a durable recovery record/u);
+});
+
+test("submission identity is scoped independently of canonical request content", () => {
+    assert.equal(
+        hostedCommandRequestDigest("owner", "test", { paths: ["tests/a.ts"], options: { b: 2, a: 1 } }),
+        hostedCommandRequestDigest("owner", "test", { options: { a: 1, b: 2 }, paths: ["tests/a.ts"] })
+    );
+    assert.notEqual(hostedCommandRequestDigest("owner", "test", {}), hostedCommandRequestDigest("owner", "build", {}));
+    assert.notEqual(hostedCommandRequestDigest("owner", "test", {}), hostedCommandRequestDigest("owner", "test", JSON.parse('{"__proto__":{}}')));
+    assert.notEqual(hostedCommandSubmissionIdentity("owner", "key"), hostedCommandSubmissionIdentity("other", "key"));
+    assert.notEqual(hostedCommandSubmissionIdentity("owner", "key"), hostedCommandSubmissionIdentity("owner", "new-key"));
+});
+
+test("explicit submission identity is scoped, immutable and distinct from a deliberate rerun", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-explicit-key-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const original = { ...intent(), requestDigest: "b".repeat(64) };
+    const { key, requestDigest, owner, toolName } = original;
+    assert.equal(index.lookupSubmission(key, requestDigest, owner, toolName), undefined);
+    index.upsert(original);
+    const taskId = original.submissionId!.replaceAll("-", "");
+    index.upsert({ ...original, taskId, status: "working" });
+    const result = {
+        content: [{ type: "text", text: "terminal result" }],
+        structuredContent: { commandId: toolName, status: "succeeded", cleanupVerified: true }
+    };
+    index.settle(taskId, result);
+    for (let retry = 0; retry < 2; retry++) {
+        const recovered = new HostedCommandIndex(file).lookupSubmission(key, requestDigest, owner, toolName);
+        assert.equal(recovered?.taskId, taskId);
+        assert.deepEqual(recovered?.settledResult, result);
+    }
+    assert.throws(() => index.lookupSubmission(key, "c".repeat(64), owner, toolName), /different request/u);
+    assert.throws(() => index.lookupSubmission(key, requestDigest, "foreign", toolName), /different request/u);
+    assert.throws(() => index.lookupSubmission(key, requestDigest, owner, "build"), /different request/u);
+    const newKey = "d".repeat(64);
+    assert.equal(index.lookupSubmission(newKey, requestDigest, owner, toolName), undefined);
+    index.upsert({ ...intent(newKey), requestDigest });
+    assert.equal(index.read().size, 2);
+});
+
+test("pre-cutover durable records are adopted under the new key without launching another submission", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-key-migration-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const original = intent();
+    index.upsert(original);
+    const key = "b".repeat(64);
+    const recovered = index.lookupSubmission(key, original.key, original.owner, original.toolName);
+    assert.deepEqual(recovered, { ...original, key, requestDigest: original.key });
+    const replacement = new HostedCommandIndex(file);
+    assert.equal(replacement.read().has(original.key), false);
+    assert.deepEqual(replacement.lookupSubmission(key, original.key, original.owner, original.toolName), recovered);
+    assert.equal(replacement.read().size, 1);
+});
+
+test("expired verified results are collectible but unknown settlement cannot expire into permission to replay", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-expired-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const original = { ...intent(), requestDigest: "b".repeat(64), taskId: "task", status: "settled" as const };
+    const result = { content: [{ type: "text", text: "unknown outcome" }], structuredContent: { status: "infrastructure_error" } };
+    index.upsert({ ...original, settledResult: result });
+    assert.deepEqual(index.lookupSubmission(original.key, original.requestDigest, original.owner, original.toolName)?.settledResult, result);
+    const verified = {
+        ...original,
+        key: "c".repeat(64),
+        settledResult: {
+            ...result,
+            structuredContent: {
+                commandId: "test",
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false,
+                cleanupVerified: true
+            }
+        }
+    };
+    index.upsert(verified);
+    assert.equal(index.read().has(verified.key), false);
+    assert.equal(index.read().has(original.key), true);
 });
 
 test("corrupt, empty and malformed hosted recovery evidence refuses admission without replacing the evidence", () => {

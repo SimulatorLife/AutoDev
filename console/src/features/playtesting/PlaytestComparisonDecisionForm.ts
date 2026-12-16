@@ -70,7 +70,12 @@ export function PlaytestComparisonDecisionForm({ workspaceId, comparison, enable
             if (
                 !response.ok ||
                 payload.kind !== "ok" ||
-                !isPlaytestingComparisonDecision(updated, { workspaceId, comparisonId: current.comparisonId, expectedVersion: current.version, disposition })
+                !isPlaytestingComparisonDecision(updated, {
+                    workspaceId,
+                    comparisonId: current.comparisonId,
+                    expectedVersion: current.version,
+                    disposition
+                })
             ) {
                 setMessage(
                     typeof payload.message === "string"

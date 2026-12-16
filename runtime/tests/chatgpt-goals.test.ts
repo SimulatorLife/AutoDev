@@ -17,6 +17,7 @@ import {
     createChatgptGoalStore,
     goalBindingDigests,
     goalChecksRequiringRevision,
+    goalRevisionObservationSnapshot,
     MAX_GOAL_COMMAND_LENGTH,
     parseChatgptGoalCommand,
     summarizeGoalEvidence,
@@ -2889,7 +2890,10 @@ test("completion is model-directed: asserted criteria complete docs-only goals, 
 });
 
 test("goal coverage keys are independent of declaration order but preserve exclusion kinds", () => {
-    const left = [{ path: "tmp", kind: "directory" }, { path: ".pnpm-store", kind: "isolated" }] as const;
+    const left = [
+        { path: "tmp", kind: "directory" },
+        { path: ".pnpm-store", kind: "isolated" }
+    ] as const;
     assert.equal(workspaceExclusionKey(left), workspaceExclusionKey([...left].reverse()));
     assert.notEqual(workspaceExclusionKey(left), workspaceExclusionKey([{ path: "tmp", kind: "isolated" }, left[1]]));
     assert.notEqual(workspaceExclusionKey(left), workspaceExclusionKey([left[0]]));
@@ -2930,6 +2934,106 @@ test("completion observes only the latest eligible run of each check and scope",
     assert.equal(evidence.outstanding.length, 1);
     assert.equal(evidence.outstanding[0]?.scope, "paths=a.test.ts");
     assert.equal(goal.observedChecks.length, 5);
+});
+
+test("goal completion refuses revision observations collected before a concurrent check or mutation", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-revision-snapshot-"));
+    const store = createChatgptGoalStore(path.join(root.path, "goals"));
+    const criteria = ["Verify the input"];
+    store.set(BINDING_A, chatgptGoalSetInputSchema.parse({ ...setInput, acceptanceCriteria: criteria }));
+    const initial = store.get(BINDING_A).goal!;
+    const at = (offset: number) => new Date(Date.parse(initial.createdAt) + offset).toISOString();
+    const revision = "a".repeat(64);
+    const record = (name: string, offset: number) =>
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name,
+            outcome: "passed",
+            workspaceRevision: revision,
+            startedAt: at(offset),
+            observedAt: at(offset + 1)
+        });
+    record("test", 10);
+    const before = store.get(BINDING_A).goal!;
+    const oldSnapshot = goalRevisionObservationSnapshot(before);
+    const testId = before.observedChecks[0]!.id;
+    const request = (key: string, snapshot: string) =>
+        store.update(
+            BINDING_A,
+            chatgptGoalUpdateInputSchema.parse({
+                expectedRevision: 1,
+                idempotencyKey: key,
+                status: "completion_requested",
+                completionReport: completionReport(criteria, { observations: [testId] })
+            }),
+            {
+                hasActiveWork: false,
+                workspaceRevisions: { [workspaceExclusionKey(undefined)]: revision },
+                workspaceRevisionSnapshot: snapshot
+            }
+        );
+    record("lint", 20);
+    assert.throws(() => request("snapshot-concurrent-check", oldSnapshot), /evidence changed during input observation/u);
+    const next = store.get(BINDING_A).goal!;
+    assert.equal(next.status, "open");
+    const newSnapshot = goalRevisionObservationSnapshot(next);
+    store.recordWorkspaceMutation(BINDING_A, { observedAt: at(30) });
+    assert.throws(() => request("snapshot-concurrent-mutation", newSnapshot), /evidence changed during input observation/u);
+    assert.equal(store.get(BINDING_A).goal?.status, "open");
+});
+
+test("capacity-limited completion retains measured unaffected checks without certifying unmeasured coverage", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-partial-capacity-"));
+    const store = createChatgptGoalStore(path.join(root.path, "goals"));
+    const criteria = ["Verify the inputs"];
+    store.set(BINDING_A, chatgptGoalSetInputSchema.parse({ ...setInput, acceptanceCriteria: criteria }));
+    const initial = store.get(BINDING_A).goal!;
+    const at = (offset: number) => new Date(Date.parse(initial.createdAt) + offset).toISOString();
+    const revision = "a".repeat(64);
+    const names = ["test", "lint", "typecheck"];
+    for (const [index, name] of names.entries()) {
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name,
+            outcome: "passed",
+            workspaceRevision: revision,
+            workspaceExclusions: [{ path: `output-${name}`, kind: "directory" }],
+            startedAt: at(index * 10 + 1),
+            observedAt: at(index * 10 + 2)
+        });
+    }
+    const before = store.get(BINDING_A).goal!;
+    const [testCheck, lintCheck] = before.observedChecks;
+    assert.ok(testCheck && lintCheck);
+    const options = {
+        hasActiveWork: true,
+        workspaceRevisionSnapshot: goalRevisionObservationSnapshot(before),
+        workspaceRevisionFailure: "observation_capacity" as const,
+        workspaceRevisions: {
+            [workspaceExclusionKey(testCheck.workspaceExclusions)]: revision,
+            [workspaceExclusionKey(lintCheck.workspaceExclusions)]: "b".repeat(64)
+        }
+    };
+    const held = store.update(
+        BINDING_A,
+        chatgptGoalUpdateInputSchema.parse({
+            expectedRevision: 1,
+            idempotencyKey: "partial-capacity-held",
+            status: "completion_requested",
+            completionReport: completionReport(criteria, { observations: [testCheck.id] })
+        }),
+        options
+    );
+    assert.equal(held.goalStatus, "open");
+    assert.equal(held.workspaceRevisionFailure, "observation_capacity");
+    assert.deepEqual(
+        store.get(BINDING_A).goal?.observedChecks.map(({ name, stale }) => [name, stale]),
+        [
+            ["test", false],
+            ["lint", true],
+            ["typecheck", false]
+        ]
+    );
 });
 
 test("completion waits for settled work and current evidence, then records the gateway's observations", () => {

@@ -29,6 +29,8 @@ for (const width of VIEWPORT_WIDTHS) {
         for (const routePath of REPRESENTATIVE_ROUTES) {
             await page.goto(routePath);
             const grids = page.locator("[data-stat-grid]");
+            // Usage fills its grid after the asynchronous telemetry read.
+            await expect(grids.first(), `${routePath} should render a stat grid`).toBeVisible();
             const gridCount = await grids.count();
             expect(gridCount, `${routePath} should render a stat grid`).toBeGreaterThan(0);
 

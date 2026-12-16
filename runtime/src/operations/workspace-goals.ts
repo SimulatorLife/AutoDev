@@ -38,6 +38,7 @@ import {
     GOAL_CONTINUATION_PERMIT_LIMIT,
     GOAL_CONTINUE_TOOL,
     goalChecksRequiringRevision,
+    goalRevisionObservationSnapshot,
     requestContinuationInputSchema,
     requestContinuationOutputSchema,
     summarizeGoalEvidence,
@@ -451,8 +452,14 @@ async function inspectGoalCompletion(
         };
     const observe = context.observeWorkspaceRevision;
     if (!observe) return { hasActiveWork: false };
+    const workspaceRevisionSnapshot = goal ? goalRevisionObservationSnapshot(goal) : undefined;
     const freshPasses = goal ? goalChecksRequiringRevision(goal) : [];
-    if (freshPasses.length === 0) return { hasActiveWork: false, workspaceRevisions: {} };
+    if (freshPasses.length === 0)
+        return {
+            hasActiveWork: false,
+            workspaceRevisions: {},
+            ...(workspaceRevisionSnapshot && { workspaceRevisionSnapshot })
+        };
 
     const exclusionSets = new Map<string, readonly ExcludedInput[]>(
         freshPasses.map((check) => [workspaceExclusionKey(check.workspaceExclusions), check.workspaceExclusions ?? []])
@@ -473,6 +480,8 @@ async function inspectGoalCompletion(
     if (await didExhaustObservationCapacity(exclusionSets[Symbol.iterator]())) {
         return {
             hasActiveWork: true,
+            workspaceRevisions,
+            ...(workspaceRevisionSnapshot && { workspaceRevisionSnapshot }),
             workspaceRevisionFailure: "observation_capacity"
         };
     }
@@ -488,6 +497,7 @@ async function inspectGoalCompletion(
     return {
         hasActiveWork: false,
         workspaceRevisions,
+        ...(workspaceRevisionSnapshot && { workspaceRevisionSnapshot }),
         ...(workspaceRevisionFailure && { workspaceRevisionFailure })
     };
 }
