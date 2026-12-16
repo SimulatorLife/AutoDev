@@ -423,7 +423,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
                 "generatedOutputs": [
                     {
                         "path": "console/.next",
@@ -507,7 +507,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
                 "requiresPackageRegistry": true,
                 "allowsLocalListening": true,
                 "generatedOutputs": [
@@ -566,7 +566,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
                 "generatedOutputs": [
                     {
                         "path": ".eslintcache",
@@ -665,7 +665,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
                 "generatedOutputs": [
                     {
                         "path": "node_modules/.pnpm-task-run-state-v1",
@@ -777,7 +777,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
-                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": ["tmp", ".cocoindex_code", ".pnpm-store", "jscpd-report"],
                 "generatedOutputs": [
                     {
                         "path": "node_modules/.pnpm-task-run-state-v1",
@@ -828,6 +828,10 @@
                 "generatedOutputs": [
                     {
                         "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    },
+                    {
+                        "path": "jscpd-report",
                         "kind": "directory"
                     }
                 ],

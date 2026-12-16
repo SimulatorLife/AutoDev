@@ -8,7 +8,7 @@
     "console",
     "json"
   ],
-  "output": "./tmp/",
+  "output": "./jscpd-report/",
   "noColors": true,
   "noTips": true,
   "failOnEmpty": true,
@@ -37,6 +37,7 @@
     "**/build/**",
     "**/coverage/**",
     "**/tmp/**",
+    "**/jscpd-report/**",
     "**/generated/**",
     "**/fixtures/**",
     "**/*.snap",

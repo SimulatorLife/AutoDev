@@ -498,23 +498,18 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 commandId,
                                 definition.executionClass,
                                 () =>
-                                    runWithDependencyState(
-                                        grant.scope.dependencyStateRoot,
-                                        commandId,
-                                        definition,
-                                        invocation.selection,
-                                        (isDependencyRepair) =>
-                                            runApprovedCommand(
-                                                commandId,
-                                                definition,
-                                                invocation.argv,
-                                                { ...grant.scope, isDependencyRepair },
-                                                runSignal,
-                                                (pid) => lease.noteCommand(pid),
-                                                cleanupUncertain,
-                                                lease.supervisorDescriptor,
-                                                onProgress
-                                            )
+                                    runWithDependencyState(grant.scope.dependencyStateRoot, definition, invocation.selection, (isDependencyRepair) =>
+                                        runApprovedCommand(
+                                            commandId,
+                                            definition,
+                                            invocation.argv,
+                                            { ...grant.scope, isDependencyRepair },
+                                            runSignal,
+                                            (pid) => lease.noteCommand(pid),
+                                            cleanupUncertain,
+                                            lease.supervisorDescriptor,
+                                            onProgress
+                                        )
                                     ),
                                 {
                                     metadata: context.mcp?._meta,

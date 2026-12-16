@@ -780,8 +780,8 @@ function confinedDependencyEnvironment(cache: string, isHostInstall: boolean, is
         // Explicit installation must check the real dependency layout even
         // when the manifest and lockfile match an earlier installation.
         ...(isPnpmInstall && { pnpm_config_optimistic_repeat_install: "false" }),
-        // Only a known interrupted/failed install needs pnpm's native repair
-        // mode; normal full and filtered installs never force a rebuild.
+        // Only a full install following an interrupted/failed install uses
+        // native repair mode; filtered installs always retain their scope.
         ...(isPnpmInstall && isRepair && { pnpm_config_force: "true" })
     };
 }

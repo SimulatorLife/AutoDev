@@ -31,8 +31,9 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { z } from "zod";
 
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { runWithDependencyState } from "../src/mcp/command-dependency-state.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
-import { resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
+import { type CommandSelection, resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
@@ -2529,11 +2530,12 @@ async function exercisePnpmStoreMigration(t: TestContext, isHostSandbox: boolean
     };
     const workspace = scope.workspace;
     const manifest = path.join(workspace, "package.json");
+    const fixtureScript = "node -e \"require('fixture-package'); console.log('script-ran')\"";
     const rootPackage = {
         name: "install-fixture",
         private: true,
         dependencies: { "fixture-package": "file:./dependency" },
-        scripts: { verify: "node -e \"require('fixture-package'); console.log('script-ran')\"" }
+        scripts: { verify: fixtureScript, build: fixtureScript }
     };
     writeFileSync(manifest, JSON.stringify(rootPackage));
     writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - child\nstoreDir: .pnpm-store\n");
@@ -2569,18 +2571,31 @@ async function exercisePnpmStoreMigration(t: TestContext, isHostSandbox: boolean
     const projectSecret = path.join(workspace, ".env");
     writeFileSync(projectSecret, "project secret");
 
-    const run = async (definition: CommandDefinition, argv: readonly string[], isDependencyRepair = false) => {
-        if (isHostSandbox) return runApprovedCommand("fixture", definition, argv, { ...scope, isDependencyRepair }, AbortSignal.timeout(45_000));
-        const result = native(definition, argv, isDependencyRepair);
-        return { status: result.status === 0 ? "succeeded" : "failed", stdout: result.stdout, stderr: result.stderr };
-    };
+    const dependencyStateRoot = path.join(root, "dependency-state");
+    mkdirSync(dependencyStateRoot, { mode: 0o700 });
+    const incomplete = path.join(dependencyStateRoot, "incomplete");
+    const run = (definition: CommandDefinition, argv: readonly string[], selection: CommandSelection | null = null) =>
+        runWithDependencyState(dependencyStateRoot, definition, selection, async (isDependencyRepair) => {
+            if (isHostSandbox) return runApprovedCommand("fixture", definition, argv, { ...scope, isDependencyRepair }, AbortSignal.timeout(45_000));
+            const result = native(definition, argv, isDependencyRepair);
+            return {
+                commandId: "fixture",
+                status: result.status === 0 ? "succeeded" : "failed",
+                exitCode: result.status,
+                durationMs: 0,
+                stdout: result.stdout ?? "",
+                stderr: result.stderr ?? "",
+                outputTruncated: false
+            };
+        });
     const migrated = await run(install, literalArguments(install));
     assert.equal(migrated.status, "succeeded", migrated.stdout + migrated.stderr);
     assert.ok(readFileSync(modules, "utf8").includes(path.join(workspace, ".pnpm-store")));
     assert.equal(existsSync(oldArtifact), false);
     assert.equal(readFileSync(projectSecret, "utf8"), "project secret");
 
-    const scoped = await run(install, resolveCommandInvocation(install, { workspaces: ["child"] }, workspace).argv);
+    const filtered = resolveCommandInvocation(install, { workspaces: ["child"] }, workspace);
+    const scoped = await run(install, filtered.argv, filtered.selection);
     assert.equal(scoped.status, "succeeded", scoped.stdout + scoped.stderr);
     const repeated = await run(install, literalArguments(install));
     assert.equal(repeated.status, "succeeded", repeated.stdout + repeated.stderr);
@@ -2593,14 +2608,37 @@ async function exercisePnpmStoreMigration(t: TestContext, isHostSandbox: boolean
     assert.equal(checked.status, "succeeded", checked.stdout + checked.stderr);
     assert.match(checked.stdout, /script-ran/u);
 
-    // Simulate a failed installation that left its metadata intact but lost
-    // an installed file. Explicit native repair must restore the real tree.
+    // An interrupted install leaves recovery state even if the dependencies
+    // a build needs are intact. Neither a real build nor a filtered install
+    // may be blocked by that state.
+    await assert.rejects(
+        runWithDependencyState(dependencyStateRoot, install, null, () => Promise.reject(new Error("interrupted install"))),
+        /interrupted install/u
+    );
+    const build = installedCommands().build!;
+    const buildArguments = literalArguments(build);
+    const built = await run(build, buildArguments);
+    assert.equal(built.status, "succeeded", built.stdout + built.stderr);
+    assert.match(built.stdout, /script-ran/u);
+    const filteredRetry = await run(install, filtered.argv, filtered.selection);
+    assert.equal(filteredRetry.status, "succeeded", filteredRetry.stdout + filteredRetry.stderr);
+    assert.ok(existsSync(incomplete));
+
+    // If the interrupted install did lose a package file, the command must
+    // report its actual failure. Explicit native repair restores the tree.
     const installedFile = realpathSync(path.join(workspace, "node_modules", "fixture-package", "index.js"));
     assert.ok(installedFile.startsWith(path.join(workspace, "node_modules", ".pnpm") + path.sep));
     rmSync(installedFile);
-    const repaired = await run(install, literalArguments(install), true);
+    const brokenBuild = await run(build, buildArguments);
+    assert.equal(brokenBuild.status, "failed");
+    assert.doesNotMatch(brokenBuild.stdout, /script-ran/u);
+    assert.ok(existsSync(incomplete));
+    const repaired = await run(install, literalArguments(install));
     assert.equal(repaired.status, "succeeded", repaired.stdout + repaired.stderr);
     assert.equal(readFileSync(installedFile, "utf8"), "module.exports = 7;\n");
+    assert.equal(existsSync(incomplete), false);
+    const rebuilt = await run(build, buildArguments);
+    assert.equal(rebuilt.status, "succeeded", rebuilt.stdout + rebuilt.stderr);
 
     const lockfile = path.join(workspace, "pnpm-lock.yaml");
     const before = readFileSync(lockfile, "utf8");

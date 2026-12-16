@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +16,13 @@ import {
     workspaceDigestFromRevision,
     type WorkspaceRevisionObservation
 } from "../src/mcp/command-input-revision.ts";
-import { type CommandDefinition, defaultCommandArguments } from "../src/mcp/commands-catalogue.ts";
+import {
+    type CommandDefinition,
+    defaultCommandArguments,
+    excludedInputsOf,
+    parseCommandCatalogueText,
+    resolveProfileCommands
+} from "../src/mcp/commands-catalogue.ts";
 import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 
 function defaultArguments(definition: CommandDefinition): string[] {
@@ -162,6 +168,66 @@ test("input observation hashes content and includes dirty and untracked files", 
         assert.notEqual(edited, before);
         writeFileSync(path.join(workspace, "untracked.ts"), "export {};");
         assert.notEqual(revision([workspace]), edited);
+    } finally {
+        dispose();
+    }
+});
+
+test("duplication reports are generated outputs, not isolated scratch or validation inputs", () => {
+    const repository = path.resolve(import.meta.dirname, "../..");
+    const scannerConfig = readFileSync(path.join(repository, ".jscpd.json"), "utf8");
+    const config = JSON.parse(scannerConfig) as { output: string; ignore: string[]; reporters: string[] };
+    const reportDirectory = path.posix.normalize(config.output).replace(/\/$/u, "");
+    const catalogueText = readFileSync(path.join(repository, "config/commands.json"), "utf8");
+    const commands = resolveProfileCommands(parseCommandCatalogueText(catalogueText), "autodev");
+    const duplicates = commands.duplicates!;
+    assert.ok(config.reporters.includes("json"));
+    assert.ok(config.ignore.includes(`**/${reportDirectory}/**`));
+    assert.ok(readFileSync(path.join(repository, ".gitignore"), "utf8").split(/\r?\n/u).includes(`/${reportDirectory}/`));
+    assert.ok(duplicates.isolatedPaths?.includes("tmp"));
+    assert.ok(duplicates.generatedOutputs?.some(({ path: output, kind }) => output === reportDirectory && kind === "directory"));
+    const validations = Object.values(commands).filter((definition) => definition.coalescing === "verified_inputs");
+    for (const definition of validations) {
+        if (definition === duplicates) continue;
+        assert.ok(definition.isolatedPaths?.includes(reportDirectory), definition.description);
+    }
+
+    const { workspace, dispose } = fixture();
+    try {
+        writeFileSync(path.join(workspace, ".jscpd.json"), scannerConfig);
+        mkdirSync(path.join(workspace, "src"));
+        writeFileSync(
+            path.join(workspace, "src", "source.ts"),
+            [
+                "export function summarize(values: readonly number[]) {",
+                "    let total = 0;",
+                "    let minimum = Infinity;",
+                "    let maximum = -Infinity;",
+                "    let count = 0;",
+                "    for (const value of values) {",
+                "        if (!Number.isFinite(value)) continue;",
+                "        total += value;",
+                "        minimum = Math.min(minimum, value);",
+                "        maximum = Math.max(maximum, value);",
+                "        count += 1;",
+                "    }",
+                "    const average = count === 0 ? null : total / count;",
+                "    return { total, minimum, maximum, count, average };",
+                "}",
+                ""
+            ].join("\n")
+        );
+        const exclusions = validations.map((definition) => excludedInputsOf(definition));
+        const before = exclusions.map((excluded) => revision([workspace], 1000, 100_000, excluded));
+        execFileSync(process.execPath, [path.join(repository, "node_modules/jscpd/run-jscpd.js"), "--", "src"], {
+            cwd: workspace,
+            stdio: "pipe"
+        });
+        const reportText = readFileSync(path.join(workspace, reportDirectory, "jscpd-report.json"), "utf8");
+        const report = JSON.parse(reportText) as { duplicates: unknown[] };
+        assert.ok(Array.isArray(report.duplicates));
+        const after = exclusions.map((excluded) => revision([workspace], 1000, 100_000, excluded));
+        assert.deepEqual(after, before);
     } finally {
         dispose();
     }

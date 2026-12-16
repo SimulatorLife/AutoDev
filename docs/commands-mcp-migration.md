@@ -186,15 +186,17 @@ launchd services and the live provider surfaces still carry the previous state.
   error` rather than implicitly installing dependencies. The broker marks an
   installation incomplete in private workspace-specific state before starting it
   under the exclusive lease; failure or interruption leaves the marker in place.
-  Validation commands remain available and use `verifyDepsBeforeRun: error`,
-  so pnpm still rejects stale manifest or lockfile state. Missing files needed
-  by a requested check surface through that check's own result. A passing
-  validation does not clear the marker, since one check cannot certify the
-  whole workspace dependency tree. Filtered installs and non-validation
-  workspace commands remain blocked until a full `install_dependencies({})`
-  succeeds. Only that recovery install enables pnpm's native force mode. The
-  selector does not grant control over package proxies or stores belonging to
-  another workspace.
+  The marker is recovery state, not a command admission restriction. All
+  commands, including builds, formatting, lint fixes and filtered installs,
+  remain available under their normal authorization and lease rules. Native
+  pnpm verification rejects stale manifest or lockfile state; missing files
+  needed by a command surface through its actual execution result. Neither
+  successful checks nor successful filtered retries clear a pre-existing
+  marker, since they cannot certify the whole dependency tree. A full
+  `install_dependencies({})` after an incomplete install enables pnpm's
+  native force mode and clears the marker on success. Ordinary filtered
+  installs do not force a workspace-wide repair. The selector does not grant
+  control over package proxies or stores belonging to another workspace.
 - **A regression suite can serve local IPC, and only that command can.** A
   validation command that declares `allowsLocalListening` (only `test` does)
   may bind, accept and connect on loopback TCP and on Unix sockets inside its
@@ -263,6 +265,12 @@ launchd services and the live provider surfaces still carry the previous state.
   `git_unstage` and `git_commit` (one canonical command per operation; see
   [§4](#4-declarative-catalogue-and-tool-interface)). The jscpd scans are validation operations using
   fixed project scripts, with no automatic code changes or threshold gate.
+  Both direct and scoped scans write their JSON reports under the root `jscpd-report/`
+  directory, which is ignored by Git and by the scanner itself. The Commands
+  catalogue declares that directory as a generated output of `duplicates` and
+  isolates it from other verified-input validation commands. `tmp/` remains
+  isolated, including for duplication scans; reports must not require access to
+  unrelated agent scratch or weaken confinement.
   The Commands MCP invokes the same `pnpm run knip` and `pnpm run knip:production`
   scripts as the workspace, forwarding workspace filters after `--`. Knip
   reports dead-code candidates without auto-deletion and retains normal exit

@@ -5,6 +5,7 @@ __pycache__/
 node_modules/
 .pnpm-store/
 tmp/
+/jscpd-report/
 .tmp
 .venv
 *.log
