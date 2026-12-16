@@ -274,13 +274,13 @@ the command writes (`file`/`directory`) or a path its confinement denies it
 entirely (`isolated`). A workspace digest is meaningful only together with
 the exclusions it was computed under.
 */
-export const excludedInputSchema = z.strictObject({
+const excludedInputSchema = z.strictObject({
     path: generatedOutputPathSchema,
     kind: z.enum(["file", "directory", "isolated"])
 });
 export type ExcludedInput = z.infer<typeof excludedInputSchema>;
-export const MAX_EXCLUDED_INPUTS = 32;
-export const MAX_TOOLCHAIN_COVERAGE_PATHS = 64;
+const MAX_EXCLUDED_INPUTS = 32;
+const MAX_TOOLCHAIN_COVERAGE_PATHS = 64;
 
 /**
 A workspace-relative input the coverage names. "." is the workspace root
@@ -1281,7 +1281,7 @@ export type CommandResult = z.infer<typeof commandResultSchema>;
 Canonical order for independently approved coverage sets. Order in a
 catalogue or persisted check is not part of its filesystem coverage.
 */
-export function canonicalExcludedInputs(inputs: readonly ExcludedInput[]): ExcludedInput[] {
+function canonicalExcludedInputs(inputs: readonly ExcludedInput[]): ExcludedInput[] {
     return [...inputs].sort((left, right) => compareStrings(left.path, right.path) || compareStrings(left.kind, right.kind));
 }
 

@@ -8,7 +8,6 @@
     // default entries. The entries below are files started by a path string
     // (hooks, spawned servers, shell scripts) rather than an import, which Knip
     // cannot follow. A trailing `!` marks a pattern as production code.
-    "ignore": ["tmp/**"],
     "ignoreIssues": {
         // PLAYTESTS_MAX_ANALYSIS_SESSIONS names the analyst-dispatch bound, which
         // is defined as never exceeding the batch review ceiling it aliases.
@@ -20,8 +19,7 @@
                 // Skill scripts are run directly by agents following the skill.
                 ".rulesync/skills/*/scripts/*.ts",
                 // Manually run benchmarks.
-                "scripts/*.ts",
-                "release-gate.js"
+                "scripts/*.ts"
             ],
             // Repository tooling and tests only; nothing here ships.
             "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.{ts,mjs}", "tests/**/*.ts"],

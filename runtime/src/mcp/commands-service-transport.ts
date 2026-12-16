@@ -4,7 +4,7 @@ import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-export const COMMANDS_SERVICE_TRANSPORT_VERSION = 1;
+const COMMANDS_SERVICE_TRANSPORT_VERSION = 1;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_AUTH_FRAME_BYTES = 8192;
 const TRAILING_CARRIAGE_RETURN_PATTERN = /\r$/u;

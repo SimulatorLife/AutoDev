@@ -106,7 +106,7 @@ interface ActiveCommand {
     cancelling: boolean;
 }
 
-export interface GitHubPushAuthorization {
+interface GitHubPushAuthorization {
     readonly repository: GitHubRepositoryIdentity;
     /**
     Resolve the operator-approved runtime secret inside the trusted broker.

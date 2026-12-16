@@ -11,7 +11,7 @@ import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
-import { type CommandsServerOptions, resolveCommandsScope, type ResolvedCommandsScope, startCommandsServer } from "./commands-main.ts";
+import { type ResolvedCommandsScope, startCommandsServer } from "./commands-main.ts";
 import { CommandsServiceServerTransport, readCommandsServiceAuthenticationFrame, sendCommandsServiceReady } from "./commands-service-transport.ts";
 
 const COMMANDS_SERVICE_TOKEN_VERSION = "autodev-commands-service-v1";
@@ -67,7 +67,7 @@ interface SessionOwner {
     readonly close: () => Promise<void>;
 }
 
-export interface CommandsServiceScopeResolver {
+interface CommandsServiceScopeResolver {
     (grant: CommandsServiceGrant): ResolvedCommandsScope;
 }
 
@@ -141,34 +141,6 @@ export function verifyCommandsServiceGrantToken(secret: string, token: unknown, 
 
 function assertSecret(secret: string): void {
     if (!TOKEN_SECRET_PATTERN.test(secret)) throw new Error("Commands service requires a private 32-byte HMAC key.");
-}
-
-/**
-Resolve the grant's role and workspace through the existing trusted Commands
-scope resolver. Scope values come from the signed internal capability, while
-the catalogue, executable paths, private roots and approvals come from the
-serving Runtime generation.
-*/
-export function resolveCommandsServiceScope(
-    moduleDirectory: string,
-    grant: CommandsServiceGrant,
-    environment: NodeJS.ProcessEnv = process.env,
-    home?: string
-): ResolvedCommandsScope {
-    const arguments_ = ["--role", grant.role, "--workspace", grant.workspace];
-    if (grant.workspaceId !== null) arguments_.push("--workspace-id", grant.workspaceId);
-    if (grant.commandProfile !== null) arguments_.push("--command-profile", grant.commandProfile);
-    const scopedEnvironment = { ...environment };
-    for (const variable of ["AUTODEV_MCP_ROLE", "AUTODEV_MCP_WORKSPACE_ID", "AUTODEV_MCP_WORKSPACE", "AUTODEV_MCP_COMMAND_PROFILE"]) {
-        delete scopedEnvironment[variable];
-    }
-    const options: CommandsServerOptions = {
-        moduleDirectory,
-        env: scopedEnvironment,
-        ...(home && { home }),
-        args: arguments_
-    };
-    return resolveCommandsScope(options);
 }
 
 function assertScopeMatchesGrant(grant: CommandsServiceGrant, scope: ResolvedCommandsScope): void {

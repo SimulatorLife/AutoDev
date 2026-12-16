@@ -65,7 +65,7 @@ const NO_FOLLOW = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLO
 The host-wide goal slots. A goal observation may use a standard slot when
 no goal slot is free.
 */
-export const DEFAULT_GOAL_SLOTS = 4;
+const DEFAULT_GOAL_SLOTS = 4;
 /**
 The host-wide standard slots.
 */
