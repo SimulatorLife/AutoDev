@@ -22,12 +22,14 @@ import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lea
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
+    canonicalCommandInputCoverage,
     type CommandInputCoverage,
     commandInputCoverageKey,
     commandInputCoverageSchema,
-    commandInputProofKey,
     type CommandInputObservationFailure,
-    commandInputObservationFailureSchema
+    commandInputObservationFailureSchema,
+    commandInputProofKey,
+    generatedOutputPathSchema
 } from "./commands-catalogue.ts";
 
 const MAX_SCOPES = 1024;
@@ -681,9 +683,19 @@ const preservedInputFenceSchema = z.strictObject({
     proofKey: z.string().regex(RECORD_KEY_PATTERN),
     priorMutationAt: z.iso.datetime().nullable()
 });
+/**
+The workspace-relative paths a mutation is proven to have touched. A
+mutation whose effect could not be confined to resolved paths inside the
+workspace carries none and stays broad.
+*/
+const MAX_MUTATION_AFFECTED_PATHS = 64;
 const workspaceMutationFenceSchema = z.union([
     z.iso.datetime(),
-    z.strictObject({ at: z.iso.datetime(), preservedInput: preservedInputFenceSchema })
+    z.strictObject({
+        at: z.iso.datetime(),
+        preservedInput: preservedInputFenceSchema.optional(),
+        affectedPaths: z.array(generatedOutputPathSchema).max(MAX_MUTATION_AFFECTED_PATHS).optional()
+    })
 ]);
 type WorkspaceMutationFence = z.infer<typeof workspaceMutationFenceSchema>;
 
@@ -709,6 +721,12 @@ const goalDataSchema = z.strictObject({
     observedChecks: z.array(observedCheckSchema).max(MAX_OBSERVED_CHECKS).default([]),
     lastWorkspaceMutationAt: z.iso.datetime().nullable().default(null),
     preservedInputFence: preservedInputFenceSchema.optional(),
+    /**
+  The workspace-relative paths the last recorded mutation actually touched,
+  when its effect was proven to be confined to them. A mutation without them
+  is broad and invalidates every check it precedes.
+  */
+    lastWorkspaceMutationPaths: z.array(generatedOutputPathSchema).max(MAX_MUTATION_AFFECTED_PATHS).optional(),
     inputRevisionFailure: commandInputObservationFailureSchema.optional(),
     workspaceProgressOperations: z
         .array(z.string().regex(/^[0-9a-f]{64}$/u))
@@ -1324,6 +1342,11 @@ export interface ChatgptGoalStore {
             readonly expectedGoalId?: string;
             readonly observedProgress?: string;
             readonly unchangedInputProofKey?: string;
+            /**
+      The workspace-relative paths the mutation is proven to have touched.
+      Without them the mutation is broad and invalidates every check.
+      */
+            readonly affectedPaths?: readonly string[];
         }
     ): boolean;
     recordLiveness(
@@ -1607,17 +1630,17 @@ function assertRetainedUserRequirements(goal: Pick<ChatgptGoal, "userRequirement
     }
 }
 
-type GoalMutationState = Pick<ChatgptGoal, "lastWorkspaceMutationAt" | "preservedInputFence" | "observedChecks">;
+type GoalMutationState = Pick<ChatgptGoal, "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths" | "observedChecks">;
 
 function mutationFenceAt(fence: WorkspaceMutationFence): string {
     return typeof fence === "string" ? fence : fence.at;
 }
 
-function mutationFenceForProof(fence: WorkspaceMutationFence | undefined, proofKey: string | undefined): string | null {
+function mutationFenceForProof(fence: WorkspaceMutationFence | null | undefined, proofKey: string | undefined): string | null {
     if (!fence) return null;
-    return typeof fence !== "string" && fence.preservedInput.proofKey === proofKey
-        ? fence.preservedInput.priorMutationAt
-        : mutationFenceAt(fence);
+    const preserved = typeof fence === "string" ? undefined : fence.preservedInput;
+    if (preserved && proofKey !== undefined && preserved.proofKey === proofKey) return preserved.priorMutationAt;
+    return mutationFenceAt(fence);
 }
 
 function laterMutationAt(left: string | null, right: string | null): string | null {
@@ -1631,34 +1654,105 @@ Merge independently delivered mutation fences without keeping an unbounded
 event history. A tie between different proofs (or a broad mutation) is
 conservative. The earlier fence still applies to late-arriving checks.
 */
-function mergeMutationFences(
-    left: WorkspaceMutationFence | undefined,
-    right: WorkspaceMutationFence
-): WorkspaceMutationFence {
+function mergeMutationFences(left: WorkspaceMutationFence | null | undefined, right: WorkspaceMutationFence): WorkspaceMutationFence {
     if (!left) return right;
     const leftAt = mutationFenceAt(left);
     const rightAt = mutationFenceAt(right);
     const newest = Date.parse(leftAt) > Date.parse(rightAt) ? left : right;
     if (typeof newest === "string") return newest;
-    const key = newest.preservedInput.proofKey;
     const at = newest.at;
+    const affectedPaths = newest.affectedPaths;
+    const key = newest.preservedInput?.proofKey;
+    if (key === undefined) {
+        return affectedPaths ? { at, affectedPaths } : at;
+    }
     const priorMutationAt = laterMutationAt(mutationFenceForProof(left, key), mutationFenceForProof(right, key));
     return priorMutationAt !== null && Date.parse(priorMutationAt) >= Date.parse(at)
         ? at
-        : { at, preservedInput: { proofKey: key, priorMutationAt } };
+        : {
+              at,
+              preservedInput: { proofKey: key, priorMutationAt },
+              ...(affectedPaths && { affectedPaths })
+          };
 }
 
-function workspaceMutationFence(at: string, proofKey?: string): WorkspaceMutationFence {
-    return proofKey && RECORD_KEY_PATTERN.test(proofKey)
-        ? { at, preservedInput: { proofKey, priorMutationAt: null } }
-        : at;
+/**
+The fence one recorded mutation establishes. `affectedPaths` names the
+workspace-relative paths the mutation is proven to have touched; without them
+the mutation is broad.
+*/
+function workspaceMutationFence(at: string, proofKey?: string, affectedPaths?: readonly string[] | null): WorkspaceMutationFence {
+    const preservedInput = proofKey && RECORD_KEY_PATTERN.test(proofKey) ? { proofKey, priorMutationAt: null } : undefined;
+    const paths = affectedPaths && affectedPaths.length > 0 ? [...affectedPaths] : undefined;
+    if (!preservedInput && !paths) return at;
+    return {
+        at,
+        ...(preservedInput && { preservedInput }),
+        ...(paths && { affectedPaths: paths })
+    };
 }
 
-function goalMutationFence(goal: Pick<GoalMutationState, "lastWorkspaceMutationAt" | "preservedInputFence">): WorkspaceMutationFence | undefined {
-    if (goal.lastWorkspaceMutationAt === null) return undefined;
-    return goal.preservedInputFence
-        ? { at: goal.lastWorkspaceMutationAt, preservedInput: goal.preservedInputFence }
-        : goal.lastWorkspaceMutationAt;
+/**
+The paths a recorded mutation actually touched, when every one of them is a
+safe workspace-relative path. A mutation that names anything else stays
+broad, because its effect cannot be shown to be confined.
+*/
+function mutationAffectedPaths(paths: readonly string[] | undefined): string[] | null {
+    if (!paths || paths.length === 0 || paths.length > MAX_MUTATION_AFFECTED_PATHS) return null;
+    const unique = [...new Set(paths)];
+    return unique.every((entry) => generatedOutputPathSchema.safeParse(entry).success) ? unique : null;
+}
+
+function goalMutationFence(
+    goal: Pick<GoalMutationState, "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths">
+): WorkspaceMutationFence | null {
+    const at = goal.lastWorkspaceMutationAt;
+    if (at === null) return null;
+    const paths = goal.lastWorkspaceMutationPaths;
+    const affectedPaths = paths && paths.length > 0 ? paths : null;
+    if (goal.preservedInputFence) {
+        return {
+            at,
+            preservedInput: goal.preservedInputFence,
+            ...(affectedPaths && { affectedPaths })
+        };
+    }
+    return affectedPaths ? { at, affectedPaths } : at;
+}
+
+/**
+Whether a mutation's effect can reach one check's measured inputs.
+
+A check's coverage names the inputs it covered and the workspace entries it
+left out. A path the coverage excludes is that command's own declared output,
+not one of its inputs, so a mutation confined to it does not reach the
+check. A check without a comparable coverage cannot prove it is unaffected,
+so it is invalidated.
+*/
+function isPathInCoverage(coverage: CommandInputCoverage | undefined, affectedPath: string): boolean {
+    if (!coverage) return true;
+    const roots = canonicalCommandInputCoverage(coverage).roots;
+    const isCovered = roots.some((root) => root === "." || affectedPath === root || affectedPath.startsWith(`${root}/`));
+    if (!isCovered) return false;
+    return coverage.excluded.every((entry) => entry.path !== affectedPath && (entry.kind === "file" || !affectedPath.startsWith(`${entry.path}/`)));
+}
+
+/**
+The time at which this fence invalidates one check, or null when it does
+not reach it.
+*/
+function fenceInvalidatesCheck(
+    fence: WorkspaceMutationFence | null | undefined,
+    check: { readonly inputCoverage?: CommandInputCoverage | undefined; readonly inputRevision?: string | undefined }
+): string | null {
+    if (!fence) return null;
+    if (typeof fence !== "string" && fence.preservedInput && fence.preservedInput.proofKey === checkMutationProofKey(check)) {
+        return fence.preservedInput.priorMutationAt;
+    }
+    if (typeof fence !== "string" && fence.affectedPaths) {
+        return fence.affectedPaths.some((affectedPath) => isPathInCoverage(check.inputCoverage, affectedPath)) ? fence.at : null;
+    }
+    return mutationFenceAt(fence);
 }
 
 function checkMutationProofKey(check: {
@@ -1676,11 +1770,11 @@ function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence)
         ...goal,
         lastWorkspaceMutationAt: mutationFenceAt(fence),
         preservedInputFence: typeof fence === "string" ? undefined : fence.preservedInput,
+        lastWorkspaceMutationPaths: typeof fence === "string" ? undefined : fence.affectedPaths,
         observedChecks: goal.observedChecks.map((check) => {
             if (check.stale) return check;
-            const proofKey = checkMutationProofKey(check);
-            const invalidatedAt = mutationFenceForProof(fence, proofKey);
-            const previousAt = mutationFenceForProof(previous, proofKey);
+            const invalidatedAt = fenceInvalidatesCheck(fence, check);
+            const previousAt = fenceInvalidatesCheck(previous, check);
             if (
                 invalidatedAt === null ||
                 invalidatedAt === previousAt ||
@@ -3710,7 +3804,22 @@ export function createChatgptGoalStore(
             });
         },
 
-        recordWorkspaceMutation(binding, { observedAt, expectedGoalId, observedProgress, unchangedInputProofKey } = {}) {
+        recordWorkspaceMutation(
+            binding,
+            {
+                observedAt,
+                expectedGoalId,
+                observedProgress,
+                unchangedInputProofKey,
+                affectedPaths
+            }: {
+                readonly observedAt?: string;
+                readonly expectedGoalId?: string;
+                readonly observedProgress?: string;
+                readonly unchangedInputProofKey?: string;
+                readonly affectedPaths?: readonly string[];
+            } = {}
+        ) {
             const { conversation, scope } = goalBindingDigests(binding);
             return withWriteLock(() => {
                 const { v2 } = inspectStore(conversation, scope);
@@ -3730,7 +3839,10 @@ export function createChatgptGoalStore(
                 // A replay cannot move the mutation timestamp or invalidate
                 // validation that ran after the original admitted operation.
                 if (signature !== null && operations.includes(signature)) return false;
-                const mutated = applyMutationFence(v2.goal, workspaceMutationFence(timestamp, unchangedInputProofKey));
+                const mutated = applyMutationFence(
+                    v2.goal,
+                    workspaceMutationFence(timestamp, unchangedInputProofKey, mutationAffectedPaths(affectedPaths))
+                );
                 const isNewOperation = signature !== null && operations.length < MAX_WORKSPACE_PROGRESS_OPERATIONS;
                 if (mutated === v2.goal && !isNewOperation) return true;
                 write({

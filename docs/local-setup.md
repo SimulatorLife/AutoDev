@@ -329,10 +329,11 @@ returns immediately, so it adds no session-start latency. The worker:
 
 - takes a per-repository lock, so a burst of sessions runs one refresh; a lock
   left by a process that has exited is replaced;
-- hashes HEAD, Git status, and the contents/modes of tracked changed and
-  non-ignored untracked files, so repeated edits to one already-dirty path
-  invalidate the stamp; it exits without touching CGC only when the graph holds
-  the repository and the full checkout stamp matches the last successful run;
+- hashes working-tree path/mode/object identities using the Git index for clean
+  tracked files and bounded disk reads for dirty, non-ignored untracked and
+  assume-unchanged/skip-worktree paths. Staging or committing identical bytes
+  does not by itself invalidate the stamp. It skips graph mutation only when
+  verified repository coverage and the checkout stamp match the last successful run;
 - otherwise runs `codegraphcontext index --no-progress <root>` for a repository
   the graph does not list, or `codegraphcontext update --quiet <root>` for one
   it does, recording the new stamp only on success so a failure retries at the

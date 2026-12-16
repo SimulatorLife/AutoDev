@@ -538,6 +538,7 @@ export interface ChatgptBackendPoolOptions {
         workspace: string,
         signal?: AbortSignal
     ) => Promise<{
+        readonly summary: { readonly files: number };
         verifyCurrent(): Promise<void>;
         release(): void;
     }>;
@@ -2826,8 +2827,16 @@ changes the tool reply.
                 }
                 throw startupError;
             }
-            if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
-                await this.preflightCodeGraphWorkspace(backend, graphWorkspace, toolName, id, sessionId, owner, signal);
+            if (graphWorkspace !== undefined) {
+                await this.preflightCodeGraphWorkspace(
+                    backend,
+                    { workspace: graphWorkspace, expectedFiles: graphLease?.summary.files },
+                    toolName,
+                    id,
+                    sessionId,
+                    owner,
+                    signal
+                );
             }
             const sendToolCall = (targetBackend: LiveBackend): Promise<JsonRecord> =>
                 this.sendRawRequest(
@@ -2926,7 +2935,7 @@ changes the tool reply.
 
     private async preflightCodeGraphWorkspace(
         backend: LiveBackend,
-        graphWorkspace: string,
+        graph: { readonly workspace: string; readonly expectedFiles: number | undefined },
         toolName: string,
         id: JsonRpcId,
         sessionId: string | null,
@@ -2939,7 +2948,7 @@ changes the tool reply.
                 TOOL_CALL_METHOD,
                 {
                     name,
-                    arguments: scopedCodeGraphArguments(graphWorkspace, name, {})
+                    arguments: scopedCodeGraphArguments(graph.workspace, name, {})
                 },
                 id,
                 sessionId,
@@ -2947,12 +2956,14 @@ changes the tool reply.
                 owner,
                 signal
             );
-        const listing = await preflight("list_indexed_repositories");
-        if (listing.error || !didVerifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
-            throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+        if (toolName !== "list_indexed_repositories") {
+            const listing = await preflight("list_indexed_repositories");
+            if (listing.error || !didVerifyCodeGraphWorkspaceListing(graph.workspace, listing.result))
+                throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+        }
         if (toolName === "get_repository_stats") return;
         const stats = await preflight("get_repository_stats");
-        verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
+        verifyCodeGraphWorkspaceStats(graph.workspace, stats.result, graph.expectedFiles);
     }
 
     private effectiveToolCallTimeoutMs(targetBackend: LiveBackend, parameters: JsonRecord | null, toolName: string): number {
@@ -3011,14 +3022,14 @@ changes the tool reply.
         graphWorkspace: string | undefined,
         toolName: string,
         response: JsonRecord,
-        graphLease: { release(): void } | undefined
+        graphLease: Awaited<ReturnType<NonNullable<ChatgptBackendPoolOptions["acquireCodeGraphReadLease"]>>> | undefined
     ): void {
         if (graphWorkspace === undefined) return;
         if (toolName === "list_indexed_repositories") {
             const listed = didVerifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
             if (graphLease && !listed) throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
         } else if (toolName === "get_repository_stats") {
-            verifyCodeGraphWorkspaceStats(graphWorkspace, response.result);
+            verifyCodeGraphWorkspaceStats(graphWorkspace, response.result, graphLease?.summary.files);
         }
     }
 

@@ -104,7 +104,7 @@ export function didVerifyCodeGraphWorkspaceListing(workspace: string, result: un
 /**
 A registered repository with no files is not an operational index.
 */
-export function verifyCodeGraphWorkspaceStats(workspace: string, result: unknown): void {
+export function verifyCodeGraphWorkspaceStats(workspace: string, result: unknown, expectedFiles?: number): void {
     const invalid = invalidWorkspaceStatistics;
     const payload = graphResult(result, invalid);
     if (
@@ -117,4 +117,6 @@ export function verifyCodeGraphWorkspaceStats(workspace: string, result: unknown
     const files = payload.stats.files;
     if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0) throw invalid();
     if (files === 0) throw new Error("CodeGraphContext workspace graph has no indexed files; indexing is incomplete or unhealthy.");
+    if (expectedFiles !== undefined && files !== expectedFiles)
+        throw new Error("CodeGraphContext workspace graph file coverage differs from the verified index; indexing must be repaired.");
 }

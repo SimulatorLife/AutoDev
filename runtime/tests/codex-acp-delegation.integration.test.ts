@@ -36,7 +36,7 @@ const DOC_TOOLS = {
 } as const;
 const DOC_SERVERS = Object.keys(DOC_TOOLS).filter((name) => name !== "filesystem");
 
-type Tool = { name?: string; tools?: Tool[] };
+type Tool = { type?: string; name?: string; namespace?: string; tools?: Tool[]; defer_loading?: boolean };
 type CapturedRequest = {
     url: string;
     body: { tools?: Tool[]; input?: Array<{ type?: string; tools?: Tool[]; call_id?: string; output?: unknown }> };
@@ -44,6 +44,18 @@ type CapturedRequest = {
 
 function toolNames(tools: Tool[]): string[] {
     return tools.flatMap((tool) => [tool.name ?? "", ...toolNames(tool.tools ?? [])]).filter(Boolean);
+}
+
+function describeToolCatalogue(tools: Tool[]): unknown[] {
+    // Capture only the tool identity and discovery shape; never include
+    // instructions, arguments, credentials or full recorded requests.
+    return tools.map(({ type, name, namespace, defer_loading, tools: children }) => ({
+        type,
+        name,
+        namespace,
+        defer_loading,
+        ...(children && { tools: describeToolCatalogue(children) })
+    }));
 }
 
 function toolCatalogue(request: CapturedRequest): Tool[] {
@@ -281,7 +293,12 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         const names = toolNames(tools);
         if (isDocs) {
             for (const [server, tool] of Object.entries(DOC_TOOLS)) {
-                assert.ok(tools.find(({ name }) => name === "mcp__" + server)?.tools?.some(({ name }) => name === tool));
+                assert.ok(
+                    tools.find(({ name }) => name === "mcp__" + server)?.tools?.some(({ name }) => name === tool),
+                    `${scenario}: missing mcp__${server}.${tool}; ` +
+                        `model-facing inventories by request: ${JSON.stringify(responses.map((entry) => describeToolCatalogue(toolCatalogue(entry))))}; ` +
+                        `observed gateway call servers: ${JSON.stringify(observedCalls.map((call) => call.server))}`
+                );
             }
             for (const server of ["commands", "lsp", "xacpx", "ungranted-custom"]) {
                 assert.equal(names.includes("mcp__" + server), false, server);

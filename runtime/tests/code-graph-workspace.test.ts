@@ -91,7 +91,8 @@ test("CGC namespace is canonical, workspace-specific and overrides inherited sel
                 }
             ]
         });
-        assert.doesNotThrow(() => verifyCodeGraphWorkspaceStats(a, stats(a, 1)));
+        assert.doesNotThrow(() => verifyCodeGraphWorkspaceStats(a, stats(a, 1), 1));
+        assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(a, 1), 2), /file coverage differs/u);
         assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(a, 0)), /no indexed files/u);
         assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(b, 1)), /could not be verified/u);
         assert.throws(() => verifyCodeGraphWorkspaceStats(a, stats(a, -1)), /could not be verified/u);
@@ -173,6 +174,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 if (!isReady) throw new Error("indexing is pending");
                 activeReadLeases += 1;
                 return {
+                    summary: { files: 1 },
                     async verifyCurrent() {},
                     release() {
                         activeReadLeases -= 1;
@@ -216,16 +218,27 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     await assert.rejects(fixedClient.callTool(list), /indexing is pending/u);
     assert.equal(activeReadLeases, 0);
     isReady = true;
+    writeFileSync(path.join(fixed, "files"), "1");
     await fixedClient.callTool(list);
     await localClient.callTool(localList);
     assert.deepEqual(scheduled, [fixed], "ready graph queries do not schedule workers");
     const find = { name: "find_code", arguments: { query: "knownSymbol" } };
+    writeFileSync(path.join(fixed, "files"), "0");
+    await assert.rejects(fixedClient.callTool(list), /no indexed files/u);
     await assert.rejects(fixedClient.callTool(find), /no indexed files/u);
     await assert.rejects(fixedClient.callTool({ name: "get_repository_stats", arguments: {} }), /no indexed files/u);
     assert.equal(activeReadLeases, 0);
+    writeFileSync(path.join(fixed, "files"), "2");
+    await assert.rejects(fixedClient.callTool(list), /file coverage differs/u);
+    await assert.rejects(fixedClient.callTool(find), /file coverage differs/u);
+    await assert.rejects(fixedClient.callTool({ name: "get_repository_stats", arguments: {} }), /file coverage differs/u);
     writeFileSync(path.join(fixed, "files"), "1");
     const found = await fixedClient.callTool(find);
     assert.match(JSON.stringify(found), /total_matches/);
-    assert.deepEqual(scheduled, [fixed, fixed, fixed], "only pending or unhealthy calls schedule recovery");
+    assert.equal(scheduled.length, 7, "only pending or unhealthy calls schedule recovery");
+    assert.ok(
+        scheduled.every((workspace) => workspace === fixed),
+        "recovery remains workspace-confined"
+    );
     assert.equal(activeReadLeases, 0);
 });

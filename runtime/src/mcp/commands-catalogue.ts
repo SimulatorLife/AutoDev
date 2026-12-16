@@ -239,7 +239,7 @@ A bare executable name, never a path or a dot-directory.
 */
 export const commandExecutableNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
 
-const generatedOutputPathSchema = z
+export const generatedOutputPathSchema = z
     .string()
     .min(1)
     .max(512)

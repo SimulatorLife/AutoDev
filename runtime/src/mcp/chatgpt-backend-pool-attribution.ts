@@ -3,12 +3,13 @@ Goal-evidence recording, delegation provenance signing, and filesystem/git
 change-attribution capture for the ChatGPT backend pool.
 */
 import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import type { Task } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
-import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
@@ -52,6 +53,46 @@ export { EXECUTION_CONTEXT_META_KEY } from "../shared/execution-context.ts";
 type JsonRecord = Record<string, unknown>;
 
 const GOAL_MUTATING_FILESYSTEM_TOOLS = new Set(["write_file", "edit_file", "append_file", "create_directory", "move_file", "copy_file"]);
+/**
+The tools whose effect is confined to the one file they name. Every other
+mutating tool creates directories, moves a tree or writes elsewhere, so its
+effect cannot be shown to be confined to a named path.
+*/
+const CONFINED_FILESYSTEM_MUTATIONS = new Set(["write_file", "edit_file", "append_file", "delete_file"]);
+
+/**
+The one absolute path a confined mutation is proven to have touched.
+
+The named path must resolve inside the workspace, must not be a link, and
+its parent must already exist: a tool that creates the parent would change
+more than the named path. The caller supplies the tool's own claim about the
+path; this resolves it physically and refuses anything it cannot prove.
+*/
+export function confinedMutationTarget(workspace: string, tool: string, paths: readonly string[]): string | null {
+    if (!CONFINED_FILESYSTEM_MUTATIONS.has(tool) || paths.length !== 1) return null;
+    const physicalWorkspace = realpathSync(workspace);
+    const target = path.resolve(physicalWorkspace, paths[0]!);
+    const parent = path.dirname(target);
+    const parentEntry = lstatSync(parent, { throwIfNoEntry: false });
+    const resolvedParent = parentEntry?.isDirectory() ? realpathSync(parent) : null;
+    const isLink = lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+    if (isLink || !resolvedParent || resolvedParent !== parent || !isPathWithin(physicalWorkspace, resolvedParent)) {
+        return null;
+    }
+    return isPathWithin(physicalWorkspace, target) ? target : null;
+}
+
+/**
+The workspace-relative path of an absolute target, or null when the target
+is not inside this workspace.
+*/
+export function workspaceRelativeMutationPath(workspace: string, target: string): string | null {
+    const physicalWorkspace = realpathSync(workspace);
+    if (!isPathWithin(physicalWorkspace, target)) return null;
+    const relative = path.relative(physicalWorkspace, target);
+    if (!relative || relative.startsWith("..")) return null;
+    return relative.split(path.sep).join("/");
+}
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
 const TOOL_CALL_METHOD = "tools/call";
 
@@ -67,6 +108,11 @@ export interface GoalToolAttempt {
     readonly mutation?: {
         readonly paths: readonly string[];
         readonly before: string | null;
+        /**
+    The absolute path this mutation is proven to have touched, or undefined
+    when its effect could not be confined to one path.
+    */
+        readonly affectedTarget?: string;
     };
 }
 
@@ -341,7 +387,8 @@ export async function goalToolAttempt(
     if (paths.length !== suppliedPaths.length || paths.includes("")) return null;
 
     const before = await observeGoalFilesystemPaths(toolWorkspace, paths, signal);
-    return { ...attempt, mutation: { paths, before } };
+    const affectedTarget = confinedMutationTarget(toolWorkspace, tool, paths);
+    return { ...attempt, mutation: { paths, before, ...(affectedTarget && { affectedTarget }) } };
 }
 
 /**
@@ -521,8 +568,16 @@ async function didObserveFilesystemChange(
     if (after !== null && before === after) return false;
     goals.recordSharedWorkspaceMutation(workspace);
     if (goalScope && attempt.expectedGoalId) {
+        // The mutation's effect is scoped only when the path was observed
+        // before and after and its confinement was proven. An unobservable
+        // mutation stays broad.
+        const affectedPath =
+            before !== null && after !== null && attempt.mutation?.affectedTarget
+                ? workspaceRelativeMutationPath(workspace, attempt.mutation.affectedTarget)
+                : undefined;
         goals.recordWorkspaceMutation(goalScope, {
-            expectedGoalId: attempt.expectedGoalId
+            expectedGoalId: attempt.expectedGoalId,
+            ...(affectedPath && { affectedPaths: [affectedPath] })
         });
     }
     return after !== null;

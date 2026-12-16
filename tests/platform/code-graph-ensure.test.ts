@@ -177,7 +177,7 @@ test("a content edit to an already-dirty file invalidates the graph stamp", (t) 
     assert.equal(f.calls().at(-2), `update --quiet ${f.root}`);
 });
 
-test("staged rename, deletion and commit transitions invalidate the graph", async (t) => {
+test("renames and deletions invalidate the graph, but committing indexed bytes does not", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
     assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
@@ -185,9 +185,65 @@ test("staged rename, deletion and commit transitions invalidate the graph", asyn
     await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "rename"], { cwd: f.root });
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    rmSync(join(f.root, "renamed name.ts"));
     await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
-    rmSync(join(f.root, "renamed name.ts"));
+});
+
+test("staging, unstaging and empty commits preserve an already-indexed working tree", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    writeFileSync(join(f.root, "a.ts"), "export const a = 2;\n");
+    writeFileSync(join(f.root, "b.ts"), "export const b = 3;\n");
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    execFileSync("git", ["add", "."], { cwd: f.root });
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    execFileSync("git", ["reset", "-q", "HEAD", "--", "a.ts", "b.ts"], { cwd: f.root });
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    execFileSync("git", ["add", "."], { cwd: f.root });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "content"], { cwd: f.root });
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "empty"], { cwd: f.root });
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    writeFileSync(join(f.root, "a.ts"), "export const a = 4;\n");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+});
+
+test("file-to-directory and directory-to-file transitions invalidate the working tree", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    const original = join(f.root, "a.ts");
+    rmSync(original);
+    mkdirSync(original);
+    writeFileSync(join(original, "nested.ts"), "export const nested = 1;\n");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    execFileSync("git", ["add", "."], { cwd: f.root });
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    rmSync(original, { recursive: true });
+    writeFileSync(original, "export const a = 2;\n");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+});
+
+test("assume-unchanged and skip-worktree flags do not hide source edits from graph freshness", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    execFileSync("git", ["update-index", "--assume-unchanged", "a.ts"], { cwd: f.root });
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    writeFileSync(join(f.root, "a.ts"), "export const a = 5;\n");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    execFileSync("git", ["update-index", "--no-assume-unchanged", "--skip-worktree", "a.ts"], { cwd: f.root });
+    writeFileSync(join(f.root, "a.ts"), "export const a = 6;\n");
     await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
 });

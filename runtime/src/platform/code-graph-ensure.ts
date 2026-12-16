@@ -13,12 +13,12 @@ AutoDev's own state directory, never in the repository.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, openSync, readFileSync, readlinkSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, rmSync, type Stats, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, isPathWithin, physicalPath, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -126,40 +126,140 @@ function git(root: string, arguments_: string[]): string {
     });
 }
 
+const GIT_STATUS_ARGUMENTS = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"];
+const GIT_INVENTORY_ARGUMENTS = ["ls-files", "-v", "--stage", "-z"];
+const TRAILING_DIRECTORY_SEPARATOR = /\/$/u;
+
+interface CheckoutEntry {
+    readonly mode: string;
+    readonly object: string;
+}
+
 /**
-Identifies the checkout's content: the commit plus every uncommitted change.
+Git index identities for unchanged files. The index is an inventory, not the
+freshness authority: changed paths below are replaced with working-tree bytes.
+*/
+function indexedCheckoutEntries(listing: string): { entries: Map<string, CheckoutEntry>; inspect: Set<string> } {
+    const entries = new Map<string, CheckoutEntry>();
+    const inspect = new Set<string>();
+    for (const entry of listing.split("\0")) {
+        if (!entry) continue;
+        const tab = entry.indexOf("\t");
+        const [tag, mode, object, stage] = entry.slice(0, tab).split(" ", 4);
+        const relative = entry.slice(tab + 1);
+        if (!tag || !mode || !object || !stage || !relative || tab === -1) throw new Error("Invalid Git checkout inventory.");
+        if (stage === "0") entries.set(relative, { mode, object });
+        // Git status can omit assume-unchanged/skip-worktree entries. Gitlinks
+        // must also observe the nested checkout, not merely its staged commit.
+        if (tag !== "H" || stage !== "0" || mode === "160000") inspect.add(relative);
+    }
+    return { entries, inspect };
+}
+
+function gitBlob(content: Buffer, algorithm: string): string {
+    return createHash(algorithm).update(`blob ${content.length}\0`).update(content).digest("hex");
+}
+
+function isSameCheckoutFile(before: Stats, after: Stats): boolean {
+    return (
+        before.dev === after.dev &&
+        before.ino === after.ino &&
+        before.size === after.size &&
+        before.mode === after.mode &&
+        before.mtimeMs === after.mtimeMs &&
+        before.ctimeMs === after.ctimeMs
+    );
+}
+
+function fileGitBlob(file: string, stat: Stats, algorithm: string): string {
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || !isSameCheckoutFile(stat, opened)) throw new Error("Git checkout file changed during freshness observation.");
+        const hash = createHash(algorithm).update(`blob ${opened.size}\0`);
+        const buffer = Buffer.allocUnsafe(64 * 1024);
+        let bytes = 0;
+        for (;;) {
+            const length = readSync(fd, buffer, 0, buffer.length, null);
+            if (length === 0) break;
+            bytes += length;
+            if (bytes > opened.size) throw new Error("Git checkout file changed during freshness observation.");
+            hash.update(buffer.subarray(0, length));
+        }
+        if (bytes !== opened.size || !isSameCheckoutFile(opened, fstatSync(fd)) || !isSameCheckoutFile(opened, lstatSync(file)))
+            throw new Error("Git checkout file changed during freshness observation.");
+        return hash.digest("hex");
+    } finally {
+        closeSync(fd);
+    }
+}
+
+function checkoutEntryStat(file: string): Stats | null {
+    try {
+        return lstatSync(file, { throwIfNoEntry: false }) ?? null;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+        throw error;
+    }
+}
+
+function workingCheckoutEntry(root: string, relative: string, algorithm: string): CheckoutEntry | null {
+    const file = path.resolve(root, relative);
+    if (file === root || !isPathWithin(root, file)) throw new Error("Git checkout inventory escaped its repository.");
+    const stat = checkoutEntryStat(file);
+    if (!stat) return null;
+    if (!isPathWithin(root, resolvePathWithExistingAncestor(path.dirname(file)))) throw new Error("Git checkout inventory escaped its repository.");
+    if (stat.isSymbolicLink()) {
+        const object = gitBlob(readlinkSync(file, { encoding: "buffer" }), algorithm);
+        if (!isSameCheckoutFile(stat, lstatSync(file))) throw new Error("Git checkout symlink changed during freshness observation.");
+        return { mode: "120000", object };
+    }
+    if (stat.isFile()) {
+        return { mode: stat.mode & 0o100 ? "100755" : "100644", object: fileGitBlob(file, stat, algorithm) };
+    }
+    if (stat.isDirectory()) {
+        const nestedRoot = gitRoot(file);
+        if (nestedRoot && physicalPath(nestedRoot) === physicalPath(file)) {
+            // A nested repository contributes its own working-tree content.
+            return { mode: "160000", object: checkoutStamp(file) };
+        }
+        // A tracked file can become a directory. Git reports its new files
+        // independently; a directory is not an indexed file.
+        return null;
+    }
+    throw new Error("Unsupported Git checkout entry.");
+}
+
+/**
+Identify working-tree content rather than commit identities or staging labels.
+A normal stage or commit of already-indexed bytes does not require a rebuild.
+Git's clean-file object identities avoid rereading every tracked file; dirty
+and nonignored untracked paths are always hashed from disk.
 */
 export function checkoutStamp(root: string): string {
-    // A single NUL-delimited porcelain listing identifies staged, unstaged,
-    // deleted and untracked paths. Disable rename detection so both endpoints
-    // appear independently, and do not depend on Git quoting or user config.
-    const status = git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
-    const hash = createHash("sha256")
-        .update(git(root, ["rev-parse", "HEAD"]))
-        .update("\0")
-        .update(status);
-    const changedPaths = new Set(
-        status
-            .split("\0")
-            .filter(Boolean)
-            .map((entry) => entry.slice(3))
-    );
-    for (const relativePath of [...changedPaths].sort(compareStrings)) {
-        const file = path.resolve(root, relativePath);
-        hash.update("\0").update(relativePath).update("\0");
-        try {
-            const stat = lstatSync(file);
-            const kind = stat.isSymbolicLink() ? "symlink" : stat.isFile() ? "file" : "other";
-            const content = stat.isSymbolicLink() ? readlinkSync(file) : stat.isFile() ? readFileSync(file) : "";
-            hash.update(String(stat.mode & 0o7777))
-                .update("\0")
-                .update(kind)
-                .update("\0")
-                .update(createHash("sha256").update(content).digest("hex"));
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-            hash.update("missing");
-        }
+    root = physicalPath(root);
+    const listing = git(root, GIT_INVENTORY_ARGUMENTS);
+    const { entries, inspect } = indexedCheckoutEntries(listing);
+    const algorithm = git(root, ["rev-parse", "--show-object-format"]);
+    if (algorithm !== "sha1" && algorithm !== "sha256") throw new Error("Unsupported Git object format.");
+    const status = git(root, GIT_STATUS_ARGUMENTS);
+    for (const entry of status.split("\0")) {
+        if (entry) inspect.add(entry.slice(3).replace(TRAILING_DIRECTORY_SEPARATOR, ""));
+    }
+    for (const relative of inspect) {
+        const working = workingCheckoutEntry(root, relative, algorithm);
+        if (working) entries.set(relative, working);
+        else entries.delete(relative);
+    }
+    // A change to the inventory or status during observation is not evidence
+    // of a settled checkout. Retry rather than publishing a mixed revision.
+    if (git(root, GIT_INVENTORY_ARGUMENTS) !== listing || git(root, GIT_STATUS_ARGUMENTS) !== status)
+        throw new Error("Git checkout changed during freshness observation.");
+    const hash = createHash("sha256").update("working-tree-v1\0");
+    for (const relative of entries.keys().toArray().sort(compareStrings)) {
+        const entry = entries.get(relative);
+        if (!entry) throw new Error("Invalid Git checkout entry.");
+        hash.update(relative).update("\0").update(entry.mode).update("\0").update(entry.object).update("\0");
     }
     return hash.digest("hex");
 }
