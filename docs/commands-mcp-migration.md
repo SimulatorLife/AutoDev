@@ -301,6 +301,12 @@ launchd services and the live provider surfaces still carry the previous state.
   catalogue revision to be explicitly approved and installed. No role holds
   `git reset`, `git config`, `git rebase` or `git clean`, and no read-only role
   holds a command at all.
+- `runtime/tests/commands-github-push.test.ts` runs the actual Git client against
+  a temporary local `git http-backend` repository through the same receive-pack
+  proxy path. It verifies one same-branch update, local-only upstream credentials,
+  rejected deletes and multiple refs, credential-helper and hook suppression,
+  authentication failure, non-fast-forward rejection and cancellation. It makes
+  no live GitHub request; deployment and live remote acceptance remain open.
 - `runtime/tests/command-workspace-lease.test.ts` covers the workspace lease:
   that it is exclusive across sessions and released on completion, that it is
   never taken over on the basis of its age, that it is taken over only with
@@ -500,6 +506,7 @@ the evidence.
 | Workspace is AutoDev's own checkout | "a command in AutoDev's own checkout cannot change the effective policy" |
 | Read secrets, write outside workspace | "a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets"; "confined commands can use private Runtime roots without reading sibling Runtime state" |
 | Unauthorized network | "a confined command reaches the registry proxy's port and nothing else"; "only a dependency install may reach the network, and only the registry proxy" |
+| Scoped GitHub push | "a broker-owned GitHub proxy pushes only one explicit branch through a local Git HTTP fixture"; "GitHub push policy rejects unsupported remotes and malformed catalogue branches"; "cancelling a scoped GitHub proxy aborts its upstream request". The fixture uses a local bare repository and has no live remote effect. |
 | Descendant escape and detached descendants | the four `command-process-tree` tests |
 | Shared cache cross-contamination | "two workspaces never share a writable cache" |
 | Revoked or forged grant | "a command whose grant ends mid-flight is failed, not left running"; "the task store refuses every operation once the grant is revoked" |
@@ -519,6 +526,7 @@ the evidence.
 | Criterion | Reason |
 | --- | --- |
 | Gateway and provider acceptance (ChatGPT ingress, Codex, Claude, Antigravity, MiniMax Code, Copilot, OpenCLI ChatGPT/Gemini); concrete ChatGPT development scenario | Needs an installed deployment: the installer restarts launchd services and needs the operator's authorization, and the ChatGPT gateway serves no Commands backend until the operator approves a catalogue digest. Not done here by constraint |
+| Live GitHub push and approved-catalogue rollout | The implementation is exercised against a local Git HTTP backend only. No live GitHub credentials or remote effects were used; the exact catalogue revision still needs the normal explicit operator approval and installation before live acceptance. |
 | Native task negotiation through Supergateway, tunnel and real clients; client disconnect/reconnect over the live gateway | Same: requires the installed gateway. The pool and backend behaviour is proven in source tests only |
 | Metrics (counts, latency, active work, denials, cleanup) | Implemented in `runtime/src/mcp/mcp-telemetry.ts` (`autodev.command.executions`, `autodev.command.duration`, `autodev.command.active`, `autodev.command.denials`, `autodev.command.cleanups` plus `autodev.mcp.tool_calls` and `autodev.mcp.tool_call.duration`) with bounded dimensions and in-memory metric reader regression coverage; live collector reachability from the confined backend remains an installed-acceptance check |
 | Installer reconciliation, rollback, health and Console MCP management live | Installed-state evidence; the source surfaces are tested (approval suite, `get-mcp-catalog` publication) |
@@ -529,6 +537,7 @@ the evidence.
 
 ### What is still open
 
+- **GitHub push deployment and live acceptance.** The transport, role grant and catalogue proposal are covered by the local bare-repository fixture. No live push was attempted. The approved catalogue lives outside the workspace, so the changed exact revision must go through its normal operator approval and installation before testing a real GitHub target and its runtime secret.
 - **Deployment (live, 2026-11-26).** Installed with the approved catalogue
   (`sha256:c347aad9…`, the checkout's revision) and exercised through the
   installed gateway from an unregistered temporary repository, by a client

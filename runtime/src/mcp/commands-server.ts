@@ -44,12 +44,7 @@ import {
     type PostSettleStatus,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
-import {
-    createGitHubPushGitInvocation,
-    type ApprovedCommandScope,
-    prepareCommand,
-    runApprovedCommand
-} from "./commands-execution.ts";
+import { createGitHubPushGitInvocation, type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
 import { hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity, type GitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
@@ -108,6 +103,106 @@ export interface GitHubPushAuthorization {
     readonly repository: GitHubRepositoryIdentity;
     /** Resolve the operator-approved runtime secret inside the trusted broker. */
     readonly readToken: () => string | null;
+}
+
+async function runAuthorizedGitHubPush(
+    commandId: string,
+    definition: CommandDefinition,
+    requestedArguments: readonly string[],
+    role: string,
+    scope: ApprovedCommandScope,
+    authorization: GitHubPushAuthorization | undefined,
+    workspaceId: string | null,
+    signal: AbortSignal,
+    onStarted: (pid: number) => void,
+    onCleanupUncertain: () => void,
+    recoveryDescriptor?: number,
+    onProgress?: (progress: SupervisedCommandProgress) => void
+): Promise<CommandResult> {
+    const started = performance.now();
+    const failure = (message: string): CommandResult => ({
+        commandId,
+        status: signal.aborted ? "cancelled" : "startup_failure",
+        exitCode: null,
+        durationMs: Math.round(performance.now() - started),
+        stdout: "",
+        stderr: signal.aborted ? "" : message,
+        outputTruncated: false
+    });
+
+    const identity = parseGitHubRepositoryIdentity(workspaceId);
+    const branch =
+        requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
+    if (
+        role !== "orchestrator" ||
+        !authorization ||
+        !identity ||
+        !branch ||
+        authorization.repository.owner !== identity.owner ||
+        authorization.repository.repository !== identity.repository
+    ) {
+        return failure("GitHub push authorization is unavailable for this workspace.");
+    }
+    try {
+        createGitHubPushGitInvocation(
+            {
+                repository: authorization.repository,
+                endpoint: "http://127.0.0.1:1",
+                remoteUrl: "http://127.0.0.1:1/" + identity.owner + "/" + identity.repository + ".git",
+                clientAuthorization: "Bearer " + "A".repeat(43)
+            },
+            requestedArguments
+        );
+    } catch {
+        return failure("GitHub push branch or transport is invalid.");
+    }
+    if (!hasCanonicalGitHubOrigin(scope.workspace, identity)) {
+        return failure("GitHub push requires a checkout configured for its canonical authorized repository.");
+    }
+
+    let token: string | null;
+    try {
+        token = authorization.readToken();
+    } catch {
+        token = null;
+    }
+    if (!token || token.trim() !== token || /[\u0000-\u001f\u007f]/u.test(token)) {
+        return failure("GitHub push authorization is unavailable for this workspace.");
+    }
+
+    let proxy: Awaited<ReturnType<typeof startGitHubPushProxy>>;
+    try {
+        proxy = await startGitHubPushProxy({ repository: identity, branch, token, signal });
+    } catch {
+        return failure("GitHub push transport could not start.");
+    }
+    try {
+        return await runApprovedCommand(
+            commandId,
+            definition,
+            requestedArguments,
+            {
+                ...scope,
+                gitHubPushTransport: {
+                    repository: identity,
+                    endpoint: proxy.endpoint,
+                    remoteUrl: proxy.remoteUrl,
+                    clientAuthorization: proxy.clientAuthorization
+                }
+            },
+            signal,
+            onStarted,
+            onCleanupUncertain,
+            recoveryDescriptor,
+            onProgress
+        );
+    } finally {
+        try {
+            await proxy.close();
+        } catch {
+            onCleanupUncertain();
+        }
+    }
 }
 
 export interface CommandsServerGrant {
@@ -551,14 +646,32 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 commandId,
                                 definition.executionClass,
                                 () =>
-                                    runWithDependencyState(grant.scope.dependencyStateRoot, definition, invocation.selection, (isDependencyRepair) => {
-                                        if (definition.requiresGitHubPushTransport) {
-                                            return runAuthorizedGitHubPush(
+                                    runWithDependencyState(
+                                        grant.scope.dependencyStateRoot,
+                                        definition,
+                                        invocation.selection,
+                                        (isDependencyRepair) => {
+                                            if (definition.requiresGitHubPushTransport) {
+                                                return runAuthorizedGitHubPush(
+                                                    commandId,
+                                                    definition,
+                                                    invocation.argv,
+                                                    grant.role,
+                                                    { ...grant.scope, isDependencyRepair },
+                                                    grant.gitHubPushAuthorization,
+                                                    grant.workspaceId,
+                                                    runSignal,
+                                                    (pid) => lease.noteCommand(pid),
+                                                    cleanupUncertain,
+                                                    lease.supervisorDescriptor,
+                                                    onProgress
+                                                );
+                                            }
+                                            return runApprovedCommand(
                                                 commandId,
+                                                definition,
                                                 invocation.argv,
                                                 { ...grant.scope, isDependencyRepair },
-                                                grant.gitHubPushAuthorization,
-                                                grant.workspaceId,
                                                 runSignal,
                                                 (pid) => lease.noteCommand(pid),
                                                 cleanupUncertain,
@@ -566,18 +679,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                 onProgress
                                             );
                                         }
-                                        return runApprovedCommand(
-                                            commandId,
-                                            definition,
-                                            invocation.argv,
-                                            { ...grant.scope, isDependencyRepair },
-                                            runSignal,
-                                            (pid) => lease.noteCommand(pid),
-                                            cleanupUncertain,
-                                            lease.supervisorDescriptor,
-                                            onProgress
-                                        );
-                                    }),
+                                    ),
                                 {
                                     metadata: context.mcp?._meta,
                                     admittedContext

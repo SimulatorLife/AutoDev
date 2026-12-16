@@ -82,13 +82,14 @@ public endpoint routes a request by coordinator affinity and may answer it
 from another generation, which would report that generation's state instead of
 the caller's own.
 
+An assigned worker socket takes precedence over inherited public endpoint overrides.
 Every other process uses the public endpoint.
 */
 export function resolveXacpxOrchestrationSocketPath(codexHome?: string, environment: NodeJS.ProcessEnv = process.env): string {
     return (
+        configuredSocketPath(environment.AUTODEV_WORKER_XACPX_SOCKET) ??
         configuredSocketPath(environment.XACPX_ORCHESTRATION_SOCKET) ??
         configuredSocketPath(environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET) ??
-        configuredSocketPath(environment.AUTODEV_WORKER_XACPX_SOCKET) ??
         defaultXacpxSocketPath(codexHome, environment)
     );
 }

@@ -31,6 +31,7 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { z } from "zod";
 
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { roleContract } from "../src/shared/execution-contract.ts";
 import { runWithDependencyState } from "../src/mcp/command-dependency-state.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
@@ -391,6 +392,13 @@ test("a role's grant decides the effective command set, and a read-only role get
         })
     });
     assert.deepEqual(worker.keys().toArray(), ["typecheck"]);
+    const installedCatalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
+    for (const role of ["orchestrator", "worker", "validator", "explorer"] as const) {
+        const commands = roleContract(role, null).mcpTools?.commands ?? [];
+        assert.equal(commands.includes("git_push"), role === "orchestrator", role);
+    }
+    assert.equal(effectiveCommands({ role: "orchestrator", workspaceId: null, catalogue: installedCatalogue }).has("git_push"), true);
+    assert.equal(effectiveCommands({ role: "worker", workspaceId: null, catalogue: installedCatalogue }).has("git_push"), false);
     // A read-only role is refused outright, not merely given a smaller set.
     assert.throws(
         () =>
@@ -419,6 +427,52 @@ test("a role's grant decides the effective command set, and a read-only role get
             }),
         /revoked/u
     );
+});
+
+test("git_push is not advertised without its broker identity and runtime secret", async (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "push-authorization-"));
+    const taskDirectory = taskDirectoryFixture();
+    const secretTaskDirectory = taskDirectoryFixture();
+    const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
+    const installed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
+    const catalogue = parseCommandCatalogue({ version: 1, commands: { git_push: installed.commands.git_push! } });
+    let secretReads = 0;
+    const missingIdentity = createCommandsMcpServer({
+        role: "orchestrator",
+        workspaceId: null,
+        catalogue,
+        scope: scopeFixture(root),
+        taskDirectory,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => null,
+        gitHubPushAuthorization: {
+            repository: { owner: "owner", repository: "repository" },
+            readToken: () => {
+                secretReads += 1;
+                return "token";
+            }
+        }
+    });
+    const missingSecret = createCommandsMcpServer({
+        role: "orchestrator",
+        workspaceId: "owner/repository",
+        catalogue,
+        scope: scopeFixture(root),
+        taskDirectory: secretTaskDirectory,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => null,
+        gitHubPushAuthorization: { repository: { owner: "owner", repository: "repository" }, readToken: () => null }
+    });
+    t.after(async () => {
+        await missingIdentity.close();
+        await missingSecret.close();
+        rmSync(root, { recursive: true, force: true });
+        rmSync(taskDirectory, { recursive: true, force: true });
+        rmSync(secretTaskDirectory, { recursive: true, force: true });
+    });
+    assert.deepEqual(missingIdentity.commandIds, []);
+    assert.deepEqual(missingSecret.commandIds, []);
+    assert.equal(secretReads, 0);
 });
 
 test("a grant with no launchable command still serves an empty tools/list", async (t) => {
@@ -2419,6 +2473,7 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_add",
         "git_unstage",
         "git_commit",
+        "git_push",
         "delete_file",
         "delete_directory"
     ]);
@@ -2482,6 +2537,7 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_add",
         "git_unstage",
         "git_commit",
+        "git_push",
         "delete_file",
         "delete_directory",
         "run_script",
@@ -2521,11 +2577,15 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(definition.concurrency, definition.executionClass === "validation" ? "read_only" : "exclusive");
         assert.equal(definition.coalescing, undefined);
     }
-    // The Git capabilities are exactly the ones the migration names: no push,
-    // no reset, no configuration change.
+    const push = effectiveAutodev.git_push!;
+    assert.equal(push.requiresGitHubPushTransport, true);
+    assert.deepEqual(push.args, ["push", "--", "{branch}"]);
+    assert.equal(push.executionClass, "workspace_mutation");
+    assert.equal(push.concurrency, "exclusive");
+    assert.equal(push.coalescing, undefined);
     const gitArguments = new Set(
         Object.entries(effectiveAutodev)
-            .filter(([, definition]) => definition.executable === "git")
+            .filter(([id, definition]) => definition.executable === "git" && id !== "git_push")
             .flatMap(([, definition]) => definition.args)
     );
     for (const forbidden of ["push", "reset", "config", "rebase", "clean"]) {
@@ -2544,7 +2604,7 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(effectiveAutodev[id]!.coalescing, "verified_inputs", id);
         assert.equal(effectiveAutodev[id]!.cacheScope, "execution", id);
     }
-    for (const id of ["lint_fix", "format_fix", "build", "git_add", "git_unstage", "git_commit"]) {
+    for (const id of ["lint_fix", "format_fix", "build", "git_add", "git_unstage", "git_commit", "git_push"]) {
         assert.equal(effectiveAutodev[id]!.executionClass, "workspace_mutation", id);
         assert.equal(effectiveAutodev[id]!.coalescing, undefined, id);
     }

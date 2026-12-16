@@ -4,7 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { isSafeGitBranchName, type GitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { isSafeGitBranchName, type GitHubPushTransport, type GitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
 const MAX_RECEIVE_PACK_BYTES = 512 * 1024 * 1024;
@@ -22,10 +22,7 @@ export interface GitHubPushProxyOptions {
     readonly signal?: AbortSignal;
 }
 
-export interface GitHubPushProxy {
-    readonly endpoint: string;
-    readonly remoteUrl: string;
-    readonly clientAuthorization: string;
+export interface GitHubPushProxy extends GitHubPushTransport {
     close(): Promise<void>;
 }
 
@@ -66,12 +63,7 @@ function requestGitHub(options: UpstreamRequestOptions, callback: (response: Inc
 }
 
 function validCredential(token: string): boolean {
-    return (
-        token.length > 0 &&
-        token.length <= 8192 &&
-        token.trim() === token &&
-        !/[\u0000-\u001f\u007f]/u.test(token)
-    );
+    return token.length > 0 && token.length <= 8192 && token.trim() === token && !/[\u0000-\u001f\u007f]/u.test(token);
 }
 
 function safeAuthorization(request: IncomingMessage, expected: string): boolean {
@@ -99,6 +91,12 @@ function responseError(response: ServerResponse, statusCode: number): void {
         "content-length": String(Buffer.byteLength(body))
     });
     response.end(body);
+}
+
+function rejectRequest(request: IncomingMessage, response: ServerResponse, statusCode: number): void {
+    response.once("finish", () => request.destroy());
+    request.resume();
+    responseError(response, statusCode);
 }
 
 function requestPath(request: IncomingMessage): URL | null {
@@ -196,7 +194,12 @@ function validateUpdatePacket(packet: Buffer, expectedBranch: string): void {
         throw new Error("GitHub push may not delete or repeat a ref.");
     }
 
-    const capabilities = packet.subarray(nul + 1).toString("ascii").replace(/\n$/u, "").split(" ").filter(Boolean);
+    const capabilities = packet
+        .subarray(nul + 1)
+        .toString("ascii")
+        .replace(/\n$/u, "")
+        .split(" ")
+        .filter(Boolean);
     const accepted = new Set(["report-status", "report-status-v2", "side-band-64k", "quiet", "ofs-delta", "no-thin"]);
     let hasStatus = false;
     for (const capability of capabilities) {
@@ -254,7 +257,7 @@ export async function startGitHubPushProxy(
     dependencies: GitHubPushProxyDependencies = {}
 ): Promise<GitHubPushProxy> {
     const { repository, branch, signal } = options;
-    const token = options.token.trim();
+    const token = options.token;
     if (!repository || !isSafeGitBranchName(branch) || !validCredential(token)) {
         throw new Error("GitHub push authorization is unavailable.");
     }
@@ -295,9 +298,8 @@ export async function startGitHubPushProxy(
             activeRequests += 1;
             try {
                 if (kind === "advertisement") {
-                    if ((contentLength(request) ?? 0) !== 0) {
-                        responseError(response, 400);
-                        request.resume();
+                    if ((contentLength(request) ?? 0) !== 0 || request.headers["transfer-encoding"] !== undefined) {
+                        rejectRequest(request, response, 400);
                         return;
                     }
                     await relayUpstream(request, response, {
@@ -328,11 +330,12 @@ export async function startGitHubPushProxy(
                 if (
                     length === -1 ||
                     (length !== null && length > MAX_RECEIVE_PACK_BYTES) ||
+                    (length === null && transferEncoding === undefined) ||
+                    (length !== null && transferEncoding !== undefined) ||
                     (transferEncoding !== undefined && transferEncoding !== "chunked") ||
                     requestType !== RECEIVE_PACK_REQUEST_TYPE
                 ) {
-                    responseError(response, length !== null && length > MAX_RECEIVE_PACK_BYTES ? 413 : 400);
-                    request.destroy();
+                    rejectRequest(request, response, length !== null && length > MAX_RECEIVE_PACK_BYTES ? 413 : 400);
                     return;
                 }
 
@@ -340,8 +343,7 @@ export async function startGitHubPushProxy(
                 try {
                     prefix = await readReceivePackPrefix(request, branch);
                 } catch {
-                    responseError(response, 400);
-                    request.destroy();
+                    rejectRequest(request, response, 400);
                     return;
                 }
                 const headers: Record<string, string> = {
@@ -415,6 +417,7 @@ export async function startGitHubPushProxy(
     if (signal?.aborted) await close();
 
     return {
+        repository,
         endpoint,
         remoteUrl,
         clientAuthorization,

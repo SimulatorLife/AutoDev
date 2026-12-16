@@ -498,10 +498,7 @@ export function commandSandboxProfile(
         // restricts the host. Seatbelt's `remote ip` filter accepts only `*` or
         // `localhost` as the host, so the loopback name is the only spelling
         // that parses.
-        rules.push(
-            `(allow network-outbound (remote ip "localhost:${brokerPort}"))`,
-            `(allow network-inbound (remote ip "localhost:${brokerPort}"))`
-        );
+        rules.push(`(allow network-outbound (remote ip "localhost:${brokerPort}"))`, `(allow network-inbound (remote ip "localhost:${brokerPort}"))`);
     }
     if (options.allowsLocalListening) {
         // Seatbelt's `ip` filters accept only `*` or `localhost` as the host,
@@ -650,7 +647,8 @@ export function createGitHubPushGitInvocation(
     transport: GitHubPushTransport | undefined,
     requestedArguments: readonly string[]
 ): GitHubPushGitInvocation {
-    const branch = requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
+    const branch =
+        requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
     if (!branch || !isSafeGitBranchName(branch) || !transport) throw new Error("GitHub push transport is unavailable.");
 
     const identity = parseGitHubRepositoryIdentity(transport.repository.owner + "/" + transport.repository.repository);
@@ -684,6 +682,7 @@ export function createGitHubPushGitInvocation(
             "--porcelain",
             "--no-verify",
             "--no-follow-tags",
+            "--no-force",
             "--",
             transport.remoteUrl,
             "refs/heads/" + branch + ":refs/heads/" + branch
@@ -698,6 +697,7 @@ export function createGitHubPushGitInvocation(
             ["protocol.http.allow", "always"],
             ["http.proxy", ""],
             ["http.followRedirects", "false"],
+            ["http.saveCookies", "false"],
             ["http.extraHeader", ""],
             ["http.extraHeader", "Authorization: " + transport.clientAuthorization],
             ["push.followTags", "false"],
@@ -866,7 +866,7 @@ export function prepareCommand(
     };
 }
 
-function gitConfigurationEnvironment(entries: readonly (readonly [string, string])[]): Record<string, string> {
+export function gitConfigurationEnvironment(entries: readonly (readonly [string, string])[]): Record<string, string> {
     const environment: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length) };
     for (const [index, [key, value]] of entries.entries()) {
         environment[`GIT_CONFIG_KEY_${index}`] = key;

@@ -41,6 +41,7 @@ import { autodevHome, autodevRunDirectory } from "@simulatorlife/autodev-runtime
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
+import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
@@ -57,6 +58,8 @@ import {
 } from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
+import { parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { GITHUB_MCP_TOKEN_SECRET } from "./launcher.ts";
 import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, effectiveScriptRunner } from "./commands-server.ts";
 import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
 
@@ -1539,6 +1542,16 @@ export async function startCommandsServer(
     }
     const lease = createWorkspaceLease(resolved.runDirectory, resolved.workspaceKey);
     const effective = effectiveCommands(resolved);
+    const pushIdentity =
+        resolved.role === "orchestrator" && effective.get("git_push")?.requiresGitHubPushTransport
+            ? parseGitHubRepositoryIdentity(resolved.workspaceId)
+            : null;
+    const gitHubPushAuthorization = pushIdentity
+        ? {
+              repository: pushIdentity,
+              readToken: () => readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment)
+          }
+        : undefined;
     const isRegistryNeeded = [...effective.values(), ...resolved.scripts.values()].some(
         (definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable)
     );
@@ -1557,6 +1570,7 @@ export async function startCommandsServer(
             catalogue: resolved.catalogue,
             catalogueRevision: resolved.digest,
             scope,
+            ...(gitHubPushAuthorization && { gitHubPushAuthorization }),
             taskDirectory: resolved.taskDirectory,
             isAuthorized: resolved.isAuthorized,
             tryAcquireWorkspace: lease.tryAcquire,

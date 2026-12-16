@@ -687,9 +687,10 @@ const commandMapSchema = z
     .refine((commands) => Object.keys(commands).length <= 64, "A catalogue may declare at most 64 commands")
     .refine(
         (commands) =>
-            Object.entries(commands).every(([name, definition]) =>
-                (name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git") &&
-                (name === "git_push") === (definition.requiresGitHubPushTransport === true)
+            Object.entries(commands).every(
+                ([name, definition]) =>
+                    (name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git") &&
+                    (name === "git_push") === (definition.requiresGitHubPushTransport === true)
             ),
         "Exactly the commands that run git are named git_*, and only git_push declares the GitHub transport"
     );
