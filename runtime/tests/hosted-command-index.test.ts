@@ -433,11 +433,20 @@ test("a proven result that outlives its window leaves the submission bound, so a
         createdAt: now - 60_000,
         // The binding outlives the result it carried.
         expiresAt: now + 3_600_000,
-        resultExpiresAt: now - 1_000,
+        resultExpiresAt: now - 1000,
         status: "settled",
         settledResult: {
             content: [{ type: "text", text: "terminal result" }],
-            structuredContent: { commandId: "test", status: "succeeded", cleanupVerified: true }
+            structuredContent: {
+                commandId: "test",
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false,
+                cleanupVerified: true
+            }
         }
     };
     index.upsert(settled);
@@ -466,7 +475,7 @@ test("an uncertain settlement survives its result window instead of expiring int
         submissionId: randomUUID(),
         createdAt: now - 60_000,
         expiresAt: now + 3_600_000,
-        resultExpiresAt: now - 1_000,
+        resultExpiresAt: now - 1000,
         status: "settled",
         settledResult: {
             content: [{ type: "text", text: "unknown outcome" }],
@@ -514,7 +523,7 @@ test("an expired proven result is recovered from the native task store under the
         submissionId,
         createdAt: now - 60_000,
         expiresAt: now + 3_600_000,
-        resultExpiresAt: now - 1_000,
+        resultExpiresAt: now - 1000,
         status: "settled",
         settledResult: result
     };
@@ -537,10 +546,19 @@ test("retention capacity yields an expired result binding before an unresolved s
         taskId: "native-task",
         status: "settled",
         expiresAt: now + 3_600_000,
-        resultExpiresAt: now - 1_000,
+        resultExpiresAt: now - 1000,
         settledResult: {
             content: [{ type: "text", text: "terminal result" }],
-            structuredContent: { commandId: "test", status: "succeeded", cleanupVerified: true }
+            structuredContent: {
+                commandId: "test",
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false,
+                cleanupVerified: true
+            }
         }
     };
     index.upsert(expired);

@@ -24,7 +24,7 @@ import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { RUN_SCRIPT_COMMAND_ID } from "./command-scripts.ts";
-import { type ExcludedInput, isGoalEvidenceCommand } from "./commands-catalogue.ts";
+import type { CommandInputCoverage } from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
 import type * as McpTelemetry from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
@@ -193,8 +193,8 @@ export function connectWorkspaceGoalBackend(
         ...(options.isExternalSwitching && { isWorkspaceChanging: options.isExternalSwitching }),
         ...(options.inspectScopeActivity && { inspectScopeActivity: options.inspectScopeActivity }),
         ...(options.commandsScheduler && {
-            observeWorkspaceRevision: (workspace: string, signal: AbortSignal, excludedInputs: readonly ExcludedInput[]) =>
-                observeCommandWorkspaceRevision(workspace, signal, true, excludedInputs)
+            observeWorkspaceRevision: (workspace: string, signal: AbortSignal, coverage: CommandInputCoverage) =>
+                observeCommandWorkspaceRevision(workspace, signal, true, coverage)
         }),
         ...(options.browserDriver &&
             options.control.browserTabs && {
@@ -340,16 +340,9 @@ export async function connectCommandsInMemoryBackend(
         environment: childEnvironment,
         ...(goals && {
             beginWorkspaceCommand: goals.beginWorkspaceCommand,
-            allowGoalObservation(commandId) {
+            allowGoalObservation() {
                 try {
-                    const definition = effective.get(commandId);
-                    if (definition?.coalescing === "verified_inputs") return true;
-                    return (
-                        definition !== undefined &&
-                        definition.executionClass !== "dependency_install" &&
-                        isGoalEvidenceCommand(commandId) &&
-                        goals.hasActiveGoalForWorkspace(resolved.workspace)
-                    );
+                    return goals.hasActiveGoalForWorkspace(resolved.workspace);
                 } catch {
                     return false;
                 }

@@ -37,6 +37,7 @@ import {
     type AcpStartupFailureKind,
     AcpStartupRejected,
     type AcpStartupStage,
+    AcpTurnFailure,
     type AcpTransportConnection,
     type AcpTransportFactory,
     classifyAcpError,
@@ -352,22 +353,16 @@ The provider's own configuration carries it: the model option's current
 value is what the adapter says it serves. A transport that publishes no
 configuration confirms no model, and the served model stays unknown.
 */
-function confirmedAcpModel(options: readonly SessionConfigOption[] | null | undefined): string | null {
+function confirmedAcpModel(options: readonly SessionConfigOption[] | null | undefined, launch: AcpProviderLaunchSpec): string | null {
     const option = findAcpModelOption(options);
     if (option?.type !== "select") return null;
-    return parseMcodeModelValue(option.currentValue)?.model ?? option.currentValue;
+    return launch.provider === "mcode" ? (parseMcodeModelValue(option.currentValue)?.model ?? null) : option.currentValue;
 }
 
-/**
-MiniMax Code advertises each model as `m:<vendor>:<model id>:v:<variant>`
-(`m:minimax:MiniMax-M3.1-Flash:v:thinking`), not by the model id the Router
-allocates, and a model it offers without a variant as `m:<vendor>:<model id>:u`.
-The value for an allocated model is the one already selected when it names that
-model, otherwise its thinking variant, then any variant of it.
-*/
-function mcodeModelValue(candidate: SessionConfigOption | undefined, model: string, routingProvider: string): string | undefined {
+/** Resolve the allocated route to the actual provider-qualified option value. */
+function mcodeModelValue(candidate: SessionConfigOption | undefined, launch: AcpProviderLaunchSpec): string | undefined {
     const current = candidate?.type === "select" ? candidate.currentValue : undefined;
-    return selectMcodeModelValue(acpOptionValues(candidate), current, model, routingProvider);
+    return selectMcodeModelValue(acpOptionValues(candidate), current, launch.model, launch.routingProvider, launch.reasoningEffort);
 }
 
 function isAcpOptionValueSelected(candidate: SessionConfigOption | undefined, value: string): boolean {
@@ -383,14 +378,14 @@ function resolveAllocatedModelAndEffort(
     let desiredModel = launch.model;
     let desiredEffort = launch.reasoningEffort;
     if (launch.provider === "mcode" && (isRequireModelOption || initialModelOption?.type === "select")) {
-        const encodedModel = mcodeModelValue(initialModelOption, desiredModel, launch.routingProvider);
-        if (encodedModel === undefined) {
+        const qualifiedModel = mcodeModelValue(initialModelOption, launch);
+        if (qualifiedModel === undefined) {
             throw new AcpConfigRejected(
                 `${launch.routingProvider} ACP cannot select allocated provider-qualified model '${desiredModel}'.`,
                 "model_not_offered"
             );
         }
-        return { desiredModel: encodedModel, desiredEffort };
+        return { desiredModel: qualifiedModel, desiredEffort };
     }
     if (initialModelOption?.type !== "select" || hasAcpOptionValue(initialModelOption, desiredModel)) {
         return { desiredModel, desiredEffort };
@@ -425,7 +420,7 @@ function resolveAllocatedModelAndEffort(
 async function applyAcpConfigOption(
     connection: ClientConnection,
     sessionId: string,
-    provider: string,
+    launch: AcpProviderLaunchSpec,
     label: "model" | "reasoning_effort",
     findOption: (list: readonly SessionConfigOption[] | null | undefined) => SessionConfigOption | undefined,
     desired: string,
@@ -437,20 +432,35 @@ async function applyAcpConfigOption(
 
     const setting = label === "model" ? "model" : "effort";
     if (!option || !hasAcpOptionValue(option, desired)) {
-        throw new AcpConfigRejected(`${provider} ACP cannot select allocated ${label} '${desired}'.`, `${setting}_not_offered`);
+        throw new AcpConfigRejected(`${launch.provider} ACP cannot select allocated ${label}.`, `${setting}_not_offered`);
     }
-    const response = await connection.agent.request(
-        AGENT_METHODS.session_set_config_option,
-        {
-            sessionId,
-            configId: option.id,
-            value: desired
-        },
-        optionsForRequest
-    );
-    const updatedOptions = response.configOptions;
+    let updatedOptions: SessionConfigOption[] | null | undefined;
+    try {
+        const response = await connection.agent.request(
+            AGENT_METHODS.session_set_config_option,
+            {
+                sessionId,
+                configId: option.id,
+                value: desired
+            },
+            optionsForRequest
+        );
+        updatedOptions = response.configOptions;
+    } catch (error) {
+        // Do not publish arbitrary RPC error payloads (which may include
+        // credentials). Keep authoritative provider classification separate
+        // from the fact that the configuration request itself failed.
+        optionsForRequest?.cancellationSignal?.throwIfAborted();
+        const diagnostic = classifyAcpError(launch.provider, error, launch.routingProvider);
+        const isInvalidOption = error instanceof RequestError && error.code === RequestError.invalidParams().code;
+        throw new AcpConfigRejected(
+            `${launch.provider} ACP rejected allocated ${label} configuration.`,
+            `${setting}_request_rejected`,
+            diagnostic ?? (isInvalidOption ? undefined : new AcpTurnFailure("ACP configuration request rejected.", null, "", "unavailable"))
+        );
+    }
     if (!isAcpOptionValueSelected(findOption(updatedOptions), desired)) {
-        throw new AcpConfigRejected(`${provider} ACP did not confirm allocated ${label} '${desired}'.`, `${setting}_not_confirmed`);
+        throw new AcpConfigRejected(`${launch.provider} ACP did not confirm allocated ${label}.`, `${setting}_not_confirmed`);
     }
     return updatedOptions;
 }
@@ -464,6 +474,7 @@ async function confirmAcpSessionAllocation(
     connection: ClientConnection,
     activeSession: ActiveSession,
     launch: AcpProviderLaunchSpec,
+    observe: (summary: string) => void,
     optionsForRequest?: SendRequestOptions
 ): Promise<string | null> {
     let options = activeSession.newSessionResponse.configOptions;
@@ -473,23 +484,26 @@ async function confirmAcpSessionAllocation(
     // A model-API provider's host must confirm the allocated model: the host
     // also serves its own models, so an unconfirmed session could run one.
     const isModelApiTurn = launch.modelApi !== null;
-    if (!options && !isModelApiTurn) return null;
+    // mcode's managed launch supplies a profile, not a model/effort
+    // override. Its session configuration is the only allocation authority.
+    const isMcode = launch.provider === "mcode";
+    if (!options && !isModelApiTurn && !isMcode) {
+        observe("ACP session configuration not advertised; allocation confirmation unobserved");
+        return null;
+    }
 
-    const isRequireModelOption = launch.provider === "codex" || isModelApiTurn;
+    const isRequireModelOption = launch.provider === "codex" || isModelApiTurn || isMcode;
     const initialModelOption = findAcpModelOption(options);
     const initialEffortOption = findAcpEffortOption(options);
     const { desiredModel, desiredEffort } = resolveAllocatedModelAndEffort(launch, initialModelOption, initialEffortOption, isRequireModelOption);
 
     const shouldCheckModel =
         isRequireModelOption || (initialModelOption?.type === "select" && (launch.provider !== "copilot" || launch.model !== COPILOT_DEFAULT_MODEL));
-    const shouldCheckEffort = Boolean(desiredEffort && (isRequireModelOption || initialEffortOption?.type === "select"));
-    if (!shouldCheckModel && !shouldCheckEffort) return confirmedAcpModel(options);
-
     if (shouldCheckModel) {
         options = await applyAcpConfigOption(
             connection,
             activeSession.sessionId,
-            launch.provider,
+            launch,
             "model",
             findAcpModelOption,
             desiredModel,
@@ -497,11 +511,14 @@ async function confirmAcpSessionAllocation(
             optionsForRequest
         );
     }
+    // A model change can introduce or replace its effort selector.
+    // Resolve it against the adapter's updated options, not the old model.
+    const shouldCheckEffort = Boolean(desiredEffort && (isRequireModelOption || findAcpEffortOption(options)?.type === "select"));
     if (shouldCheckEffort && desiredEffort) {
         options = await applyAcpConfigOption(
             connection,
             activeSession.sessionId,
-            launch.provider,
+            launch,
             "reasoning_effort",
             findAcpEffortOption,
             desiredEffort,
@@ -516,7 +533,18 @@ async function confirmAcpSessionAllocation(
             throw new AcpConfigRejected(`${launch.provider} ACP changed the allocated model during configuration.`, "model_changed");
         }
     }
-    return confirmedAcpModel(options);
+    observe(
+        shouldCheckModel
+            ? shouldCheckEffort
+                ? "ACP allocation confirmed: model and reasoning effort"
+                : desiredEffort
+                  ? "ACP allocation confirmed: model; reasoning effort unobserved"
+                  : "ACP allocation confirmed: model"
+            : shouldCheckEffort
+              ? "ACP allocation confirmed: reasoning effort; model unobserved"
+              : "ACP session allocation confirmation unobserved"
+    );
+    return confirmedAcpModel(options, launch);
 }
 
 /** Read-only ACP auth capability. An explicit unauthenticated verdict is
@@ -630,7 +658,9 @@ async function handleAcpStartupFailure(context: {
 }): Promise<never> {
     const { error, stage, request, launch, transport, connection, signal, startupSignal, observe } = context;
     const kind: AcpStartupFailureKind = signal?.aborted ? "cancelled" : startupSignal.aborted ? "deadline" : "rejected";
-    observe(`ACP startup ${kind} at ${stage}; verifying executor cleanup`);
+    const configurationReason = error instanceof AcpConfigRejected ? error.reason : undefined;
+    const configurationDetail = configurationReason ? ` (${configurationReason})` : "";
+    observe(`ACP startup ${kind} at ${stage}${configurationDetail}; verifying executor cleanup`);
     try {
         await disposeAcpTransport(transport, connection, undefined, error);
     } catch (cleanupError) {
@@ -641,7 +671,8 @@ async function handleAcpStartupFailure(context: {
             stage,
             failureClass: "cleanup_failed",
             cleanup: "failed",
-            fallback: "not_eligible"
+            fallback: "not_eligible",
+            ...(configurationReason && { configurationReason })
         });
         throw new AcpSessionCleanupFailure(cleanupError, { stage, kind, error });
     }
@@ -675,10 +706,16 @@ async function handleAcpStartupFailure(context: {
         failureClass: effectiveFailureClass,
         cleanup: "verified",
         fallback: isPrePromptFallback ? "eligible" : "not_eligible",
-        ...(error instanceof AcpConfigRejected && { configurationReason: error.reason })
+        ...(configurationReason && { configurationReason })
     });
     if (isClassifiedRetryable && diagnostic) {
-        throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
+        throw new AcpStartupRejected(
+            configurationReason ? `ACP startup rejected at ${stage}${configurationDetail}; executor settled.` : detail,
+            diagnostic.limit,
+            diagnostic.partialOutput,
+            diagnostic.failureClass,
+            diagnostic.status
+        );
     }
     if (isPrePromptFallback) {
         throw new AcpStartupRejected(`ACP startup failed at ${stage}; executor settled: ${detail}`, null, "", "unavailable");
@@ -749,7 +786,7 @@ export async function connectLiveAcpSession(
         startupSignal.throwIfAborted();
         stage = "configuration";
         observe("ACP session configuration; verifying allocated model and effort");
-        const servedModel = await confirmAcpSessionAllocation(connection, activeSession, launch, optionsForRequest);
+        const servedModel = await confirmAcpSessionAllocation(connection, activeSession, launch, observe, optionsForRequest);
         signal?.throwIfAborted();
         startupSignal.throwIfAborted();
         return {

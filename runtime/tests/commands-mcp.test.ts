@@ -39,9 +39,11 @@ import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
     CommandCatalogueError,
     type CommandDefinition,
+    type CommandInputCoverage,
     commandInputSchema,
     type CommandResult,
     defaultCommandArguments,
+    needsGoalInputObservation,
     parseCommandCatalogue,
     parseCommandCatalogueText,
     parseCommandInput,
@@ -435,12 +437,12 @@ test("git_push is not advertised without its broker identity and runtime secret"
     const secretTaskDirectory = taskDirectoryFixture();
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
     const installed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
-    const catalogue = parseCommandCatalogue({ version: 1, commands: { git_push: installed.commands.git_push! } });
+    const pushCatalogue = parseCommandCatalogue({ version: 1, commands: { git_push: installed.commands.git_push! } });
     let secretReads = 0;
     const missingIdentity = createCommandsMcpServer({
         role: "orchestrator",
         workspaceId: null,
-        catalogue,
+        catalogue: pushCatalogue,
         scope: scopeFixture(root),
         taskDirectory,
         isAuthorized: () => true,
@@ -456,7 +458,7 @@ test("git_push is not advertised without its broker identity and runtime secret"
     const missingSecret = createCommandsMcpServer({
         role: "orchestrator",
         workspaceId: "owner/repository",
-        catalogue,
+        catalogue: pushCatalogue,
         scope: scopeFixture(root),
         taskDirectory: secretTaskDirectory,
         isAuthorized: () => true,
@@ -501,6 +503,69 @@ test("a grant with no launchable command still serves an empty tools/list", asyn
     await client.connect(clientTransport);
     assert.deepEqual(created.commandIds, []);
     assert.deepEqual((await client.listTools()).tools, []);
+});
+
+test("active goal observation cannot turn literal deletion into a validation probe at command admission", async (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-deletion-admission-"));
+    const taskDirectory = taskDirectoryFixture();
+    const base = scopeFixture(root);
+    const scheduler = new CommandScheduler();
+    mkdirSync(path.join(base.workspace, "tmp"));
+    writeFileSync(path.join(base.workspace, "tmp", "diagnostic.txt"), "scratch");
+    const deletion = installedCommands().delete_file!;
+    let submissions = 0;
+    t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
+        submissions++;
+        assert.equal(request.commandId, "delete_file");
+        assert.equal(request.inputObservation, undefined);
+        assert.ok(request.beginWorkspaceCommand);
+        return {
+            cleanupVerified: true,
+            result: {
+                commandId: request.commandId,
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false
+            }
+        };
+    });
+    const created = createCommandsMcpServer({
+        role: "orchestrator",
+        workspaceId: null,
+        catalogue: parseCommandCatalogue({ version: 1, commands: { delete_file: deletion } }),
+        // The runner is mocked; provide an admitted executable identity so the
+        // server advertises the literal operation without launching a process.
+        scope: { ...base, executables: { ...base.executables, rm: PRINTF } },
+        taskDirectory,
+        scheduler,
+        isAuthorized: () => true,
+        allowGoalObservation: () => true,
+        beginWorkspaceCommand: () => () => {},
+        tryAcquireWorkspace: () => inertLease()
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "deletion-admission-test", version: "1" });
+    try {
+        await created.server.connect(serverTransport);
+        await client.connect(clientTransport);
+        const response = await client.callTool({ name: "delete_file", arguments: { paths: ["tmp/diagnostic.txt"] } });
+        assert.equal(response.isError, false);
+        assert.partialDeepStrictEqual(response.structuredContent, {
+            status: "succeeded",
+            workspaceMayHaveChanged: true,
+            cleanupVerified: true
+        });
+        assert.equal(submissions, 1);
+    } finally {
+        await created.close();
+        await client.close();
+        await scheduler.close();
+        rmSync(root, { recursive: true, force: true });
+        rmSync(taskDirectory, { recursive: true, force: true });
+    }
 });
 
 test("an abandoned native creation RPC leaves its admitted task running until explicit cancellation", { timeout: 10_000 }, async (t) => {
@@ -1196,10 +1261,14 @@ test(
                 assert.partialDeepStrictEqual(result, {
                     status: "succeeded",
                     inputFreshness: "unchanged",
-                    workspaceRevision: revision,
                     cleanupVerified: true,
                     workspaceMayHaveChanged: false
                 });
+                // The build reads the persistent cache, so its coverage is
+                // not workspace-relative. It projects no goal evidence at all:
+                // a goal completion path cannot re-observe the cache.
+                assert.equal(result.inputRevision, undefined);
+                assert.equal(result.inputCoverage, undefined);
             }
             assert.equal(scheduler.snapshot().executionStarts, 3);
             assert.equal(scheduler.snapshot().joinedRequests, 0);
@@ -1211,7 +1280,8 @@ test(
                 inputFreshness: "changed",
                 workspaceMayHaveChanged: true
             });
-            assert.equal(changed.workspaceRevision, undefined);
+            assert.equal(changed.inputRevision, undefined);
+            assert.equal(changed.inputCoverage, undefined);
         } finally {
             await Promise.allSettled([created.close(), client.close()]);
             rmSync(root, { recursive: true, force: true });
@@ -1248,7 +1318,11 @@ test(
                     executable: "sh",
                     args: ["-c", "sleep 5; printf shared"],
                     timeoutMs: 20_000,
-                    coalescing: "verified_inputs"
+                    coalescing: "verified_inputs",
+                    // An execution-private cache keeps the persistent cache
+                    // outside the command's inputs, so the observation can
+                    // project its workspace revision.
+                    cacheScope: "execution"
                 }
             }
         });
@@ -1304,14 +1378,18 @@ test(
                 first.experimental.tasks.getTaskResult(one.task.taskId, CallToolResultSchema),
                 second.experimental.tasks.getTaskResult(two.task.taskId, CallToolResultSchema)
             ]);
-            const observedRevision = (await observeCommandWorkspaceRevision(scope.workspace, undefined, true)).revision;
+            // The goal completion path re-observes the coverage the run
+            // was measured under, so the comparison uses that same coverage.
+            const observedCoverage: CommandInputCoverage = { version: 1, roots: ["."], excluded: [] };
+            const observedRevision = (await observeCommandWorkspaceRevision(scope.workspace, undefined, true, observedCoverage)).revision;
             assert.ok(observedRevision);
             for (const response of results) {
                 const result = response.structuredContent as CommandResult;
                 assert.equal(result.status, "succeeded", JSON.stringify({ ...result, stdout: undefined, stderr: undefined }));
                 assert.equal(result.stdout, "shared");
                 assert.equal(result.inputFreshness, "unchanged");
-                assert.equal(result.workspaceRevision, observedRevision);
+                assert.equal(result.inputRevision, observedRevision);
+                assert.deepEqual(result.inputCoverage, observedCoverage);
                 assert.equal(result.cleanupVerified, true);
                 assert.equal(result.workspaceMayHaveChanged, false);
             }
@@ -2491,11 +2569,16 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(definition.selectors?.paths?.mustExist, true);
         assert.equal(definition.selectors?.paths?.minItems, 1);
         assert.equal(definition.selectors?.paths?.maxItems, 1);
+        assert.equal(needsGoalInputObservation(id, definition), false);
     }
     assert.ok(parsed.profiles);
     assert.deepEqual(Object.keys(parsed.profiles).sort(byCodeUnit), ["autodev", "go", "none", "npm-node", "pnpm-node", "python-uv", "rust-cargo"]);
 
     const autodevProfile = parsed.profiles.autodev!;
+    assert.equal(needsGoalInputObservation("test", autodevProfile.test!), true);
+    assert.equal(needsGoalInputObservation("build", autodevProfile.build!), true);
+    assert.equal(needsGoalInputObservation("install_dependencies", autodevProfile.install_dependencies!), false);
+    assert.equal(needsGoalInputObservation("git_status", parsed.commands.git_status!), false);
     assert.deepEqual(autodevProfile.typecheck?.generatedOutputs, [
         { path: "tmp", kind: "directory" },
         { path: "console/.next", kind: "directory" },

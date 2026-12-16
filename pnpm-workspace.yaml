@@ -49,6 +49,7 @@ allowBuilds:
     tldjs: true
     unrs-resolver: true
 patchedDependencies:
+    "@agentclientprotocol/codex-acp@2.14.1": patches/@agentclientprotocol__codex-acp@2.14.1.patch
     incur@0.12.1: patches/incur@0.12.1.patch
     "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
     "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch

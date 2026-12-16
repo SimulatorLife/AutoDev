@@ -16,7 +16,7 @@ import { closeSync } from "node:fs";
 import path from "node:path";
 
 import { type ActiveSession, AGENT_METHODS, RequestError } from "@agentclientprotocol/sdk";
-import { type ClientSurface, clientSurfaceFromCoordinatorSession, isSafeRejectionFailureClass } from "@simulatorlife/autodev-core";
+import { type ClientSurface, clientSurfaceFromCoordinatorSession } from "@simulatorlife/autodev-core";
 import { buildAcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { agentActivity, type AgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
@@ -777,7 +777,7 @@ export class XacpxSessionManager {
         readonly recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void;
     }): Promise<never> {
         const { error, request, plan, signal, isProvisional, isExecutorStarted, isOpencliCancelled, opencli, turn, recordLaunch } = context;
-        if ((error instanceof AcpSessionCleanupFailure || opencli?.uncertain) && plan.session.parentSessionId) {
+        if ((error instanceof AcpSessionCleanupFailure || opencli?.cleanupUncertain) && plan.session.parentSessionId) {
             this.uncertainWorkerCleanup.set(plan.session.sessionId, plan.session.parentSessionId);
             this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
         }
@@ -807,13 +807,11 @@ export class XacpxSessionManager {
                 error
             );
         }
-        // A provider that refused the request without doing the work settles the
-        // outcome: there is nothing to reconcile and nothing to replay, so
-        // another candidate may serve the request.
+        // Only the execution owner can attest that no prompt was submitted.
+        // A failure classification or settled subprocess alone cannot prove
+        // that an accepted turn performed no work.
         const refusedWithoutWork =
-            error instanceof AcpStartupRejected ||
-            error instanceof OpencliRoleTurnRejected ||
-            (isSafeRejectionFailureClass(effectiveFailureClass) && !(error instanceof AcpTurnFailure));
+            !isExecutorStarted && (error instanceof AcpStartupRejected || error instanceof OpencliRoleTurnRejected);
         if (isProvisional && !isCancelled && refusedWithoutWork && !this.pins.has(request.sessionId)) {
             throw new AllocationAttemptRejected(plan.session, error, providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection");
         }

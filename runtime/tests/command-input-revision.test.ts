@@ -9,14 +9,15 @@ import test from "node:test";
 
 import {
     COMMAND_INPUT_PROBE,
+    commandInputCoverage,
     commandInputObservation,
     commandInputRoots,
+    coverageDigestFromCommandInputs,
+    coverageDigestFromRevision,
     createRevisionObservationAdmission,
     createRevisionObservationBatcher,
     observeCommandWorkspaceRevision,
     observeWithRaceRecovery,
-    workspaceDigestFromCommandInputs,
-    workspaceDigestFromRevision,
     type WorkspaceRevisionObservation
 } from "../src/mcp/command-input-revision.ts";
 import {
@@ -52,7 +53,8 @@ function runProbe(
     generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = [],
     probe = COMMAND_INPUT_PROBE,
     readRoots: readonly string[] = [],
-    policy = "fixture"
+    policy = "fixture",
+    workspaceRoot = roots[0]!
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
     const arguments_ = [
@@ -65,6 +67,7 @@ function runProbe(
         cacheFile,
         JSON.stringify({ roots: readRoots, policy }),
         JSON.stringify(generatedOutputs),
+        workspaceRoot,
         ...roots
     ];
     try {
@@ -181,12 +184,283 @@ test("revision admission bounds both process lanes, declines overflow and releas
     assert.equal((await admit(true, "goal_validation", () => Promise.resolve({ revision: "recovered" }))).revision, "recovered");
 });
 
-test("workspace digest extraction preserves the workspace part of a combined revision", () => {
-    const workspaceDigest = "a".repeat(64);
-    const combinedRevision = `${"b".repeat(64)} ${workspaceDigest}`;
-    assert.equal(workspaceDigestFromRevision(combinedRevision), workspaceDigest);
-    assert.equal(workspaceDigestFromCommandInputs(JSON.stringify({ revision: combinedRevision })), workspaceDigest);
-    assert.equal(workspaceDigestFromRevision(workspaceDigest), undefined);
+test("a coverage revision is the digest of the covered inputs", () => {
+    const digest = "a".repeat(64);
+    assert.equal(coverageDigestFromRevision(digest), digest);
+    assert.equal(coverageDigestFromCommandInputs(JSON.stringify({ revision: digest })), digest);
+    assert.equal(coverageDigestFromRevision("not a digest"), undefined);
+    assert.equal(coverageDigestFromCommandInputs(JSON.stringify({ revision: "not a digest" })), undefined);
+});
+
+test("explicit duplicate checks cover selected source, tool dependencies and runner inputs", async () => {
+    const { workspace, dispose } = fixture();
+    const jscpd = path.join(workspace, "node_modules", "jscpd");
+    const dependency = path.join(jscpd, "node_modules", "jscpd-runtime");
+    const selected = path.join(workspace, "src", "input.ts");
+    try {
+        mkdirSync(path.dirname(selected), { recursive: true });
+        mkdirSync(path.join(jscpd, "bin"), { recursive: true });
+        mkdirSync(path.join(dependency, "dist"), { recursive: true });
+        mkdirSync(path.join(workspace, "node_modules", ".bin"), { recursive: true });
+        mkdirSync(path.join(workspace, "node_modules", ".pnpm"), { recursive: true });
+        mkdirSync(path.join(workspace, "scripts"), { recursive: true });
+        mkdirSync(path.join(workspace, ".git", "info"), { recursive: true });
+        writeFileSync(path.join(workspace, "package.json"), JSON.stringify({
+            name: "fixture",
+            jscpd: { reporters: ["console", "json"] }
+        }));
+        writeFileSync(path.join(workspace, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+        writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages: []\n");
+        writeFileSync(path.join(workspace, ".gitignore"), "tmp/\n");
+        writeFileSync(path.join(workspace, ".git", "config"), "[core]\n");
+        writeFileSync(path.join(workspace, ".git", "info", "exclude"), "private.tmp\n");
+        writeFileSync(path.join(workspace, ".jscpd.json"), JSON.stringify({ gitignore: true, reporters: ["console", "json"] }));
+        writeFileSync(path.join(workspace, "scripts", "run-scoped-check.ts"), "export {};\n");
+        writeFileSync(path.join(workspace, "node_modules", ".modules.yaml"), "layoutVersion: 1\n");
+        writeFileSync(path.join(workspace, "node_modules", ".pnpm", "lock.yaml"), "lockfileVersion: '9.0'\n");
+        writeFileSync(path.join(jscpd, "package.json"), JSON.stringify({ name: "jscpd", dependencies: { "jscpd-runtime": "1" } }));
+        writeFileSync(path.join(jscpd, "bin", "jscpd.cjs"), "module.exports = {};\n");
+        writeFileSync(path.join(dependency, "package.json"), JSON.stringify({ name: "jscpd-runtime" }));
+        writeFileSync(path.join(dependency, "dist", "index.cjs"), "module.exports = {};\n");
+        symlinkSync("../jscpd/bin/jscpd.cjs", path.join(workspace, "node_modules", ".bin", "jscpd"));
+        writeFileSync(selected, "export {};\n");
+
+        const coverage = commandInputCoverage(
+            { cacheScope: "execution" },
+            ["src/input.ts"],
+            "duplicates",
+            workspace,
+            ["--path=src/input.ts"]
+        );
+        assert.ok(coverage);
+        assert.notDeepEqual(coverage.roots, ["."]);
+        assert.ok(coverage.roots.includes("src/input.ts"));
+        assert.ok(coverage.roots.includes("node_modules/jscpd"));
+        assert.ok(coverage.roots.includes("node_modules/jscpd/node_modules/jscpd-runtime"));
+        assert.ok(coverage.roots.includes("node_modules/.bin/jscpd"));
+        assert.ok(coverage.roots.includes(".gitignore"));
+        assert.ok(coverage.roots.includes(".ignore"));
+        assert.ok(coverage.roots.includes(".git/config"));
+        assert.ok(coverage.roots.includes(".git/info/exclude"));
+        assert.ok(coverage.roots.includes(".jscpd.json"));
+        assert.ok(coverage.roots.includes(".config/jscpd.json"));
+        assert.ok(coverage.roots.includes(".config/.jscpd.json"));
+        assert.equal(coverage.roots.includes(".git"), false, "coverage includes Git ignore inputs but not the object database");
+        assert.deepEqual(
+            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "test", workspace, ["--path=src/input.ts"])?.roots,
+            ["."]
+        );
+        assert.deepEqual(
+            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "format_check", workspace, ["--path=src/input.ts"])?.roots,
+            ["."]
+        );
+        const directoryCoverage = commandInputCoverage({ cacheScope: "execution" }, ["src"], "duplicates", workspace, ["--path=src"]);
+        assert.ok(directoryCoverage);
+        assert.ok(directoryCoverage.roots.includes("src"));
+        assert.ok(directoryCoverage.roots.includes("src/.ignore"));
+
+        writeFileSync(path.join(workspace, ".jscpd.yml"), "reporters: [custom-plugin]\n");
+        assert.deepEqual(
+            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "duplicates", workspace, ["--path=src/input.ts"])?.roots,
+            ["."]
+        );
+        mkdirSync(path.join(workspace, ".config"));
+        writeFileSync(path.join(workspace, ".config", "jscpd.json"), JSON.stringify({ plugins: ["custom-plugin"] }));
+        assert.deepEqual(
+            commandInputCoverage({ cacheScope: "execution" }, ["src/input.ts"], "duplicates", workspace, ["--path=src/input.ts"])?.roots,
+            ["."],
+            "the installed tool's alternate configuration path also forces complete coverage"
+        );
+
+        rmSync(path.join(workspace, ".jscpd.yml"));
+        rmSync(path.join(workspace, ".config"), { recursive: true });
+        const node = realpathSync(process.execPath);
+        const scratch = path.join(path.dirname(workspace), "scratch");
+        const cache = path.join(path.dirname(workspace), "cache");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        const definition: CommandDefinition = {
+            description: "Scoped duplicate observation",
+            executable: "node",
+            args: ["--version"],
+            parameters: {},
+            timeoutMs: 3000,
+            executionClass: "validation",
+            concurrency: "exclusive",
+            coalescing: "verified_inputs",
+            cacheScope: "execution"
+        };
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [path.dirname(node)],
+            executables: { node }
+        };
+        const observation = commandInputObservation(
+            "fixture",
+            "duplicates",
+            definition,
+            [],
+            scope,
+            false,
+            ["src/input.ts"]
+        );
+        assert.ok(observation?.coverage);
+        writeFileSync(path.join(jscpd, "package.json"), JSON.stringify({
+            name: "jscpd",
+            dependencies: { "jscpd-runtime": "1", "new-runtime-dependency": "1" }
+        }));
+        assert.equal(await observation.revision(AbortSignal.timeout(1000)), null);
+        assert.equal(observation.failure?.(), "unsupported_input", "a changed dependency closure cannot reuse stale roots");
+    } finally {
+        dispose();
+    }
+});
+
+test("a selected file reached through a symlink keeps only its target file covered", () => {
+    const { workspace, dispose } = fixture();
+    const realDirectory = path.join(workspace, "real");
+    const alternateDirectory = path.join(workspace, "alternate");
+    const link = path.join(workspace, "selected");
+    const logicalFile = path.join(link, "input.ts");
+    const realFile = path.join(realDirectory, "input.ts");
+    try {
+        mkdirSync(realDirectory);
+        mkdirSync(alternateDirectory);
+        writeFileSync(realFile, "export const input = 1;\\n");
+        writeFileSync(path.join(realDirectory, "unselected.ts"), "export const other = 1;\\n");
+        writeFileSync(path.join(alternateDirectory, "input.ts"), "export const input = 1;\\n");
+        symlinkSync("real", link);
+        const coverage = commandInputCoverage(
+            { cacheScope: "execution" },
+            ["selected/input.ts"],
+            "duplicates",
+            workspace,
+            ["--path=selected/input.ts"]
+        );
+        assert.ok(coverage);
+        assert.ok(coverage.roots.includes("selected"));
+        assert.ok(coverage.roots.includes("selected/input.ts"));
+        assert.ok(coverage.roots.includes("real/input.ts"));
+        assert.ok(coverage.roots.includes("real/.ignore"));
+        assert.equal(coverage.roots.includes("selected/.ignore"), false);
+
+        const roots = [logicalFile, link, realFile];
+        const first = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace);
+        writeFileSync(path.join(realDirectory, "unselected.ts"), "export const other = 2;\\n");
+        assert.equal(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace).revision, first.revision);
+        rmSync(link);
+        symlinkSync("alternate", link);
+        assert.throws(
+            () => runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "symlink-scope", workspace),
+            { stderr: "uncovered_link" },
+            "a stale target root cannot establish a revision"
+        );
+        const updatedCoverage = commandInputCoverage(
+            { cacheScope: "execution" },
+            ["selected/input.ts"],
+            "duplicates",
+            workspace,
+            ["--path=selected/input.ts"]
+        );
+        assert.ok(updatedCoverage?.roots.includes("alternate/input.ts"));
+        const updated = runProbe(
+            [logicalFile, link, path.join(alternateDirectory, "input.ts")],
+            100,
+            100_000,
+            [],
+            COMMAND_INPUT_PROBE,
+            [],
+            "symlink-scope",
+            workspace
+        );
+        assert.notEqual(updated.revision, first.revision);
+    } finally {
+        dispose();
+    }
+});
+
+test("covered roots stay proportional and reusable while unrelated dependencies stay unobserved", (t) => {
+    const { workspace, dispose } = fixture();
+    const selected = path.join(workspace, "runtime", "tests", "input.test.ts");
+    const tool = path.join(workspace, "node_modules", "prettier");
+    const unrelated = path.join(workspace, "node_modules", "unrelated");
+    const git = path.join(workspace, ".git");
+    const roots = [selected, tool, git, path.join(workspace, ".prettierrc")];
+    try {
+        mkdirSync(path.dirname(selected), { recursive: true });
+        mkdirSync(tool, { recursive: true });
+        mkdirSync(unrelated);
+        mkdirSync(git);
+        writeFileSync(selected, "export const input = 1;\n");
+        writeFileSync(path.join(tool, "index.cjs"), "module.exports = 1;\n");
+        writeFileSync(path.join(git, "HEAD"), "ref: refs/heads/main\n");
+        for (let group = 0; group < 24; group++) {
+            const directory = path.join(unrelated, `package-${group}`);
+            mkdirSync(directory);
+            for (let file = 0; file < 20; file++)
+                writeFileSync(path.join(directory, `file-${file}.js`), `export default ${file};\n`);
+        }
+
+        const cold = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
+        assert.equal(cold.diagnostics.entriesInspected, 6);
+        assert.equal(cold.diagnostics.bytesProcessed, Buffer.byteLength("export const input = 1;\nmodule.exports = 1;\nref: refs/heads/main\n"));
+        const warm = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
+        assert.equal(warm.revision, cold.revision);
+        assert.equal(warm.diagnostics.entriesInspected, 6);
+        assert.equal(warm.diagnostics.bytesProcessed, 0);
+        assert.equal(warm.diagnostics.cacheHits, 3);
+        assert.equal(warm.diagnostics.directoryListingsReused, 3);
+        t.diagnostic(JSON.stringify({
+            cold: {
+                entriesInspected: cold.diagnostics.entriesInspected,
+                bytesProcessed: cold.diagnostics.bytesProcessed,
+                cacheMisses: cold.diagnostics.cacheMisses,
+                elapsedMs: cold.diagnostics.elapsedMs
+            },
+            warm: {
+                entriesInspected: warm.diagnostics.entriesInspected,
+                bytesProcessed: warm.diagnostics.bytesProcessed,
+                cacheHits: warm.diagnostics.cacheHits,
+                directoryListingsReused: warm.diagnostics.directoryListingsReused,
+                elapsedMs: warm.diagnostics.elapsedMs
+            }
+        }));
+
+        writeFileSync(path.join(unrelated, "package-0", "new-dependency.js"), "export default 1;\n");
+        assert.equal(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace).revision, warm.revision);
+        writeFileSync(path.join(tool, "index.cjs"), "module.exports = 2;\n");
+        const changedTool = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
+        assert.notEqual(changedTool.revision, warm.revision);
+        writeFileSync(path.join(git, "HEAD"), "ref: refs/heads/other\n");
+        const changedGit = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
+        assert.notEqual(changedGit.revision, changedTool.revision);
+        writeFileSync(selected, "export const input = 2;\n");
+        assert.notEqual(runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace).revision, changedGit.revision);
+    } finally {
+        dispose();
+    }
+});
+
+test("a missing covered config path is independently rechecked for appearance", () => {
+    const { workspace, dispose } = fixture();
+    const selected = path.join(workspace, "source.ts");
+    const roots = [selected, path.join(workspace, ".prettierrc")];
+    try {
+        writeFileSync(selected, "export {};\n");
+        const inject = COMMAND_INPUT_PROBE.replace(
+            '  stage = "recheck";',
+            () => `  writeFileSync(path.join(workspaceRoot, ".prettierrc"), "{}");\n  stage = "recheck";`
+        );
+        assert.notEqual(inject, COMMAND_INPUT_PROBE);
+        assert.throws(
+            () => runProbe(roots, 100, 100_000, [], inject, [], "fixture", workspace),
+            { stderr: "input_changed" }
+        );
+    } finally {
+        dispose();
+    }
 });
 
 function revision(
@@ -306,7 +580,7 @@ test(
                 commandInputObservation("catalogue", "validate", command, defaultArguments(command), scope);
             const shared = observe({ ...definition, cacheScope: undefined });
             assert.ok(shared);
-            assert.equal(shared.workspaceRevisionOf, undefined);
+            assert.equal(shared.coverage, undefined);
             assert.equal(await shared.revision(AbortSignal.timeout(10_000)), null);
             assert.equal(shared.failure?.(), "byte_limit");
 
@@ -320,8 +594,8 @@ test(
             assert.equal(readFileSync(source, "utf8"), "export const value = 1;");
             truncateSync(cachedFile, 1024 ** 3 + 2);
             assert.equal(await privateCache.revision(AbortSignal.timeout(10_000)), before);
-            assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, privateCache.workspaceRevisionOf?.(before));
-            assert.equal(privateCache.workspaceRevisionOf?.(before), workspaceDigestFromRevision(before));
+            assert.equal((await observeCommandWorkspaceRevision(workspace, undefined, false, privateCache.coverage)).revision, before);
+            assert.equal(coverageDigestFromRevision(before ?? ""), before);
             writeFileSync(source, "export const value = 2;");
             assert.notEqual(await privateCache.revision(AbortSignal.timeout(10_000)), before);
         } finally {
@@ -533,7 +807,7 @@ test("input observation hashes content and includes dirty and untracked files", 
         const file = path.join(workspace, "source.ts");
         writeFileSync(file, "const value = 1;");
         const before = revision([workspace]);
-        assert.match(before, /^[a-f0-9]{64} [a-f0-9]{64}$/u);
+        assert.match(before, /^[a-f0-9]{64}$/u);
         assert.equal(revision([workspace]), before);
         writeFileSync(file, "const value = 2;");
         const edited = revision([workspace]);
@@ -734,7 +1008,7 @@ test("private inputs and in-tree symbolic links participate in revision checks",
         writeFileSync(file, "v1");
         symlinkSync(file, path.join(workspace, "linked-dependency"));
         const before = revision([workspace, cache]);
-        assert.match(before, /^[a-f0-9]{64} [a-f0-9]{64}$/u);
+        assert.match(before, /^[a-f0-9]{64}$/u);
         writeFileSync(file, "v2");
         assert.notEqual(revision([workspace, cache]), before);
     } finally {
@@ -743,7 +1017,7 @@ test("private inputs and in-tree symbolic links participate in revision checks",
 });
 
 test(
-    "[host] confined workspace observation matches the workspace part of the command probe",
+    "[host] a confined workspace observation matches the probe over the same coverage",
     {
         skip: process.platform !== "darwin"
     },
@@ -755,7 +1029,7 @@ test(
             const main = path.join(workspace, "source.ts");
             writeFileSync(main, "const count = 1;");
             const observed = (await observeCommandWorkspaceRevision(workspace)).revision;
-            assert.equal(observed, workspaceDigestFromCommandInputs(runProbe([workspace, scratch]).output));
+            assert.equal(observed, coverageDigestFromCommandInputs(runProbe([workspace]).output));
             assert.match(observed ?? "", /^[a-f0-9]{64}$/u);
             writeFileSync(path.join(scratch, "temporary.txt"), "cache contents");
             assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, observed);
@@ -879,7 +1153,12 @@ test(
             assert.equal(commandObservation.diagnostics?.classification, "capacity_limit");
             // Distinct coverage sets cannot share a pre-launch observation.
             // The absent excluded paths do not change the actual digest.
-            const observeDistinct = (name: string) => observeCommandWorkspaceRevision(workspace, undefined, true, [{ path: name, kind: "file" }]);
+            const observeDistinct = (name: string) =>
+                observeCommandWorkspaceRevision(workspace, undefined, true, {
+                    version: 1,
+                    roots: ["."],
+                    excluded: [{ path: name, kind: "file" }]
+                });
             const results = await Promise.all([observeDistinct("a"), observeDistinct("b"), observeDistinct("c")]);
             assert.match(results[0].revision ?? "", /^[a-f0-9]{64}$/u);
             assert.equal(results[1].revision, results[0].revision);
@@ -1142,6 +1421,7 @@ test("the probe stops at its own deadline and reports where, before its supervis
                     "",
                     JSON.stringify({ roots: [], policy: "fixture" }),
                     "[]",
+                    workspace,
                     workspace
                 ],
                 {
@@ -1218,6 +1498,7 @@ test("workspace observation cache merges entries across differing exclusion sets
                     cacheFile,
                     JSON.stringify({ roots: [], policy: "fixture" }),
                     JSON.stringify(excluded),
+                    workspace,
                     workspace
                 ],
                 { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }

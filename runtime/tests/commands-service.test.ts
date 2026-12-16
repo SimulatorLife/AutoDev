@@ -16,8 +16,10 @@ import {
     type CommandsServiceGrantInput,
     issueCommandsServiceGrantToken,
     startRuntimeCommandsService,
-    verifyCommandsServiceGrantToken} from "../src/mcp/commands-service.ts";
+    verifyCommandsServiceGrantToken
+} from "../src/mcp/commands-service.ts";
 import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
+import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 
 const secret = "a".repeat(64);
 const digest = "b".repeat(64);
@@ -90,11 +92,14 @@ function clientFor(socketPath: string, token: string): { client: Client; transpo
 }
 
 test("authenticated Runtime Commands service reuses its scheduler and session task store across reconnects", { timeout: 10_000 }, async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-commands-service-")));
+    const fixturePrefix = path.join(tmpdir(), "autodev-commands-service-");
+    const root = realpathSync(mkdtempSync(fixturePrefix));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const scope = scopeFixture(root);
-    const socketDirectory = path.join(root, "service");
-    mkdirSync(socketDirectory, { mode: 0o700 });
+    // A Unix socket path must fit `sun_path`, so the socket lives in its own
+    // short private directory rather than below the workspace fixture.
+    const socketDirectory = createShortTemporaryDirectory("adcs-", Buffer.byteLength("/commands.sock"));
+    t.after(() => rmSync(socketDirectory, { recursive: true, force: true }));
     const socketPath = path.join(socketDirectory, "commands.sock");
     const scheduler = new CommandScheduler();
     const entered = Promise.withResolvers<AbortSignal>();

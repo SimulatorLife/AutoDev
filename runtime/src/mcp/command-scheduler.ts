@@ -8,10 +8,10 @@ import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import {
+    type CommandInputCoverage,
     type CommandInputObservationDiagnostics,
     type CommandInputObservationFailure,
     type CommandResult,
-    type ExcludedInput,
     isWorkspaceChangePossible
 } from "./commands-catalogue.ts";
 import type { CommandWorkspaceLease } from "./commands-server.ts";
@@ -26,15 +26,11 @@ export interface CommandInputObservation {
   */
     revision(signal: AbortSignal): Promise<string | null>;
     /**
-  Return the workspace digest only when the goal's workspace-only
-  observer can reobserve the relevant workspace and cache inputs.
-  A command may prove execution equivalence without this capability.
+  The inputs this observation covers. A later observation of the same
+  coverage is comparable with this revision; a command may prove execution
+  equivalence without a coverage a goal completion path can re-observe.
   */
-    workspaceRevisionOf?(revision: string): string | undefined;
-    /**
-  The workspace entries every revision of this observation leaves out.
-  */
-    readonly excludedInputs?: readonly ExcludedInput[];
+    readonly coverage?: CommandInputCoverage;
     /**
   Bounded reason from this submission's most recent observation.
   */
@@ -261,9 +257,17 @@ export class CommandScheduler {
 
     private cancel(pending: PendingCommand, status: "cancelled" | "timed_out"): void {
         if (pending.settled || pending.cancellation) return;
+        const execution = pending.execution;
+        if (status === "timed_out" && execution?.phase === "cleaning_up") {
+            // The subprocess already returned its actual outcome. A deadline
+            // during independent freshness verification limits the proof, not
+            // the command result. Keep the subscriber until settlement, and
+            // continue to enforce explicit cancellation and authorization.
+            pending.observation.abort();
+            return;
+        }
         pending.cancellation = status;
         pending.observation.abort();
-        const execution = pending.execution;
         if (execution && execution.members.size === 1) {
             // Last subscriber: acknowledge only after the real process settles.
             execution.accepting = false;
@@ -547,7 +551,6 @@ export class CommandScheduler {
         initialFailure: CommandInputObservationFailure | undefined
     ): Promise<CommandResult> {
         const { controller } = execution;
-        const { request } = execution.first;
         const observer =
             initialRevision === null || controller.signal.aborted
                 ? undefined
@@ -571,15 +574,15 @@ export class CommandScheduler {
             controller.signal,
             observationSignal
         );
-        const workspaceRevision =
-            inputFreshness === "unchanged" && after ? observer?.request.inputObservation?.workspaceRevisionOf?.(after) : undefined;
+        // The revision is the digest of the inputs this run actually covered.
+        // It is goal evidence only when a completion path can re-observe the
+        // same coverage.
+        const inputRevision = inputFreshness === "unchanged" && after ? after : undefined;
+        const inputCoverage = observer?.request.inputObservation?.coverage;
         return {
             ...result,
             inputFreshness,
-            ...(workspaceRevision && {
-                workspaceRevision,
-                workspaceExclusions: [...(request.inputObservation?.excludedInputs ?? [])]
-            }),
+            ...(inputRevision && inputCoverage && { inputRevision, inputCoverage }),
             ...(inputObservationFailure !== null && { inputObservationFailure }),
             inputObservationDiagnostics: [initialDiagnostics, finalDiagnostics].filter(
                 (entry): entry is CommandInputObservationDiagnostics => entry !== undefined

@@ -141,7 +141,11 @@ test("[host] pinned Codex ACP hides native delegation from Responses and calls X
                 'wire_api = "responses"',
                 "requires_openai_auth = false",
                 "request_max_retries = 0",
-                "stream_max_retries = 0"
+                "stream_max_retries = 0",
+                // Standalone configuration can contain an existing disabled
+                // registration. The managed session must replace it with its
+                // own signed grant rather than deduplicate by server name.
+                ...(isManaged ? ["", "[mcp_servers.xacpx]", `command = ${JSON.stringify(process.execPath)}`, "enabled = false"] : [])
             ].join("\n")
         );
 

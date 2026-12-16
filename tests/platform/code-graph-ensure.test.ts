@@ -59,6 +59,9 @@ case "$1" in
     if [ "\${FAKE_CGC_EXIT:-0}" != "0" ]; then
       exit "\${FAKE_CGC_EXIT}"
     fi
+    if [ "\${FAKE_CGC_CHANGE_CHECKOUT:-0}" = "1" ]; then
+      printf "export const changed = 1;\\n" > "$3/changed.ts"
+    fi
     if [ "\${FAKE_CGC_KEEP_INDEXED:-0}" != "1" ]; then
       printf '[{"path":"%s","files":1,"codeFiles":1,"symbols":1}]\n' "$3" > "${indexed}"
     fi
@@ -167,6 +170,48 @@ test("a content edit to an already-dirty file invalidates the graph stamp", (t) 
     writeFileSync(untracked, "export const b = 3;\n");
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
     assert.equal(f.calls().at(-2), `update --quiet ${f.root}`);
+});
+
+test("staged rename, deletion and commit transitions invalidate the graph", (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    execFileSync("git", ["mv", "a.ts", "renamed name.ts"], { cwd: f.root });
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "rename"], { cwd: f.root });
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    rmSync(join(f.root, "renamed name.ts"));
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+});
+
+test("a completed index rejects stale reads and edits during a graph query", (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    const reader = acquireCodeGraphReadLease(f.root, f.env);
+    try {
+        writeFileSync(join(f.root, "a.ts"), "export const a = 2;\n");
+        assert.throws(() => reader.verifyCurrent(), /index is stale/u);
+    } finally {
+        reader.release();
+    }
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    const refreshed = acquireCodeGraphReadLease(f.root, f.env);
+    refreshed.release();
+});
+
+test("a checkout changed during indexing cannot publish a completed index", (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_CHANGE_CHECKOUT: "1" }), "failed");
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    const reader = acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
 });
 
 test("a stamp from an earlier run does not skip a repository the graph lost", (t) => {
@@ -470,13 +515,15 @@ test("zero linked symbols on indexed code files fails readiness and forces refre
     assert.match(unhealthyCheck.stderr, /CodeGraphContext graph database is unhealthy.*90 indexed code files.*0 linked symbols/u);
 
     // If the refresh itself still yields 0 linked symbols, the worker fails
-    // instead of stamping the broken graph fresh and removes any prior stamp.
+    // instead of stamping the broken graph fresh. Preserve last-success evidence
+    // but refuse all graph reads until recovery succeeds.
     const stateDirectory = codeGraphStateDirectory(f.root, f.env);
     const failedRefresh = captureOutput(() => {
         assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_KEEP_INDEXED: "1" }), "failed");
     });
     assert.match(failedRefresh.stderr, /0 linked symbols/u);
-    assert.equal(existsSync(join(stateDirectory, "state.json")), false);
+    assert.equal(existsSync(join(stateDirectory, "state.json")), true);
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /coverage could not be verified.*last successful index/u);
     assert.equal(existsSync(join(stateDirectory, "lock")), false);
 
     // Once the underlying index produces linked symbols, refresh succeeds and
@@ -490,7 +537,7 @@ test("zero linked symbols on indexed code files fails readiness and forces refre
     assert.equal(healthyCheck.stderr, "");
 });
 
-test("failed update clears any prior freshness stamp so a partial graph is never skipped", (t) => {
+test("failed update invalidates prior freshness while preserving the last success", (t) => {
     const f = fixture();
     t.after(f.cleanup);
     f.setIndexed([f.root]);
@@ -500,7 +547,10 @@ test("failed update clears any prior freshness stamp so a partial graph is never
 
     writeFileSync(join(f.root, "b.ts"), "export const b = 2;\n");
     assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_EXIT: "1" }), "failed");
-    assert.equal(existsSync(join(stateDirectory, "state.json")), false, "prior stamp is cleared before running update");
+    assert.equal(existsSync(join(stateDirectory, "state.json")), true);
+    assert.throws(() => acquireCodeGraphReadLease(f.root, f.env), /last indexing attempt failed.*attempt age.*last successful index/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    assert.equal(existsSync(join(stateDirectory, "failure.json")), false);
 });
 
 test("non-code repositories with zero symbols remain healthy while empty repositories fail", (t) => {

@@ -34,6 +34,7 @@ import {
     type ChatgptGoalStore,
     type ChatgptGoalUpdateOptions,
     chatgptGoalUpdateToolInputSchema,
+    checkInputCoverageKey,
     computeGoalRemainingBudget,
     GOAL_CONTINUATION_PERMIT_LIMIT,
     GOAL_CONTINUE_TOOL,
@@ -41,11 +42,10 @@ import {
     goalRevisionObservationSnapshot,
     requestContinuationInputSchema,
     requestContinuationOutputSchema,
-    summarizeGoalEvidence,
-    workspaceExclusionKey
+    summarizeGoalEvidence
 } from "../mcp/chatgpt-goals.ts";
 import type { WorkspaceRevisionObservation } from "../mcp/command-input-revision.ts";
-import type { CommandInputObservationFailure, ExcludedInput } from "../mcp/commands-catalogue.ts";
+import type { CommandInputCoverage, CommandInputObservationFailure } from "../mcp/commands-catalogue.ts";
 import type { InspectWorkspaceScopeActivity, WorkspaceControl, WorkspaceScopeActivity } from "../mcp/workspace-control.ts";
 import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
@@ -88,7 +88,7 @@ export interface WorkspaceGoalOperationsContext {
     readonly observeWorkspaceRevision?: (
         workspace: string,
         signal: AbortSignal,
-        excludedInputs: readonly ExcludedInput[]
+        coverage: CommandInputCoverage
     ) => Promise<WorkspaceRevisionObservation>;
     readonly requestGoalEnrollment?: (request: GoalEnrollmentRequest) => Promise<HeldGoalEnrollmentResult>;
     /**
@@ -452,37 +452,37 @@ async function inspectGoalCompletion(
         };
     const observe = context.observeWorkspaceRevision;
     if (!observe) return { hasActiveWork: false };
-    const workspaceRevisionSnapshot = goal ? goalRevisionObservationSnapshot(goal) : undefined;
+    const inputRevisionSnapshot = goal ? goalRevisionObservationSnapshot(goal) : undefined;
     const freshPasses = goal ? goalChecksRequiringRevision(goal) : [];
     if (freshPasses.length === 0)
         return {
             hasActiveWork: false,
-            workspaceRevisions: {},
-            ...(workspaceRevisionSnapshot && { workspaceRevisionSnapshot })
+            inputRevisions: {},
+            ...(inputRevisionSnapshot && { inputRevisionSnapshot })
         };
 
-    const exclusionSets = new Map<string, readonly ExcludedInput[]>(
-        freshPasses.map((check) => [workspaceExclusionKey(check.workspaceExclusions), check.workspaceExclusions ?? []])
+    const coverageSets = new Map<string, CommandInputCoverage>(
+        freshPasses.map((check) => [checkInputCoverageKey(check.inputCoverage), check.inputCoverage!])
     );
-    const workspaceRevisions: Record<string, string | null> = {};
-    let workspaceRevisionFailure: CommandInputObservationFailure | undefined;
-    const didExhaustObservationCapacity = async (exclusions: Iterator<[string, readonly ExcludedInput[]]>): Promise<boolean> => {
-        const next = exclusions.next();
+    const inputRevisions: Record<string, string | null> = {};
+    let inputRevisionFailure: CommandInputObservationFailure | undefined;
+    const didExhaustObservationCapacity = async (coverages: Iterator<[string, CommandInputCoverage]>): Promise<boolean> => {
+        const next = coverages.next();
         if (next.done) return false;
-        const [key, excludedInputs] = next.value;
-        const observation = await observe(scope.workspace, signal, excludedInputs);
+        const [key, coverage] = next.value;
+        const observation = await observe(scope.workspace, signal, coverage);
         if (signal.aborted) throw new Error("Goal verification was cancelled.");
         if (observation.failure === "observation_capacity") return true;
-        workspaceRevisions[key] = observation.revision;
-        workspaceRevisionFailure ??= observation.failure;
-        return didExhaustObservationCapacity(exclusions);
+        inputRevisions[key] = observation.revision;
+        inputRevisionFailure ??= observation.failure;
+        return didExhaustObservationCapacity(coverages);
     };
-    if (await didExhaustObservationCapacity(exclusionSets[Symbol.iterator]())) {
+    if (await didExhaustObservationCapacity(coverageSets[Symbol.iterator]())) {
         return {
             hasActiveWork: true,
-            workspaceRevisions,
-            ...(workspaceRevisionSnapshot && { workspaceRevisionSnapshot }),
-            workspaceRevisionFailure: "observation_capacity"
+            inputRevisions,
+            ...(inputRevisionSnapshot && { inputRevisionSnapshot }),
+            inputRevisionFailure: "observation_capacity"
         };
     }
     const currentActivity = await inspectCurrentScopeActivity(context, scope, metadata);
@@ -496,9 +496,9 @@ async function inspectGoalCompletion(
     }
     return {
         hasActiveWork: false,
-        workspaceRevisions,
-        ...(workspaceRevisionSnapshot && { workspaceRevisionSnapshot }),
-        ...(workspaceRevisionFailure && { workspaceRevisionFailure })
+        inputRevisions,
+        ...(inputRevisionSnapshot && { inputRevisionSnapshot }),
+        ...(inputRevisionFailure && { inputRevisionFailure })
     };
 }
 

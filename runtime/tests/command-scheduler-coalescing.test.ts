@@ -237,27 +237,28 @@ for (const revision of ["inputs-b", null]) {
     });
 }
 
-test("execution equivalence alone cannot project incomplete goal workspace evidence", async () => {
+test("execution equivalence alone cannot project goal evidence without a coverage", async () => {
     const scheduler = new CommandScheduler();
-    const workspaceRevision = "a".repeat(64);
-    const revision = `${"b".repeat(64)} ${workspaceRevision}`;
+    const revision = "b".repeat(64);
     const inputObservation = {
         coalescingKey: "approved-observation",
-        revision: async () => revision,
-        excludedInputs: [{ path: "tmp", kind: "directory" as const }]
+        revision: async () => revision
     };
     const sharedCache = await scheduler.submit(request({ inputObservation }));
     assert.equal(sharedCache.result.status, "succeeded");
     assert.equal(sharedCache.result.inputFreshness, "unchanged");
-    assert.equal(sharedCache.result.workspaceRevision, undefined);
-    assert.equal(sharedCache.result.workspaceExclusions, undefined);
+    assert.equal(sharedCache.result.inputRevision, undefined);
+    assert.equal(sharedCache.result.inputCoverage, undefined);
 
-    const workspaceOnly = await scheduler.submit(
-        request({ inputObservation: { ...inputObservation, workspaceRevisionOf: () => workspaceRevision } })
-    );
-    assert.equal(workspaceOnly.result.inputFreshness, "unchanged");
-    assert.equal(workspaceOnly.result.workspaceRevision, workspaceRevision);
-    assert.deepEqual(workspaceOnly.result.workspaceExclusions, inputObservation.excludedInputs);
+    const coverage = {
+        version: 1 as const,
+        roots: ["."],
+        excluded: [{ path: "tmp", kind: "directory" as const }]
+    };
+    const covered = await scheduler.submit(request({ inputObservation: { ...inputObservation, coverage } }));
+    assert.equal(covered.result.inputFreshness, "unchanged");
+    assert.equal(covered.result.inputRevision, revision);
+    assert.deepEqual(covered.result.inputCoverage, coverage);
 });
 
 test("an unverified start revision preserves its reason and skips a redundant end scan", async () => {
@@ -516,6 +517,39 @@ test("revocation during the final input observation cannot certify freshness", a
     assert.equal(survivor.result.status, "succeeded");
     assert.equal(survivor.result.inputFreshness, "unverified");
     assert.equal(survivor.result.inputObservationFailure, "observation_cancelled");
+});
+
+test("deadline during post-run freshness verification preserves the settled command outcome", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const scheduler = new CommandScheduler();
+    const observing = Promise.withResolvers<void>();
+    let observations = 0;
+    const pending = scheduler.submit(
+        request({
+            timeoutMs: 5000,
+            inputObservation: {
+                revision: async (signal) => {
+                    if (++observations === 1) return "inputs-a";
+                    observing.resolve();
+                    await new Promise<void>((resolve) => {
+                        if (signal.aborted) resolve();
+                        else signal.addEventListener("abort", () => resolve(), { once: true });
+                    });
+                    return null;
+                }
+            }
+        })
+    );
+    await observing.promise;
+    context.mock.timers.tick(5000);
+    const outcome = await pending;
+    assert.equal(observations, 2);
+    assert.equal(outcome.result.status, "succeeded");
+    assert.equal(outcome.result.exitCode, 0);
+    assert.equal(outcome.result.stdout, "build result");
+    assert.equal(outcome.result.inputFreshness, "unverified");
+    assert.equal(outcome.result.inputObservationFailure, "observation_cancelled");
+    assert.equal(outcome.cleanupVerified, true);
 });
 
 test("timeout after launch preserves captured stdout and stderr instead of discarding output", async () => {

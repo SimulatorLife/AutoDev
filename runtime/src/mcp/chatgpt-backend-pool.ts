@@ -535,6 +535,7 @@ export interface ChatgptBackendPoolOptions {
   A production graph query holds this lease until all backend reads settle.
   */
     readonly acquireCodeGraphReadLease?: (workspace: string) => {
+        verifyCurrent(): void;
         release(): void;
     };
     /**
@@ -1713,6 +1714,21 @@ class PooledBackendController {
         }
     }
 
+    /**
+    The terminal outcome of a submission whose retained result expired, or
+    null when the outcome cannot be recovered. Nothing is executed.
+    */
+    private recoverExpiredHostedResult(
+        index: HostedCommandIndex,
+        entry: DurableHostedCommandEntry,
+        backend: LiveBackend
+    ): DurableHostedCommandEntry | null {
+        if (!backend.hostedRecovery || !entry.submissionId) return null;
+        const outcome = index.reconcileNative(entry, backend.hostedRecovery);
+        if (outcome.status !== "settled" || !outcome.entry.settledResult) return null;
+        return outcome.entry;
+    }
+
     private rejoinHostedCommand(index: HostedCommandIndex, persisted: DurableHostedCommandEntry, request: HostedCommandRequest): JsonRecord {
         const { backend, toolName, id, goalCommand, signal } = request;
         let recovered = persisted;
@@ -1743,18 +1759,15 @@ class PooledBackendController {
             // The original result outlived its own retention window. The
             // native task store may still hold the outcome; recovering it
             // executes nothing, and the submission stays bound to it.
-            const recoveredOutcome =
-                backend.hostedRecovery && recovered.submissionId
-                    ? index.reconcileNative(recovered, backend.hostedRecovery)
-                    : undefined;
-            if (recoveredOutcome?.status !== "settled" || !recoveredOutcome.entry.settledResult) {
+            const recoveredEntry = this.recoverExpiredHostedResult(index, recovered, backend);
+            if (!recoveredEntry) {
                 return errorResponse(
                     id,
                     "The original submission's result expired and is no longer retained. The submission was not replayed; use a new submission key for a deliberate new run.",
                     -32_603
                 );
             }
-            recovered = recoveredOutcome.entry;
+            recovered = recoveredEntry;
         }
         const settledResult = recovered.settledResult;
         if (!settledResult) return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
@@ -2792,9 +2805,10 @@ changes the tool reply.
             isGoalControlBackend
         } = options;
         const startedAt = performance.now();
-        if (graphWorkspace !== undefined) this.ensureCodeGraphWorkspace?.(graphWorkspace);
-        const graphLease = graphWorkspace === undefined ? undefined : this.acquireCodeGraphReadLease?.(graphWorkspace);
+        let graphLease: ReturnType<NonNullable<ChatgptBackendPoolOptions["acquireCodeGraphReadLease"]>> | undefined;
+        let needsGraphRecovery = false;
         try {
+            if (graphWorkspace !== undefined) graphLease = this.acquireCodeGraphReadLease?.(graphWorkspace);
             if (this.spec.kind === "stdio" && this.spec.command === "/usr/bin/sandbox-exec" && this.spec.server === MCP_SERVER_COCOINDEX) {
                 await this.ensureCocoIndexDaemon?.();
             }
@@ -2844,12 +2858,17 @@ changes the tool reply.
             response = await this.retryAfterXacpxGenerationLost(response, backend, sendToolCall, signal);
             response = this.offlineXacpxUnavailableResponse(response, id, toolName, parameters);
             this.verifyCodeGraphToolResponse(graphWorkspace, toolName, response, graphLease);
+            graphLease?.verifyCurrent();
             return {
                 response,
                 outcome: this.toolCallOutcome(toolName, parameters, response, isGoalMutation, isGoalControlBackend)
             };
+        } catch (error) {
+            needsGraphRecovery = true;
+            throw error;
         } finally {
             graphLease?.release();
+            if (needsGraphRecovery && graphWorkspace !== undefined && !signal?.aborted) this.ensureCodeGraphWorkspace?.(graphWorkspace);
         }
     }
 

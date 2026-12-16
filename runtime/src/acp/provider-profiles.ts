@@ -27,7 +27,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { findClaudeBinary, findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
-import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { configuredRoleExposure, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import type { ModelApiSpec } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
@@ -429,6 +429,10 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                 env: {
                     ...baseEnvironment,
                     ...(binary && { CODEX_PATH: binary }),
+                    // Codex ACP otherwise discards session/new registrations whose names
+                    // occur in any native config layer, even disabled entries. The
+                    // session grant, not the root client registration, is authoritative.
+                    DISABLE_MCP_CONFIG_FILTERING: "true",
                     CODEX_CONFIG: JSON.stringify({
                         model: options.model,
                         ...(options.reasoningEffort && {
@@ -437,6 +441,16 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                         // Await the role's MCP inventory before the first turn.
                         // A short optional startup grace can omit XACPX on a loaded host.
                         mcp_optional_startup_grace_ms: 0,
+                        // Suppress inherited managed registrations outside this role.
+                        // Authorized registrations are supplied once via session/new.
+                        mcp_servers: Object.fromEntries(
+                            configuredRoleExposure("mcp")
+                                .filter(({ name }) => !mcpServers.includes(name))
+                                .map(({ name }) => [
+                                    name,
+                                    { enabled: false, command: process.execPath, args: [resolveGatewayClientPath(), name] }
+                                ])
+                        ),
                         // Keep native delegation disabled even if the model selects V2.
                         agents: { enabled: false },
                         features: { multi_agent_v2: false }

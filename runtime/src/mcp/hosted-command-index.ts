@@ -222,6 +222,23 @@ export class HostedCommandIndex {
         return { status: "settled", entry: settled };
     }
 
+    /**
+    Recover a terminal outcome the index no longer retains from the native
+    task store, under the same submission identity. Nothing is executed.
+    */
+    private recoverExpiredResult(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): DurableHostedCommandEntry | null {
+        if (!entry.submissionId) return null;
+        const native = recovery.recoverHostedTask(entry.submissionId, entry.toolName);
+        if (!native?.result || native.notAdmitted || native.admissionPending) return null;
+        const nativeResult = CallToolResultSchema.safeParse(native.result);
+        if (!nativeResult.success) return null;
+        try {
+            return this.settle(entry, nativeResult.data);
+        } catch {
+            return null;
+        }
+    }
+
     read(): Map<string, DurableHostedCommandEntry> {
         const result = new Map<string, DurableHostedCommandEntry>();
         const raw = privateRead(this.file, HOSTED_INDEX_MAX_BYTES);
@@ -384,23 +401,6 @@ export class HostedCommandIndex {
         const settled = this.settle(recovered, result);
         this.acknowledgeSettlement(settled, recovery);
         return { status: "settled", entry: settled };
-    }
-
-    /**
-    Recover a terminal outcome the index no longer retains from the native
-    task store, under the same submission identity. Nothing is executed.
-    */
-    private recoverExpiredResult(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): DurableHostedCommandEntry | undefined {
-        if (!entry.submissionId) return undefined;
-        const native = recovery.recoverHostedTask(entry.submissionId, entry.toolName);
-        if (!native?.result || native.notAdmitted || native.admissionPending) return undefined;
-        const nativeResult = CallToolResultSchema.safeParse(native.result);
-        if (!nativeResult.success) return undefined;
-        try {
-            return this.settle(entry, nativeResult.data);
-        } catch {
-            return undefined;
-        }
     }
 
     settle(expected: DurableHostedCommandEntry, settledResult: JsonRecord): DurableHostedCommandEntry {

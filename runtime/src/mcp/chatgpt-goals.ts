@@ -22,12 +22,11 @@ import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lea
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
-    canonicalExcludedInputs,
+    type CommandInputCoverage,
+    commandInputCoverageKey,
+    commandInputCoverageSchema,
     type CommandInputObservationFailure,
-    commandInputObservationFailureSchema,
-    type ExcludedInput,
-    excludedInputSchema,
-    MAX_EXCLUDED_INPUTS
+    commandInputObservationFailureSchema
 } from "./commands-catalogue.ts";
 
 const MAX_SCOPES = 1024;
@@ -294,12 +293,15 @@ const observedCheckSchema = z.strictObject({
   adding another.
   */
     executionId: executionIdSchema.optional(),
-    workspaceRevision: z.string().regex(RECORD_KEY_PATTERN).optional(),
     /**
-  The workspace entries `workspaceRevision` leaves out. Completion compares
-  the check against a fresh observation under exactly these exclusions.
+  The revision of the inputs this check's run covered.
   */
-    workspaceExclusions: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS).optional(),
+    inputRevision: z.string().regex(RECORD_KEY_PATTERN).optional(),
+    /**
+  The inputs `inputRevision` was measured under. Completion compares the
+  check against a fresh observation of exactly this coverage.
+  */
+    inputCoverage: commandInputCoverageSchema.optional(),
     stale: z.boolean().default(false),
     /**
   A previously verified pass invalidated by a later workspace mutation.
@@ -690,7 +692,7 @@ const goalDataSchema = z.strictObject({
     evidence: z.array(evidenceItemSchema).max(8),
     observedChecks: z.array(observedCheckSchema).max(MAX_OBSERVED_CHECKS).default([]),
     lastWorkspaceMutationAt: z.iso.datetime().nullable().default(null),
-    workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
+    inputRevisionFailure: commandInputObservationFailureSchema.optional(),
     workspaceProgressOperations: z
         .array(z.string().regex(/^[0-9a-f]{64}$/u))
         .max(MAX_WORKSPACE_PROGRESS_OPERATIONS)
@@ -818,7 +820,7 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
     revision: revisionSchema,
     goalId: z.string().uuid().nullable(),
     goalStatus: goalPersistedStatusSchema.optional(),
-    workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
+    inputRevisionFailure: commandInputObservationFailureSchema.optional(),
     /**
   The gateway's observed evidence, on a completion request.
   */
@@ -979,9 +981,33 @@ A migrated progress-check entry: the first 16 hex digits of its key digest.
 */
 const CHECK_DIGEST_PATTERN = /^[0-9a-f]{16}$/u;
 
+/**
+Retain the historical process outcome during the persisted revision-format
+cutover. A workspace-only digest cannot be compared with a coverage digest;
+discard that proof rather than silently relabeling it or losing the goal.
+*/
+function migrateObservedInputEvidence(check: unknown): unknown {
+    if (!isRecord(check)) return check;
+    const { workspaceRevision, workspaceExclusions, ...rest } = check;
+    if (workspaceRevision === undefined && workspaceExclusions === undefined) return check;
+    const { reobservationRequired: _required, ...outcome } = rest;
+    return {
+        ...outcome,
+        stale: true,
+        invalidatedAt: outcome.invalidatedAt ?? outcome.observedAt
+    };
+}
+
 function migrateGoalData(goal: unknown): unknown {
     if (!isRecord(goal)) return goal;
-    const { verifiedChecks, verificationPlanChangedAt: _plan, validationProgressChecks, ...rest } = foldRequiredChecks(goal);
+    const {
+        verifiedChecks,
+        verificationPlanChangedAt: _plan,
+        validationProgressChecks,
+        workspaceRevisionFailure: _obsoleteRevisionFailure,
+        ...rest
+    } = foldRequiredChecks(goal);
+    const observedChecks = verifiedChecks ?? rest.observedChecks;
     const usage = isRecord(rest.observedUsage) ? (({ consecutiveFailures: _failures, ...kept }) => kept)(rest.observedUsage) : rest.observedUsage;
     const stopReason =
         isRecord(rest.stopReason) && rest.stopReason.code === "repeated_failures"
@@ -1006,7 +1032,7 @@ function migrateGoalData(goal: unknown): unknown {
     return {
         ...rest,
         status: rest.status === "completion_requested" ? "open" : rest.status,
-        ...(verifiedChecks !== undefined && { observedChecks: verifiedChecks }),
+        ...(Array.isArray(observedChecks) && { observedChecks: observedChecks.map(migrateObservedInputEvidence) }),
         ...(progress !== undefined && { validationProgressChecks: progress }),
         observedUsage: usage,
         stopReason,
@@ -1032,6 +1058,10 @@ function migrateReceipt(receipt: unknown): unknown {
     const response: JsonObject = { ...receipt.response };
     for (const field of REMOVED_RESPONSE_FIELDS) delete response[field];
     if (response.goalStatus === "completion_requested") response.goalStatus = "open";
+    if (Object.hasOwn(response, "workspaceRevisionFailure")) {
+        response.inputRevisionFailure ??= response.workspaceRevisionFailure;
+        delete response.workspaceRevisionFailure;
+    }
     return { ...receipt, response };
 }
 
@@ -1100,24 +1130,25 @@ export interface ChatgptGoalUpdateOptions {
   */
     readonly activeWorkSummary?: string;
     /**
-  Current workspace digests by exclusion key (`workspaceExclusionKey`); null
+  Current workspace digests by exclusion key (`checkInputCoverageKey`); null
   where that observation could not be completed.
   */
-    readonly workspaceRevisions?: Readonly<Record<string, string | null>>;
+    readonly inputRevisions?: Readonly<Record<string, string | null>>;
     /**
   Trusted evidence snapshot captured before completion-time observations.
   Changes to the goal's validation evidence or mutation fence require a new observation.
   */
-    readonly workspaceRevisionSnapshot?: string;
-    readonly workspaceRevisionFailure?: CommandInputObservationFailure;
+    readonly inputRevisionSnapshot?: string;
+    readonly inputRevisionFailure?: CommandInputObservationFailure;
     readonly now?: number;
 }
 
 /**
-The key a check's workspace digest is compared under: its exclusions.
+The key a check's input revision is compared under: the coverage it was
+measured with. Checks without a coverage have no comparable revision.
 */
-export function workspaceExclusionKey(exclusions: readonly ExcludedInput[] | undefined): string {
-    return JSON.stringify(canonicalExcludedInputs(exclusions ?? []).map(({ path: entryPath, kind }) => [entryPath, kind]));
+export function checkInputCoverageKey(coverage: CommandInputCoverage | undefined): string {
+    return coverage ? commandInputCoverageKey(coverage) : "";
 }
 
 export interface ChatgptGoalProviderBlocker {
@@ -1263,8 +1294,8 @@ export interface ChatgptGoalStore {
             readonly startedAt?: string;
             readonly expectedGoalId?: string;
             readonly executionId?: string;
-            readonly workspaceRevision?: string;
-            readonly workspaceExclusions?: readonly ExcludedInput[];
+            readonly inputRevision?: string;
+            readonly inputCoverage?: CommandInputCoverage;
             readonly stale?: boolean;
         }
     ): boolean;
@@ -1466,7 +1497,7 @@ trigger additional filesystem scans.
 export function goalChecksRequiringRevision(goal: Pick<ChatgptGoal, "observedChecks">): ChatgptGoalObservedCheck[] {
     return latestGoalChecks(goal.observedChecks)
         .values()
-        .filter((check) => hasVerifiedWorkspaceInputs(check) && (!isGoalCheckStale(check) || check.reobservationRequired === true))
+        .filter((check) => hasVerifiedInputRevision(check) && (!isGoalCheckStale(check) || check.reobservationRequired === true))
         .toArray();
 }
 
@@ -1481,8 +1512,14 @@ export function goalRevisionObservationSnapshot(goal: Pick<ChatgptGoal, "id" | "
     return sha256Hex(canonical([goal.id, goal.lastWorkspaceMutationAt, ordered]));
 }
 
-function hasVerifiedWorkspaceInputs(check: ChatgptGoalObservedCheck): boolean {
-    return check.source === "gateway_command" && check.outcome === "passed" && check.startedAt !== undefined && check.workspaceRevision !== undefined;
+function hasVerifiedInputRevision(check: ChatgptGoalObservedCheck): boolean {
+    return (
+        check.source === "gateway_command" &&
+        check.outcome === "passed" &&
+        check.startedAt !== undefined &&
+        check.inputRevision !== undefined &&
+        check.inputCoverage !== undefined
+    );
 }
 
 function isGoalCheckStale(check: ChatgptGoalObservedCheck): boolean {
@@ -1491,7 +1528,7 @@ function isGoalCheckStale(check: ChatgptGoalObservedCheck): boolean {
 
 function observationFreshness(check: ChatgptGoalObservedCheck): z.infer<typeof observationFreshnessSchema> {
     if (isGoalCheckStale(check)) return "stale";
-    return check.workspaceRevision ? "fresh" : "unverified";
+    return check.inputRevision && check.inputCoverage ? "fresh" : "unverified";
 }
 
 function observationReference(check: ChatgptGoalObservedCheck): ChatgptGoalObservationReference {
@@ -1556,7 +1593,7 @@ function invalidateGoalChecks(checks: readonly ChatgptGoalObservedCheck[], inval
             ...check,
             stale: true,
             invalidatedAt,
-            ...(hasVerifiedWorkspaceInputs(check) && { reobservationRequired: true as const })
+            ...(hasVerifiedInputRevision(check) && { reobservationRequired: true as const })
         };
     });
 }
@@ -2034,7 +2071,7 @@ function goalCompletionHold(
     if (options.hasActiveWork !== false) return options.activeWorkSummary ?? "The gateway could not verify that workspace work has settled.";
     if (hasPendingCommand()) return "A workspace command for this goal has not settled.";
     if (evidence.pending.length > 0) return `Observed checks have not settled: ${evidence.pending.map((check) => check.id).join(", ")}.`;
-    if (goal.workspaceRevisionFailure === "observation_capacity") return "The gateway could not observe the workspace's current revision; retry.";
+    if (goal.inputRevisionFailure === "observation_capacity") return "The gateway could not observe the workspace's current revision; retry.";
     return null;
 }
 
@@ -2043,31 +2080,31 @@ Mark passing command observations stale when the workspace no longer has
 the input revision they were measured against.
 */
 function refreshObservationFreshness(goal: ChatgptGoal, options: ChatgptGoalUpdateOptions, nowIso: string): ChatgptGoal {
-    const revisions = options.workspaceRevisions;
-    const isCapacityLimited = options.workspaceRevisionFailure === "observation_capacity";
+    const revisions = options.inputRevisions;
+    const isCapacityLimited = options.inputRevisionFailure === "observation_capacity";
     if (revisions === undefined) {
-        return isCapacityLimited ? { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure } : goal;
+        return isCapacityLimited ? { ...goal, inputRevisionFailure: options.inputRevisionFailure } : goal;
     }
-    if (options.workspaceRevisionSnapshot !== undefined && options.workspaceRevisionSnapshot !== goalRevisionObservationSnapshot(goal)) {
+    if (options.inputRevisionSnapshot !== undefined && options.inputRevisionSnapshot !== goalRevisionObservationSnapshot(goal)) {
         throw new Error("Goal validation evidence changed during input observation; retry completion against the current evidence.");
     }
     const observedChecks = new Set(goalChecksRequiringRevision(goal).map((check) => check.id));
     const isUnobserved = Object.values(revisions).includes(null);
     return {
         ...goal,
-        workspaceRevisionFailure: options.workspaceRevisionFailure ?? (isUnobserved ? goal.workspaceRevisionFailure : undefined),
+        inputRevisionFailure: options.inputRevisionFailure ?? (isUnobserved ? goal.inputRevisionFailure : undefined),
         observedChecks: goal.observedChecks.map((check) => {
             if (!observedChecks.has(check.id)) return check;
-            const key = workspaceExclusionKey(check.workspaceExclusions);
+            const key = checkInputCoverageKey(check.inputCoverage);
             // A capacity-limited pass may have proved some coverage sets
             // before reaching the limit. Preserve its measured results,
             // leave unmeasured sets pending reobservation, and hold completion.
             if (isCapacityLimited && !Object.hasOwn(revisions, key)) return check;
             const revision = revisions[key] ?? null;
-            if (revision === check.workspaceRevision) {
+            if (revision === check.inputRevision) {
                 // Only the trusted, fenced completion path may restore
                 // previously invalidated evidence.
-                if (check.reobservationRequired && options.workspaceRevisionSnapshot !== undefined) {
+                if (check.reobservationRequired && options.inputRevisionSnapshot !== undefined) {
                     const { reobservationRequired: _required, ...observed } = check;
                     return { ...observed, stale: false, invalidatedAt: null };
                 }
@@ -2127,8 +2164,8 @@ function buildCompletionRecord(
             if (!reference) throw new Error("A criterion cites an observation that is not this goal's latest run of that check.");
             if (reference.outcome !== "passed" || reference.freshness === "stale") {
                 const unobserved =
-                    reference.freshness === "stale" && goal.workspaceRevisionFailure
-                        ? ` (the workspace's current revision could not be observed: ${goal.workspaceRevisionFailure})`
+                    reference.freshness === "stale" && goal.inputRevisionFailure
+                        ? ` (the workspace's current revision could not be observed: ${goal.inputRevisionFailure})`
                         : "";
                 throw new Error(
                     `A criterion cites observation ${id}, which is ${reference.freshness === "stale" ? "stale" : reference.outcome}${unobserved}; rerun the check or cite current passing evidence.`
@@ -3437,7 +3474,7 @@ export function createChatgptGoalStore(
                         goalId: goal.id,
                         ...(evidence && {
                             goalStatus: goal.status,
-                            ...(goal.workspaceRevisionFailure && { workspaceRevisionFailure: goal.workspaceRevisionFailure }),
+                            ...(goal.inputRevisionFailure && { inputRevisionFailure: goal.inputRevisionFailure }),
                             evidence
                         }),
                         ...(completionHeldBy && { completionHeldBy }),
@@ -3528,8 +3565,8 @@ export function createChatgptGoalStore(
                             goalCheckKey(prior) === goalCheckKey({ source: check.source, name: parsedName.data, scope: check.scope }) &&
                             prior.startedAt === startedAt &&
                             prior.observedAt === observedAt &&
-                            prior.workspaceRevision === check.workspaceRevision &&
-                            workspaceExclusionKey(prior.workspaceExclusions) === workspaceExclusionKey(check.workspaceExclusions) &&
+                            prior.inputRevision === check.inputRevision &&
+                            checkInputCoverageKey(prior.inputCoverage) === checkInputCoverageKey(check.inputCoverage) &&
                             prior.outcome === check.outcome &&
                             prior.stale === isStale
                     )
@@ -3544,10 +3581,11 @@ export function createChatgptGoalStore(
                     observedAt,
                     startedAt,
                     ...(check.executionId !== undefined && { executionId: check.executionId }),
-                    ...(check.workspaceRevision && {
-                        workspaceRevision: check.workspaceRevision,
-                        ...(check.workspaceExclusions?.length && { workspaceExclusions: [...check.workspaceExclusions] })
-                    }),
+                    ...(check.inputRevision &&
+                        check.inputCoverage && {
+                            inputRevision: check.inputRevision,
+                            inputCoverage: check.inputCoverage
+                        }),
                     stale: isStale,
                     invalidatedAt: isStale ? observedAt : null,
                     ...(check.detail && { detail: check.detail.slice(0, 240) })
@@ -3559,7 +3597,7 @@ export function createChatgptGoalStore(
                     entry.source === "gateway_command" &&
                     check.expectedGoalId === v2.goal.id &&
                     entry.outcome === "passed" &&
-                    entry.workspaceRevision !== undefined &&
+                    entry.inputRevision !== undefined &&
                     !isStale &&
                     validationProgress.length < MAX_OBSERVED_CHECKS &&
                     !validationProgress.includes(progressKey);

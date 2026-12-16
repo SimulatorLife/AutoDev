@@ -14,7 +14,8 @@ const succeeded: CommandResult = {
     stderr: "",
     outputTruncated: false,
     inputFreshness: "unchanged",
-    workspaceRevision: "a".repeat(64),
+    inputRevision: "a".repeat(64),
+    inputCoverage: { version: 1, roots: ["."], excluded: [] },
     cleanupVerified: true
 };
 
@@ -27,7 +28,7 @@ test("goal command results keep process, freshness, and infrastructure outcomes 
         [{ ...succeeded, inputFreshness: "changed" }, false, "passed"],
         [{ ...succeeded, inputFreshness: "unverified" }, false, "passed"],
         [{ ...succeeded, inputFreshness: undefined }, false, "passed"],
-        [{ ...succeeded, workspaceRevision: undefined }, false, "passed"],
+        [{ ...succeeded, inputRevision: undefined }, false, "passed"],
         [{ ...succeeded, cleanupVerified: false }, false, "blocked"],
         [{ ...succeeded, status: "failed", exitCode: 2 }, false, "failed"],
         [{ ...succeeded, status: "failed", exitCode: 2 }, true, "failed"],

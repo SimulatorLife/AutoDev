@@ -46,6 +46,7 @@ import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/cha
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
@@ -4695,7 +4696,11 @@ test(
             // collect the result -- are not active workspace work, so a goal whose
             // check passed on the current revision completes once every other
             // observed outcome is explained.
-            const currentRevision = await observeCommandWorkspaceRevision(workspace, undefined, true);
+            // The check claims the workspace's current inputs. It carries
+            // the coverage it was measured under, so completion re-observes
+            // exactly those inputs rather than an unrelated set.
+            const currentCoverage: CommandInputCoverage = { version: 1, roots: ["."], excluded: [] };
+            const currentRevision = await observeCommandWorkspaceRevision(workspace, undefined, true, currentCoverage);
             assert.ok(currentRevision.revision, JSON.stringify(currentRevision));
             goals.recordObservedCheck(deadlineBinding, {
                 source: "gateway_command",
@@ -4703,7 +4708,8 @@ test(
                 scope: "paths=tests/current.test.ts",
                 outcome: "passed",
                 startedAt: new Date().toISOString(),
-                workspaceRevision: currentRevision.revision
+                inputRevision: currentRevision.revision,
+                inputCoverage: currentCoverage
             });
             const evidence = summarizeGoalEvidence(goals.get(deadlineBinding).goal!);
             const current = evidence.passed.find((reference) => reference.scope === "paths=tests/current.test.ts");

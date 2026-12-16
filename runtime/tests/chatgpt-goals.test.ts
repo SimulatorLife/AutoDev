@@ -12,6 +12,7 @@ import {
     chatgptGoalSetInputSchema,
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateInputSchema,
+    checkInputCoverageKey,
     CONTINUATION_PERMIT_TTL_MS,
     CONTINUATION_PROMPT_PREFIX,
     createChatgptGoalStore,
@@ -20,11 +21,15 @@ import {
     goalRevisionObservationSnapshot,
     MAX_GOAL_COMMAND_LENGTH,
     parseChatgptGoalCommand,
-    summarizeGoalEvidence,
-    workspaceExclusionKey
+    summarizeGoalEvidence
 } from "../src/mcp/chatgpt-goals.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
 
+/**
+The coverage a check without an explicit narrower one is measured under: the
+whole workspace with nothing excluded.
+*/
+const DEFAULT_COVERAGE = { version: 1 as const, roots: ["."], excluded: [] };
 const CONVERSATION_A = "1234567890abcdef12345678";
 const CONVERSATION_B = "abcdef1234567890abcdef12";
 const WORKSPACE_A = "/projects/alpha";
@@ -997,7 +1002,7 @@ test("recoverable caller stops stay open and can reach verified completion after
     assert.ok(goalId);
     const created = Date.parse(store.get(BINDING_A).goal!.createdAt);
     const at = (offset: number) => new Date(created + offset).toISOString();
-    const workspaceRevision = "a".repeat(64);
+    const inputRevision = "a".repeat(64);
     const check = (name: string, outcome: "passed" | "failed", offset: number) =>
         store.recordObservedCheck(BINDING_A, {
             source: "gateway_command",
@@ -1005,7 +1010,8 @@ test("recoverable caller stops stay open and can reach verified completion after
             outcome,
             startedAt: at(offset),
             observedAt: at(offset + 1),
-            workspaceRevision,
+            inputRevision,
+            inputCoverage: DEFAULT_COVERAGE,
             expectedGoalId: goalId
         });
     check("typecheck", "passed", 10);
@@ -1059,7 +1065,7 @@ test("recoverable caller stops stay open and can reach verified completion after
             evidence: ["Corrected failure and reran checks"],
             completionReport: completionReport(["Implement and verify"], { observations: passed })
         }),
-        { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } }
+        { hasActiveWork: false, inputRevisions: { [checkInputCoverageKey(DEFAULT_COVERAGE)]: inputRevision } }
     );
     assert.equal(completed.goalStatus, "completed");
     assert.partialDeepStrictEqual(restarted.get(BINDING_A).goal?.completion, {
@@ -1467,9 +1473,20 @@ test("unverified or unattributed validation cannot earn progress credit", () => 
     assert.ok(goalId);
     const check = { source: "gateway_command", name: "test", outcome: "passed" } as const;
     assert.equal(store.recordObservedCheck(BINDING_A, { ...check, expectedGoalId: goalId }), true);
-    assert.equal(store.recordObservedCheck(BINDING_A, { ...check, name: "lint", workspaceRevision: "a".repeat(64) }), true);
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, { ...check, name: "lint", inputRevision: "a".repeat(64), inputCoverage: DEFAULT_COVERAGE }),
+        true
+    );
     assert.deepEqual(store.get(BINDING_A).goal?.validationProgressChecks, []);
-    assert.equal(store.recordObservedCheck(BINDING_A, { ...check, expectedGoalId: goalId, workspaceRevision: "a".repeat(64) }), true);
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, {
+            ...check,
+            expectedGoalId: goalId,
+            inputRevision: "a".repeat(64),
+            inputCoverage: DEFAULT_COVERAGE
+        }),
+        true
+    );
     assert.equal(store.get(BINDING_A).goal?.validationProgressChecks.length, 1);
 });
 
@@ -1496,7 +1513,8 @@ test("copied reports, repeat writes, and repeated validation cannot replenish no
         startedAt: at(3),
         observedAt: at(4),
         expectedGoalId: goalId,
-        workspaceRevision: "a".repeat(64)
+        inputRevision: "a".repeat(64),
+        inputCoverage: DEFAULT_COVERAGE
     } as const;
     const context = { mode: "user_confirmed", transportState: "user_confirmed_only" } as const;
     const first = store.beginContinuationDispatch(BINDING_A, {
@@ -2747,7 +2765,7 @@ test("an outstanding validator failure is explained, never concealed, when the g
     );
     const initial = store.get(BINDING_A).goal!;
     const at = (offset: number) => new Date(Date.parse(initial.createdAt) + offset).toISOString();
-    const workspaceRevision = "b".repeat(64);
+    const inputRevision = "b".repeat(64);
     store.recordObservedCheck(BINDING_A, {
         source: "gateway_xacpx_validator",
         name: "validator:failed-task",
@@ -2762,7 +2780,8 @@ test("an outstanding validator failure is explained, never concealed, when the g
         startedAt: at(6),
         observedAt: at(8),
         outcome: "passed",
-        workspaceRevision
+        inputRevision,
+        inputCoverage: DEFAULT_COVERAGE
     });
     const evidence = summarizeGoalEvidence(store.get(BINDING_A).goal!);
     const [failure] = evidence.outstanding;
@@ -2770,7 +2789,7 @@ test("an outstanding validator failure is explained, never concealed, when the g
     assert.ok(failure && pass);
     assert.deepEqual([failure.name, failure.outcome], ["validator:failed-task", "failed"]);
     assert.deepEqual([pass.name, pass.scope, pass.freshness], ["test", "paths=core/tests/parser.test.ts", "fresh"]);
-    const options = { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } } as const;
+    const options = { hasActiveWork: false, inputRevisions: { [checkInputCoverageKey(DEFAULT_COVERAGE)]: inputRevision } } as const;
     const request = (idempotencyKey: string, report: ReturnType<typeof completionReport>) =>
         store.update(
             BINDING_A,
@@ -2889,14 +2908,23 @@ test("completion is model-directed: asserted criteria complete docs-only goals, 
     assert.equal(goal.stopReason?.code, "completed_verified");
 });
 
-test("goal coverage keys are independent of declaration order but preserve exclusion kinds", () => {
-    const left = [
-        { path: "tmp", kind: "directory" },
-        { path: ".pnpm-store", kind: "isolated" }
-    ] as const;
-    assert.equal(workspaceExclusionKey(left), workspaceExclusionKey([...left].reverse()));
-    assert.notEqual(workspaceExclusionKey(left), workspaceExclusionKey([{ path: "tmp", kind: "isolated" }, left[1]]));
-    assert.notEqual(workspaceExclusionKey(left), workspaceExclusionKey([left[0]]));
+test("goal coverage keys are independent of declaration order but preserve coverage", () => {
+    const left = {
+        version: 1 as const,
+        roots: ["."],
+        excluded: [
+            { path: "tmp", kind: "directory" as const },
+            { path: ".pnpm-store", kind: "isolated" as const }
+        ]
+    };
+    assert.equal(checkInputCoverageKey(left), checkInputCoverageKey({ ...left, excluded: [...left.excluded].reverse() }));
+    assert.notEqual(
+        checkInputCoverageKey(left),
+        checkInputCoverageKey({ ...left, excluded: [{ path: "tmp", kind: "isolated" as const }, left.excluded[1]!] })
+    );
+    assert.notEqual(checkInputCoverageKey(left), checkInputCoverageKey({ ...left, excluded: [left.excluded[0]!] }));
+    assert.notEqual(checkInputCoverageKey(left), checkInputCoverageKey({ ...left, roots: ["core"] }));
+    assert.equal(checkInputCoverageKey(undefined), "");
 });
 
 test("completion observes only the latest eligible run of each check and scope", () => {
@@ -2914,8 +2942,14 @@ test("completion observes only the latest eligible run of each check and scope",
             startedAt: at(offset),
             observedAt: at(offset + 1),
             outcome,
-            ...(outcome === "passed" && { workspaceRevision: revision }),
-            workspaceExclusions: [{ path: `output-${offset}`, kind: "directory" }]
+            ...(outcome === "passed" && {
+                inputRevision: revision,
+                inputCoverage: {
+                    version: 1,
+                    roots: ["."],
+                    excluded: [{ path: `output-${offset}`, kind: "directory" }]
+                }
+            })
         });
     record("test", 10, "passed", "paths=a.test.ts");
     record("test", 20, "failed", "paths=a.test.ts");
@@ -2924,7 +2958,7 @@ test("completion observes only the latest eligible run of each check and scope",
     record("lint", 50, "passed");
     const goal = store.get(BINDING_A).goal!;
     assert.deepEqual(
-        goalChecksRequiringRevision(goal).map(({ name, scope, workspaceExclusions }) => [name, scope, workspaceExclusions?.[0]?.path]),
+        goalChecksRequiringRevision(goal).map(({ name, scope, inputCoverage }) => [name, scope, inputCoverage?.excluded[0]?.path]),
         [
             ["test", "paths=b.test.ts", "output-40"],
             ["lint", undefined, "output-50"]
@@ -2949,7 +2983,7 @@ test("goal completion refuses revision observations collected before a concurren
             source: "gateway_command",
             name,
             outcome: "passed",
-            workspaceRevision: revision,
+            inputRevision: revision,
             startedAt: at(offset),
             observedAt: at(offset + 1)
         });
@@ -2968,8 +3002,8 @@ test("goal completion refuses revision observations collected before a concurren
             }),
             {
                 hasActiveWork: false,
-                workspaceRevisions: { [workspaceExclusionKey(undefined)]: revision },
-                workspaceRevisionSnapshot: snapshot
+                inputRevisions: { [checkInputCoverageKey(DEFAULT_COVERAGE)]: revision },
+                inputRevisionSnapshot: snapshot
             }
         );
     record("lint", 20);
@@ -2991,14 +3025,14 @@ test("a previously verified pass survives a mutation only after matching fenced 
     const initial = store.get(BINDING_A).goal!;
     const at = (offset: number) => new Date(Date.parse(initial.createdAt) + offset).toISOString();
     const revision = "a".repeat(64);
-    const coverage = [{ path: "tmp", kind: "directory" as const }];
+    const coverage = { version: 1 as const, roots: ["."], excluded: [{ path: "tmp", kind: "directory" as const }] };
     for (const [index, name] of ["test", "lint"].entries()) {
         store.recordObservedCheck(BINDING_A, {
             source: "gateway_command",
             name,
             outcome: "passed",
-            workspaceRevision: revision,
-            ...(name === "test" && { workspaceExclusions: coverage }),
+            inputRevision: revision,
+            inputCoverage: name === "test" ? coverage : DEFAULT_COVERAGE,
             startedAt: at(index * 10 + 1),
             observedAt: at(index * 10 + 2)
         });
@@ -3008,7 +3042,7 @@ test("a previously verified pass survives a mutation only after matching fenced 
         source: "gateway_command",
         name: "typecheck",
         outcome: "passed",
-        workspaceRevision: revision,
+        inputRevision: revision,
         startedAt: at(25),
         observedAt: at(40)
     });
@@ -3032,15 +3066,15 @@ test("a previously verified pass survives a mutation only after matching fenced 
             { hasActiveWork: true, ...options }
         );
     const unobserved = request(1, "reobserve-missing-proof", {
-        workspaceRevisionSnapshot: goalRevisionObservationSnapshot(before),
-        workspaceRevisions: { [workspaceExclusionKey(coverage)]: null, [workspaceExclusionKey(undefined)]: null }
+        inputRevisionSnapshot: goalRevisionObservationSnapshot(before),
+        inputRevisions: { [checkInputCoverageKey(coverage)]: null, [checkInputCoverageKey(DEFAULT_COVERAGE)]: null }
     });
     const waiting = restarted.get(BINDING_A).goal!;
     assert.equal(waiting.observedChecks.find(({ name }) => name === "test")?.stale, true);
     assert.equal(goalChecksRequiringRevision(waiting).length, 2);
     const held = request(unobserved.revision, "reobserve-proved-coverage", {
-        workspaceRevisionSnapshot: goalRevisionObservationSnapshot(waiting),
-        workspaceRevisions: { [workspaceExclusionKey(coverage)]: revision, [workspaceExclusionKey(undefined)]: "b".repeat(64) }
+        inputRevisionSnapshot: goalRevisionObservationSnapshot(waiting),
+        inputRevisions: { [checkInputCoverageKey(coverage)]: revision, [checkInputCoverageKey(DEFAULT_COVERAGE)]: "b".repeat(64) }
     });
     const after = restarted.get(BINDING_A).goal!;
     assert.equal(held.goalStatus, "open");
@@ -3066,8 +3100,8 @@ test("a previously verified pass survives a mutation only after matching fenced 
         }),
         {
             hasActiveWork: false,
-            workspaceRevisionSnapshot: goalRevisionObservationSnapshot(after),
-            workspaceRevisions: { [workspaceExclusionKey(coverage)]: revision }
+            inputRevisionSnapshot: goalRevisionObservationSnapshot(after),
+            inputRevisions: { [checkInputCoverageKey(coverage)]: revision }
         }
     );
     assert.equal(completed.goalStatus, "completed");
@@ -3088,8 +3122,12 @@ test("capacity-limited completion retains measured unaffected checks without cer
             source: "gateway_command",
             name,
             outcome: "passed",
-            workspaceRevision: revision,
-            workspaceExclusions: [{ path: `output-${name}`, kind: "directory" }],
+            inputRevision: revision,
+            inputCoverage: {
+                version: 1,
+                roots: ["."],
+                excluded: [{ path: `output-${name}`, kind: "directory" }]
+            },
             startedAt: at(index * 10 + 1),
             observedAt: at(index * 10 + 2)
         });
@@ -3099,11 +3137,11 @@ test("capacity-limited completion retains measured unaffected checks without cer
     assert.ok(testCheck && lintCheck);
     const options = {
         hasActiveWork: true,
-        workspaceRevisionSnapshot: goalRevisionObservationSnapshot(before),
-        workspaceRevisionFailure: "observation_capacity" as const,
-        workspaceRevisions: {
-            [workspaceExclusionKey(testCheck.workspaceExclusions)]: revision,
-            [workspaceExclusionKey(lintCheck.workspaceExclusions)]: "b".repeat(64)
+        inputRevisionSnapshot: goalRevisionObservationSnapshot(before),
+        inputRevisionFailure: "observation_capacity" as const,
+        inputRevisions: {
+            [checkInputCoverageKey(testCheck.inputCoverage)]: revision,
+            [checkInputCoverageKey(lintCheck.inputCoverage)]: "b".repeat(64)
         }
     };
     const held = store.update(
@@ -3117,7 +3155,7 @@ test("capacity-limited completion retains measured unaffected checks without cer
         options
     );
     assert.equal(held.goalStatus, "open");
-    assert.equal(held.workspaceRevisionFailure, "observation_capacity");
+    assert.equal(held.inputRevisionFailure, "observation_capacity");
     assert.deepEqual(
         store.get(BINDING_A).goal?.observedChecks.map(({ name, stale }) => [name, stale]),
         [
@@ -3162,7 +3200,7 @@ test("completion waits for settled work and current evidence, then records the g
         );
     const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
     const at = (offset: number) => new Date(opened + offset).toISOString();
-    const workspaceRevision = "a".repeat(64);
+    const inputRevision = "a".repeat(64);
     const pass = (name: string, offset: number) =>
         store.recordObservedCheck(BINDING_A, {
             source: "gateway_command",
@@ -3170,7 +3208,8 @@ test("completion waits for settled work and current evidence, then records the g
             outcome: "passed",
             startedAt: at(offset),
             observedAt: at(offset + 1),
-            workspaceRevision
+            inputRevision,
+            inputCoverage: DEFAULT_COVERAGE
         });
     pass("typecheck", 10);
     pass("test", 20);
@@ -3195,21 +3234,21 @@ test("completion waits for settled work and current evidence, then records the g
     assert.equal(whileBusy.completionHeldBy, "Commands is still running or queued for this workspace.");
     assert.equal(whileBusy.evidence?.passed.length, 2);
 
-    const withoutCapacity = request(whileBusy.revision, "verify-after-capacity-check", report, { workspaceRevisionFailure: "observation_capacity" });
+    const withoutCapacity = request(whileBusy.revision, "verify-after-capacity-check", report, { inputRevisionFailure: "observation_capacity" });
     assert.equal(withoutCapacity.goalStatus, "open");
-    assert.equal(withoutCapacity.workspaceRevisionFailure, "observation_capacity");
+    assert.equal(withoutCapacity.inputRevisionFailure, "observation_capacity");
 
     // A cited pass whose inputs changed since it ran is refused.
     assert.throws(
         () =>
             request(withoutCapacity.revision, "verify-changed-inputs", report, {
-                workspaceRevisions: { [workspaceExclusionKey(undefined)]: "c".repeat(64) }
+                inputRevisions: { [checkInputCoverageKey(DEFAULT_COVERAGE)]: "c".repeat(64) }
             }),
         /which is stale/u
     );
 
     const finalized = request(withoutCapacity.revision, "verify-final-0000001", report, {
-        workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision }
+        inputRevisions: { [checkInputCoverageKey(DEFAULT_COVERAGE)]: inputRevision }
     });
     assert.equal(finalized.goalStatus, "completed");
     assert.equal(finalized.completionHeldBy, undefined);
@@ -3867,6 +3906,53 @@ test("a run started before a replacement goal is never attributed to it", () => 
     );
     assert.deepEqual(store.get(BINDING_A).goal!.observedChecks, []);
     assert.ok(replacement.revision > revision);
+});
+
+test("persisted workspace-only revisions retain outcomes without claiming comparable input coverage after restart", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-coverage-migration-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const original = store.get(BINDING_A).goal!;
+    const observedAt = new Date(Date.parse(original.createdAt) + 2).toISOString();
+    store.recordObservedCheck(BINDING_A, {
+        source: "gateway_command",
+        name: "test",
+        outcome: "passed",
+        startedAt: new Date(Date.parse(original.createdAt) + 1).toISOString(),
+        observedAt
+    });
+    const file = path.join(root.path, `${goalBindingDigests(BINDING_A).conversation}.json`);
+    const persisted = JSON.parse(readFileSync(file, "utf8")) as {
+        goal: Record<string, unknown> & { observedChecks: Record<string, unknown>[] };
+        receipts: { response: Record<string, unknown> }[];
+    };
+    Object.assign(persisted.goal.observedChecks[0]!, {
+        workspaceRevision: "a".repeat(64),
+        workspaceExclusions: [{ path: "tmp", kind: "directory" }],
+        reobservationRequired: true
+    });
+    persisted.goal.workspaceRevisionFailure = "entry_limit";
+    writeFileSync(file, JSON.stringify(persisted));
+
+    const restarted = createChatgptGoalStore(root.path);
+    const recovered = restarted.get(BINDING_A).goal!;
+    assert.equal(recovered.id, original.id);
+    assert.equal(recovered.inputRevisionFailure, undefined);
+    assert.partialDeepStrictEqual(recovered.observedChecks, [{ outcome: "passed", stale: true, invalidatedAt: observedAt }]);
+    assert.equal(recovered.observedChecks[0]?.inputRevision, undefined);
+    assert.equal(recovered.observedChecks[0]?.reobservationRequired, undefined);
+    assert.deepEqual(goalChecksRequiringRevision(recovered), []);
+    assert.equal(summarizeGoalEvidence(recovered).passed[0]?.freshness, "stale");
+
+    restarted.update(BINDING_A, {
+        expectedRevision: revision,
+        idempotencyKey: "coverage-migration-0001",
+        progressSummary: "Rechecking against current input coverage"
+    });
+    const rewritten = readFileSync(file, "utf8");
+    for (const field of ["workspaceRevision", "workspaceExclusions", "workspaceRevisionFailure"]) {
+        assert.equal(rewritten.includes(field), false, field);
+    }
 });
 
 test("records written under the fixed verification plan migrate into the model-directed form", () => {

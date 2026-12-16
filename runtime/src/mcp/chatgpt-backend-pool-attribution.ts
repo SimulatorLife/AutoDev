@@ -37,7 +37,7 @@ import {
     GOAL_CONTINUE_TOOL,
     requestContinuationOutputSchema
 } from "./chatgpt-goals.ts";
-import { type CommandResult, commandResultSchema, type ExcludedInput, isGoalEvidenceCommand } from "./commands-catalogue.ts";
+import { type CommandInputCoverage, type CommandResult, commandResultSchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { continuationBridgeOutputSchema, type WorkspaceControl } from "./workspace-control.ts";
 
@@ -171,8 +171,8 @@ interface GoalCommandCheckOptions {
     readonly extra?: {
         readonly scope?: string;
         readonly stale?: boolean;
-        readonly workspaceRevision?: string;
-        readonly workspaceExclusions?: readonly ExcludedInput[];
+        readonly inputRevision?: string;
+        readonly inputCoverage?: CommandInputCoverage;
     };
 }
 
@@ -371,9 +371,10 @@ export function recordGoalCommandResult(
                 }),
             ...(outcome === "passed" &&
                 command?.inputFreshness === "unchanged" &&
-                command.workspaceRevision && {
-                    workspaceRevision: command.workspaceRevision,
-                    ...(command.workspaceExclusions && { workspaceExclusions: command.workspaceExclusions })
+                command.inputRevision &&
+                command.inputCoverage && {
+                    inputRevision: command.inputRevision,
+                    inputCoverage: command.inputCoverage
                 })
         }
     });

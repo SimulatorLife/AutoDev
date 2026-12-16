@@ -27,6 +27,7 @@ import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptG
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
+import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { commandTaskRoot, createWorkspaceLease, resolveCommandRecoveryScope } from "../src/mcp/commands-main.ts";
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
@@ -1429,7 +1430,8 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
                 outputTruncated: false,
                 cleanupVerified: true,
                 inputFreshness: "unchanged",
-                workspaceRevision: "b".repeat(64),
+                inputRevision: "b".repeat(64),
+                inputCoverage: { version: 1, roots: ["."], excluded: [] },
                 settledAt: new Date(now + 1).toISOString()
             }
         }
@@ -1723,15 +1725,19 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
     truncateSync(payload, 1024 ** 3 + 1);
     writeFileSync(source, "const count = 1;");
     const recordPass = async () => {
-        const workspaceRevision = (await observeCommandWorkspaceRevision(f.projectA, undefined, true)).revision;
-        assert.ok(workspaceRevision);
+        // The check is measured under an explicit coverage, so completion
+        // re-observes exactly those inputs.
+        const coverage: CommandInputCoverage = { version: 1, roots: ["."], excluded: [] };
+        const inputRevision = (await observeCommandWorkspaceRevision(f.projectA, undefined, true, coverage)).revision;
+        assert.ok(inputRevision);
         assert.equal(
             goals.recordObservedCheck(binding, {
                 source: "gateway_command",
                 name: "test",
                 outcome: "passed",
                 startedAt: new Date().toISOString(),
-                workspaceRevision
+                inputRevision,
+                inputCoverage: coverage
             }),
             true
         );
@@ -1830,7 +1836,7 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
         const checked = await complete("observable");
         assert.notEqual(checked.isError, true, JSON.stringify(checked));
         assert.equal(goals.get(binding).goal?.status, "completed");
-        assert.equal(goals.get(binding).goal?.workspaceRevisionFailure, undefined);
+        assert.equal(goals.get(binding).goal?.inputRevisionFailure, undefined);
         assert.equal(goals.hasActiveGoalForWorkspace(f.projectA), false);
     } finally {
         await Promise.allSettled([workspaceClient.close(), goalClient.close(), pool.close()]);
@@ -2020,7 +2026,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         // A pass with no measured input revision is kept without one: its
         // freshness reads as unverified.
         assert.partialDeepStrictEqual(unmeasured, { outcome: "passed", stale: false });
-        assert.equal(unmeasured?.workspaceRevision, undefined);
+        assert.equal(unmeasured?.inputRevision, undefined);
         assert.partialDeepStrictEqual(
             await observeCheck({
                 ...completeCommand,
@@ -2033,7 +2039,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             await observeCheck({
                 ...completeCommand,
                 inputFreshness: "unchanged",
-                workspaceRevision: "a".repeat(64),
+                inputRevision: "a".repeat(64),
+                inputCoverage: { version: 1, roots: ["."], excluded: [] },
                 cleanupVerified: true
             }),
             { outcome: "passed", stale: false }
@@ -2507,7 +2514,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             JSON.stringify({
                 ...completeCommand,
                 inputFreshness: "unchanged",
-                workspaceRevision: "a".repeat(64),
+                inputRevision: "a".repeat(64),
+                inputCoverage: { version: 1, roots: ["."], excluded: [] },
                 cleanupVerified: true
             })
         );
@@ -2557,7 +2565,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.equal(terminalWithResult.status, "completed");
         const availableTaskResult = await getNativeCheck(nativeCheck.taskId);
         assert.partialDeepStrictEqual(availableTaskResult.structuredContent, {
-            workspaceRevision: "a".repeat(64)
+            inputRevision: "a".repeat(64),
+            inputCoverage: { version: 1, roots: ["."], excluded: [] }
         });
         const checked = await getGoal();
         const checkOutcomes = (checks: readonly { readonly outcome: string }[]) => checks.map((check) => check.outcome);
@@ -2567,8 +2576,18 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.partialDeepStrictEqual(
             results.map((result) => result.structuredContent),
             [
-                { commandId: "test", inputFreshness: "unchanged", workspaceRevision: "a".repeat(64) },
-                { commandId: "test", inputFreshness: "unchanged", workspaceRevision: "a".repeat(64) }
+                {
+                    commandId: "test",
+                    inputFreshness: "unchanged",
+                    inputRevision: "a".repeat(64),
+                    inputCoverage: { version: 1, roots: ["."], excluded: [] }
+                },
+                {
+                    commandId: "test",
+                    inputFreshness: "unchanged",
+                    inputRevision: "a".repeat(64),
+                    inputCoverage: { version: 1, roots: ["."], excluded: [] }
+                }
             ]
         );
         const observedGoal = await getGoal();
@@ -2597,7 +2616,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         const rerun = await observeCheck({
             ...completeCommand,
             inputFreshness: "unchanged",
-            workspaceRevision: "a".repeat(64),
+            inputRevision: "a".repeat(64),
+            inputCoverage: { version: 1, roots: ["."], excluded: [] },
             cleanupVerified: true
         });
         assert.partialDeepStrictEqual(rerun, { outcome: "passed", stale: false });
@@ -2724,7 +2744,8 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
                 stderr: "",
                 outputTruncated: false,
                 inputFreshness: "unchanged",
-                workspaceRevision: "a".repeat(64),
+                inputRevision: "a".repeat(64),
+                inputCoverage: { version: 1, roots: ["."], excluded: [] },
                 cleanupVerified: true
             })
         );

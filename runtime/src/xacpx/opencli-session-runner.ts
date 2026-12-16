@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { type AllocationCandidateVerdict, isSafeRejectionFailureClass } from "@simulatorlife/autodev-core";
+import type { AllocationCandidateVerdict } from "@simulatorlife/autodev-core";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import type { Candidate, ManagedTurnLease } from "@simulatorlife/autodev-runtime/router/routing";
 import type { AgentLaunchStage } from "@simulatorlife/autodev-runtime/router/telemetry";
@@ -9,7 +9,6 @@ import { operatorCodexHome } from "@simulatorlife/autodev-runtime/shared/codex-l
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { providerContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/opencli-mcp-app";
-import { classifyCliLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 
 import {
     buildOpencliRoleTaskSpec,
@@ -27,8 +26,7 @@ import {
     type PlanSessionRequest,
     SAFE_CONVERSATION_ID,
     type SessionDispatchPlan,
-    type SessionTurnResult,
-    turnFailureClass
+    type SessionTurnResult
 } from "./acp-errors.ts";
 import type { ExecutorTicket } from "./executor-supervisor.ts";
 import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
@@ -210,13 +208,13 @@ function shouldReleasePinAfterOpencliFailure(context: {
         // Authoritative settlement from the OpenCLI browser owner: the
         // subprocess exited cleanly, so task failure is separate from
         // executor cleanup and does not quarantine the coordinator.
-        const failureLimit = classifyCliLimit(error.message);
-        const opencliFailureClass = turnFailureClass("upstream_error", failureLimit);
-        const canReleasePin = isProvisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass);
-        if (!canReleasePin) opencli.uncertain = true;
+        // A settled process does not establish that an admitted browser turn
+        // had no effects. Even if no conversation ID was returned, preserve
+        // its pin and refuse replay until the outcome is reconciled.
+        opencli.uncertain = true;
         try {
             settleRecoveryTicket(ticket, error.settlementReason ?? (isOpencliCancelled ? "cancelled" : "provider_failed"));
-            return canReleasePin;
+            return false;
         } catch (settlementError) {
             opencli.uncertain = true;
             opencli.cleanupUncertain = true;

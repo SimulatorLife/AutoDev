@@ -5,7 +5,8 @@ Workspace code cannot supply a digest, probe source, exclusion list or
 executable. Results expose only redacted counters and a digest.
 */
 import { createHash } from "node:crypto";
-import { mkdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 
@@ -16,13 +17,14 @@ import { compareStrings } from "../shared/sorting.ts";
 import { runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
 import {
-    canonicalExcludedInputs,
+    canonicalCommandInputCoverage,
+    commandInputCoverageSchema,
     type CommandDefinition,
+    type CommandInputCoverage,
     type CommandInputObservationDiagnostics,
     commandInputObservationDiagnosticsSchema,
     type CommandInputObservationFailure,
     commandInputObservationFailureSchema,
-    type ExcludedInput,
     excludedInputsOf,
     OBSERVATION_MAX_ATTEMPTS
 } from "./commands-catalogue.ts";
@@ -52,7 +54,7 @@ The absence of a revision cache or a workspace digest. The sentinel is named
 so that every path of a function states the value it returns.
 */
 const NO_REVISION_CACHE = undefined;
-const NO_WORKSPACE_DIGEST = undefined;
+const NO_COVERAGE_DIGEST = undefined;
 const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entry_limit", "byte_limit", "observation_timeout"]);
 
 function isPrivateDirectory(directory: string): boolean {
@@ -60,7 +62,7 @@ function isPrivateDirectory(directory: string): boolean {
     return !hasModeBits(stat.mode, 0o077, process.platform) && (!process.getuid || stat.uid === process.getuid());
 }
 
-function revisionCache(roots: readonly string[]):
+function revisionCache(workspaceRoot: string):
     | {
           readonly directory: string;
           readonly file: string;
@@ -71,12 +73,9 @@ function revisionCache(roots: readonly string[]):
         mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
         const parent = path.join(runDirectory, "command-input-revision-cache");
         mkdirSync(parent, { recursive: true, mode: 0o700 });
-        // Key the private digest cache by the physical workspace root (roots[0])
-        // so [workspace] goal scans and [workspace, cache] command scans share
-        // warm digests; every entry is keyed by full absolute path and full stat
-        // identity, so entries across roots never collide.
-        const workspaceRoot = roots[0];
-        if (!workspaceRoot) return NO_REVISION_CACHE;
+        // One private cache belongs to one physical workspace, regardless of
+        // the coverage roots in an observation. Entries remain keyed by their
+        // complete absolute path and full stat identity.
         const key = createHash("sha256")
             .update(JSON.stringify([workspaceRoot]))
             .digest("hex");
@@ -232,7 +231,7 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
 
-const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readBoundaryJson, excludedJson, ...roots] = process.argv.slice(1);
+const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readBoundaryJson, excludedJson, workspaceRoot, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);
 const maxBytes = Number(maxBytesText);
 const startedAt = performance.now();
@@ -311,7 +310,6 @@ const readBoundary = JSON.parse(readBoundaryJson);
 const readableRoots = readBoundary.roots.map((root) => {
   try { return realpathSync(root); } catch { return root; }
 });
-const workspaceRoot = roots[0];
 const excluded = JSON.parse(excludedJson).map((output) => {
   if (!workspaceRoot || typeof output?.path !== "string" ||
       !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
@@ -365,7 +363,7 @@ function validateExcluded(output) {
 
 function visibleNames(directory, names, root) {
   return names.filter((name) => {
-    const output = root === workspaceRoot ? excludedByPath.get(path.join(directory, name)) : undefined;
+    const output = within(workspaceRoot, directory) ? excludedByPath.get(path.join(directory, name)) : undefined;
     if (!output) return true;
     validateExcluded(output);
     return false;
@@ -485,9 +483,9 @@ function classify(reason) {
 // whether dependencies, version control or sources were moving.
 function inputClassOf(file) {
   if (typeof file !== "string") return undefined;
-  const index = roots.findIndex((root) => within(root, file));
-  if (index === 1) return "cache";
-  if (index !== 0) return undefined;
+  if (!roots.some((root) => within(root, file))) return undefined;
+  // A covered input outside the workspace is the command's own cache.
+  if (!within(workspaceRoot, file)) return "cache";
   if (excluded.some((output) => within(output.file, file))) return "excluded_path";
   const segments = path.relative(workspaceRoot, file).split(path.sep);
   if (segments[0] === ".git") return "vcs";
@@ -552,7 +550,7 @@ async function visitLink(entry) {
     entry.isolatedLink = true;
     return;
   }
-  if (!roots.some((candidate) => within(candidate, resolved)))
+  if (!roots.some((candidate) => within(candidate, resolved) || within(resolved, candidate)))
     entry.deniedLinkIdentity = deniedExternalFile(resolved);
 }
 
@@ -565,6 +563,7 @@ async function visit(file, root, hash, inputClass) {
     const initial = await lstat(file, { bigint: true });
     const directory = initial.isDirectory();
     const entry = { file, root, signature: directory ? directoryIdentity(initial) : identity(initial), hash, directory, inputClass };
+    if (file === root && !initial.isSymbolicLink()) entry.resolvedPath = await realpath(file);
     if (initial.isSymbolicLink()) {
       await visitLink(entry);
       return entry;
@@ -610,7 +609,22 @@ async function visit(file, root, hash, inputClass) {
 // The sorted child order is retained in the tree, so the digest is independent
 // of I/O completion order and unchanged from the depth-first hash format.
 async function walkRoot(root, hash, inputClass) {
-  const entry = await visit(root, root, hash, inputClass);
+  let entry;
+  try {
+    entry = await visit(root, root, hash, inputClass);
+  } catch (error) {
+    if (error?.code !== "ENOENT" || path.dirname(root) === root) throw error;
+    // A named configuration file can be absent today and appear before the
+    // next observation. Its parent membership is the independently rechecked
+    // negative input; no recursive scan of that parent is needed.
+    const parent = path.dirname(root);
+    const name = path.basename(root);
+    entry = await visit(parent, parent, hash, inputClass);
+    if (!entry.directory || !entry.rawNames) fail("unsupported_input", parent);
+    if (entry.rawNames.includes(name)) fail("input_changed", root);
+    entry.missingRoots = [...(entry.missingRoots ?? []), root];
+    return entry;
+  }
   const cursors = entry.names?.length ? [{ entry, next: 0 }] : [];
   let head = 0;
   while (head < cursors.length) {
@@ -728,6 +742,8 @@ async function recheck(entry) {
     const current = await lstat(file, { bigint: true });
     const currentSignature = directory && !deniedDirectory ? directoryIdentity(current) : identity(current);
     if (currentSignature !== signature) fail("input_changed", file);
+    if (entry.resolvedPath !== undefined && await realpath(file) !== entry.resolvedPath)
+      fail("input_changed", file);
     if (unresolvedLink !== undefined) {
       try {
         await realpath(file);
@@ -781,10 +797,9 @@ try {
   for (const output of excluded) validateExcluded(output);
   const hashes = [];
   for (const root of roots) {
-    if (realpathSync(root) !== root) fail("input_changed", root);
     const hash = createHash("sha256");
     hashes.push(hash);
-    flatten(await walkRoot(root, hash, root === workspaceRoot ? "source" : "cache"));
+    flatten(await walkRoot(root, hash, within(workspaceRoot, root) ? inputClassOf(root) ?? "source" : "cache"));
   }
   stage = "hash";
   await forEachBounded(observed.filter((entry) => entry.regularFile), HASH_CONCURRENCY, hashFile);
@@ -793,7 +808,8 @@ try {
       file, signature, hash, rawLink, deniedDirectory, deniedFile, regularFile,
       deniedLinkIdentity, resolvedLink, unresolvedLink, isolatedLink
     } = entry;
-    hash.update(JSON.stringify([file, signature]));
+    hash.update(JSON.stringify([file, signature, entry.resolvedPath ?? null]));
+    if (entry.missingRoots) hash.update(JSON.stringify(["missing-roots", entry.missingRoots.sort()]));
     if (unresolvedLink !== undefined) {
       hash.update(JSON.stringify(["unresolved-link", rawLink, unresolvedLink]));
     } else if (isolatedLink) {
@@ -817,7 +833,7 @@ try {
   const combined = createHash("sha256").update(JSON.stringify(digests)).digest("hex");
   writeCache();
   stage = "complete";
-  emit(combined + " " + digests[0], null, "none");
+  emit(combined, null, "none");
   process.exit(0);
 } catch (error) {
   const failure = failureFor(error);
@@ -828,7 +844,7 @@ try {
 }
 `;
 
-const inputRevisionPattern = /^[a-f0-9]{64} ([a-f0-9]{64})$/u;
+const inputRevisionPattern = /^[a-f0-9]{64}$/u;
 
 function observationDiagnostics(
     purpose: CommandInputObservationDiagnostics["purpose"],
@@ -881,16 +897,20 @@ function parseProbeOutput(value: string, purpose: CommandInputObservationDiagnos
     }
 }
 
-export function workspaceDigestFromRevision(value: string): string | undefined {
-    return inputRevisionPattern.exec(value)?.[1];
+/**
+The revision of one covered input set. Two observations of the same coverage
+are comparable; a revision of a different coverage is not.
+*/
+export function coverageDigestFromRevision(value: string): string | undefined {
+    return inputRevisionPattern.test(value) ? value : undefined;
 }
 
-export function workspaceDigestFromCommandInputs(value: string): string | undefined {
+export function coverageDigestFromCommandInputs(value: string): string | undefined {
     try {
         const parsed = JSON.parse(value) as { revision?: unknown };
-        return typeof parsed.revision === "string" ? workspaceDigestFromRevision(parsed.revision) : NO_WORKSPACE_DIGEST;
+        return typeof parsed.revision === "string" ? coverageDigestFromRevision(parsed.revision) : NO_COVERAGE_DIGEST;
     } catch {
-        return NO_WORKSPACE_DIGEST;
+        return NO_COVERAGE_DIGEST;
     }
 }
 
@@ -914,6 +934,14 @@ interface RevisionObservationBatch {
     readonly controller: AbortController;
     readonly result: Promise<WorkspaceRevisionObservation>;
     subscribers: number;
+}
+
+function absoluteCoverageRoots(workspace: string, coverage: CommandInputCoverage): string[] | undefined {
+    const roots = [...new Set(coverage.roots)].map((relative) =>
+        relative === "." ? workspace : path.resolve(workspace, relative)
+    );
+    if (roots.some((root) => root !== workspace && !root.startsWith(workspace + path.sep))) return undefined;
+    return roots.sort(compareStrings);
 }
 
 function observationFailure(
@@ -995,17 +1023,29 @@ export function createRevisionObservationBatcher() {
 
 const batchInputObservation = createRevisionObservationBatcher();
 
+/**
+Observe one coverage of a workspace: exactly the inputs a check recorded, so
+its revision can be compared with the one the check was measured under.
+*/
 export function observeCommandWorkspaceRevision(
     workspace: string,
     signal?: AbortSignal,
     canUseGoalObservation = false,
-    excludedInputs: readonly ExcludedInput[] = []
+    coverage?: CommandInputCoverage
 ): Promise<WorkspaceRevisionObservation> {
     const purpose = canUseGoalObservation ? "goal_validation" : "command_coalescing";
-    const coverage = canonicalExcludedInputs(excludedInputs);
-    const key = JSON.stringify(["workspace", workspace, coverage]);
+    const parsedCoverage = coverage ? commandInputCoverageSchema.safeParse(coverage) : undefined;
+    if (parsedCoverage && !parsedCoverage.success) {
+        return Promise.resolve({
+            revision: null,
+            failure: "unsupported_input",
+            diagnostics: observationDiagnostics(purpose, "coverage", "unknown")
+        });
+    }
+    const canonical = parsedCoverage?.success ? canonicalCommandInputCoverage(parsedCoverage.data) : undefined;
+    const key = JSON.stringify(["workspace", workspace, canonical]);
     return batchInputObservation(key, purpose, signal, (sharedSignal) =>
-        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, coverage)
+        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, canonical)
     );
 }
 
@@ -1014,7 +1054,7 @@ function observeWorkspaceRevision(
     signal: AbortSignal,
     canUseGoalObservation: boolean,
     purpose: CommandInputObservationDiagnostics["purpose"],
-    excludedInputs: readonly ExcludedInput[]
+    coverage: CommandInputCoverage | undefined
 ): Promise<WorkspaceRevisionObservation> {
     return observeWithLimits(canUseGoalObservation, purpose, (allowance) =>
         observeWithRaceRecovery(allowance.timeoutMs, signal, async (timeoutMs) => {
@@ -1034,7 +1074,10 @@ function observeWorkspaceRevision(
                 if (physicalWorkspace !== workspace) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
                 const node = realpathSync(process.execPath);
                 const toolchainRoots = [path.dirname(node)];
-                const cache = revisionCache([physicalWorkspace]);
+                const cache = revisionCache(physicalWorkspace);
+                const excludedInputs = coverage?.excluded ?? [];
+                const roots = coverage ? absoluteCoverageRoots(physicalWorkspace, coverage) : [physicalWorkspace];
+                if (!roots) return failed("unsupported_input", "coverage", "unknown");
                 const profile = commandSandboxProfile(workspace, "/dev/null", "/dev/null", toolchainRoots, {
                     readOnly: true,
                     isolatedPaths: excludedInputs.filter((entry) => entry.kind === "isolated").map((entry) => entry.path),
@@ -1056,7 +1099,8 @@ function observeWorkspaceRevision(
                         cache?.file ?? "",
                         probeReadBoundary(readRoots, profile),
                         JSON.stringify(excludedInputs),
-                        workspace
+                        workspace,
+                        ...roots
                     ],
                     {
                         cwd: workspace,
@@ -1082,7 +1126,7 @@ function observeWorkspaceRevision(
                 }
                 const observed = parseProbeOutput(result.stdout, purpose);
                 if (observed.revision === null) return observed;
-                const revision = workspaceDigestFromCommandInputs(result.stdout);
+                const revision = coverageDigestFromCommandInputs(result.stdout);
                 return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
             } catch {
                 return failed("observation_failed", "probe_start", "unknown");
@@ -1122,6 +1166,330 @@ export function commandInputRoots(
     return [scope.workspace, ...(definition.cacheScope === "execution" ? [] : [scope.cache])].map((root) => realpathSync(root));
 }
 
+/** Return whether file is the root itself or a path below it. */
+function isWithinPath(root: string, file: string): boolean {
+    return file === root || file.startsWith(root + path.sep);
+}
+
+function workspaceRelativePath(workspace: string, file: string): string | undefined {
+    const relative = path.relative(workspace, file).split(path.sep).join("/");
+    if (relative === "") return ".";
+    if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) return undefined;
+    return relative;
+}
+
+function readJsonObject(file: string): Record<string, unknown> | undefined {
+    try {
+        if (!lstatSync(file).isFile()) return undefined;
+        const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+        return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function packageRootForFile(file: string, name: string, workspace: string): string | undefined {
+    let current = path.dirname(realpathSync(file));
+    while (isWithinPath(workspace, current)) {
+        const manifest = readJsonObject(path.join(current, "package.json"));
+        if (manifest?.name === name) return current;
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+    }
+    return undefined;
+}
+function recordMissingDependencyPaths(
+    requireFromPackage: ReturnType<typeof createRequire>,
+    name: string,
+    workspace: string,
+    coveredPackages: readonly string[],
+    roots: Set<string>
+): boolean {
+    for (const searchPath of requireFromPackage.resolve.paths(name) ?? []) {
+        if (!isWithinPath(workspace, searchPath)) continue;
+        const candidate = path.join(searchPath, name);
+        if (coveredPackages.some((packageRoot) => isWithinPath(packageRoot, candidate))) continue;
+        if (existsSync(searchPath) && realpathSync(searchPath) !== searchPath) return false;
+        if (existsSync(candidate)) return false;
+        const observedPath = existsSync(searchPath) ? candidate : searchPath;
+        const relative = workspaceRelativePath(workspace, observedPath);
+        if (!relative) return false;
+        roots.add(relative);
+        if (roots.size > 64) return false;
+    }
+    // Candidate paths above the workspace are denied by the command's
+    // read boundary and cannot supply a package to this invocation.
+    return true;
+}
+
+
+/**
+Resolve the selected check's actual workspace-installed tool and its declared
+runtime dependency closure. Package roots are covered by path and their links
+are checked by the probe; if resolution leaves the workspace or is ambiguous,
+the caller falls back to whole-workspace observation.
+*/
+function commandToolCoverageRoots(workspace: string, tool: string): string[] | undefined {
+    const roots = new Set<string>();
+    const queue: Array<{ readonly directory: string; readonly expectedName: string }> = [];
+    const alias = path.join(workspace, "node_modules", tool);
+    const executableLink = path.join(workspace, "node_modules", ".bin", tool);
+    if (!existsSync(alias) || !existsSync(executableLink)) return undefined;
+    for (const file of [alias, executableLink]) {
+        const relative = workspaceRelativePath(workspace, file);
+        if (!relative) return undefined;
+        roots.add(relative);
+    }
+    const physical = realpathSync(alias);
+    const relativePhysical = workspaceRelativePath(workspace, physical);
+    if (!relativePhysical) return undefined;
+    queue.push({ directory: physical, expectedName: tool });
+    const visited = new Set<string>();
+    while (queue.length > 0) {
+        const item = queue.shift()!;
+        const directory = realpathSync(item.directory);
+        const relative = workspaceRelativePath(workspace, directory);
+        if (!relative) return undefined;
+        roots.add(relative);
+        if (visited.has(directory)) continue;
+        visited.add(directory);
+        if (roots.size > 64) return undefined;
+        const manifestPath = path.join(directory, "package.json");
+        const manifest = readJsonObject(manifestPath);
+        if (!manifest || manifest.name !== item.expectedName) return undefined;
+        const requireFromPackage = createRequire(manifestPath);
+        const dependencyNames = (value: unknown): string[] =>
+            value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+        const optionalNames = new Set(dependencyNames(manifest.optionalDependencies));
+        const peerMetadata = manifest.peerDependenciesMeta;
+        if (peerMetadata !== null && typeof peerMetadata === "object" && !Array.isArray(peerMetadata)) {
+            for (const [name, metadata] of Object.entries(peerMetadata)) {
+                if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata) &&
+                    (metadata as Record<string, unknown>).optional === true) optionalNames.add(name);
+            }
+        }
+        const dependencies = [
+            ...dependencyNames(manifest.dependencies),
+            ...dependencyNames(manifest.optionalDependencies),
+            ...dependencyNames(manifest.peerDependencies)
+        ];
+        for (const dependency of [...new Set(dependencies)].sort(compareStrings)) {
+            let entry: string;
+            try {
+                entry = requireFromPackage.resolve(dependency);
+            } catch {
+                if (!optionalNames.has(dependency) ||
+                    !recordMissingDependencyPaths(requireFromPackage, dependency, workspace, [...visited, directory], roots))
+                    return undefined;
+                continue;
+            }
+            const dependencyRoot = packageRootForFile(entry, dependency, workspace);
+            if (!dependencyRoot) return undefined;
+            const dependencyRelative = workspaceRelativePath(workspace, dependencyRoot);
+            if (!dependencyRelative) return undefined;
+            roots.add(dependencyRelative);
+            if (!visited.has(dependencyRoot)) queue.push({ directory: dependencyRoot, expectedName: dependency });
+
+            const resolvedEntry = realpathSync(entry);
+            let resolvedLinkCovered = false;
+            const coveredPackages = [...visited, directory];
+            for (const searchPath of requireFromPackage.resolve.paths(dependency) ?? []) {
+                const candidate = path.join(searchPath, dependency);
+                if (coveredPackages.some((packageRoot) => isWithinPath(packageRoot, candidate))) {
+                    if (existsSync(candidate) && isWithinPath(realpathSync(candidate), resolvedEntry)) {
+                        resolvedLinkCovered = true;
+                        break;
+                    }
+                    continue;
+                }
+                if (!isWithinPath(workspace, searchPath)) return undefined;
+                if (existsSync(searchPath) && realpathSync(searchPath) !== searchPath) return undefined;
+                const candidateExists = existsSync(candidate);
+                const observedPath = candidateExists || existsSync(searchPath) ? candidate : searchPath;
+                const observedRelative = workspaceRelativePath(workspace, observedPath);
+                if (!observedRelative) return undefined;
+                roots.add(observedRelative);
+                if (candidateExists) {
+                    const candidatePhysical = realpathSync(candidate);
+                    if (!isWithinPath(workspace, candidatePhysical)) return undefined;
+                    const candidateTarget = workspaceRelativePath(workspace, candidatePhysical);
+                    if (!candidateTarget) return undefined;
+                    roots.add(candidateTarget);
+                    if (isWithinPath(candidatePhysical, resolvedEntry)) {
+                        resolvedLinkCovered = true;
+                        break;
+                    }
+                }
+                if (roots.size > 64) return undefined;
+            }
+            if (!resolvedLinkCovered || roots.size > 64) return undefined;
+        }
+    }
+    return [...roots].sort(compareStrings);
+}
+
+const jscpdConfigNames = [".jscpd.json", ".jscpd.yaml", ".jscpd.yml", ".jscpdrc", ".config/jscpd.json", ".config/.jscpd.json"] as const;
+
+function hasUncoveredGitExcludeConfiguration(workspace: string): boolean {
+    try {
+        const gitDirectory = path.join(workspace, ".git");
+        const infoDirectory = path.join(gitDirectory, "info");
+        const configurationPath = path.join(gitDirectory, "config");
+        const gitStat = lstatSync(gitDirectory);
+        const infoStat = lstatSync(infoDirectory);
+        const configurationStat = lstatSync(configurationPath);
+        if (!gitStat.isDirectory() || !infoStat.isDirectory() || !configurationStat.isFile() ||
+            configurationStat.size > 1024 * 1024) return true;
+        const descriptor = openSync(configurationPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+            const before = statSync(descriptor, { bigint: true });
+            if (!before.isFile() || before.size > 1024n * 1024n) return true;
+            const configuration = readFileSync(descriptor, "utf8");
+            const after = statSync(descriptor, { bigint: true });
+            const identity = (stat: typeof before) =>
+                [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs, stat.nlink].map(String).join(":");
+            if (identity(before) !== identity(after)) return true;
+            return /^\s*excludesFile\s*=/imu.test(configuration);
+        } finally {
+            closeSync(descriptor);
+        }
+    } catch {
+        return true;
+    }
+}
+
+function configHasDynamicDependencies(workspace: string, roots: readonly string[]): boolean {
+    const hasDynamicOption = (configuration: Record<string, unknown>): boolean => {
+        const plugins = configuration.plugins;
+        if (plugins !== undefined && !(Array.isArray(plugins) && plugins.length === 0)) return true;
+        const reporters = configuration.reporters;
+        if (reporters === undefined) return false;
+        const allowedReporters = new Set(["console", "csv", "html", "json", "xml"]);
+        return !Array.isArray(reporters) || reporters.some((reporter) => typeof reporter !== "string" || !allowedReporters.has(reporter));
+    };
+    for (const relative of roots) {
+        const name = path.basename(relative);
+        const isPackage = name === "package.json";
+        const isToolConfig = jscpdConfigNames.includes(relative as (typeof jscpdConfigNames)[number]);
+        if (!isPackage && !isToolConfig) continue;
+        const file = path.resolve(workspace, relative);
+        if (!existsSync(file)) continue;
+        const manifest = isPackage ? readJsonObject(file) : undefined;
+        if (isPackage && !manifest) return true;
+        const configuration = isPackage ? manifest?.jscpd : readJsonObject(file);
+        if (isPackage && (configuration === undefined || configuration === null)) continue;
+        if (!configuration || typeof configuration !== "object" || Array.isArray(configuration) ||
+            hasDynamicOption(configuration as Record<string, unknown>)) return true;
+    }
+    return false;
+}
+
+/**
+Build a re-observable coverage only for explicit jscpd selections. The scoped
+runner reads the root manifest, lock and ignore configuration, plus jscpd and
+its installed dependency graph. Other checks stay on whole-workspace coverage.
+*/
+export function commandInputCoverage(
+    definition: Pick<CommandDefinition, "cacheScope" | "generatedOutputs" | "isolatedPaths">,
+    selectedPaths: readonly string[] = [],
+    commandId?: string,
+    workspace?: string,
+    argv: readonly string[] = []
+): CommandInputCoverage | undefined {
+    const excluded = [...excludedInputsOf(definition, selectedPaths)];
+    if (definition.cacheScope !== "execution") return undefined;
+    const fullCoverage: CommandInputCoverage = { version: 1, roots: ["."], excluded };
+    if (!workspace || commandId !== "duplicates") return fullCoverage;
+
+    const selected = [...new Set([
+        ...selectedPaths,
+        ...argv.filter((argument) => argument.startsWith("--path=")).map((argument) => argument.slice("--path=".length))
+    ])];
+    const selectedWorkspaces = argv.filter((argument) => argument.startsWith("--workspace="));
+    if (selectedWorkspaces.length > 0 || selected.length === 0) return fullCoverage;
+
+    const physicalWorkspace = realpathSync(workspace);
+    const roots = new Set<string>([
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "scripts/run-scoped-check.ts",
+        ".gitignore",
+        ".git/config",
+        ".git/info/exclude",
+        "node_modules/.modules.yaml",
+        "node_modules/.pnpm/lock.yaml",
+        ...jscpdConfigNames
+    ]);
+    const toolRoots = commandToolCoverageRoots(physicalWorkspace, "jscpd");
+    if (!toolRoots) return fullCoverage;
+    for (const root of toolRoots) roots.add(root);
+
+    for (const selectedPath of selected) {
+        if (!/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u.test(selectedPath) ||
+            selectedPath.split("/").some((segment) => segment === "." || segment === ".."))
+            return fullCoverage;
+        const file = path.resolve(physicalWorkspace, selectedPath);
+        if (!isWithinPath(physicalWorkspace, file)) return fullCoverage;
+        let stat;
+        try {
+            stat = statSync(file);
+        } catch {
+            return fullCoverage;
+        }
+        if (!stat.isFile() && !stat.isDirectory()) return fullCoverage;
+        const relative = workspaceRelativePath(physicalWorkspace, file);
+        if (!relative || relative === ".") return fullCoverage;
+        roots.add(relative);
+        let current = physicalWorkspace;
+        const segments = relative.split("/");
+        let firstSymlinkIndex: number | undefined;
+        for (const [index, segment] of segments.entries()) {
+            current = path.join(current, segment);
+            try {
+                if (lstatSync(current).isSymbolicLink()) {
+                    roots.add(segments.slice(0, index + 1).join("/"));
+                    firstSymlinkIndex ??= index;
+                }
+            } catch {
+                return fullCoverage;
+            }
+        }
+        const physical = realpathSync(file);
+        const physicalRelative = workspaceRelativePath(physicalWorkspace, physical);
+        if (!physicalRelative) return fullCoverage;
+        roots.add(physicalRelative);
+
+        const logicalDirectorySegments = stat.isDirectory() ? segments : segments.slice(0, -1);
+        const logicalDirectoryDepth = firstSymlinkIndex === undefined
+            ? logicalDirectorySegments.length
+            : Math.min(logicalDirectorySegments.length, firstSymlinkIndex);
+        const logicalDirectory = logicalDirectorySegments.slice(0, logicalDirectoryDepth).join("/") || ".";
+        const physicalDirectory = stat.isDirectory() ? physicalRelative : path.posix.dirname(physicalRelative);
+        for (const directory of new Set([logicalDirectory, physicalDirectory])) {
+            let ancestor = directory;
+            for (;;) {
+                roots.add(path.posix.join(ancestor, ".gitignore"));
+                roots.add(path.posix.join(ancestor, ".ignore"));
+                if (ancestor === ".") break;
+                ancestor = path.posix.dirname(ancestor);
+            }
+        }
+    }
+
+    if (configHasDynamicDependencies(physicalWorkspace, [...roots])) return fullCoverage;
+    for (const root of roots) {
+        const resolved = path.resolve(physicalWorkspace, root);
+        if (!isWithinPath(physicalWorkspace, resolved)) return fullCoverage;
+    }
+    // The scoped runner calls jscpd with explicit paths. Its configured
+    // gitignore behavior reads .gitignore and .git/info/exclude; neither the
+    // runner nor jscpd consults Git objects, so those objects are not inputs.
+    const candidate = { version: 1 as const, roots: [...roots].sort(compareStrings), excluded };
+    return commandInputCoverageSchema.safeParse(candidate).success ? candidate : fullCoverage;
+}
+
 export function commandInputObservation(
     catalogueRevision: string,
     commandId: string,
@@ -1134,6 +1502,7 @@ export function commandInputObservation(
     const canCoalesce = definition.coalescing === "verified_inputs";
     if (!canCoalesce && !canUseGoalObservation) return null;
     const excludedInputs = excludedInputsOf(definition, selectedPaths);
+    const coverage = commandInputCoverage(definition, selectedPaths, commandId, scope.workspace, argv);
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
@@ -1142,7 +1511,20 @@ export function commandInputObservation(
         failure: () => "execution_identity_unavailable",
         diagnostics: () => lastDiagnostics
     };
-    const effectiveKey = (): string => {
+    if (commandId === "duplicates" && hasUncoveredGitExcludeConfiguration(scope.workspace)) {
+        lastDiagnostics = observationDiagnostics(purpose, "coverage", "unknown");
+        return {
+            ...unavailable,
+            failure: () => "unsupported_input",
+            diagnostics: () => lastDiagnostics
+        };
+    }
+    const expectedCoverage = coverage && canonicalCommandInputCoverage(coverage);
+    const effectiveKey = (): string | undefined => {
+        if (expectedCoverage) {
+            const currentCoverage = commandInputCoverage(definition, selectedPaths, commandId, scope.workspace, argv);
+            if (!currentCoverage || canonicalCommandInputCoverage(currentCoverage) !== expectedCoverage) return undefined;
+        }
         const prepared = prepareCommand(scope, definition, argv, scope.scratch);
         return createHash("sha256")
             .update(
@@ -1151,6 +1533,8 @@ export function commandInputObservation(
                     commandId,
                     definition,
                     excludedInputs,
+                    coverage && canonicalCommandInputCoverage(coverage),
+                    commandId === "duplicates" && hasUncoveredGitExcludeConfiguration(scope.workspace),
                     prepared.executable,
                     prepared.args,
                     prepared.cwd,
@@ -1169,13 +1553,24 @@ export function commandInputObservation(
     let roots: string[];
     let node: string;
     try {
-        key = effectiveKey();
+        const initialKey = effectiveKey();
+        if (!initialKey) {
+            lastDiagnostics = observationDiagnostics(purpose, "coverage", "filesystem_race");
+            return {
+                ...unavailable,
+                failure: () => "unsupported_input",
+                diagnostics: () => lastDiagnostics
+            };
+        }
+        key = initialKey;
         roots = commandInputRoots(scope, definition);
         node = realpathSync(process.execPath);
     } catch {
         return unavailable;
     }
-    const cache = revisionCache(roots);
+    const cache = revisionCache(realpathSync(scope.workspace));
+    const scanRoots = coverage ? absoluteCoverageRoots(realpathSync(scope.workspace), coverage) : roots;
+    if (!scanRoots) return unavailable;
     const probeScope: ApprovedCommandScope = {
         ...scope,
         ...(cache && { inputRevisionCacheRoot: cache.directory }),
@@ -1186,7 +1581,8 @@ export function commandInputObservation(
     };
     // What any command of this scope can read: each execution's scratch is a
     // fresh private directory, so no part of the scratch root is readable.
-    const readRoots = commandSandboxReadRoots(scope.workspace, "/dev/null", roots[1] ?? "/dev/null", scope.toolchainRoots);
+    const executionRoots = commandInputRoots(scope, definition);
+    const readRoots = commandSandboxReadRoots(scope.workspace, "/dev/null", executionRoots[1] ?? "/dev/null", scope.toolchainRoots);
     const observe = async (
         { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
         signal: AbortSignal
@@ -1225,12 +1621,15 @@ export function commandInputObservation(
             cache?.file ?? "",
             probeReadBoundary(readRoots, profile),
             JSON.stringify(excludedInputs),
-            ...roots
+            realpathSync(scope.workspace),
+            ...scanRoots
         ];
         const result = await runApprovedCommand("input_revision", { ...probeDefinition, args: probeArgv }, probeArgv, probeScope, signal);
         if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");
         if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "capacity_limit");
-        if (effectiveKey() !== key) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
+        const currentKey = effectiveKey();
+        if (currentKey !== key)
+            return failed(currentKey ? "execution_identity_changed" : "unsupported_input", currentKey ? "execution_identity" : "coverage", "filesystem_race");
         const observed = parseProbeOutput(result.stdout, purpose);
         if (observed.failure === "observation_failed" && result.status === "startup_failure") {
             return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
@@ -1239,11 +1638,10 @@ export function commandInputObservation(
     };
     return {
         ...(canCoalesce && { coalescingKey: key }),
-        // Completion can reobserve the workspace, not a command's
-        // mutable persistent cache. Never discard part of a verified
-        // execution revision and present it as equivalent goal evidence.
-        ...(roots.length === 1 && { workspaceRevisionOf: workspaceDigestFromRevision }),
-        excludedInputs,
+        // Completion can re-observe a coverage, not a command's mutable
+        // persistent cache. Never discard part of a verified execution
+        // revision and present it as equivalent goal evidence.
+        ...(coverage && { coverage }),
         failure: () => lastFailure,
         diagnostics: () => lastDiagnostics,
         async revision(signal) {
@@ -1254,9 +1652,10 @@ export function commandInputObservation(
                     lastDiagnostics = observationDiagnostics(purpose, "probe_start", "unknown");
                     return null;
                 }
-                if (effectiveKey() !== key) {
-                    lastFailure = "execution_identity_changed";
-                    lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "filesystem_race");
+                const currentKey = effectiveKey();
+                if (currentKey !== key) {
+                    lastFailure = currentKey ? "execution_identity_changed" : "unsupported_input";
+                    lastDiagnostics = observationDiagnostics(purpose, currentKey ? "execution_identity" : "coverage", "filesystem_race");
                     return null;
                 }
                 const observation = await batchInputObservation(JSON.stringify(["command", key]), purpose, signal, (sharedSignal) =>
@@ -1264,9 +1663,10 @@ export function commandInputObservation(
                         observeWithRaceRecovery(limits.timeoutMs, sharedSignal, (timeoutMs) => observe({ ...limits, timeoutMs }, sharedSignal))
                     )
                 );
-                if (observation.revision !== null && effectiveKey() !== key) {
-                    lastFailure = "execution_identity_changed";
-                    lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "filesystem_race");
+                const finalKey = effectiveKey();
+                if (observation.revision !== null && finalKey !== key) {
+                    lastFailure = finalKey ? "execution_identity_changed" : "unsupported_input";
+                    lastDiagnostics = observationDiagnostics(purpose, finalKey ? "execution_identity" : "coverage", "filesystem_race");
                     return null;
                 }
                 lastFailure = observation.failure;

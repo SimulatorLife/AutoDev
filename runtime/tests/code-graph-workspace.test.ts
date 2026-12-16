@@ -173,6 +173,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 if (!isReady) throw new Error("indexing is pending");
                 activeReadLeases += 1;
                 return {
+                    verifyCurrent() {},
                     release() {
                         activeReadLeases -= 1;
                     }
@@ -217,7 +218,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     isReady = true;
     await fixedClient.callTool(list);
     await localClient.callTool(localList);
-    assert.deepEqual(scheduled, [fixed, fixed, admitted]);
+    assert.deepEqual(scheduled, [fixed], "ready graph queries do not schedule workers");
     const find = { name: "find_code", arguments: { query: "knownSymbol" } };
     await assert.rejects(fixedClient.callTool(find), /no indexed files/u);
     await assert.rejects(fixedClient.callTool({ name: "get_repository_stats", arguments: {} }), /no indexed files/u);
@@ -225,5 +226,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     writeFileSync(path.join(fixed, "files"), "1");
     const found = await fixedClient.callTool(find);
     assert.match(JSON.stringify(found), /total_matches/);
+    assert.deepEqual(scheduled, [fixed, fixed, fixed], "only pending or unhealthy calls schedule recovery");
     assert.equal(activeReadLeases, 0);
 });

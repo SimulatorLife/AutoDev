@@ -1,0 +1,17 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -40011,7 +40011,12 @@
+         },
+         ...configured.length > 0 && { mcp_servers: {
+           ...isJsonObject4(localServers) ? localServers : {},
+-          ...Object.fromEntries(configured.map(({ name, config: config2 }) => [name, config2]))
++          // Managed ACP registrations own their enablement and startup policy;
++          // a disabled native entry must not override the incoming session.
++          ...Object.fromEntries(configured.map(({ name, config: config2 }) => [
++            name,
++            shouldDeduplicateMcpConflicts() ? config2 : { ...config2, enabled: true, required: true }
++          ]))
+         } }
+       },
+       skippedMcpServers,

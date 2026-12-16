@@ -17,6 +17,7 @@ handed to a shell.
 import { compareStrings, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
+import { sha256Hex } from "../shared/secure-digest.ts";
 import { isSafeGitBranchName } from "./commands-github-push-policy.ts";
 
 /**
@@ -279,6 +280,35 @@ export const excludedInputSchema = z.strictObject({
 });
 export type ExcludedInput = z.infer<typeof excludedInputSchema>;
 export const MAX_EXCLUDED_INPUTS = 32;
+
+/**
+A workspace-relative input the coverage names. "." is the workspace root
+itself; every other value names a file or directory below it.
+*/
+const coverageRootPathSchema = z.union([z.literal("."), generatedOutputPathSchema]);
+
+/**
+The exact inputs one command's revision covers: the workspace-relative
+subtrees and files it observes, and the workspace entries it leaves out.
+
+The descriptor is what makes a revision independently re-observable. Two
+observations of the same coverage are comparable; a revision of a different
+coverage is not comparable to either, so a check is revalidated against the
+coverage it was measured under rather than against a whole workspace that
+may have changed in unrelated places.
+*/
+export const commandInputCoverageSchema = z.strictObject({
+    version: z.literal(1),
+    /**
+    The covered inputs, workspace-relative and canonically ordered.
+    */
+    roots: z.array(coverageRootPathSchema).min(1).max(64),
+    /**
+    The workspace entries this coverage leaves out.
+    */
+    excluded: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS)
+});
+export type CommandInputCoverage = z.infer<typeof commandInputCoverageSchema>;
 
 function overlappingGeneratedOutputIndex(paths: readonly string[]): number | null {
     for (const [index, outputPath] of paths.entries()) {
@@ -759,6 +789,16 @@ export function isGoalEvidenceCommand(commandId: string): boolean {
 }
 const GIT_COMMAND_PREFIX = "git_";
 
+/**
+A literal deletion is a mutation, not an input-validation operation. Its
+process outcome and mutation settlement are still recorded, but a full
+pre/post input revision cannot establish a meaningful validation pass for
+it. The mutation journal must independently invalidate affected evidence.
+*/
+export function needsGoalInputObservation(commandId: string, definition: CommandDefinition): boolean {
+    return isGoalEvidenceCommand(commandId) && definition.executionClass !== "dependency_install" && definition.executable !== "rm";
+}
+
 export function isPackageRegistryRequired(definition: CommandDefinition): boolean {
     return definition.executionClass === "dependency_install" || definition.requiresPackageRegistry === true;
 }
@@ -1157,14 +1197,18 @@ export const commandResultSchema = z.strictObject({
   Process status is independent of whether its input revision stayed stable.
   */
     inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
-    workspaceRevision: z
+    /**
+  The revision of the inputs this execution actually covered.
+  */
+    inputRevision: z
         .string()
         .regex(/^[a-f0-9]{64}$/u)
         .optional(),
     /**
-  The exclusions `workspaceRevision` was computed under.
+  The inputs `inputRevision` was computed under. A later observation of the
+  same coverage is comparable with it; a different coverage is not.
   */
-    workspaceExclusions: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS).optional(),
+    inputCoverage: commandInputCoverageSchema.optional(),
     inputObservationFailure: commandInputObservationFailureSchema.optional(),
     inputObservationDiagnostics: z.array(commandInputObservationDiagnosticsSchema).max(2).optional(),
     /**
@@ -1217,6 +1261,28 @@ export function canonicalExcludedInputs(inputs: readonly ExcludedInput[]): Exclu
 /**
 The workspace entries a command's input observation leaves out.
 */
+/**
+The canonical order of one coverage. The order in which a catalogue, a
+command or a persisted check listed its roots is not part of the coverage it
+describes.
+*/
+export function canonicalCommandInputCoverage(coverage: CommandInputCoverage): CommandInputCoverage {
+    return {
+        version: 1,
+        roots: [...coverage.roots].sort(compareStrings),
+        excluded: canonicalExcludedInputs(coverage.excluded)
+    };
+}
+
+/**
+The identity of one coverage. Observations of the same coverage share it, so
+they can share one observation, and a check is compared only with an
+observation of its own coverage.
+*/
+export function commandInputCoverageKey(coverage: CommandInputCoverage): string {
+    return sha256Hex(JSON.stringify(canonicalCommandInputCoverage(coverage)));
+}
+
 export function excludedInputsOf(
     definition: Pick<CommandDefinition, "generatedOutputs" | "isolatedPaths">,
     selectedPaths: readonly string[] = []

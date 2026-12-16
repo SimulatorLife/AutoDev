@@ -34,7 +34,7 @@ import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
-import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
+import { configuredRoleExposure, declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
@@ -1156,11 +1156,72 @@ test("Codex ACP disables native multi-agent tools and keeps XACPX available", ()
         model: "gpt-6-luna",
         model_reasoning_effort: "high",
         mcp_optional_startup_grace_ms: 0,
+        mcp_servers: Object.fromEntries(
+            configuredRoleExposure("mcp")
+                .filter(({ name }) => !roleContract("orchestrator").mcp.includes(name))
+                .map(({ name }) => [
+                    name,
+                    { enabled: false, command: process.execPath, args: [realpathSync(new URL("../src/mcp/gateway-client.ts", import.meta.url)), name] }
+                ])
+        ),
         agents: { enabled: false },
         features: { multi_agent_v2: false }
     });
+    assert.equal(spec.env.DISABLE_MCP_CONFIG_FILTERING, "true");
     assert.ok(spec.mcpServers.includes("xacpx"));
     assert.equal(spec.env.AUTODEV_MODEL, spec.model);
+});
+
+test("Codex native config merging replaces a disabled registration with the managed ACP session registration", () => {
+    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-codex-mcp-merge-")));
+    try {
+        const codexHome = path.join(home, ".codex");
+        const workspace = path.join(home, "workspace");
+        mkdirSync(workspace);
+        ensureLocalAdmission(codexHome);
+        writeFileSync(
+            path.join(codexHome, "config.toml"),
+            [
+                "[mcp_servers.context7]",
+                'command = "global-context7"',
+                "enabled = false",
+                "[mcp_servers.commands]",
+                'command = "global-commands"',
+                "enabled = true"
+            ].join("\n")
+        );
+        const spec = buildAcpProviderLaunchSpec({
+            provider: "codex",
+            role: "docs-researcher",
+            model: "gpt-6-luna",
+            cwd: workspace,
+            systemPrompt: "Research",
+            sessionId: "codex-merge-fixture",
+            env: { ...process.env, HOME: home, CODEX_HOME: codexHome }
+        });
+        assert.ok(spec.env.CODEX_PATH);
+        // Match the pinned adapter's stdio normalization, excluding the grant
+        // (listing the config must never launch a server or need credentials).
+        const server = spec.acpMcpServers.find((entry) => entry.name === "context7");
+        assert.ok(server && "command" in server);
+        const config = JSON.parse(spec.env.CODEX_CONFIG!) as { mcp_servers: Record<string, { command: string; args: string[]; enabled?: boolean }> };
+        const servers = { ...config.mcp_servers, context7: { command: server.command, args: server.args, enabled: true } };
+        const table = Object.entries(servers)
+            .map(([name, entry]) => `${JSON.stringify(name)} = { command = ${JSON.stringify(entry.command)}, args = ${JSON.stringify(entry.args)}${entry.enabled === undefined ? "" : `, enabled = ${entry.enabled}` } }`)
+            .join(", ");
+        const result = spawnSync(spec.env.CODEX_PATH, ["-c", `mcp_servers={ ${table} }`, "mcp", "list", "--json"], {
+            cwd: workspace,
+            env: { ...spec.env, CODEX_HOME: codexHome },
+            encoding: "utf8",
+            timeout: 20_000
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const entries = JSON.parse(result.stdout) as Array<{ name: string; enabled: boolean }>;
+        assert.equal(entries.find((entry) => entry.name === "context7")?.enabled, true);
+        assert.equal(entries.find((entry) => entry.name === "commands")?.enabled, false);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
 });
 
 test("Codex ACP confirms routed model before prompting and retires a provider-failed worker", async () => {
@@ -2279,6 +2340,71 @@ test("a definitively rejected ACP startup falls back once without replaying a su
     }
 });
 
+test("a prompt-time ACP RPC model rejection cannot trigger fallback after submission", async () => {
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+            priority: provider === "codex" ? 1 : provider === "claude" ? 2 : "disabled",
+            model: null
+        });
+    }
+    COOLDOWNS.clear("codex");
+    COOLDOWNS.clear("claude");
+    const launches: string[] = [];
+    let prompts = 0;
+    const manager = new XacpxSessionManager({
+        policy,
+        acpTransportFactory: (launch) => {
+            launches.push(launch.provider);
+            return {
+                target: new AgentApp({ name: "post-prompt-rejection-fixture" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                    .onRequest(AGENT_METHODS.session_new, async () => ({
+                        sessionId: "post-prompt-rejection",
+                        configOptions: [{
+                            id: "model",
+                            name: "Model",
+                            type: "select" as const,
+                            currentValue: launch.model,
+                            options: [{ value: launch.model, name: launch.model }]
+                        }, ...(launch.reasoningEffort ? [{
+                            id: "reasoning_effort",
+                            name: "Effort",
+                            type: "select" as const,
+                            currentValue: launch.reasoningEffort,
+                            options: [{ value: launch.reasoningEffort, name: launch.reasoningEffort }]
+                        }] : [])]
+                    }))
+                    .onRequest(AGENT_METHODS.session_prompt, async () => {
+                        prompts += 1;
+                        throw new Error(JSON.stringify({
+                            type: "error",
+                            status: 400,
+                            error: { code: "model_not_found", message: "Model unavailable after accepted prompt." }
+                        }));
+                    })
+                    .onRequest(AGENT_METHODS.session_close, async () => ({})),
+                close: async () => {}
+            };
+        }
+    });
+    try {
+        await assert.rejects(manager.executeTurn({
+            sessionId: "post-prompt-rejection",
+            role: "worker",
+            cwd: REPO_ROOT,
+            systemPrompt: "Worker",
+            promptOrTask: "Perform one logical operation"
+        }), /model_not_found/u);
+        assert.equal(prompts, 1);
+        assert.deepEqual(launches, ["codex"]);
+    } finally {
+        await manager.closeAllSessions();
+        COOLDOWNS.clear("codex");
+        COOLDOWNS.clear("claude");
+    }
+});
+
 test("MiniMax Code's credential-store refusal at session/new cools the provider down and falls back before any prompt", async () => {
     const policy = seedTestDiscoveredModels(
         new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } })
@@ -2361,8 +2487,8 @@ test("MiniMax Code BYOK upstream failures preserve HTTP status in Router health 
     const failures: Extract<XacpxTurnEvent, { readonly type: "turn_failed" }>[] = [];
     const upstreamError = "MiniMax Code Runtime failed: BYOK provider custom_provider:lattice upstream error: 502 status code (no body)";
     const model = policy.selectSessionCandidate("smart").model;
-    const wrong = `m:minimax:${model}:u`;
-    const correct = `m:custom_provider%3Alattice:${model}:u`;
+    const wrong = `minimax/${model}`;
+    const correct = `custom_provider:lattice/${model}`;
     let selected = wrong;
     const configOptions = () => [
         {
@@ -2890,9 +3016,8 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         COOLDOWNS.clear("claude");
     }
 
-    // 3. MiniMax Code encodes each model as `m:<vendor>:<model>:v:<variant>`
-    // (observed from mcode 0.8.1). The allocated model is confirmed through
-    // its encoded value instead of being rejected as unavailable.
+    // 3. MiniMax Code advertises provider/model#variant values. Confirm
+    // the exact allocated provider and model using the advertised option.
     const minimaxPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of minimaxPolicy.providerIds()) {
         minimaxPolicy.setProviderAssignment(candidate, "subagent", {
@@ -2902,8 +3027,8 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
     }
     const minimaxCandidateModel = minimaxPolicy.selectSessionCandidate("smart").model;
     COOLDOWNS.clear("minimax");
-    const encoded = (model: string, variant: string) => `m:minimax:${model}:v:${variant}`;
-    let minimaxModel = encoded("MiniMax-M4", "thinking");
+    const qualified = (model: string, variant: string) => `minimax/${model}#${variant}`;
+    let minimaxModel = qualified("MiniMax-M4", "thinking");
     const minimaxConfigSets: Array<[string, string]> = [];
     const minimaxConfigOptions = () => [
         {
@@ -2913,8 +3038,8 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
             type: "select" as const,
             currentValue: minimaxModel,
             options: ["MiniMax-M4", minimaxCandidateModel, "MiniMax-M3"].flatMap((model) => [
-                { value: encoded(model, ""), name: model },
-                { value: encoded(model, "thinking"), name: `${model} (thinking)` }
+                { value: qualified(model, "none-thinking"), name: model },
+                { value: qualified(model, "thinking"), name: `${model} (thinking)` }
             ])
         }
     ];
@@ -2954,7 +3079,7 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
             promptOrTask: "PONG"
         });
         assert.equal(turnResult.outputText, "PONG");
-        assert.deepEqual(minimaxConfigSets, [["model", encoded(minimaxCandidateModel, "thinking")]]);
+        assert.deepEqual(minimaxConfigSets, [["model", qualified(minimaxCandidateModel, "thinking")]]);
         const pin = minimaxLedger.snapshot().pins.find((entry) => entry.sessionId === "minimax-encoded-child");
         assert.equal(pin?.model, minimaxCandidateModel);
         assert.equal(pin?.servedModel, minimaxCandidateModel);
@@ -2964,6 +3089,140 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         await minimaxManager.closeAllSessions();
         rmSync(minimaxHome, { recursive: true, force: true });
         COOLDOWNS.clear("minimax");
+    }
+});
+
+test("MiniMax ACP requires model and effort confirmation and reports redacted pre-prompt failures", async (t) => {
+    for (const scenario of ["late-effort", "switch-thinking", "missing-model", "missing-effort", "rejected-effort"]) {
+        await t.test(scenario, async () => {
+            const provider = "minimax";
+            const model = "MiniMax-M3.1-Flash";
+            const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+            policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: model, routeability: { status: "supported" } }], { status: "observed" });
+            for (const candidate of policy.providerIds()) {
+                policy.setProviderAssignment(candidate, "subagent", {
+                    priority: candidate === provider ? 1 : "disabled",
+                    model: candidate === provider ? model : null,
+                    ...(candidate === provider && { reasoningEffort: "high" })
+                });
+            }
+            COOLDOWNS.clear(provider);
+            const desired = scenario === "switch-thinking" ? `minimax/${model}#thinking` : `minimax/${model}`;
+            const other = scenario === "switch-thinking" ? `minimax/${model}#none-thinking` : "minimax/MiniMax-M4";
+            let selected = other;
+            let effort = "medium";
+            let promptCount = 0;
+            let closed = false;
+            const progress: string[] = [];
+            const events: XacpxTurnEvent[] = [];
+            const configOptions = () => [
+                {
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select" as const,
+                    currentValue: selected,
+                    options: [
+                        { value: other, name: "Other" },
+                        { value: desired, name: "Allocated" }
+                    ]
+                },
+                ...(selected === desired && scenario !== "missing-effort"
+                    ? [
+                          {
+                              id: "thinkingEffort",
+                              name: "Thinking effort",
+                              category: "thought_level",
+                              type: "select" as const,
+                              currentValue: effort,
+                              options: [
+                                  { value: "medium", name: "Medium" },
+                                  { value: "high", name: "High" }
+                              ]
+                          }
+                      ]
+                    : [])
+            ];
+            const manager = new XacpxSessionManager({
+                policy,
+                eventSink: {
+                    emit: (event) => {
+                        events.push(event);
+                    }
+                },
+                acpTransportFactory: () => ({
+                    target: new AgentApp({ name: "minimax-effort-fixture" })
+                        .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                        .onRequest(AGENT_METHODS.session_new, async () => ({
+                            sessionId: "minimax-effort-session",
+                            ...(scenario !== "missing-model" && { configOptions: configOptions() })
+                        }))
+                        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                            if (params.configId === "model") selected = String(params.value);
+                            if (params.configId === "thinkingEffort") {
+                                if (scenario === "rejected-effort") throw new Error("private-provider-token-fixture");
+                                effort = String(params.value);
+                            }
+                            return { configOptions: configOptions() };
+                        })
+                        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                            promptCount += 1;
+                            assert.equal(selected, desired);
+                            assert.equal(effort, "high");
+                            await client.notify("session/update", {
+                                sessionId: params.sessionId,
+                                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                            });
+                            return { stopReason: "end_turn" as const };
+                        }),
+                    close: async () => {
+                        closed = true;
+                    }
+                })
+            });
+            try {
+                const result = manager.executeTurn(
+                    {
+                        sessionId: `minimax-${scenario}`,
+                        role: "worker",
+                        cwd: REPO_ROOT,
+                        systemPrompt: "Worker",
+                        promptOrTask: "PONG"
+                    },
+                    undefined,
+                    undefined,
+                    (sample) => {
+                        progress.push(sample.summary);
+                    }
+                );
+                if (scenario === "late-effort" || scenario === "switch-thinking") {
+                    assert.equal((await result).outputText, "PONG");
+                    assert.equal(promptCount, 1);
+                } else {
+                    const reason =
+                        scenario === "missing-model"
+                            ? "model_not_offered"
+                            : scenario === "missing-effort"
+                              ? "effort_not_offered"
+                              : "effort_request_rejected";
+                    await assert.rejects(result);
+                    assert.equal(promptCount, 0);
+                    assert.equal(closed, true);
+                    assert.ok(progress.some((summary) => summary.includes(reason)));
+                    const failure = events.find((event) => event.type === "turn_failed");
+                    assert.equal(failure?.started, false);
+                    assert.match(failure?.detail ?? "", new RegExp(reason));
+                    assert.doesNotMatch(JSON.stringify({ progress, events }), /private-provider-token-fixture/u);
+                    if (scenario !== "rejected-effort") {
+                        assert.equal(COOLDOWNS.get(provider, Date.now(), model)?.failureClass, "invalid_model");
+                        assert.equal(COOLDOWNS.isCooling(provider, Date.now(), "unrelated-model"), false);
+                    }
+                }
+            } finally {
+                await manager.closeAllSessions();
+                COOLDOWNS.clear(provider);
+            }
+        });
     }
 });
 
@@ -2977,8 +3236,8 @@ test("Lattice ACP confirms the custom provider before submitting a prompt", asyn
         }
         COOLDOWNS.clear("lattice");
         const model = policy.selectSessionCandidate("smart").model;
-        const wrong = `m:minimax:${model}:u`;
-        const correct = `m:custom_provider%3Alattice:${model}:u`;
+        const wrong = `minimax/${model}`;
+        const correct = `custom_provider:lattice/${model}`;
         let selected = wrong;
         let promptCount = 0;
         const configOptions = () => [

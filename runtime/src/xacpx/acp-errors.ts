@@ -335,8 +335,8 @@ so diagnostics distinguish a missing option from an unconfirmed one.
 export class AcpConfigRejected extends AcpTurnFailure {
     readonly reason: AcpConfigRejection;
 
-    constructor(message: string, reason: AcpConfigRejection) {
-        super(message, null, "", "invalid_model");
+    constructor(message: string, reason: AcpConfigRejection, diagnostic?: AcpTurnFailure) {
+        super(message, diagnostic?.limit ?? null, "", diagnostic ? diagnostic.failureClass : "invalid_model", diagnostic?.status ?? null);
         this.name = "AcpConfigRejected";
         this.reason = reason;
     }
