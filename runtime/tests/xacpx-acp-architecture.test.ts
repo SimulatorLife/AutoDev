@@ -9,11 +9,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
+import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION, RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
+import { type AcpProviderLaunchSpec, buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { renderBridgeMcpCatalogue } from "../src/config/render-bridge-mcp-catalogue.ts";
 import { evaluatePreToolUse as evaluateBlockCcc } from "../src/hooks/block-ccc-cli.ts";
 import { evaluateFileSurfaceHook } from "../src/hooks/file-surface.ts";
@@ -85,6 +85,116 @@ function seedTestDiscoveredModels(policy: RoutingPolicy): RoutingPolicy {
 }
 
 seedTestDiscoveredModels(ROUTING_POLICY);
+
+/**
+The session configuration a faithful ACP adapter publishes for one launch: the
+allocated model, named the way the launched executor names it, and the
+allocated reasoning effort when the allocation carries one. The mcode executor
+names a model by its provider and model -- `minimax/<model>` for the native
+route, `custom_provider:<id>/<model>` for a hosted one -- exactly as the
+pinned MiniMax Code adapter advertises it; the other executors name the
+allocated model directly. An adapter that published no configuration could not
+confirm its allocation, and the Runtime refuses such a session before any work
+is submitted.
+*/
+function acpAdapterSessionConfig(launch: AcpProviderLaunchSpec): {
+    readonly options: () => SessionConfigOption[];
+    readonly confirm: (configId: string, value: string) => SessionConfigOption[];
+} {
+    const vendor = launch.routingProvider === "minimax" ? "minimax" : `custom_provider:${launch.routingProvider}`;
+    const model = launch.provider === "mcode" ? `${vendor}/${launch.model}` : launch.model;
+    let currentModel = model;
+    let currentEffort: string | null = launch.reasoningEffort ?? null;
+    const options = (): SessionConfigOption[] => [
+        {
+            id: "model",
+            name: "Model",
+            type: "select" as const,
+            currentValue: currentModel,
+            options: [{ value: model, name: model }]
+        },
+        ...(currentEffort === null
+            ? []
+            : [
+                  {
+                      id: "reasoning_effort",
+                      name: "Effort",
+                      type: "select" as const,
+                      currentValue: currentEffort,
+                      options: [{ value: currentEffort, name: currentEffort }]
+                  }
+              ])
+    ];
+    return {
+        options,
+        confirm: (configId, value) => {
+            if (configId === "model") currentModel = value;
+            else if (configId === "reasoning_effort") currentEffort = value;
+            return options();
+        }
+    };
+}
+
+/**
+One ACP conversation of two turns, observed at the adapter boundary: the
+sessions it opened and the prompts it received. The adapter publishes the
+session configuration a faithful executor publishes, so the Runtime confirms
+its allocation for every executor it can be launched as, and one conversation
+is one session whatever provider serves it.
+*/
+async function observeTwoTurnAcpConversation(options: { readonly policy: RoutingPolicy; readonly cwd: string }): Promise<{
+    readonly sessions: Array<{ cwd: string; mcpServers: unknown[] }>;
+    readonly prompts: string[];
+}> {
+    const sessions: Array<{ cwd: string; mcpServers: unknown[] }> = [];
+    const prompts: string[] = [];
+    const manager = new XacpxSessionManager({
+        policy: options.policy,
+        acpTransportFactory: (launch) => {
+            const config = acpAdapterSessionConfig(launch);
+            return {
+                target: new AgentApp({ name: `mock-${launch.provider}` })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION,
+                        agentCapabilities: { loadSession: false }
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async ({ params }) => {
+                        sessions.push({
+                            cwd: params.cwd,
+                            mcpServers: [...(params.mcpServers ?? [])]
+                        });
+                        return { sessionId: "acp-mcp-1", configOptions: config.options() };
+                    })
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({
+                        configOptions: config.confirm(params.configId, String(params.value))
+                    }))
+                    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                        const text = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
+                        prompts.push(text);
+                        await client.notify("session/update", {
+                            sessionId: params.sessionId,
+                            update: {
+                                sessionUpdate: "agent_message_chunk",
+                                content: { type: "text", text: "ok" }
+                            }
+                        });
+                        return { stopReason: "end_turn" };
+                    })
+                    .onRequest(AGENT_METHODS.session_close, async () => ({}))
+            };
+        }
+    });
+    await manager.executeTurn({
+        sessionId: "sess-mcp-gw-1",
+        role: "worker",
+        cwd: options.cwd,
+        systemPrompt: "CANONICAL_ROLE_INSTRUCTIONS",
+        promptOrTask: "first turn"
+    });
+    await manager.promptSession("sess-mcp-gw-1", "second turn");
+    await manager.closeSession("sess-mcp-gw-1");
+    return { sessions, prompts };
+}
 
 test("autodevHome resolves $AUTODEV_HOME and autodevStateHome honors transition fallback", () => {
     assert.equal(autodevHome({ AUTODEV_HOME: "/tmp/custom-autodev" }, "/Users/example"), "/tmp/custom-autodev");
@@ -1895,6 +2005,38 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     );
 });
 
+test("a two-turn ACP conversation negotiates one session for every provider the worker role can reach", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-xacpx-per-provider-"));
+    const workspace = path.join(root, "workspace");
+    mkdirSync(workspace, { recursive: true });
+    // The Router spreads a priority band across its providers, so the
+    // provider that serves a conversation is a policy decision, not a
+    // constant. Every provider the role can reach must serve one
+    // conversation as one session: the second turn continues the session it
+    // opened, whatever executor answered the first turn.
+    const eligible = [
+        ...new Set(
+            seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }))
+                .roleCandidates("worker")
+                .map((candidate) => candidate.provider)
+        )
+    ].filter((provider) => provider !== "lattice" && !provider.startsWith("opencli-"));
+    assert.ok(eligible.length > 0, "the worker role must reach at least one provider");
+    for (const provider of eligible) {
+        const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+        for (const candidate of policy.providerIds()) {
+            policy.setProviderAssignment(candidate, "subagent", {
+                priority: candidate === provider ? 1 : "disabled",
+                model: null
+            });
+        }
+        const conversation = await observeTwoTurnAcpConversation({ policy, cwd: workspace });
+        assert.equal(conversation.sessions.length, 1, `provider ${provider} must negotiate one ACP session`);
+        assert.equal(conversation.prompts.length, 2, `provider ${provider} must receive both turns`);
+        assert.match(conversation.prompts[1] ?? "", /^second turn$/u);
+    }
+});
+
 test("XACPX role permissions, anti-escalation, workspace confinement, and orchestration IPC enforce canonical contracts", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-xacpx-ipc-"));
     const workspace = path.join(root, "workspace");
@@ -2031,60 +2173,20 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     });
 
     // ACP session/new delivers native mcpServers and injects canonical system prompt on initial turn only.
-    const observedSessionNew: Array<{ cwd: string; mcpServers: unknown[] }> = [];
-    const observedPrompts: string[] = [];
     const acpOnlyPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of acpOnlyPolicy.providerIds()) {
         if (provider === "lattice" || provider.startsWith("opencli-")) {
             acpOnlyPolicy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
         }
     }
-    const acpManager = new XacpxSessionManager({
-        policy: acpOnlyPolicy,
-        acpTransportFactory: (launch) => ({
-            target: new AgentApp({ name: `mock-${launch.provider}` })
-                .onRequest(AGENT_METHODS.initialize, async () => ({
-                    protocolVersion: PROTOCOL_VERSION,
-                    agentCapabilities: { loadSession: false }
-                }))
-                .onRequest(AGENT_METHODS.session_new, async ({ params }) => {
-                    observedSessionNew.push({
-                        cwd: params.cwd,
-                        mcpServers: [...(params.mcpServers ?? [])]
-                    });
-                    return { sessionId: "acp-mcp-1" };
-                })
-                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                    const text = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
-                    observedPrompts.push(text);
-                    await client.notify("session/update", {
-                        sessionId: params.sessionId,
-                        update: {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { type: "text", text: "ok" }
-                        }
-                    });
-                    return { stopReason: "end_turn" };
-                })
-                .onRequest(AGENT_METHODS.session_close, async () => ({}))
-        })
-    });
-    await acpManager.executeTurn({
-        sessionId: "sess-mcp-gw-1",
-        role: "worker",
-        cwd: workspace,
-        systemPrompt: "CANONICAL_ROLE_INSTRUCTIONS",
-        promptOrTask: "first turn"
-    });
-    await acpManager.promptSession("sess-mcp-gw-1", "second turn");
-    await acpManager.closeSession("sess-mcp-gw-1");
-    assert.equal(observedSessionNew.length, 1);
+    const conversation = await observeTwoTurnAcpConversation({ policy: acpOnlyPolicy, cwd: workspace });
+    assert.equal(conversation.sessions.length, 1);
     assert.deepEqual(
-        observedSessionNew[0]?.mcpServers.map((server) => (server as { name: string }).name),
+        conversation.sessions[0]?.mcpServers.map((server) => (server as { name: string }).name),
         roleContract("worker").mcp
     );
-    assert.equal(observedPrompts.length, 2);
-    assert.match(observedPrompts[1] ?? "", /^second turn$/u);
+    assert.equal(conversation.prompts.length, 2);
+    assert.match(conversation.prompts[1] ?? "", /^second turn$/u);
 
     // Orchestration IPC server lifecycle check.
     const socketPath = path.join(root, "xacpx.sock");

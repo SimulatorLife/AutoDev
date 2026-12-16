@@ -550,9 +550,21 @@ MCP entries set `transport = "streamable_http"`, which the installed Codex
 0.153.x role loader requires even when `url` is present.
 Playwright is reserved for explicitly granted UI/browser testing roles; documentation-only and ungranted root roles do not receive it. Resolve tool names and grants from the current role contract, rather than relying on a provider's native tool surface. All ACP profiles and the shared Supergateway (including authenticated ChatGPT sessions) enforce the same canonical role and workspace policy, without provider-specific read-only restrictions.
 
-The installer installs CodeGraphContext `0.6.13` and CocoIndex Code
-`0.2.41` with pipx at pinned versions. On macOS the shared CodeGraphContext installer also provisions FalkorDB Lite's native OpenMP runtime (`libomp`) through Homebrew, including when CodeGraphContext is already installed. Non-Homebrew and explicitly configured CodeGraphContext installations must provide their own native runtime. The `codegraphcontext` MCP starts
-through `run-autodev-mcp.sh` in the active workspace; its graph database
+By default, the installer keeps CodeGraphContext `0.6.13` pinned
+through pipx and installs CocoIndex Code `0.2.41` when absent. Before applying
+the managed package integration, it reconciles an existing CodeGraphContext
+installation and patches the package backing the resolved `codegraphcontext` executable so
+unused pipx environments do not affect installation. The default resolver
+selects the executable under `PIPX_BIN_DIR` (or `~/.local/bin`); set
+`AUTODEV_CODEGRAPHCONTEXT_BIN` to select an external install. An explicitly
+configured executable is not version reconciled by pipx; its package must be
+discoverable from the executable's Python environment so the managed integration
+can be applied. On macOS the shared installer also provisions
+FalkorDB Lite's native OpenMP runtime (`libomp`) through Homebrew, including
+when CodeGraphContext is already installed; non-Homebrew and explicitly
+configured installations must provide their own native runtime. The
+`codegraphcontext` MCP starts through `run-autodev-mcp.sh` in the active
+workspace; its graph database
 persists between turns. Session start indexes and refreshes the active
 checkout's graph (see "CodeGraphContext graph bootstrap"). For code work, agents
 check `list_indexed_repositories` once and treat CGC as unavailable when the

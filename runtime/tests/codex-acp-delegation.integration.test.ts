@@ -11,6 +11,7 @@ import test from "node:test";
 import { AGENT_METHODS, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { isRecord } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { type SseEvent, startRecorder } from "../../.rulesync/skills/autodev-request-capture/scripts/responses-recorder.ts";
@@ -34,13 +35,20 @@ const DOC_TOOLS = {
     googleDeveloperKnowledge: "search_documents",
     openaiDeveloperDocs: "search_openai_docs"
 } as const;
-const DOC_SERVERS = Object.keys(DOC_TOOLS).filter((name) => name !== "filesystem");
+// Codex exposes a Python identifier to the model and dispatches the original MCP name.
+const DOC_MODEL_TOOLS = { ...DOC_TOOLS, context7: "resolve_library_id" } as const;
+const DOC_SERVERS = (Object.keys(DOC_TOOLS) as Array<keyof typeof DOC_TOOLS>).filter((name) => name !== "filesystem");
 
 type Tool = { type?: string; name?: string; namespace?: string; tools?: Tool[]; defer_loading?: boolean };
 type CapturedRequest = {
     url: string;
-    body: { tools?: Tool[]; input?: Array<{ type?: string; tools?: Tool[]; call_id?: string; output?: unknown }> };
+    body: { model?: string; tools?: Tool[]; input?: Array<{ type?: string; tools?: Tool[]; call_id?: string; output?: unknown }> };
 };
+
+// The adapter may ask a separate model for a title before the first task turn.
+function isScenarioRequest({ url, body }: { url: string | undefined; body: unknown }): boolean {
+    return url === "/v1/responses" && isRecord(body) && body.model === MODEL;
+}
 
 function toolNames(tools: Tool[]): string[] {
     return tools.flatMap((tool) => [tool.name ?? "", ...toolNames(tool.tools ?? [])]).filter(Boolean);
@@ -165,7 +173,7 @@ function createScenarioDefinition(
               type: "function_call",
               call_id: "call_docs_" + index,
               namespace: "mcp__" + server,
-              name: DOC_TOOLS[server as keyof typeof DOC_TOOLS],
+              name: DOC_MODEL_TOOLS[server],
               arguments: JSON.stringify({ query: "fixture documentation" })
           }))
         : delegationCall
@@ -293,6 +301,13 @@ async function runScenarioSession(
     return stderr;
 }
 
+function assertToolResult(responses: CapturedRequest[], callId: string, marker: string): void {
+    const toolResult = responses
+        .flatMap(({ body }) => body.input ?? [])
+        .find(({ type, call_id }) => type === "function_call_output" && call_id === callId);
+    assert.ok(JSON.stringify(toolResult?.output ?? null).includes(marker), "missing result for " + callId + " (" + marker + ")");
+}
+
 function assertScenarioRequests(
     definition: ScenarioDefinition,
     responses: CapturedRequest[],
@@ -300,11 +315,14 @@ function assertScenarioRequests(
     observedCalls: ObservedGatewayCall[]
 ): void {
     const [request] = responses;
-    assert.ok(request, "the adapter must make a Responses request");
+    assert.ok(request, definition.name + ": the adapter must make a Responses request for " + MODEL);
     const tools = toolCatalogue(request);
     const names = toolNames(tools);
+    assert.equal(names.includes("multi_agent_v1"), definition.name === "native-v1", JSON.stringify(names));
+    assert.equal(names.includes("collaboration"), definition.name === "native-v2", JSON.stringify(names));
+    assert.equal(names.includes("spawn_agent"), !definition.isManaged, JSON.stringify(names));
     if (definition.isDocumentation) {
-        for (const [server, tool] of Object.entries(DOC_TOOLS)) {
+        for (const [server, tool] of Object.entries(DOC_MODEL_TOOLS)) {
             assert.ok(
                 tools.find(({ name }) => name === "mcp__" + server)?.tools?.some(({ name }) => name === tool),
                 definition.name +
@@ -318,6 +336,9 @@ function assertScenarioRequests(
                     JSON.stringify(observedCalls.map((call) => call.server))
             );
         }
+        for (const [index, server] of DOC_SERVERS.entries()) {
+            assertToolResult(responses, "call_docs_" + index, "documentation fixture: " + server);
+        }
         for (const server of ["commands", "lsp", "xacpx", "ungranted-custom"]) {
             assert.equal(names.includes("mcp__" + server), false, server);
         }
@@ -329,14 +350,7 @@ function assertScenarioRequests(
         xacpxNamespace?.tools?.some(({ name }) => name === TOOL_NAME),
         definition.name + ": missing XACPX tool; advertised names: " + JSON.stringify(names) + "; adapter stderr: " + stderr
     );
-    assert.equal(names.includes("multi_agent_v1"), definition.name === "native-v1", JSON.stringify(names));
-    assert.equal(names.includes("collaboration"), definition.name === "native-v2", JSON.stringify(names));
-    assert.equal(names.includes("spawn_agent"), !definition.isManaged, JSON.stringify(names));
-    if (!definition.isManaged) return;
-    const toolResult = responses
-        .flatMap(({ body }) => body.input ?? [])
-        .find(({ type, call_id }) => type === "function_call_output" && call_id === CALL_ID);
-    assert.match(JSON.stringify(toolResult?.output ?? null), /delegation fixture/u);
+    if (definition.isManaged) assertToolResult(responses, CALL_ID, "delegation fixture");
 }
 
 async function runScenario(name: ScenarioName, fixture: DelegationFixture): Promise<void> {
@@ -344,6 +358,7 @@ async function runScenario(name: ScenarioName, fixture: DelegationFixture): Prom
     fixture.setDocumentationServerOmitted(definition.isMissingDocumentation);
     await using recorder = await startRecorder({
         record: definition.record,
+        shouldReplay: isScenarioRequest,
         turns: [completedTurn("resp_probe_1", definition.calls), completedTurn("resp_probe_2")]
     });
     const address = recorder.address();
@@ -369,10 +384,18 @@ async function runScenario(name: ScenarioName, fixture: DelegationFixture): Prom
         delete config.agents;
         delete config.features;
     }
-    const environment = { ...spec.env, CODEX_CONFIG: JSON.stringify(config) };
+    const environment = {
+        ...spec.env,
+        CODEX_CONFIG: JSON.stringify(config),
+        CODEX_API_KEY: "fixture-key",
+        DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: "api-key" }),
+        // Route MCP approvals through createAcpRoleClient instead of a separate model review.
+        INITIAL_AGENT_MODE: "workspace-write",
+        CODEX_ACP_PROMPT_SUGGESTIONS: "false"
+    };
     const stderr = await runScenarioSession(definition, fixture, registrations, spec.program, [...spec.programArgs, ...spec.args], environment);
     if (definition.isMissingDocumentation) return;
-    const responses = readRecordedRequests(definition.record).filter((entry) => entry.url === "/v1/responses");
+    const responses = readRecordedRequests(definition.record).filter(isScenarioRequest);
     assertScenarioRequests(definition, responses, stderr, fixture.observedCalls);
 }
 
@@ -399,6 +422,27 @@ function assertObservedGatewayCalls(
         );
     }
 }
+
+test("Codex ACP background requests cannot consume delegation replay turns", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-codex-replay-"));
+    const record = path.join(root.path, "requests.jsonl");
+    await using recorder = await startRecorder({
+        record,
+        shouldReplay: isScenarioRequest,
+        turns: [completedTurn("resp_first"), completedTurn("resp_second")]
+    });
+    const address = recorder.address();
+    assert.ok(address && typeof address !== "string");
+    const post = (model: string, url = "/v1/responses") =>
+        fetch("http://" + LOCAL_HOST + ":" + address.port + url, { method: "POST", body: JSON.stringify({ model }) });
+    assert.equal((await post("title-model")).status, 400);
+    assert.match(await (await post(MODEL)).text(), /resp_first/u);
+    assert.equal((await post(MODEL, "/v1/other")).status, 400);
+    assert.match(await (await post(MODEL)).text(), /resp_second/u);
+    const requests = readRecordedRequests(record);
+    assert.equal(requests.length, 4);
+    assert.deepEqual(requests.filter(isScenarioRequest), [requests[1], requests[3]]);
+});
 
 test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and calls the gateway client", { timeout: 120_000 }, async (t) => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-codex-acp-"));

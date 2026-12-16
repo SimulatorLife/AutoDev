@@ -97,6 +97,85 @@ export const xacpxScopeProviderReadinessSchema = z.strictObject({
     providerReady: z.boolean()
 });
 
+/**
+The lifecycle of one peer message (`agent.send`). A message is admitted
+(`queued`) before it is delivered (`delivering`) and settles in one terminal
+state. The admission state is durable, so an ambiguous admission still names a
+message whose outcome the coordinator can observe later.
+*/
+export const xacpxAgentMessageStatusSchema = z.enum(["queued", "delivering", "completed", "failed", "cancelled"]);
+export type XacpxAgentMessageStatus = z.infer<typeof xacpxAgentMessageStatusSchema>;
+export const TERMINAL_XACPX_AGENT_MESSAGE_STATES: ReadonlySet<XacpxAgentMessageStatus> = new Set([
+    "completed",
+    "failed",
+    "cancelled"
+]);
+
+/**
+The delivery mode one admitted message carries. `queue` never cancels the
+target's current turn; `interrupt` reserves the message as the target's next
+turn after requesting cancellation of the turn it interrupts.
+*/
+export const xacpxAgentMessageModeSchema = z.enum(["queue", "interrupt"]);
+export type XacpxAgentMessageMode = z.infer<typeof xacpxAgentMessageModeSchema>;
+
+/**
+The mode the coordinator asked for. `auto` and `steer` never cancel the
+target's turn.
+*/
+export const xacpxAgentMessageRequestedModeSchema = z.enum(["auto", "steer", "queue", "interrupt"]);
+export type XacpxAgentMessageRequestedMode = z.infer<typeof xacpxAgentMessageRequestedModeSchema>;
+
+/**
+The completion signal the coordinator asked for. `none` asks for no
+completion signal, `notify` for the terminal state alone and `result` for
+the terminal state and the peer's bounded final result.
+*/
+export const xacpxAgentMessageCompletionSchema = z.enum(["none", "notify", "result"]);
+export type XacpxAgentMessageCompletion = z.infer<typeof xacpxAgentMessageCompletionSchema>;
+
+export const xacpxAgentMessageRecordSchema = z
+    .object({
+        messageId: z.string().min(1).max(128),
+        coordinatorSession: z.string().min(1),
+        sourceHandle: z.string().min(1),
+        targetSession: z.string().min(1),
+        targetRole: z.string().min(1),
+        targetWorkspace: z.string().min(1),
+        contentHash: z.string().min(1),
+        contentLength: z.number().int().nonnegative(),
+        requestedMode: xacpxAgentMessageRequestedModeSchema,
+        mode: xacpxAgentMessageModeSchema,
+        completion: xacpxAgentMessageCompletionSchema,
+        replyTo: z.string().min(1).max(128).optional(),
+        status: xacpxAgentMessageStatusSchema,
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        deliveredAt: z.string().optional(),
+        completedAt: z.string().optional(),
+        resultText: z.string().optional(),
+        resultTruncated: z.boolean().optional(),
+        error: z.string().optional()
+    })
+    .strict();
+export type XacpxAgentMessageRecord = Readonly<z.infer<typeof xacpxAgentMessageRecordSchema>>;
+
+/**
+The admission receipt one peer message returns. It names the admitted message
+and the state it was admitted in; it never carries the worker's outcome,
+because admission is answered before the worker turn runs.
+*/
+export type XacpxAgentMessageReceipt = Readonly<{
+    messageId: string;
+    status: XacpxAgentMessageStatus;
+    modeUsed: XacpxAgentMessageMode;
+    route: "local";
+    targetState: "idle" | "busy";
+    completion: XacpxAgentMessageCompletion;
+    admittedAt: string;
+    deduplicated?: boolean;
+}>;
+
 export const xacpxPeerRequestStatusSchema = z.enum(["needs_confirmation", "running", "completed", "failed", "delivered", "cancelled"]);
 export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;
 export const TERMINAL_XACPX_PEER_STATES: ReadonlySet<XacpxPeerRequestStatus> = new Set(["completed", "failed", "delivered", "cancelled"]);

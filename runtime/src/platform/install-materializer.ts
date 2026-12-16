@@ -29,7 +29,12 @@ import { writeExecutionContractToFile } from "@simulatorlife/autodev-runtime/con
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import {
+    findAgyBinary,
+    findCopilotBinary,
+    resolveCodeGraphContextBinary,
+    resolveCommandOnPath
+} from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -39,6 +44,7 @@ import { runCommandSync } from "../shared/subprocess.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
 import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
 import { patchManagedCodeGraphDiscovery } from "./code-graph-discovery-patch.ts";
+import { resolveCodeGraphContextInstallation } from "./code-graph-package.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
 import {
     applyClaudeCodeTelemetryIfInstalled,
@@ -728,34 +734,26 @@ export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: s
 export { patchManagedCodeGraphDiscovery } from "./code-graph-discovery-patch.ts";
 
 function ensureCodeGraphContextPackagePatches(home: string): void {
-    const pipxHomes = process.env.PIPX_HOME
-        ? [process.env.PIPX_HOME]
-        : [path.join(home, ".local", "pipx"), path.join(home, ".local", "share", "pipx")];
-    const packages = new Set<string>();
-    for (const pipxHome of pipxHomes) {
-        const venv = path.join(pipxHome, "venvs", "codegraphcontext");
-        const windowsPackage = path.join(venv, "Lib", "site-packages", "codegraphcontext");
-        if (doesFileExist(windowsPackage)) packages.add(windowsPackage);
-        const libraryDirectory = path.join(venv, "lib");
-        if (!doesFileExist(libraryDirectory)) continue;
-        for (const entry of readdirSync(libraryDirectory)) {
-            if (!entry.startsWith("python")) continue;
-            const packageDirectory = path.join(libraryDirectory, entry, "site-packages", "codegraphcontext");
-            if (doesFileExist(packageDirectory)) packages.add(packageDirectory);
-        }
+    const environment = { ...process.env, HOME: home };
+    const binary = resolveCodeGraphContextBinary(environment);
+    if (!binary) return;
+
+    const installation = resolveCodeGraphContextInstallation(binary);
+    if (!installation) {
+        throw new Error(`Could not locate the Python package for active CodeGraphContext executable (${binary}).`);
     }
-    for (const codeGraphContextDirectory of packages) {
-        try {
-            patchCodeGraphContextConstants(codeGraphContextDirectory);
-            patchCodeGraphContextIgnore(codeGraphContextDirectory);
-            patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory);
-            patchManagedCodeGraphDiscovery(codeGraphContextDirectory);
-        } catch (error) {
-            // An incompatible managed package must be actionable rather than
-            // quietly advertising a graph that cannot establish readiness.
-            writeErrorLine(`CodeGraphContext package integration failed: ${errorMessage(error)}`);
-            throw error;
-        }
+
+    const { packageDirectory } = installation;
+    try {
+        patchCodeGraphContextConstants(packageDirectory);
+        patchCodeGraphContextIgnore(packageDirectory);
+        patchCodeGraphContextFalkorDatabase(packageDirectory);
+        patchManagedCodeGraphDiscovery(packageDirectory);
+    } catch (error) {
+        // An incompatible managed package must be actionable rather than
+        // quietly advertising a graph that cannot establish readiness.
+        writeErrorLine(`CodeGraphContext package integration failed (${packageDirectory}): ${errorMessage(error)}`);
+        throw error;
     }
 }
 

@@ -67,5 +67,9 @@ export async function callIncurMcpTool(
     assert.equal(callResponse.status, 200);
     const called = (await callResponse.json()) as { readonly result?: IncurMcpToolResult };
     assert.ok(called.result, "Incur MCP returns an operation result");
+    assert.ok(
+        Array.isArray(called.result.content) && called.result.content.length > 0,
+        "Incur MCP returns visible content for every operation result"
+    );
     return called.result;
 }

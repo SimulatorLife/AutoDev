@@ -32,6 +32,7 @@ test("output with no version in it is not a version", () => {
 function agyDependencies(output: string | null): DependencyDependencies {
     return {
         commandPath: () => null,
+        codeGraphContextBinary: () => null,
         capture: (_command, arguments_, environment) => {
             assert.deepEqual(arguments_, ["--version"]);
             assert.equal(environment?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");

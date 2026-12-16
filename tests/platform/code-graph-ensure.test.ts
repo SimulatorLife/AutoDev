@@ -14,7 +14,7 @@ import {
     symlinkSync,
     writeFileSync
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -31,7 +31,9 @@ import {
     isCodeGraphRepositoryHealthy,
     runCodeGraphWorker
 } from "@simulatorlife/autodev-runtime/platform/code-graph-ensure";
+import { type CodeGraphContextInstallation, resolveCodeGraphContextInstallation } from "@simulatorlife/autodev-runtime/platform/code-graph-package";
 import { patchCodeGraphContextFalkorDatabase, patchManagedCodeGraphDiscovery } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 
 interface Fixture {
     root: string;
@@ -885,35 +887,95 @@ test("patchCodeGraphContextFalkorDatabase drops FalkorDB occurrence_index range 
     assert.equal(readFileSync(schemaPath, "utf8"), patched);
 });
 
-function findInstalledCgcVenv(): {
-    readonly python: string;
-    readonly packageDir: string;
-} | null {
-    const venvRoot = join(process.env.PIPX_HOME ?? join(homedir(), ".local", "pipx"), "venvs", "codegraphcontext");
-    const python = join(venvRoot, "bin", "python");
-    const libraryDirectory = join(venvRoot, "lib");
-    if (!existsSync(python) || !existsSync(libraryDirectory)) return null;
-    for (const entry of readdirSync(libraryDirectory)) {
-        if (!entry.startsWith("python")) continue;
-        const packageDirectory = join(libraryDirectory, entry, "site-packages", "codegraphcontext");
-        if (existsSync(join(packageDirectory, "tools", "indexing", "schema.py"))) return { python, packageDir: packageDirectory };
-    }
-    return null;
+function findInstalledCgcVenv(): CodeGraphContextInstallation | null {
+    const binary = resolveCodeGraphContextBinary();
+    return binary ? resolveCodeGraphContextInstallation(binary) : null;
 }
+
+test("CodeGraphContext package resolution follows the active executable across pipx homes", (t) => {
+    // The resolution follows the executable it actually runs, so the fixture
+    // has to describe physical paths.
+    const temporary = mkdtempSync(join(tmpdir(), "autodev-cgc-package-resolution-"));
+    const base = realpathSync(temporary);
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+
+    const scriptsDirectory = process.platform === "win32" ? "Scripts" : "bin";
+    const pythonName = process.platform === "win32" ? "python.exe" : "python";
+    const activeVenv = join(base, "current", "venvs", "codegraphcontext");
+    const inactiveVenv = join(base, "legacy", "venvs", "codegraphcontext");
+    const activePackage =
+        process.platform === "win32"
+            ? join(activeVenv, "Lib", "site-packages", "codegraphcontext")
+            : join(activeVenv, "lib", "python3.13", "site-packages", "codegraphcontext");
+    const inactivePackage =
+        process.platform === "win32"
+            ? join(inactiveVenv, "Lib", "site-packages", "codegraphcontext")
+            : join(inactiveVenv, "lib", "python3.11", "site-packages", "codegraphcontext");
+    const activeScripts = join(activeVenv, scriptsDirectory);
+    const inactiveScripts = join(inactiveVenv, scriptsDirectory);
+    mkdirSync(activePackage, { recursive: true });
+    mkdirSync(inactivePackage, { recursive: true });
+    mkdirSync(activeScripts, { recursive: true });
+    mkdirSync(inactiveScripts, { recursive: true });
+    const activeBinary = join(activeScripts, "codegraphcontext");
+    const inactiveBinary = join(inactiveScripts, "codegraphcontext");
+    writeFileSync(activeBinary, "", { mode: 0o755 });
+    writeFileSync(join(activeScripts, pythonName), "");
+    writeFileSync(inactiveBinary, "", { mode: 0o755 });
+    writeFileSync(join(inactiveScripts, pythonName), "");
+
+    const launcherDirectory = join(base, "bin");
+    mkdirSync(launcherDirectory);
+    const launcher = join(launcherDirectory, "codegraphcontext");
+    symlinkSync(activeBinary, launcher);
+
+    assert.deepEqual(resolveCodeGraphContextInstallation(launcher), {
+        binaryPath: realpathSync(activeBinary),
+        python: join(activeScripts, pythonName),
+        packageDirectory: activePackage,
+        venvDirectory: activeVenv
+    });
+});
 
 test("[host] managed inventory uses the pinned upstream discovery and is read-only", (t) => {
     const installed = findInstalledCgcVenv();
     if (!installed) assert.fail("local codegraphcontext pipx venv is required");
-    const { python, packageDir } = installed;
+    const { python, packageDirectory: installedPackageDirectory } = installed;
     const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-cgc-inventory-"));
     const base = realpathSync(temporaryDirectory);
     t.after(() => rmSync(base, { recursive: true, force: true }));
     const overlay = join(base, "overlay");
     const packageDirectory = join(overlay, "codegraphcontext");
     mkdirSync(overlay);
-    cpSync(packageDir, packageDirectory, { recursive: true });
+    cpSync(installedPackageDirectory, packageDirectory, { recursive: true });
+    const packageEntries = readdirSync(packageDirectory, { withFileTypes: true });
+    for (const entry of packageEntries) {
+        if (entry.name === "__pycache__") rmSync(join(packageDirectory, entry.name), { recursive: true, force: true });
+    }
     patchManagedCodeGraphDiscovery(packageDirectory);
+
+    // The managed integration has to survive an installer that runs again over
+    // a package it already touched, so a second application changes nothing.
+    const patchedSources = new Map<string, string>();
+    for (const relative of [
+        "tools/graph_builder.py",
+        "cli/main.py",
+        "cli/config_manager.py",
+        "core/cgcignore.py",
+        "tools/indexing/discovery.py",
+        "cli/cli_helpers.py",
+        "core/__init__.py"
+    ]) {
+        patchedSources.set(relative, readFileSync(join(packageDirectory, relative), "utf8"));
+    }
     patchManagedCodeGraphDiscovery(packageDirectory);
+    for (const [relative, content] of patchedSources) {
+        assert.equal(readFileSync(join(packageDirectory, relative), "utf8"), content, `${relative} is stable`);
+    }
+
+    // The patched sources are Python the pinned interpreter has to accept.
+    const compiled = spawnSync(python, ["-m", "compileall", "-q", "-f", packageDirectory], { encoding: "utf8" });
+    assert.equal(compiled.status, 0, compiled.stderr || compiled.stdout);
 
     const root = join(base, "repo");
     const home = join(base, "home");
@@ -975,7 +1037,7 @@ test("[host] patched FalkorDB schema preserves TypeScript symbols and parameters
 
     const patchedOverlay = join(base, "overlay");
     mkdirSync(join(patchedOverlay, "tools", "indexing"), { recursive: true });
-    copyFileSync(join(installed.packageDir, "tools", "indexing", "schema.py"), join(patchedOverlay, "tools", "indexing", "schema.py"));
+    copyFileSync(join(installed.packageDirectory, "tools", "indexing", "schema.py"), join(patchedOverlay, "tools", "indexing", "schema.py"));
     patchCodeGraphContextFalkorDatabase(patchedOverlay);
     const patchedSchemaPath = join(patchedOverlay, "tools", "indexing", "schema.py");
 

@@ -67,8 +67,12 @@ paste recorded instructions or prompts into docs, commits, or tests.
 Run the pinned adapter and Codex binary against the loopback recorder from the repository root:
 
 ```bash
-node --import ./runtime/tests/support/isolate-autodev-state.ts --test runtime/tests/codex-acp-delegation.integration.test.ts
+pnpm --filter @simulatorlife/autodev-runtime run test:host tests/codex-acp-delegation.integration.test.ts
 ```
+
+The adapter can request a session title before the task starts. The fixture records all requests and reserves scripted turns for the selected task model at `/v1/responses`. MCP approvals go through the ACP role client. The missing-server control must return `tool_channel_unavailable` before any Responses request, regardless of model. The adapter reports this failure both when a required server prevents thread creation and when a created thread lacks its required tools.
+
+The docs-researcher replay checks discovery, signed grants and returned results for all four documentation servers. Context7 exposes `resolve_library_id` to the model and receives `resolve-library-id` at the gateway.
 
 The native V1 and V2 controls must each expose `spawn_agent` in the captured Responses tool catalogue. The managed launch must hide both native namespaces and keep `mcp__xacpx.delegate_request`. The replay also invokes that tool and checks that AutoDev's gateway client sends the correct signed orchestrator grant to the loopback MCP fixture and returns the tool result to Codex.
 

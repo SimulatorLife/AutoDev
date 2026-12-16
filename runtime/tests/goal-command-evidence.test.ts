@@ -49,15 +49,54 @@ test("goal command results keep process, freshness, and infrastructure outcomes 
     }
 });
 
-test("a hosted ChatGPT call receives a command outcome as a result, and anything else unchanged", () => {
+test("hosted command results include visible status when structured output has no content", () => {
     const failed = { ...succeeded, status: "failed" as const, exitCode: 128 };
     const outcome = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [], structuredContent: failed } };
-    assert.deepEqual(hostedCommandOutcome(outcome), { ...outcome, result: { ...outcome.result, isError: false } });
+    assert.deepEqual(hostedCommandOutcome(outcome), {
+        ...outcome,
+        result: {
+            ...outcome.result,
+            isError: false,
+            content: [{ type: "text", text: JSON.stringify(failed) }]
+        }
+    });
+
+    const succeededWithoutContent = {
+        jsonrpc: "2.0",
+        id: 2,
+        result: { content: [], structuredContent: succeeded }
+    };
+    assert.deepEqual(hostedCommandOutcome(succeededWithoutContent), {
+        ...succeededWithoutContent,
+        result: {
+            ...succeededWithoutContent.result,
+            content: [{ type: "text", text: JSON.stringify(succeeded) }]
+        }
+    });
+
+    const existingContent = {
+        jsonrpc: "2.0",
+        id: 3,
+        result: {
+            isError: true,
+            content: [{ type: "text", text: "The command failed." }],
+            structuredContent: failed
+        }
+    };
+    assert.deepEqual(hostedCommandOutcome(existingContent), {
+        ...existingContent,
+        result: { ...existingContent.result, isError: false }
+    });
+
     // Not a command outcome: an error ChatGPT must still see as one.
-    const denied = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "Role is not authorized." }] } };
+    const denied = { jsonrpc: "2.0", id: 4, result: { isError: true, content: [{ type: "text", text: "Role is not authorized." }] } };
     assert.equal(hostedCommandOutcome(denied), denied);
-    const protocol = { jsonrpc: "2.0", id: 1, error: { code: -32_603, message: "Backend closed." } };
+    const protocol = { jsonrpc: "2.0", id: 5, error: { code: -32_603, message: "Backend closed." } };
     assert.equal(hostedCommandOutcome(protocol), protocol);
-    const malformed = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [], structuredContent: { ...failed, status: "exploded" } } };
+    const malformed = {
+        jsonrpc: "2.0",
+        id: 6,
+        result: { isError: true, content: [], structuredContent: { ...failed, status: "exploded" } }
+    };
     assert.equal(hostedCommandOutcome(malformed), malformed);
 });

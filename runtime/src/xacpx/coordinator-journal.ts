@@ -13,6 +13,8 @@ import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-sessi
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import {
     TERMINAL_XACPX_TASK_STATES,
+    type XacpxAgentMessageRecord,
+    xacpxAgentMessageRecordSchema,
     type XacpxGroupRecord,
     xacpxGroupRecordSchema,
     type XacpxPeerRequestRecord,
@@ -65,7 +67,10 @@ const snapshotSchema = z
         ticketMetadata: z.record(z.string().uuid(), ticketMetadataSchema).optional(),
         tasks: z.array(xacpxTaskRecordSchema),
         groups: z.array(xacpxGroupRecordSchema),
-        peers: z.array(xacpxPeerRequestRecordSchema)
+        peers: z.array(xacpxPeerRequestRecordSchema),
+        // Peer messages admitted for the coordinator. Absent in checkpoints
+        // written before peer-message admission became durable.
+        messages: z.array(xacpxAgentMessageRecordSchema).optional()
     })
     .strict();
 
@@ -80,6 +85,7 @@ export interface XacpxCoordinatorCheckpoint {
     tasks: XacpxTaskRecord[];
     groups: XacpxGroupRecord[];
     peers: XacpxPeerRequestRecord[];
+    messages?: XacpxAgentMessageRecord[];
 }
 
 export const XACPX_COORDINATOR_JOURNAL_ENV = "AUTODEV_XACPX_COORDINATOR_JOURNAL_DIR";
@@ -422,6 +428,15 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
         parsed.peers.some((peer) => !isSameXacpxCoordinatorSession(peer.coordinator, session))
     )
         throw new Error("XACPX coordinator checkpoint contains invalid record ownership.");
+    const messageIds = new Set<string>();
+    for (const message of parsed.messages ?? []) {
+        if (
+            !isSameXacpxCoordinatorSession(message.coordinatorSession, session) ||
+            messageIds.has(message.messageId)
+        )
+            throw new Error("XACPX coordinator checkpoint contains invalid peer message ownership.");
+        messageIds.add(message.messageId);
+    }
     // All optional fields come from JSON, which cannot contain explicit undefined.
     return parsed as XacpxCoordinatorCheckpoint;
 }

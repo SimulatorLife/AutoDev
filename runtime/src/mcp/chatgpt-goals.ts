@@ -1286,7 +1286,6 @@ export type ChatgptGoalOperatorAction = GoalOperatorActionTarget &
     );
 
 const workspaceInvalidationsSchema = z.record(z.string().uuid(), workspaceMutationFenceSchema);
-type WorkspaceInvalidations = z.infer<typeof workspaceInvalidationsSchema>;
 const commandMutationSchema = z.strictObject({
     id: z.string().uuid(),
     workspace: z.string().refine(path.isAbsolute)
@@ -2882,6 +2881,8 @@ export function createChatgptGoalStore(
         privateWrite(commandMutationsFile, encoded);
     }
 
+    type WorkspaceInvalidations = z.infer<typeof workspaceInvalidationsSchema>;
+
     function readWorkspaceInvalidations(): WorkspaceInvalidations {
         const raw = privateRead(workspaceInvalidationsFile);
         if (raw === "" && !lstatSync(workspaceInvalidationsFile, { throwIfNoEntry: false })) {
@@ -3233,6 +3234,7 @@ export function createChatgptGoalStore(
             workspaces.some((workspace) => arePathsOverlapping(binding.workspace, workspace))
         );
         const bindings = affectedBindings.map(goalBindingDigests);
+        if (bindings.length === 0) return;
         // The same relative coverage descriptor is comparable only for the
         // identical workspace root, never an overlapping parent or child.
         const exactScopes = new Set(
@@ -3240,7 +3242,6 @@ export function createChatgptGoalStore(
                 .filter((binding) => workspaces.length === 1 && binding.workspace === workspaces[0])
                 .map((binding) => goalBindingDigests(binding).scope)
         );
-        if (bindings.length === 0) return;
         const affectedScopes = new Set(bindings.map((binding) => binding.scope));
         const keys = new Set(bindings.flatMap(({ conversation, scope }) => [conversation, scope]));
         const invalidations = readWorkspaceInvalidations();
@@ -3844,7 +3845,7 @@ export function createChatgptGoalStore(
                     workspaceMutationFence(timestamp, unchangedInputProofKey, mutationAffectedPaths(affectedPaths))
                 );
                 const isNewOperation = signature !== null && operations.length < MAX_WORKSPACE_PROGRESS_OPERATIONS;
-                if (mutated === v2.goal && !isNewOperation) return true;
+                if (!isNewOperation && mutated === v2.goal) return true;
                 write({
                     ...v2,
                     goal: {

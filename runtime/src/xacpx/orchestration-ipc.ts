@@ -64,6 +64,13 @@ import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import { AcpSessionCleanupFailure, AcpTurnFailure, type PinnedSessionRecord, type SessionTurnResult, XACPX_STUCK_AFTER_MS } from "./acp-errors.ts";
 import { validateDelegatedRole, validateDelegatedWorkspace } from "./acp-permissions.ts";
 import {
+    AgentMessageConflictError,
+    AgentMessagingController,
+    parseAgentMessageCompletion,
+    parseAgentMessageRequestedMode,
+    renderAgentMessagePrompt
+} from "./agent-messaging.ts";
+import {
     type ExecutorReceiptEvidence,
     type ExecutorTicketMetadata,
     inspectCoordinatorCheckpoint,
@@ -75,7 +82,13 @@ import {
 } from "./coordinator-journal.ts";
 import type { XacpxSessionManager } from "./manager.ts";
 import {
+    TERMINAL_XACPX_AGENT_MESSAGE_STATES,
     TERMINAL_XACPX_TASK_STATES as TERMINAL_STATUSES,
+    type XacpxAgentMessageCompletion,
+    type XacpxAgentMessageMode,
+    type XacpxAgentMessageReceipt,
+    type XacpxAgentMessageRecord,
+    type XacpxAgentMessageRequestedMode,
     type XacpxGroupRecord,
     xacpxRpcRequestSchema,
     type XacpxRpcResponse,
@@ -86,6 +99,8 @@ import {
 import { DISCOVERY_ALLOWED_PEER_RPC_METHODS, PEER_RPC_METHODS, PeerDelegationController } from "./peer-delegation.ts";
 
 export type {
+    XacpxAgentMessageRecord,
+    XacpxAgentMessageReceipt,
     XacpxPeerRequestRecord,
     XacpxPeerWatchResult,
     XacpxTaskEventRecord,
@@ -159,6 +174,11 @@ const ACTIVE_STATUSES = new Set<XacpxTaskStatus>(["queued", "running", "blocked"
 const MAX_WATCH_TIMEOUT_MS = 45_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_CONCURRENT_CHILDREN = 4;
+/**
+ * The peer messages one worker reports to its coordinator. The tail is the
+ * part that explains the worker's current state.
+ */
+const MAX_AGENT_MESSAGE_VIEWS = 20;
 const RECOVERY_RECHECK_INITIAL_MS = 1000;
 const RECOVERY_RECHECK_MAX_INTERVAL_MS = 4000;
 const RECOVERY_RECHECK_BUDGET_MS = 30_000;
@@ -307,6 +327,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
     };
     const enqueueWorkerTurn = createKeyedSerialQueue();
+    const agentMessages = new AgentMessagingController();
     const workerToCoordinator = new Map<string, string>();
     const sockets = new Set<Socket>();
     const activeRpcRequests = new Map<Promise<void>, string | null>();
@@ -353,7 +374,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     .values()
                     .filter((group) => group.coordinatorSession === session)
                     .toArray(),
-                peers: peerController.snapshot(session)
+                peers: peerController.snapshot(session),
+                messages: agentMessages.snapshot(session)
             };
             journal.save(checkpoint);
             persistenceFailures.delete(session);
@@ -429,7 +451,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             workerOperations.keys().some((worker) => workerToCoordinator.get(worker) === session) ||
             tasks.values().some((task) => task.coordinatorSession === session && !isTerminal(task.status)) ||
             peerController.hasActiveExecutions(session) ||
-            peerController.snapshot(session).some((peer) => peer.status === "running")
+            peerController.snapshot(session).some((peer) => peer.status === "running") ||
+            agentMessages.hasPending(session)
         );
     }
 
@@ -1314,6 +1337,21 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                       : peer
             )
         );
+        // An admitted peer message that had not settled is never replayed: the
+        // worker session it targeted did not survive the generation change.
+        agentMessages.restore(
+            (previous.messages ?? []).map((message) =>
+                TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(message.status)
+                    ? message
+                    : {
+                          ...message,
+                          status: "failed" as const,
+                          error: "Previous Router generation lost; peer message outcome is uncertain and was not replayed.",
+                          updatedAt: now,
+                          completedAt: now
+                      }
+            )
+        );
     }
 
     /**
@@ -1326,7 +1364,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (
             previous.mayHaveExecuted ||
             previous.tasks.some((task) => !isTerminal(task.status)) ||
-            previous.peers.some((peer) => peer.status === "running")
+            previous.peers.some((peer) => peer.status === "running") ||
+            (previous.messages ?? []).some((message) => !TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(message.status))
         ) {
             mayHaveExecuted.add(coordinatorSession);
             quarantined.add(coordinatorSession);
@@ -1398,6 +1437,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         for (const [id, task] of tasks) if (task.coordinatorSession === coordinatorSession) tasks.delete(id);
         for (const [id, group] of groups) if (group.coordinatorSession === coordinatorSession) groups.delete(id);
         peerController.forget(coordinatorSession);
+        agentMessages.forget(coordinatorSession);
         quarantined.delete(coordinatorSession);
         mayHaveExecuted.delete(coordinatorSession);
         recoveryTickets.delete(coordinatorSession);
@@ -2067,6 +2107,61 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
+    The capabilities one worker session advertises.
+
+    Steering is never advertised: an ACP session has no same-turn injection, so
+    a steer request is refused instead of silently degrading into a queued
+    prompt.
+    */
+    function agentCapabilities(session: PinnedSessionRecord): {
+        readonly receive: boolean;
+        readonly steer: boolean;
+        readonly queue: boolean;
+        readonly interrupt: boolean;
+        readonly conversation: boolean;
+        readonly completion: boolean;
+    } {
+        const isReachable = manager.describeSessionActivity(session.sessionId).state !== "unreachable";
+        return {
+            receive: isReachable,
+            steer: false,
+            queue: isReachable,
+            interrupt: isReachable,
+            conversation: isReachable,
+            completion: isReachable
+        };
+    }
+
+    /**
+    The peer messages one coordinator admitted for one worker, as the
+    coordinator observes them. The identity and the state of every admitted
+    message stay observable, so a message whose delivery outcome the
+    coordinator could not observe is still recoverable.
+    */
+    function agentMessageViews(coordinatorSession: string, targetSession: string) {
+        return agentMessages
+            .forTarget(coordinatorSession, targetSession)
+            .slice(-MAX_AGENT_MESSAGE_VIEWS)
+            .map((record) => ({
+                messageId: record.messageId,
+                status: record.status,
+                mode: record.mode,
+                requestedMode: record.requestedMode,
+                completion: record.completion,
+                createdAt: record.createdAt,
+                updatedAt: record.updatedAt,
+                ...(record.deliveredAt !== undefined && { deliveredAt: record.deliveredAt }),
+                ...(record.completedAt !== undefined && { completedAt: record.completedAt }),
+                ...(record.completion === "result" &&
+                    record.resultText !== undefined && {
+                        resultText: record.resultText,
+                        resultTruncated: record.resultTruncated === true
+                    }),
+                ...(record.error !== undefined && { error: record.error })
+            }));
+    }
+
+    /**
     The worker sessions the coordinator owns.
     */
     function handleAgentList(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
@@ -2086,7 +2181,6 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                           }
                       }
                     : observed;
-            const isReachable = view.state !== "unreachable";
             return {
                 address: { nodeId: "autodev-local", endpointId: session.sessionId },
                 handle: session.sessionId,
@@ -2096,23 +2190,27 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 displayName: formatAgentDisplayName(session),
                 sessionAlias: session.sessionId,
                 ...view,
-                capabilities: {
-                    receive: isReachable,
-                    steer: false,
-                    queue: isReachable,
-                    interrupt: isReachable,
-                    conversation: isReachable,
-                    completion: isReachable
-                },
+                capabilities: agentCapabilities(session),
+                messages: agentMessageViews(coordinatorSession, session.sessionId),
                 endpointKind: "worker" as const
             };
         });
     }
 
     /**
-    Send one message to a worker session the coordinator owns.
+    Admit one peer message for a worker session the coordinator owns.
+
+    The receipt is answered as soon as the message is admitted and recorded;
+    the worker turn the message triggers runs afterwards. A coordinator never
+    waits for a busy worker, so a peer message can no longer turn into an
+    ambiguous delivery, and an admission the coordinator could not observe
+    stays recoverable through the message's own identity and record.
     */
-    async function handleAgentSend(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): Promise<unknown> {
+    function handleAgentSend(
+        method: string,
+        parameters: Record<string, unknown>,
+        coordinatorSession: string | null
+    ): XacpxAgentMessageReceipt {
         const content = nonEmptyString(parameters.message) ?? nonEmptyString(parameters.content);
         if (!coordinatorSession || !content) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession and message are required");
@@ -2140,9 +2238,47 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             );
         }
 
-        const messageId = `msg-${randomUUID().slice(0, 10)}`;
-        const mode = nonEmptyString(parameters.mode) ?? "queue";
-        const shouldInterrupt = mode === "interrupt" && workerOperations.has(target.sessionId);
+        // Capability-aware delivery: a request the target cannot serve is
+        // refused with a definite reason instead of degrading into another
+        // mode the coordinator did not ask for.
+        const capabilities = agentCapabilities(target);
+        const requestedMode = parseAgentMessageRequestedMode(parameters.mode);
+        if (!requestedMode) {
+            throw new OrchestrationRpcError(
+                "ORCHESTRATION_INVALID_REQUEST",
+                `Unsupported peer message mode '${String(parameters.mode)}'.`
+            );
+        }
+        const completion = parseAgentMessageCompletion(parameters.completion);
+        if (!completion) {
+            throw new OrchestrationRpcError(
+                "ORCHESTRATION_INVALID_REQUEST",
+                `Unsupported peer message completion '${String(parameters.completion)}'.`
+            );
+        }
+        if (requestedMode === "steer" && !capabilities.steer) {
+            throw new OrchestrationRpcError("TARGET_NOT_STEERABLE", "The target does not support same-turn steering.");
+        }
+        if (requestedMode === "interrupt" && !capabilities.interrupt) {
+            throw new OrchestrationRpcError(
+                "TARGET_NOT_INTERRUPTIBLE",
+                "The target does not support explicit interrupt delivery."
+            );
+        }
+        if (completion !== "none" && !capabilities.completion) {
+            throw new OrchestrationRpcError(
+                "COMPLETION_NOT_SUPPORTED",
+                `Completion mode '${completion}' is not supported by the target.`
+            );
+        }
+
+        const targetIsBusy =
+            workerOperations.has(target.sessionId) ||
+            manager.describeSessionActivity(target.sessionId).state === "running";
+        // An interrupt reserves the message as the target's next turn while a
+        // turn is running to interrupt. An idle target needs no cancellation,
+        // so the message is queued like any other.
+        const mode: XacpxAgentMessageMode = requestedMode === "interrupt" && targetIsBusy ? "interrupt" : "queue";
         const sendScope: RecoveryScopeCheck = {
             kind: "worker",
             workerSession: target.sessionId,
@@ -2150,30 +2286,101 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             cwd: target.cwd,
             readOnly: isRoleReadOnly(target.role)
         };
-        const finishOperation = beginWorkerOperation(target.sessionId, coordinatorSession, sendScope);
-        let result: Awaited<ReturnType<XacpxSessionManager["promptSession"]>>;
+        assertRecoveryScopeAllowed(coordinatorSession, sendScope);
+
+        const replyTo = nonEmptyString(parameters.replyTo) ?? undefined;
+        const requestedMessageId = nonEmptyString(parameters.messageId) ?? undefined;
+        let admission: ReturnType<AgentMessagingController["admit"]>;
         try {
-            if (shouldInterrupt) {
+            admission = agentMessages.admit({
+                coordinatorSession,
+                sourceHandle: coordinatorSession,
+                targetSession: target.sessionId,
+                targetRole: target.role,
+                targetWorkspace: path.basename(target.cwd),
+                content,
+                requestedMode,
+                mode,
+                completion,
+                ...(replyTo !== undefined && { replyTo }),
+                ...(requestedMessageId !== undefined && { messageId: requestedMessageId })
+            });
+        } catch (error) {
+            if (error instanceof AgentMessageConflictError) {
+                throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", error.message);
+            }
+            throw error;
+        }
+        if (!admission.deduplicated) {
+            try {
+                // The admission is durable before the coordinator is told about
+                // it: a message the coordinator cannot name is a message it
+                // cannot retry.
+                persistCoordinator(coordinatorSession);
+            } catch (error) {
+                agentMessages.discard(admission.record.messageId);
+                throw error;
+            }
+            void deliverAgentMessage(admission.record, target, content, coordinatorSession);
+        }
+        return {
+            messageId: admission.record.messageId,
+            status: admission.record.status,
+            modeUsed: admission.record.mode,
+            route: "local",
+            targetState: targetIsBusy ? "busy" : "idle",
+            completion: admission.record.completion,
+            admittedAt: admission.record.createdAt,
+            ...(admission.deduplicated ? { deduplicated: true } : {})
+        };
+    }
+
+    /**
+    Deliver one admitted peer message to its target worker.
+
+    The message runs in the target's own queue, behind the turn that is
+    already running, and never in parallel with it. An interrupt message
+    requests cancellation of that turn first and then runs as the target's
+    next turn.
+    */
+    async function deliverAgentMessage(
+        record: XacpxAgentMessageRecord,
+        target: PinnedSessionRecord,
+        content: string,
+        coordinatorSession: string
+    ): Promise<void> {
+        let finishOperation: (() => void) | undefined;
+        try {
+            finishOperation = beginWorkerOperation(target.sessionId, coordinatorSession, {
+                kind: "worker",
+                workerSession: target.sessionId,
+                role: target.role,
+                cwd: target.cwd,
+                readOnly: isRoleReadOnly(target.role)
+            });
+            if (record.mode === "interrupt") {
                 try {
                     await manager.cancelSession(target.sessionId);
                 } catch {
-                    // A cancel that fails must not stop the prompt below.
+                    // A cancel that fails must not stop the message below.
                 }
             }
-            result = await enqueueWorkerTurn(target.sessionId, () => manager.promptSession(target.sessionId, content, environment));
+            agentMessages.markDelivering(record.messageId);
+            const result = await enqueueWorkerTurn(target.sessionId, () =>
+                manager.promptSession(target.sessionId, renderAgentMessagePrompt(record, content), environment)
+            );
+            agentMessages.markCompleted(record.messageId, result.outputText);
+        } catch (error) {
+            agentMessages.markFailed(record.messageId, error);
         } finally {
-            finishOperation();
+            try {
+                persistCoordinator(coordinatorSession);
+            } catch {
+                // The checkpoint failure is tracked by the coordinator's own
+                // persistence state and never changes the delivery outcome.
+            }
+            finishOperation?.();
         }
-        // A direct message is its own turn, not a new outcome for a
-        // historical delegation. Return its result only to the sender.
-        return {
-            messageId,
-            status: "injected",
-            modeUsed: "prompt",
-            route: "local",
-            targetState: "idle",
-            resultText: result.outputText
-        };
     }
 
     /**

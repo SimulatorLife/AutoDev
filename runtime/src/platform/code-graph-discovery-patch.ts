@@ -12,24 +12,72 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 const MANAGED = 'os.getenv("AUTODEV_CGC_MANAGED") == "1"';
 const INVENTORY_COMMAND = "autodev-inventory";
 
-function replaceRequired(source: string, before: string, after: string): string {
+/**
+The upstream file a transformation belongs to. It travels with every
+replacement so an incompatible package names the file and the anchor that
+moved instead of failing with a generic message.
+*/
+interface PatchContext {
+    readonly relativePath: string;
+}
+
+interface PatchTarget extends PatchContext {
+    readonly label: string;
+}
+
+function anchor(context: PatchContext, label: string): PatchTarget {
+    return { relativePath: context.relativePath, label };
+}
+
+/**
+The failure an operator has to act on: which file of the pinned package no
+longer carries the upstream text this integration patches, and which anchor in
+it moved.
+*/
+function missingTarget(target: PatchTarget): Error {
+    return new Error(
+        `Incompatible CodeGraphContext package (${target.relativePath}): managed discovery patch target is missing (${target.label}). ` +
+            "Reinstall the pinned CodeGraphContext package to restore the upstream file this integration patches."
+    );
+}
+
+function replaceRequired(source: string, before: string, after: string, target: PatchTarget): string {
     if (source.includes(after)) return source;
-    if (!source.includes(before)) throw new Error("Incompatible CodeGraphContext package: managed discovery patch target is missing.");
+    if (!source.includes(before)) throw missingTarget(target);
     return source.replace(before, () => after);
 }
 
-function patchParserRegistry(source: string): string {
+/**
+A transformation several upstream or already-patched shapes converge on. The
+first shape present is adopted, a package that already carries the managed
+result is left untouched, and a package that carries none of the shapes fails
+closed instead of silently keeping a different behaviour.
+*/
+interface Convergence {
+    readonly before: string;
+    readonly after: string;
+}
+
+function replaceConverging(source: string, convergences: readonly Convergence[], target: PatchTarget): string {
+    if (convergences.some((convergence) => source.includes(convergence.after))) return source;
+    const convergence = convergences.find((candidate) => source.includes(candidate.before));
+    if (!convergence) throw missingTarget(target);
+    return source.replace(convergence.before, () => convergence.after);
+}
+
+function patchParserRegistry(source: string, context: PatchContext): string {
     const marker = "    AUTODEV_PARSER_REGISTRY = ";
     if (source.includes(marker)) return source;
     const start = source.indexOf("        self.parsers = {");
     const end = source.indexOf("\n        }", start);
-    if (start === -1 || end === -1) throw new Error("Incompatible CodeGraphContext parser registry.");
+    if (start === -1 || end === -1) throw missingTarget(anchor(context, "parser registry literal"));
     const assignment = source.slice(start, end + "\n        }".length);
     const registry = assignment.replace("        self.parsers = ", () => marker).replaceAll("\n        ", "\n    ");
     return replaceRequired(
         source.replace(assignment, "        self.parsers = dict(self.AUTODEV_PARSER_REGISTRY)"),
         "    def __init__(",
-        registry + "\n\n    def __init__("
+        registry + "\n\n    def __init__(",
+        anchor(context, "parser registry class attribute")
     );
 }
 
@@ -111,17 +159,22 @@ def autodev_inventory(path: str):
 
 `;
 
-function patchCli(source: string): string {
+function patchCli(source: string, context: PatchContext): string {
     const command = "@app.command()\ndef index(";
-    const patched = replaceRequired(source, command, CLI_INVENTORY + command);
-    return replaceRequired(patched, "    if mcp_file_path.exists():", `    if mcp_file_path.exists() and not (${MANAGED}):`);
+    const patched = replaceRequired(source, command, CLI_INVENTORY + command, anchor(context, "index command declaration"));
+    return replaceRequired(
+        patched,
+        "    if mcp_file_path.exists():",
+        `    if mcp_file_path.exists() and not (${MANAGED}):`,
+        anchor(context, "project mcp.json lookup")
+    );
 }
 
-function patchContext(source: string): string {
-    const target = "    # --- 1. Explicit CLI flag ---";
+function patchContext(source: string, context: PatchContext): string {
+    const declaration = "    # --- 1. Explicit CLI flag ---";
     return replaceRequired(
         source,
-        target,
+        declaration,
         `    if ${MANAGED}:
         return ResolvedContext(
             mode="global", context_name="", database="falkordb",
@@ -129,23 +182,54 @@ function patchContext(source: string): string {
             cgcignore_path=str(CONFIG_DIR / ".cgcignore"),
         )
 
-` + target
+` + declaration,
+        anchor(context, "context resolution order")
     );
 }
 
-function patchIgnore(source: string): string {
-    let result = replaceRequired(source, "import re\n", "import re\nimport os\n");
+/**
+The local ignore read converges from the shapes the pinned package can carry.
+Upstream 0.6.13 reads the file without a guard, an earlier managed integration
+guarded the read, and this integration previously wrote a guard that still
+dereferenced a missing path. All three converge on one managed shape that
+never dereferences a missing path and refuses a local ignore file that is not
+a regular file.
+*/
+const LOCAL_IGNORE_EXTEND = "merged_user_patterns.extend(";
+const LOCAL_IGNORE_PARSE = 'parse_cgcignore_lines(local_cgcignore_path.read_text(encoding="utf-8").splitlines())';
+const LOCAL_IGNORE_GUARD = "    if local_cgcignore_path is not None and local_cgcignore_path.exists():";
+
+/**
+The upstream local ignore read at the given indentation: the statement that
+extends the merged patterns and the read it performs.
+*/
+function localIgnoreRead(indent: number): string {
+    const padding = " ".repeat(indent);
+    return [padding + LOCAL_IGNORE_EXTEND, padding + " ".repeat(4) + LOCAL_IGNORE_PARSE, padding + ")"].join("\n");
+}
+
+const LOCAL_IGNORE_READ_UPSTREAM = localIgnoreRead(4);
+
+const LOCAL_IGNORE_READ_GUARDED = [LOCAL_IGNORE_GUARD, localIgnoreRead(8)].join("\n");
+
+const LOCAL_IGNORE_READ_PREVIOUSLY_MANAGED = ["    if local_cgcignore_path.exists():", localIgnoreRead(8)].join("\n");
+
+const MANAGED_LOCAL_IGNORE_READ = [
+    LOCAL_IGNORE_GUARD,
+    "        if " + MANAGED + " and not local_cgcignore_path.is_file():",
+    '            raise OSError("Managed CodeGraphContext ignore file is not a regular file")',
+    localIgnoreRead(8)
+].join("\n");
+
+function patchIgnore(source: string, context: PatchContext): string {
+    let result = replaceRequired(source, "import re\n", "import re\nimport os\n", anchor(context, "module imports"));
     result = replaceRequired(
         result,
         "        ensure_default_cgcignore(local_cgcignore_path, default_patterns)",
         `        if not (${MANAGED}):
-            ensure_default_cgcignore(local_cgcignore_path, default_patterns)`
+            ensure_default_cgcignore(local_cgcignore_path, default_patterns)`,
+        anchor(context, "default .cgcignore creation")
     );
-    const readLocal = [
-        "    merged_user_patterns.extend(",
-        '        parse_cgcignore_lines(local_cgcignore_path.read_text(encoding="utf-8").splitlines())',
-        "    )"
-    ].join("\n");
     // Confine ignore files to the admitted root for nested workspaces.
     const localTarget = "    local_cgcignore_path = find_cgcignore(ignore_root, explicit_path=None)";
     result = replaceRequired(
@@ -157,7 +241,8 @@ function patchIgnore(source: string): string {
             raise OSError("Managed CodeGraphContext ignore file is a symlink")
         local_cgcignore_path = candidate if candidate.is_file() else None
     else:
-    ` + localTarget
+    ` + localTarget,
+        anchor(context, "local .cgcignore lookup")
     );
     const gitTarget = "    gitignore_path = find_gitignore(ignore_root)";
     result = replaceRequired(
@@ -169,7 +254,8 @@ function patchIgnore(source: string): string {
             raise OSError("Managed CodeGraphContext ignore file is a symlink")
         gitignore_path = candidate if candidate.is_file() else None
     else:
-    ` + gitTarget
+    ` + gitTarget,
+        anchor(context, "repository .gitignore lookup")
     );
     const readFailure = '            warning_logger(f"Failed to read {gitignore_path}: {e}")';
     result = replaceRequired(
@@ -177,27 +263,29 @@ function patchIgnore(source: string): string {
         readFailure,
         `            if ${MANAGED}:
                 raise
-` + readFailure
+` + readFailure,
+        anchor(context, "repository .gitignore read failure")
     );
-    return replaceRequired(
+    return replaceConverging(
         result,
-        readLocal,
-        "    if local_cgcignore_path.exists():\n" +
-            readLocal
-                .split("\n")
-                .map((line) => " ".repeat(4) + line)
-                .join("\n")
+        [
+            { before: LOCAL_IGNORE_READ_UPSTREAM, after: MANAGED_LOCAL_IGNORE_READ },
+            { before: LOCAL_IGNORE_READ_GUARDED, after: MANAGED_LOCAL_IGNORE_READ },
+            { before: LOCAL_IGNORE_READ_PREVIOUSLY_MANAGED, after: MANAGED_LOCAL_IGNORE_READ }
+        ],
+        anchor(context, "local .cgcignore read")
     );
 }
 
-function patchDiscovery(source: string): string {
+function patchDiscovery(source: string, context: PatchContext): string {
     const accessError = '        warning_logger(f"Access error during walk, skipping: {err}")';
     let result = replaceRequired(
         source,
         accessError,
         `        if ${MANAGED}:
             raise err
-` + accessError
+` + accessError,
+        anchor(context, "walk access error handler")
     );
     result = replaceRequired(
         result,
@@ -205,7 +293,8 @@ function patchDiscovery(source: string): string {
         `            candidate = root_path / f
             if ${MANAGED} and candidate.is_symlink():
                 continue
-            discovered_files.append(candidate)`
+            discovered_files.append(candidate)`,
+        anchor(context, "discovered file collection")
     );
     const ignoreError = '        warning_logger(f"Could not load/create .cgcignore: {e}")';
     return replaceRequired(
@@ -213,11 +302,12 @@ function patchDiscovery(source: string): string {
         ignoreError,
         `        if ${MANAGED}:
             raise
-` + ignoreError
+` + ignoreError,
+        anchor(context, "ignore specification failure handler")
     );
 }
 
-function patchDatabaseFactory(source: string): string {
+function patchDatabaseFactory(source: string, context: PatchContext): string {
     const target = '    db_type = os.getenv("CGC_RUNTIME_DB_TYPE") or os.getenv("DEFAULT_DATABASE")';
     return replaceRequired(
         source,
@@ -230,18 +320,20 @@ function patchDatabaseFactory(source: string): string {
         manager.get_driver()
         return manager
 
-` + target
+` + target,
+        anchor(context, "database backend selection")
     );
 }
 
-function patchIndexCompletion(source: string): string {
+function patchIndexCompletion(source: string, context: PatchContext): string {
     const fallback = "        if isinstance(e, FalkorDBUnavailableError):";
     const patched = replaceRequired(
         source,
         fallback,
         `        if ${MANAGED}:
             raise
-` + fallback
+` + fallback,
+        anchor(context, "FalkorDB fallback branch")
     );
     const target = "                await indexing_task\n                job = graph_builder.job_manager.get_job(job_id)";
     return replaceRequired(
@@ -252,7 +344,8 @@ function patchIndexCompletion(source: string): string {
                     summary = graph_builder.last_index_summary
                     if not summary or summary.get("failed_files", 0):
                         raise RuntimeError("Managed CodeGraphContext indexing did not cover every discovered file")
-                job = graph_builder.job_manager.get_job(job_id)`
+                job = graph_builder.job_manager.get_job(job_id)`,
+        anchor(context, "indexing completion summary")
     );
 }
 
@@ -270,10 +363,17 @@ export function patchManagedCodeGraphDiscovery(packageDirectory: string): void {
         ["cli/cli_helpers.py", patchIndexCompletion],
         ["core/__init__.py", patchDatabaseFactory]
     ] as const;
-    const changes = transforms.map(([relative, transform]) => {
-        const file = path.join(packageDirectory, relative);
-        const original = readFileSync(file, "utf8");
-        return { file, original, patched: transform(original) };
+    const changes = transforms.map(([relativePath, transform]) => {
+        const file = path.join(packageDirectory, relativePath);
+        let original: string;
+        try {
+            original = readFileSync(file, "utf8");
+        } catch (error) {
+            throw new Error(`Incompatible CodeGraphContext package (${relativePath}): the managed discovery patch target file is missing.`, {
+                cause: error
+            });
+        }
+        return { file, original, patched: transform(original, { relativePath }) };
     });
     for (const { file, original, patched } of changes) {
         if (original !== patched) atomicWriteSync(file, patched);

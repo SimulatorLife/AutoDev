@@ -14,6 +14,8 @@ export interface RecorderOptions {
     readonly port?: number;
     readonly record: string;
     readonly turns?: readonly SseEvent[][] | null;
+    // Unmatched requests are captured without consuming a scripted turn.
+    readonly shouldReplay?: (request: { url: string | undefined; body: unknown }) => boolean;
 }
 
 export function redactHeaders(headers: IncomingHttpHeaders | Record<string, string>): Record<string, unknown> {
@@ -24,9 +26,10 @@ export function sseBody(events: readonly SseEvent[]): string {
     return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
 }
 
-export function startRecorder({ port = 0, record, turns = null }: RecorderOptions): Promise<Server> {
+export function startRecorder({ port = 0, record, turns = null, shouldReplay }: RecorderOptions): Promise<Server> {
     writeFileSync(record, "");
     let count = 0;
+    let replayCount = 0;
     const server = createServer((request, response) => {
         const chunks: Buffer[] = [];
         request.on("data", (chunk: Buffer | string) => {
@@ -47,7 +50,7 @@ export function startRecorder({ port = 0, record, turns = null }: RecorderOption
                 record,
                 `${JSON.stringify({ request: count, method: request.method, url: request.url, headers: redactHeaders(request.headers), body })}\n`
             );
-            if (!turns) {
+            if (!turns || (shouldReplay && !shouldReplay({ url: request.url, body }))) {
                 response.writeHead(400, { "content-type": "application/json" });
                 response.end(
                     JSON.stringify({
@@ -64,7 +67,8 @@ export function startRecorder({ port = 0, record, turns = null }: RecorderOption
                 "content-type": "text/event-stream",
                 "cache-control": "no-cache"
             });
-            response.end(sseBody(turns[Math.min(count, turns.length) - 1] ?? []));
+            replayCount += 1;
+            response.end(sseBody(turns[Math.min(replayCount, turns.length) - 1] ?? []));
         });
     });
     return new Promise((resolve) => {

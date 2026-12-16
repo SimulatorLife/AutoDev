@@ -125,6 +125,7 @@ import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import { chatgptGoalMutationOutputSchema, type ChatgptGoalScope, GOAL_CONTINUE_TOOL, goalBindingDigests } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
+import { commandResultContent } from "./command-result-content.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import {
     type CommandResult,
@@ -315,8 +316,20 @@ recorded from the backend's own result before this.
 */
 export function hostedCommandOutcome(response: JsonRecord): JsonRecord {
     const result = isRecord(response.result) ? response.result : null;
-    if (result?.isError !== true || !commandResultSchema.safeParse(result.structuredContent).success) return response;
-    return { ...response, result: { ...result, isError: false } };
+    const command = commandResultSchema.safeParse(result?.structuredContent);
+    if (!result || !command.success) return response;
+    const hasContent = Array.isArray(result.content) && result.content.length > 0;
+    if (hasContent && result.isError !== true) return response;
+    return {
+        ...response,
+        result: {
+            ...result,
+            ...(!hasContent && {
+                content: commandResultContent(command.data)
+            }),
+            ...(result.isError === true && { isError: false })
+        }
+    };
 }
 
 export function commandRequestTimeout(ordinaryTimeoutMs: number, approvedTimeoutMs: number | undefined): number {

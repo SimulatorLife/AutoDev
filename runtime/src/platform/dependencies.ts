@@ -18,6 +18,8 @@ import {
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
+import { resolveCodeGraphContextInstallation } from "./code-graph-package.ts";
+
 export interface DependencyOptions {
     readonly cocoindexPackage: string;
     readonly codegraphcontextPackage: string;
@@ -35,6 +37,7 @@ export interface DependencyOptions {
 
 export interface DependencyDependencies {
     readonly commandPath: (command: string) => string | null;
+    readonly codeGraphContextBinary: () => string | null;
     readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
     readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
     readonly fileExists: (filePath: string) => boolean;
@@ -61,6 +64,7 @@ const PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS = 600_000;
 function defaultDependencies(): DependencyDependencies {
     return {
         commandPath: (command) => resolveCommandOnPath(command),
+        codeGraphContextBinary: () => resolveCodeGraphContextBinary(),
         capture: (command, arguments_, environment) => {
             const result = runCommandSync(command, arguments_, {
                 stdio: ["ignore", "pipe", "ignore"],
@@ -205,6 +209,19 @@ FalkorDB Lite loads the OpenMP runtime on macOS. Provision the native
 library through the same host installer used by local and CI installations.
 Custom CodeGraphContext binaries remain the operator's responsibility.
 */
+function codeGraphContextInstallEnvironment(binary: string | null, dependencies: DependencyDependencies): NodeJS.ProcessEnv {
+    const environment = nativeBuildEnvironment(dependencies);
+    if (!binary) return environment;
+    const installation = resolveCodeGraphContextInstallation(binary);
+    if (!installation || path.basename(installation.venvDirectory) !== "codegraphcontext") return environment;
+    const venvsDirectory = path.dirname(installation.venvDirectory);
+    if (path.basename(venvsDirectory) !== "venvs") return environment;
+
+    environment.PIPX_HOME = path.dirname(venvsDirectory);
+    environment.PIPX_BIN_DIR = path.dirname(binary);
+    return environment;
+}
+
 function ensureFalkorRuntime(dependencies: DependencyDependencies): number {
     if (dependencies.platform !== "darwin") return 0;
     const brew = dependencies.commandPath("brew");
@@ -217,6 +234,17 @@ function ensureFalkorRuntime(dependencies: DependencyDependencies): number {
     const install = homebrewInvocation(brew, ["install", "libomp"], dependencies);
     writeErrorLine("installing FalkorDB Lite's macOS OpenMP runtime with Homebrew (libomp)");
     return dependencies.run(install.command, install.args);
+}
+
+function codeGraphContextVersion(binary: string, dependencies: DependencyDependencies): string | null {
+    const installation = resolveCodeGraphContextInstallation(binary);
+    if (!installation) return null;
+    // Distribution metadata does not import the CLI or initialize its graph backend.
+    return dependencies.capture(installation.python, [
+        "-I",
+        "-c",
+        "from importlib.metadata import version; print(version('codegraphcontext'))"
+    ]);
 }
 
 export function installCodeGraphContext(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
@@ -234,14 +262,30 @@ export function installCodeGraphContext(options = resolveDependencyOptions(), de
     }
     const nativeStatus = ensureFalkorRuntime(dependencies);
     if (nativeStatus !== 0) return nativeStatus;
-    const existing = dependencies.commandPath("codegraphcontext");
-    if (existing) {
+    const existing = dependencies.codeGraphContextBinary();
+    const pinnedVersion = parseCliVersion(options.codegraphcontextPackage);
+    const installedVersion = existing ? codeGraphContextVersion(existing, dependencies) : null;
+    if (existing && (pinnedVersion === null || installedVersion === pinnedVersion)) {
         writeErrorLine(`ok CodeGraphContext executable (${existing})`);
         return 0;
     }
     const pipx = ensurePipx(options, dependencies);
-    writeErrorLine(`installing CodeGraphContext with pipx (${options.codegraphcontextPackage})`);
-    return dependencies.run(pipx, ["install", options.codegraphcontextPackage], nativeBuildEnvironment(dependencies));
+    writeErrorLine(`${existing ? "reconciling" : "installing"} CodeGraphContext with pipx (${options.codegraphcontextPackage})`);
+    const installStatus = dependencies.run(
+        pipx,
+        ["install", "--upgrade", options.codegraphcontextPackage],
+        codeGraphContextInstallEnvironment(existing, dependencies)
+    );
+    if (installStatus !== 0) return installStatus;
+
+    const updated = dependencies.codeGraphContextBinary();
+    if (!updated) fail("CodeGraphContext installation did not produce a resolvable executable");
+    const updatedVersion = codeGraphContextVersion(updated, dependencies);
+    if (!updatedVersion || (pinnedVersion !== null && updatedVersion !== pinnedVersion)) {
+        fail(`CodeGraphContext did not reach pinned version ${pinnedVersion} after pipx installation (found ${updatedVersion ?? "unknown"} at ${updated})`);
+    }
+    writeErrorLine(`ok CodeGraphContext executable (${updated})`);
+    return 0;
 }
 
 export function installPythonLanguageServer(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
