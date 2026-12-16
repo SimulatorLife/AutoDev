@@ -12,13 +12,13 @@ AutoDev's own state directory, never in the repository.
 */
 
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, rmSync, type Stats, writeSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { atomicWriteSync, isPathWithin, physicalPath, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -31,10 +31,11 @@ import { compareStrings } from "../shared/sorting.ts";
 import { type CommandOptions, type CommandOutcome, isProcessAlive, runCommand, runCommandSync } from "../shared/subprocess.ts";
 
 const WORKER_FLAG = "--worker";
-const CHECKOUT_STAMP_FLAG = "--checkout-stamp";
+const MUTATION_FLAG = "--mutation";
 const CGC_STAMP_TIMEOUT_MS = 60_000;
 const REPOSITORIES_QUERY =
     "MATCH (r:Repository) OPTIONAL MATCH (r)-[:CONTAINS*]->(f:File) OPTIONAL MATCH (f)-[:CONTAINS]->(s) RETURN r.path AS path, count(DISTINCT f) AS files, count(DISTINCT CASE WHEN f.language IS NOT NULL THEN f END) AS codeFiles, count(DISTINCT s) AS symbols";
+const REPOSITORY_FILES_QUERY = "MATCH (r:Repository)-[:CONTAINS*]->(f:File) RETURN DISTINCT f.path AS path";
 const JSON_RESULT_START = /^\[/m;
 /**
 The digest shape a code-graph state stamp carries.
@@ -53,6 +54,10 @@ const CGC_INDEX_TIMEOUT_MS = 15 * 60_000;
 const CGC_RETRY_INTERVAL_MS = 30_000;
 const ATTEMPT_FILE = "failure.json";
 const RESERVATION_FILE = "launch.json";
+const MUTATION_RECEIPT_FILE = "mutation-settlement.json";
+const MUTATION_STARTED_FILE = "mutation-started";
+const MUTATION_LEASE_DIRECTORY = "mutation";
+const ATTEMPT_ID_PATTERN = /^[0-9a-f-]{36}$/u;
 
 export interface CodeGraphState {
     stamp: string;
@@ -117,172 +122,78 @@ export function codeGraphStateDirectory(root: string, environment: NodeJS.Proces
     return path.join(codexHome, "provider-runtime", "code-graph", key);
 }
 
-function git(root: string, arguments_: string[]): string {
-    return commandOutput("git", ["--no-optional-locks", ...arguments_], {
-        cwd: root,
-        timeoutMs: CGC_PROBE_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        stdio: ["ignore", "pipe", "pipe"]
-    });
+interface CodeGraphInventory {
+    readonly stamp: string;
+    readonly paths: readonly string[];
+    readonly codeFiles: number;
 }
 
-const GIT_STATUS_ARGUMENTS = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"];
-const GIT_INVENTORY_ARGUMENTS = ["ls-files", "-v", "--stage", "-z"];
-const TRAILING_DIRECTORY_SEPARATOR = /\/$/u;
+const INVENTORY_PREFIX = "AUTODEV_CGC_INVENTORY=";
+const GRAPH_OUTPUT_LIMIT = 16 * 1024 * 1024;
 
-interface CheckoutEntry {
-    readonly mode: string;
-    readonly object: string;
-}
-
-/**
-Git index identities for unchanged files. The index is an inventory, not the
-freshness authority: changed paths below are replaced with working-tree bytes.
-*/
-function indexedCheckoutEntries(listing: string): { entries: Map<string, CheckoutEntry>; inspect: Set<string> } {
-    const entries = new Map<string, CheckoutEntry>();
-    const inspect = new Set<string>();
-    for (const entry of listing.split("\0")) {
-        if (!entry) continue;
-        const tab = entry.indexOf("\t");
-        const [tag, mode, object, stage] = entry.slice(0, tab).split(" ", 4);
-        const relative = entry.slice(tab + 1);
-        if (!tag || !mode || !object || !stage || !relative || tab === -1) throw new Error("Invalid Git checkout inventory.");
-        if (stage === "0") entries.set(relative, { mode, object });
-        // Git status can omit assume-unchanged/skip-worktree entries. Gitlinks
-        // must also observe the nested checkout, not merely its staged commit.
-        if (tag !== "H" || stage !== "0" || mode === "160000") inspect.add(relative);
-    }
-    return { entries, inspect };
-}
-
-function gitBlob(content: Buffer, algorithm: string): string {
-    return createHash(algorithm).update(`blob ${content.length}\0`).update(content).digest("hex");
-}
-
-function isSameCheckoutFile(before: Stats, after: Stats): boolean {
-    return (
-        before.dev === after.dev &&
-        before.ino === after.ino &&
-        before.size === after.size &&
-        before.mode === after.mode &&
-        before.mtimeMs === after.mtimeMs &&
-        before.ctimeMs === after.ctimeMs
-    );
-}
-
-function fileGitBlob(file: string, stat: Stats, algorithm: string): string {
-    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+function parseInventory(output: string): CodeGraphInventory {
+    const lines = output.split("\n").filter((line) => line.startsWith(INVENTORY_PREFIX));
+    const [line] = lines;
+    if (line === undefined || lines.length !== 1)
+        throw new Error("Managed CodeGraphContext discovery is unavailable; reinstall the pinned package integration.");
+    let value: unknown;
     try {
-        const opened = fstatSync(fd);
-        if (!opened.isFile() || !isSameCheckoutFile(stat, opened)) throw new Error("Git checkout file changed during freshness observation.");
-        const hash = createHash(algorithm).update(`blob ${opened.size}\0`);
-        const buffer = Buffer.allocUnsafe(64 * 1024);
-        let bytes = 0;
-        for (;;) {
-            const length = readSync(fd, buffer, 0, buffer.length, null);
-            if (length === 0) break;
-            bytes += length;
-            if (bytes > opened.size) throw new Error("Git checkout file changed during freshness observation.");
-            hash.update(buffer.subarray(0, length));
-        }
-        if (bytes !== opened.size || !isSameCheckoutFile(opened, fstatSync(fd)) || !isSameCheckoutFile(opened, lstatSync(file)))
-            throw new Error("Git checkout file changed during freshness observation.");
-        return hash.digest("hex");
-    } finally {
-        closeSync(fd);
+        value = JSON.parse(line.slice(INVENTORY_PREFIX.length));
+    } catch {
+        throw new Error("Invalid managed CodeGraphContext inventory.");
     }
+    if (!isRecord(value) || typeof value.stamp !== "string" || !STATE_STAMP_PATTERN.test(value.stamp) || !Array.isArray(value.paths))
+        throw new Error("Invalid managed CodeGraphContext inventory.");
+    const paths: string[] = [];
+    for (const entry of value.paths as unknown[]) {
+        if (
+            typeof entry !== "string" ||
+            !entry ||
+            path.posix.isAbsolute(entry) ||
+            entry.split("/").some((part) => !part || part === "." || part === "..")
+        )
+            throw new Error("Invalid managed CodeGraphContext inventory path.");
+        paths.push(entry);
+    }
+    if (new Set(paths).size !== paths.length) throw new Error("Duplicate managed CodeGraphContext inventory path.");
+    const codeFiles = numericField(value.codeFiles, "codeFiles");
+    if (codeFiles > paths.length) throw new Error("Invalid managed CodeGraphContext code-file coverage.");
+    return { stamp: value.stamp, paths: paths.sort(compareStrings), codeFiles };
 }
 
-function checkoutEntryStat(file: string): Stats | null {
-    try {
-        return lstatSync(file, { throwIfNoEntry: false }) ?? null;
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
-        throw error;
-    }
-}
-
-function workingCheckoutEntry(root: string, relative: string, algorithm: string): CheckoutEntry | null {
-    const file = path.resolve(root, relative);
-    if (file === root || !isPathWithin(root, file)) throw new Error("Git checkout inventory escaped its repository.");
-    const stat = checkoutEntryStat(file);
-    if (!stat) return null;
-    if (!isPathWithin(root, resolvePathWithExistingAncestor(path.dirname(file)))) throw new Error("Git checkout inventory escaped its repository.");
-    if (stat.isSymbolicLink()) {
-        const object = gitBlob(readlinkSync(file, { encoding: "buffer" }), algorithm);
-        if (!isSameCheckoutFile(stat, lstatSync(file))) throw new Error("Git checkout symlink changed during freshness observation.");
-        return { mode: "120000", object };
-    }
-    if (stat.isFile()) {
-        return { mode: stat.mode & 0o100 ? "100755" : "100644", object: fileGitBlob(file, stat, algorithm) };
-    }
-    if (stat.isDirectory()) {
-        const nestedRoot = gitRoot(file);
-        if (nestedRoot && physicalPath(nestedRoot) === physicalPath(file)) {
-            // A nested repository contributes its own working-tree content.
-            return { mode: "160000", object: checkoutStamp(file) };
+function inventoryCommand(root: string, environment: NodeJS.ProcessEnv): { binary: string; args: string[]; options: CommandOptions } {
+    const binary = resolveCodeGraphContextBinary(environment);
+    if (!binary) throw new Error("CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
+    return {
+        binary,
+        args: ["autodev-inventory", root],
+        options: {
+            cwd: root,
+            env: codeGraphWorkspaceEnvironment(root, environment),
+            timeoutMs: CGC_STAMP_TIMEOUT_MS,
+            maxOutput: GRAPH_OUTPUT_LIMIT,
+            killSignal: "SIGKILL",
+            stdio: ["ignore", "pipe", "pipe"]
         }
-        // A tracked file can become a directory. Git reports its new files
-        // independently; a directory is not an indexed file.
-        return null;
-    }
-    throw new Error("Unsupported Git checkout entry.");
+    };
 }
 
 /**
-Identify working-tree content rather than commit identities or staging labels.
-A normal stage or commit of already-indexed bytes does not require a rebuild.
-Git's clean-file object identities avoid rereading every tracked file; dirty
-and nonignored untracked paths are always hashed from disk.
+The upstream inventory observes actual discovered source bytes and effective
+ignore rules, not Git status/index metadata. The same bounded command runs in
+the indexing worker and asynchronously in the serving gateway.
 */
-export function checkoutStamp(root: string): string {
-    root = physicalPath(root);
-    const listing = git(root, GIT_INVENTORY_ARGUMENTS);
-    const { entries, inspect } = indexedCheckoutEntries(listing);
-    const algorithm = git(root, ["rev-parse", "--show-object-format"]);
-    if (algorithm !== "sha1" && algorithm !== "sha256") throw new Error("Unsupported Git object format.");
-    const status = git(root, GIT_STATUS_ARGUMENTS);
-    for (const entry of status.split("\0")) {
-        if (entry) inspect.add(entry.slice(3).replace(TRAILING_DIRECTORY_SEPARATOR, ""));
-    }
-    for (const relative of inspect) {
-        const working = workingCheckoutEntry(root, relative, algorithm);
-        if (working) entries.set(relative, working);
-        else entries.delete(relative);
-    }
-    // A change to the inventory or status during observation is not evidence
-    // of a settled checkout. Retry rather than publishing a mixed revision.
-    if (git(root, GIT_INVENTORY_ARGUMENTS) !== listing || git(root, GIT_STATUS_ARGUMENTS) !== status)
-        throw new Error("Git checkout changed during freshness observation.");
-    const hash = createHash("sha256").update("working-tree-v1\0");
-    for (const relative of entries.keys().toArray().sort(compareStrings)) {
-        const entry = entries.get(relative);
-        if (!entry) throw new Error("Invalid Git checkout entry.");
-        hash.update(relative).update("\0").update(entry.mode).update("\0").update(entry.object).update("\0");
-    }
-    return hash.digest("hex");
+function checkoutInventory(root: string, environment: NodeJS.ProcessEnv): CodeGraphInventory {
+    const { binary, args, options } = inventoryCommand(root, environment);
+    return parseInventory(commandOutput(binary, args, options));
 }
 
-/**
-Run the same checkout observation as the indexing worker in a bounded child.
-Git inspection and hashing dirty files must not block the serving gateway.
-*/
 async function observeCheckoutStamp(root: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
-    const result = await runCommand(process.execPath, [fileURLToPath(import.meta.url), CHECKOUT_STAMP_FLAG, root], {
-        cwd: root,
-        env: environment,
-        timeoutMs: CGC_STAMP_TIMEOUT_MS,
-        maxOutput: 4096,
-        killSignal: "SIGKILL",
-        signal
-    });
+    const { binary, args, options } = inventoryCommand(root, environment);
+    const result = await runCommand(binary, args, { ...options, signal });
     signal?.throwIfAborted();
-    const stamp = result.stdout.trim();
-    if (result.status !== 0 || !STATE_STAMP_PATTERN.test(stamp)) {
-        throw new Error("CodeGraphContext checkout freshness could not be verified.");
-    }
-    return stamp;
+    if (result.status !== 0) throw new Error("CodeGraphContext checkout freshness could not be verified; check the managed discovery integration.");
+    return parseInventory(result.stdout).stamp;
 }
 
 function readState(file: string): CodeGraphState | null {
@@ -372,7 +283,7 @@ function findRepositorySummary(repositories: readonly CodeGraphRepositorySummary
 The indexed repositories and their file/symbol linkage counts, parsed from
 `query`'s JSON.
 */
-function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): CodeGraphRepositorySummary[] {
+function codeGraphQuery(binary: string, environment: NodeJS.ProcessEnv, query: string): unknown[] {
     const queryEnvironment: NodeJS.ProcessEnv = {
         ...environment,
         COLUMNS: CGC_QUERY_COLUMNS,
@@ -381,9 +292,10 @@ function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): Co
         TTY_COMPATIBLE: "0"
     };
     delete queryEnvironment.TERM;
-    const output = commandOutput(binary, ["query", REPOSITORIES_QUERY], {
+    const output = commandOutput(binary, ["query", query], {
         env: queryEnvironment,
         timeoutMs: CGC_PROBE_TIMEOUT_MS,
+        maxOutput: GRAPH_OUTPUT_LIMIT,
         killSignal: "SIGKILL",
         stdio: ["ignore", "pipe", "pipe"]
     });
@@ -391,7 +303,11 @@ function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): Co
     if (start < 0) throw new Error("codegraphcontext query returned no JSON result");
     const rows: unknown = JSON.parse(output.slice(start));
     if (!Array.isArray(rows)) throw new TypeError("CodeGraphContext repository coverage is not a list.");
-    return rows.map((row: unknown) => {
+    return rows as unknown[];
+}
+
+function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): CodeGraphRepositorySummary[] {
+    return codeGraphQuery(binary, environment, REPOSITORIES_QUERY).map((row) => {
         if (!isRecord(row) || typeof row.path !== "string" || !path.isAbsolute(row.path))
             throw new Error("CodeGraphContext repository coverage has an invalid path.");
         return {
@@ -401,6 +317,27 @@ function indexedRepositories(binary: string, environment: NodeJS.ProcessEnv): Co
             symbols: numericField(row.symbols, "symbols")
         };
     });
+}
+
+function hasRepositoryFileCoverage(
+    binary: string,
+    root: string,
+    environment: NodeJS.ProcessEnv,
+    inventory: CodeGraphInventory,
+    summary: CodeGraphRepositorySummary
+): boolean {
+    if (summary.files !== inventory.paths.length || summary.codeFiles !== inventory.codeFiles) return false;
+    const indexedPaths = codeGraphQuery(binary, environment, REPOSITORY_FILES_QUERY)
+        .map((row) => {
+            if (!isRecord(row) || typeof row.path !== "string" || !path.isAbsolute(row.path)) {
+                throw new Error("CodeGraphContext graph file coverage has an invalid path.");
+            }
+            const file = path.resolve(row.path);
+            if (file === root || !isPathWithin(root, file)) throw new Error("CodeGraphContext graph file coverage escaped the repository.");
+            return path.relative(root, file).split(path.sep).join("/");
+        })
+        .sort(compareStrings);
+    return indexedPaths.length === inventory.paths.length && indexedPaths.every((file, index) => file === inventory.paths[index]);
 }
 
 /**
@@ -502,8 +439,15 @@ function isCurrentIndex(previous: CodeGraphState | null, existing: CodeGraphRepo
     );
 }
 
-function recordAttempt(file: string, at: string, stage: CodeGraphAttemptStage, status: CodeGraphAttemptStatus): void {
-    privateWrite(file, JSON.stringify({ status, at, stage }));
+interface CodeGraphAttempt {
+    readonly id: string;
+    readonly at: string;
+    readonly stage: CodeGraphAttemptStage;
+    readonly status: CodeGraphAttemptStatus;
+}
+
+function recordAttempt(file: string, attempt: CodeGraphAttempt): void {
+    privateWrite(file, JSON.stringify(attempt));
 }
 
 function parseAttempt(raw: string): Record<string, unknown> | null {
@@ -526,11 +470,94 @@ function parseAttempt(raw: string): Record<string, unknown> | null {
     }
 }
 
-function requiresMutationRecovery(raw: string): boolean {
-    if (!raw) return false;
+function readMutationSettlement(directory: string, id: unknown): number | null {
+    if (typeof id !== "string" || !ATTEMPT_ID_PATTERN.test(id)) return null;
+    try {
+        const receipt: unknown = JSON.parse(privateRead(path.join(directory, MUTATION_RECEIPT_FILE), 4096));
+        if (
+            !isRecord(receipt) ||
+            receipt.id !== id ||
+            typeof receipt.exitCode !== "number" ||
+            !Number.isSafeInteger(receipt.exitCode) ||
+            receipt.exitCode < 0
+        )
+            return null;
+        return receipt.exitCode;
+    } catch {
+        return null;
+    }
+}
+
+function requiresMutationRecovery(directory: string, raw: string): boolean {
+    if (!raw) return lstatSync(path.join(directory, ATTEMPT_FILE), { throwIfNoEntry: false }) !== undefined;
     const attempt = parseAttempt(raw);
-    if (!attempt || attempt.status === "recovery_required") return true;
-    return attempt.stage === "index" && attempt.status === "indexing";
+    if (!attempt) return true;
+    const isUncertain = attempt.status === "recovery_required" || (attempt.stage === "index" && attempt.status === "indexing");
+    return isUncertain && readMutationSettlement(directory, attempt.id) === null;
+}
+
+type CodeGraphMutationAction = "index" | "update";
+
+/**
+The mutation child is independent of the indexing coordinator. If the
+coordinator dies, its attempt marker still fences all reads and writes.
+Only this child can publish a matching normal-exit receipt. Its own lease
+prevents duplicate launch of the same attempt; neither PID disappearance
+nor a timeout constitutes settlement evidence.
+*/
+function runMutationGuard(root: string, id: string, action: CodeGraphMutationAction, environment: NodeJS.ProcessEnv): void {
+    const directory = codeGraphStateDirectory(root, environment);
+    const mutationDirectory = path.join(directory, MUTATION_LEASE_DIRECTORY);
+    ensurePrivateDirectory(mutationDirectory);
+    const lease = tryAcquireRuntimeDirectoryLease(mutationDirectory, "exclusive");
+    if (lease === null) throw new Error("CodeGraphContext mutation is already owned.");
+    try {
+        const attempt = parseAttempt(privateRead(path.join(directory, ATTEMPT_FILE), 4096));
+        if (
+            !ATTEMPT_ID_PATTERN.test(id) ||
+            attempt?.id !== id ||
+            attempt.stage !== "index" ||
+            attempt.status !== "indexing" ||
+            privateRead(path.join(directory, MUTATION_STARTED_FILE), 128) === id ||
+            readMutationSettlement(directory, id) !== null
+        )
+            throw new Error("CodeGraphContext mutation admission is no longer current.");
+        if (physicalPath(root) !== root || gitRoot(root) !== root) throw new Error("CodeGraphContext requires the repository root.");
+        const binary = resolveCodeGraphContextBinary(environment);
+        if (!binary) throw new Error("CodeGraphContext binary is missing.");
+        // A surviving start record prevents replay even if this guard dies.
+        privateWrite(path.join(directory, MUTATION_STARTED_FILE), id);
+        const result = runCommandSync(binary, action === "update" ? ["update", "--quiet", root] : ["index", "--no-progress", root], {
+            cwd: root,
+            env: codeGraphWorkspaceEnvironment(root, environment),
+            timeoutMs: CGC_INDEX_TIMEOUT_MS,
+            killSignal: "SIGKILL",
+            stdio: ["ignore", "inherit", "inherit"]
+        });
+        if (result.status === null) throw new Error(failureReason(result));
+        // The pinned CGC CLI joins its indexing work before normal exit.
+        // Do not terminate its shared database service to infer settlement.
+        privateWrite(path.join(directory, MUTATION_RECEIPT_FILE), JSON.stringify({ id, exitCode: result.status }));
+    } finally {
+        closeSync(lease);
+    }
+}
+
+function runGuardedMutation(root: string, directory: string, id: string, action: CodeGraphMutationAction, environment: NodeJS.ProcessEnv): void {
+    try {
+        runCommandSync(process.execPath, [fileURLToPath(import.meta.url), MUTATION_FLAG, root, id, action], {
+            cwd: root,
+            env: environment,
+            timeoutMs: CGC_INDEX_TIMEOUT_MS + CGC_PROBE_TIMEOUT_MS,
+            killSignal: "SIGKILL",
+            stdio: ["ignore", "inherit", "inherit"]
+        });
+    } catch (error) {
+        throw new CodeGraphMutationUnsettledError("CodeGraphContext mutation command outcome could not be established.", { cause: error });
+    }
+    const exitCode = readMutationSettlement(directory, id);
+    if (exitCode === null) throw new CodeGraphMutationUnsettledError("CodeGraphContext mutation settlement was not recorded.");
+    if (exitCode !== 0) throw new Error(failureReason({ status: exitCode, stdout: "", stderr: "" }));
 }
 
 class CodeGraphMutationUnsettledError extends Error {}
@@ -538,8 +565,10 @@ class CodeGraphMutationUnsettledError extends Error {}
 interface CodeGraphRefresh {
     readonly root: string;
     readonly binary: string;
+    readonly directory: string;
+    readonly id: string;
     readonly environment: NodeJS.ProcessEnv;
-    readonly stamp: string;
+    readonly inventory: CodeGraphInventory;
     readonly isIndexed: boolean;
     readonly advance: (stage: CodeGraphAttemptStage) => void;
 }
@@ -547,41 +576,30 @@ interface CodeGraphRefresh {
 /**
 Run one upstream refresh; update is not a guaranteed incremental operation.
 */
-function refreshCodeGraph({ root, binary, environment, stamp, isIndexed, advance }: CodeGraphRefresh): CodeGraphState {
+function refreshCodeGraph({ root, binary, directory, id, environment, inventory, isIndexed, advance }: CodeGraphRefresh): CodeGraphState {
     const action = isIndexed ? "update" : "index";
     advance("index");
-    let result: CommandOutcome;
-    try {
-        result = runCommandSync(binary, isIndexed ? ["update", "--quiet", root] : ["index", "--no-progress", root], {
-            cwd: root,
-            env: environment,
-            timeoutMs: CGC_INDEX_TIMEOUT_MS,
-            killSignal: "SIGKILL",
-            stdio: ["ignore", "inherit", "inherit"]
-        });
-    } catch (error) {
-        throw new CodeGraphMutationUnsettledError("CodeGraphContext mutation command outcome could not be established.", { cause: error });
-    }
-    // A timeout or signal is not evidence that all graph-writing work stopped.
-    // Never allow a second mutation after an ambiguous process termination.
-    if (result.status === null) throw new CodeGraphMutationUnsettledError(failureReason(result));
-    if (result.status !== 0) throw new Error(failureReason(result));
+    runGuardedMutation(root, directory, id, action, environment);
     advance("coverage");
     const refreshed = findRepositorySummary(indexedRepositories(binary, environment), root);
     if (!refreshed || !isCodeGraphRepositoryHealthy(refreshed)) throw new Error(codeGraphRepositoryHealthError(root, refreshed));
+    const isCoverageComplete = hasRepositoryFileCoverage(binary, root, environment, inventory, refreshed);
     advance("freshness");
-    if (checkoutStamp(root) !== stamp) throw new Error("Checkout changed during indexing. Retry against a settled revision.");
-    return { stamp, refreshedAt: new Date().toISOString(), action, summary: refreshed };
+    if (checkoutInventory(root, environment).stamp !== inventory.stamp)
+        throw new Error("Checkout changed during indexing. Retry against a settled revision.");
+    if (!isCoverageComplete) {
+        advance("coverage");
+        throw new Error("CodeGraphContext indexed files do not match the discovered repository inventory.");
+    }
+    return { stamp: inventory.stamp, refreshedAt: new Date().toISOString(), action, summary: refreshed };
 }
 
-function didRecordFailure(stateDirectory: string, startedAt: string, stage: CodeGraphAttemptStage, error: unknown): boolean {
+function didRecordFailure(stateDirectory: string, attempt: CodeGraphAttempt, error: unknown): boolean {
     try {
-        recordAttempt(
-            path.join(stateDirectory, ATTEMPT_FILE),
-            startedAt,
-            stage,
-            error instanceof CodeGraphMutationUnsettledError ? "recovery_required" : "failed"
-        );
+        recordAttempt(path.join(stateDirectory, ATTEMPT_FILE), {
+            ...attempt,
+            status: error instanceof CodeGraphMutationUnsettledError ? "recovery_required" : "failed"
+        });
         // Back off from settlement, not launch.
         privateWrite(path.join(stateDirectory, RESERVATION_FILE), String(Date.now()));
         return true;
@@ -607,17 +625,22 @@ export function runCodeGraphWorker(workspace: string, environment: NodeJS.Proces
     let isLocked = false;
     let stage: CodeGraphAttemptStage = "checkout";
     const startedAt = new Date().toISOString();
+    const id = randomUUID();
     const advance = (next: CodeGraphAttemptStage): void => {
         stage = next;
-        recordAttempt(failureFile, startedAt, stage, "indexing");
+        recordAttempt(failureFile, { id, at: startedAt, stage, status: "indexing" });
     };
     try {
         const previousAttempt = privateRead(failureFile, 4096);
-        if (requiresMutationRecovery(previousAttempt)) {
+        if (requiresMutationRecovery(stateDirectory, previousAttempt)) {
             writeErrorLine(`code-graph-ensure: ${root}: ${UNSETTLED_MUTATION_MESSAGE}`);
             return "failed";
         }
         const wasInterrupted = lstatSync(lock, { throwIfNoEntry: false }) !== undefined;
+        // A matching independent receipt proves a previously interrupted
+        // mutation is settled even if its coordinator's PID has been reused.
+        const interrupted = parseAttempt(previousAttempt);
+        if (wasInterrupted && interrupted && readMutationSettlement(stateDirectory, interrupted.id) !== null) rmSync(lock, { force: true });
         isLocked = didAcquireLock(lock);
         if (!isLocked) return "locked";
         const previous = readState(stateFile);
@@ -625,27 +648,33 @@ export function runCodeGraphWorker(workspace: string, environment: NodeJS.Proces
         advance("checkout");
         const checkout = gitRoot(root);
         if (checkout === null || physicalPath(checkout) !== root) throw new Error("CodeGraphContext requires the repository root.");
-        const stamp = checkoutStamp(root);
+        const inventory = checkoutInventory(root, environment);
         advance("backend");
         const binary = resolveCodeGraphContextBinary(environment);
         if (!binary) throw new Error("CodeGraphContext binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
         const graphEnvironment = codeGraphWorkspaceEnvironment(root, environment);
         const existing = findRepositorySummary(indexedRepositories(binary, graphEnvironment), root);
         const isIndexed = existing !== undefined;
-        if (!wasInterrupted && !wasPreviouslyFailed && isCurrentIndex(previous, existing, stamp)) {
+        if (
+            existing &&
+            !wasInterrupted &&
+            !wasPreviouslyFailed &&
+            isCurrentIndex(previous, existing, inventory.stamp) &&
+            hasRepositoryFileCoverage(binary, root, graphEnvironment, inventory, existing)
+        ) {
             rmSync(failureFile, { force: true });
             return "fresh";
         }
         // Retain last-success evidence, but do not certify it while an
         // interrupted or failed attempt marker exists.
-        const state = refreshCodeGraph({ root, binary, environment: graphEnvironment, stamp, isIndexed, advance });
+        const state = refreshCodeGraph({ root, binary, directory: stateDirectory, id, environment: graphEnvironment, inventory, isIndexed, advance });
         atomicWriteSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
             mode: 0o600
         });
         rmSync(failureFile, { force: true });
         return isIndexed ? "updated" : "indexed";
     } catch (error) {
-        if (isLocked) isLocked = didRecordFailure(stateDirectory, startedAt, stage, error);
+        if (isLocked) isLocked = didRecordFailure(stateDirectory, { id, at: startedAt, stage, status: "failed" }, error);
         writeErrorLine(`code-graph-ensure: ${root}: ${error instanceof Error ? error.message : error}`);
         return "failed";
     } finally {
@@ -707,7 +736,7 @@ export async function acquireCodeGraphReadLease(
         const state = readState(path.join(stateDirectory, "state.json"));
         const lastSuccess = lastSuccessDescription(state);
         const failure = privateRead(path.join(stateDirectory, ATTEMPT_FILE), 4096);
-        if (requiresMutationRecovery(failure))
+        if (requiresMutationRecovery(stateDirectory, failure))
             throw new Error(`CodeGraphContext ${UNSETTLED_MUTATION_MESSAGE}; ${lastSuccess}. See the managed graph worker log.`);
         if (lock)
             throw new Error(
@@ -785,7 +814,7 @@ function scheduleCodeGraphWorker(root: string, environment: NodeJS.ProcessEnv, s
     const lease = tryAcquireRuntimeDirectoryLease(stateDirectory, "exclusive");
     if (lease === null) return;
     try {
-        if (requiresMutationRecovery(privateRead(path.join(stateDirectory, ATTEMPT_FILE), 4096))) return;
+        if (requiresMutationRecovery(stateDirectory, privateRead(path.join(stateDirectory, ATTEMPT_FILE), 4096))) return;
         const reservation = path.join(stateDirectory, RESERVATION_FILE);
         const raw = privateRead(reservation, 128);
         const previous = Number(raw);
@@ -819,15 +848,20 @@ export function createAdmittedCodeGraphEnsurer(
 }
 
 function runEntryPoint(): void {
-    const [flag, root] = process.argv.slice(2);
-    if (flag === CHECKOUT_STAMP_FLAG && root) {
-        writeLine(checkoutStamp(root));
+    const [flag, root, id, action] = process.argv.slice(2);
+    if (flag === MUTATION_FLAG && root && id && (action === "index" || action === "update")) {
+        try {
+            runMutationGuard(root, id, action, process.env);
+        } catch (error) {
+            writeErrorLine(`code-graph-ensure: mutation guard failed: ${error instanceof Error ? error.message : error}`);
+            process.exitCode = 1;
+        }
     } else if (flag === WORKER_FLAG && root) {
         const result = runCodeGraphWorker(root);
         writeLine(`${new Date().toISOString()} ${root}: ${result}`);
         process.exitCode = result === "failed" ? 1 : 0;
     } else {
-        writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG}|${CHECKOUT_STAMP_FLAG} <repo-root>`);
+        writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG} <repo-root>`);
         process.exitCode = 2;
     }
 }

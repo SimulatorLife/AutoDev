@@ -828,7 +828,7 @@ export function prepareCommand(
         ...(hostInstall === null && { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }),
         // A host fsmonitor daemon is outside the command sandbox. Use Git's
         // ordinary index/worktree scan instead of attempting its IPC or hook.
-        ...gitConfigurationEnvironment([["core.fsmonitor", "false"], ...(gitHubPush?.gitConfiguration ?? [])]),
+        ...gitConfigEnvironment([["core.fsmonitor", "false"], ...(gitHubPush?.gitConfiguration ?? [])]),
         // A confined command has no terminal to answer a credential prompt on.
         GIT_TERMINAL_PROMPT: "0",
         // Inspection must not attempt optional index refreshes or other locks.
@@ -866,7 +866,7 @@ export function prepareCommand(
     };
 }
 
-export function gitConfigurationEnvironment(entries: readonly (readonly [string, string])[]): Record<string, string> {
+export function gitConfigEnvironment(entries: readonly (readonly [string, string])[]): Record<string, string> {
     const environment: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length) };
     for (const [index, [key, value]] of entries.entries()) {
         environment[`GIT_CONFIG_KEY_${index}`] = key;

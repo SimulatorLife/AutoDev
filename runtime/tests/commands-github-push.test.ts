@@ -11,7 +11,7 @@ import { parseCommandCatalogue, parseCommandCatalogueText, parseCommandInput } f
 import {
     commandSandboxProfile,
     createGitHubPushGitInvocation,
-    gitConfigurationEnvironment as gitConfigEnvironment,
+    gitConfigEnvironment as gitConfigEnvironment,
     prepareCommand,
     resolveTrustedExecutables
 } from "../src/mcp/commands-execution.ts";

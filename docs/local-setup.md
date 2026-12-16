@@ -329,21 +329,26 @@ returns immediately, so it adds no session-start latency. The worker:
 
 - takes a per-repository lock, so a burst of sessions runs one refresh; a lock
   left by a process that has exited is replaced;
-- hashes working-tree path/mode/object identities using the Git index for clean
-  tracked files and bounded disk reads for dirty, non-ignored untracked and
-  assume-unchanged/skip-worktree paths. Staging or committing identical bytes
-  does not by itself invalidate the stamp. It skips graph mutation only when
-  verified repository coverage and the checkout stamp match the last successful run;
+- obtains a bounded, read-only inventory from the managed pinned CodeGraphContext
+  discovery command, including raw bytes of the files CGC actually indexes and
+  graph-affecting configuration. Git staging and commits alone do not invalidate
+  the graph. It skips graph mutation only when verified exact file-path coverage
+  and the inventory stamp match the last successful run;
 - otherwise runs `codegraphcontext index --no-progress <root>` for a repository
   the graph does not list, or `codegraphcontext update --quiet <root>` for one
-  it does, recording the new stamp only on success so a failure retries at the
-  next session start.
+  it does, recording the new stamp only after exact graph file coverage, meaningful
+  linked-symbol coverage, successful upstream indexing and unchanged inventory.
+  A surviving independent mutation guard can settle after coordinator failure;
+  an unverified prior writer remains fenced.
 
 Its state lives in `$CODEX_HOME/provider-runtime/code-graph/<hash>/` (`lock`,
 `state.json`, and `worker.log`); nothing is written to the repository. The
 worker uses the same binary resolution as the MCP launcher, including
 `AUTODEV_CODEGRAPHCONTEXT_BIN`, and shares CGC's FalkorDB server with the
-running MCP servers. `tests/platform/code-graph-ensure.test.ts` covers it.
+running MCP servers. Managed workers and gateway backends require the installed
+pinned CGC package integration, use workspace-specific graph identities, and
+disable auto-watch or backend fallback. An incompatible custom binary fails
+readiness instead of substituting a less accurate inventory. `tests/platform/code-graph-ensure.test.ts` covers it.
 
 **The graph database has to answer, or the MCP server does not start.** CGC
 reads its graph from the database `~/.codegraphcontext/.env` names in

@@ -15,9 +15,13 @@ export function codeGraphWorkspaceName(workspace: string): string {
 export function codeGraphWorkspaceEnvironment(workspace: string, environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     return {
         ...environment,
+        AUTODEV_CGC_MANAGED: "1",
         DEFAULT_DATABASE: "falkordb",
+        CGC_RUNTIME_DB_TYPE: "falkordb",
         FALKORDB_GRAPH_NAME: codeGraphWorkspaceName(workspace),
-        CGC_IGNORE_PROJECT_ENV: "1"
+        CGC_IGNORE_PROJECT_ENV: "1",
+        ENABLE_AUTO_WATCH: "false",
+        SCIP_INDEXER: "false"
     };
 }
 

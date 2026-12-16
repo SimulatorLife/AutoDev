@@ -42,7 +42,7 @@ import {
     commandInputSchema,
     type CommandResult,
     defaultCommandArguments,
-    needsGoalInputObservation,
+    requiresGoalInputObservation,
     parseCommandCatalogue,
     parseCommandCatalogueText,
     parseCommandInput,
@@ -2629,16 +2629,16 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(definition.selectors?.paths?.mustExist, true);
         assert.equal(definition.selectors?.paths?.minItems, 1);
         assert.equal(definition.selectors?.paths?.maxItems, 1);
-        assert.equal(needsGoalInputObservation(id, definition), false);
+        assert.equal(requiresGoalInputObservation(id, definition), false);
     }
     assert.ok(parsed.profiles);
     assert.deepEqual(Object.keys(parsed.profiles).sort(byCodeUnit), ["autodev", "go", "none", "npm-node", "pnpm-node", "python-uv", "rust-cargo"]);
 
     const autodevProfile = parsed.profiles.autodev!;
-    assert.equal(needsGoalInputObservation("test", autodevProfile.test!), true);
-    assert.equal(needsGoalInputObservation("build", autodevProfile.build!), true);
-    assert.equal(needsGoalInputObservation("install_dependencies", autodevProfile.install_dependencies!), false);
-    assert.equal(needsGoalInputObservation("git_status", parsed.commands.git_status!), false);
+    assert.equal(requiresGoalInputObservation("test", autodevProfile.test!), true);
+    assert.equal(requiresGoalInputObservation("build", autodevProfile.build!), true);
+    assert.equal(requiresGoalInputObservation("install_dependencies", autodevProfile.install_dependencies!), false);
+    assert.equal(requiresGoalInputObservation("git_status", parsed.commands.git_status!), false);
     assert.deepEqual(autodevProfile.typecheck?.generatedOutputs, [
         { path: "tmp", kind: "directory" },
         { path: "console/.next", kind: "directory" },

@@ -802,7 +802,7 @@ process outcome and mutation settlement are still recorded, but a full
 pre/post input revision cannot establish a meaningful validation pass for
 it. The mutation journal must independently invalidate affected evidence.
 */
-export function needsGoalInputObservation(commandId: string, definition: CommandDefinition): boolean {
+export function requiresGoalInputObservation(commandId: string, definition: CommandDefinition): boolean {
     return isGoalEvidenceCommand(commandId) && definition.executionClass !== "dependency_install" && definition.executable !== "rm";
 }
 

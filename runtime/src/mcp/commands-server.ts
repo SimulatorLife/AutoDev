@@ -40,7 +40,7 @@ import {
     commandResultSchema,
     isWorkspaceChangePossible,
     MAX_COMMAND_INPUT_ELEMENTS,
-    needsGoalInputObservation,
+    requiresGoalInputObservation,
     parseCommandCatalogue,
     type PostSettleStatus,
     resolveProfileCommands
@@ -623,7 +623,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         definition,
                         invocation.argv,
                         grant.scope,
-                        needsGoalInputObservation(commandId, definition) && grant.allowGoalObservation?.(commandId) === true,
+                        requiresGoalInputObservation(commandId, definition) && grant.allowGoalObservation?.(commandId) === true,
                         invocation.selection?.paths
                     );
                     const outcome = await scheduler.submit({

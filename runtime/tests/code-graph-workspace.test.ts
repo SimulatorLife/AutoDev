@@ -34,12 +34,20 @@ test("CGC namespace is canonical, workspace-specific and overrides inherited sel
                 DEFAULT_DATABASE: "neo4j",
                 FALKORDB_GRAPH_NAME: "shared",
                 CGC_IGNORE_PROJECT_ENV: "0",
+                AUTODEV_CGC_MANAGED: "0",
+                CGC_RUNTIME_DB_TYPE: "neo4j",
+                ENABLE_AUTO_WATCH: "true",
+                SCIP_INDEXER: "true",
                 KEEP: "yes"
             }),
             {
                 DEFAULT_DATABASE: "falkordb",
                 FALKORDB_GRAPH_NAME: graph,
                 CGC_IGNORE_PROJECT_ENV: "1",
+                AUTODEV_CGC_MANAGED: "1",
+                CGC_RUNTIME_DB_TYPE: "falkordb",
+                ENABLE_AUTO_WATCH: "false",
+                SCIP_INDEXER: "false",
                 KEEP: "yes"
             }
         );

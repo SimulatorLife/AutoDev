@@ -38,6 +38,7 @@ import { compareStrings } from "../shared/sorting.ts";
 import { runCommandSync } from "../shared/subprocess.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
 import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
+import { patchManagedCodeGraphDiscovery } from "./code-graph-discovery-patch.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
 import {
     applyClaudeCodeTelemetryIfInstalled,
@@ -724,25 +725,36 @@ export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: s
     updateTextFile(path.join(codeGraphContextDirectory, "tools", "indexing", "schema.py"), patchFalkorSchemaSource);
 }
 
+export { patchManagedCodeGraphDiscovery } from "./code-graph-discovery-patch.ts";
+
 function ensureCodeGraphContextPackagePatches(home: string): void {
-    const libraryDirectory = path.join(home, ".local", "pipx", "venvs", "codegraphcontext", "lib");
-    if (!doesFileExist(libraryDirectory)) return;
-    let entries: string[];
-    try {
-        entries = readdirSync(libraryDirectory);
-    } catch {
-        return;
+    const pipxHomes = process.env.PIPX_HOME
+        ? [process.env.PIPX_HOME]
+        : [path.join(home, ".local", "pipx"), path.join(home, ".local", "share", "pipx")];
+    const packages = new Set<string>();
+    for (const pipxHome of pipxHomes) {
+        const venv = path.join(pipxHome, "venvs", "codegraphcontext");
+        const windowsPackage = path.join(venv, "Lib", "site-packages", "codegraphcontext");
+        if (doesFileExist(windowsPackage)) packages.add(windowsPackage);
+        const libraryDirectory = path.join(venv, "lib");
+        if (!doesFileExist(libraryDirectory)) continue;
+        for (const entry of readdirSync(libraryDirectory)) {
+            if (!entry.startsWith("python")) continue;
+            const packageDirectory = path.join(libraryDirectory, entry, "site-packages", "codegraphcontext");
+            if (doesFileExist(packageDirectory)) packages.add(packageDirectory);
+        }
     }
-    for (const entry of entries) {
-        if (!entry.startsWith("python")) continue;
-        const codeGraphContextDirectory = path.join(libraryDirectory, entry, "site-packages", "codegraphcontext");
-        if (!doesFileExist(codeGraphContextDirectory)) continue;
+    for (const codeGraphContextDirectory of packages) {
         try {
             patchCodeGraphContextConstants(codeGraphContextDirectory);
             patchCodeGraphContextIgnore(codeGraphContextDirectory);
             patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory);
-        } catch {
-            // Non-fatal if package patch cannot be applied
+            patchManagedCodeGraphDiscovery(codeGraphContextDirectory);
+        } catch (error) {
+            // An incompatible managed package must be actionable rather than
+            // quietly advertising a graph that cannot establish readiness.
+            writeErrorLine(`CodeGraphContext package integration failed: ${errorMessage(error)}`);
+            throw error;
         }
     }
 }

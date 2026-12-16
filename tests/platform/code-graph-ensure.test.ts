@@ -1,9 +1,23 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+    copyFileSync,
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
     acquireCodeGraphReadLease,
@@ -17,7 +31,7 @@ import {
     isCodeGraphRepositoryHealthy,
     runCodeGraphWorker
 } from "@simulatorlife/autodev-runtime/platform/code-graph-ensure";
-import { patchCodeGraphContextFalkorDatabase } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { patchCodeGraphContextFalkorDatabase, patchManagedCodeGraphDiscovery } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 interface Fixture {
     root: string;
@@ -42,10 +56,52 @@ function fixture(): Fixture {
     const indexed = join(base, "indexed.json");
     writeFileSync(log, "");
     writeFileSync(indexed, "[]");
+    const graphPaths = join(base, "graph-paths.json");
+    writeFileSync(graphPaths, "[]");
+    const inventory = join(base, "inventory.mjs");
+    writeFileSync(
+        inventory,
+        String.raw`
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const [mode, root, summaryFile, pathsFile] = process.argv.slice(2);
+function discover(directory) {
+    return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+        const absolute = path.join(directory, entry.name);
+        if (entry.name === ".git" || entry.name === "not-discovered.ts") return [];
+        if (entry.isDirectory()) return discover(absolute);
+        return entry.isFile() && entry.name.endsWith(".ts") ? [absolute] : [];
+    });
+}
+const paths = discover(root).sort();
+if (mode === "inventory") {
+    if (process.env.FAKE_CGC_INVENTORY_FAIL === "1") process.exit(1);
+    const hash = createHash("sha256");
+    for (const file of paths) hash.update(file).update("\0").update(readFileSync(file));
+    console.log("AUTODEV_CGC_INVENTORY=" + JSON.stringify({ stamp: hash.digest("hex"), paths: paths.map((file) => path.relative(root, file)), codeFiles: paths.length }));
+} else {
+    const indexedPaths = paths.map((file) => ({ path: file }));
+    if (process.env.FAKE_CGC_WRONG_PATH === "1" && indexedPaths.length) indexedPaths[0].path = path.join(root, "wrong.ts");
+    writeFileSync(pathsFile, JSON.stringify(indexedPaths));
+    const codeFiles = process.env.FAKE_CGC_MINIMAL_CODE === "1" ? 0 : paths.length;
+    writeFileSync(summaryFile, JSON.stringify([{ path: root, files: paths.length, codeFiles, symbols: codeFiles }]));
+}
+`
+    );
     const binary = join(base, "codegraphcontext");
     writeFileSync(
         binary,
         `#!/bin/sh
+# Inventory and exact coverage have their own fixture data. Retain the
+# operation log for aggregate probes and graph mutations.
+if [ "$1" = "autodev-inventory" ]; then
+  exec "${process.execPath}" "${inventory}" inventory "$2"
+fi
+if [ "$1" = "query" ] && [ "$2" = "MATCH (r:Repository)-[:CONTAINS*]->(f:File) RETURN DISTINCT f.path AS path" ]; then
+  cat "${graphPaths}"
+  exit 0
+fi
 echo "$*" >> "${log}"
 case "$1" in
   query)
@@ -56,6 +112,10 @@ case "$1" in
     fi
     echo "Services initialized."; cat "${indexed}" ;;
   index|update)
+    if [ "\${FAKE_CGC_DELAY:-0}" = "1" ]; then
+      echo "mutation-started"
+      sleep 2
+    fi
     if [ "\${FAKE_CGC_SIGNAL:-0}" = "1" ]; then
       kill -TERM $$
     fi
@@ -68,7 +128,7 @@ case "$1" in
       printf "export const changed = 1;\\n" > "$3/changed.ts"
     fi
     if [ "\${FAKE_CGC_KEEP_INDEXED:-0}" != "1" ]; then
-      printf '[{"path":"%s","files":1,"codeFiles":1,"symbols":1}]\n' "$3" > "${indexed}"
+      "${process.execPath}" "${inventory}" index "$3" "${indexed}" "${graphPaths}"
     fi
     exit 0 ;;
 esac
@@ -180,6 +240,7 @@ test("a content edit to an already-dirty file invalidates the graph stamp", (t) 
 test("renames and deletions invalidate the graph, but committing indexed bytes does not", async (t) => {
     const f = fixture();
     t.after(f.cleanup);
+    writeFileSync(join(f.root, "unaffected.ts"), "export const unaffected = 1;\n");
     assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
     execFileSync("git", ["mv", "a.ts", "renamed name.ts"], { cwd: f.root });
     await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
@@ -245,6 +306,41 @@ test("assume-unchanged and skip-worktree flags do not hide source edits from gra
     execFileSync("git", ["update-index", "--no-assume-unchanged", "--skip-worktree", "a.ts"], { cwd: f.root });
     writeFileSync(join(f.root, "a.ts"), "export const a = 6;\n");
     await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+});
+
+test("only the upstream-discovered inventory determines freshness", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
+    writeFileSync(join(f.root, "not-discovered.ts"), "export const ignored = 1;\n");
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
+    assert.equal(runCodeGraphWorker(f.root, f.env), "fresh");
+    writeFileSync(join(f.root, ".gitignore"), "revived.ts\n");
+    writeFileSync(join(f.root, "revived.ts"), "export const revived = 1;\n");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    writeFileSync(join(f.root, "revived.ts"), "export const revived = 2;\n");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /index is stale/u);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, { ...f.env, FAKE_CGC_INVENTORY_FAIL: "1" }), /freshness could not be verified/u);
+});
+
+test("matching aggregate counts cannot certify an incorrect graph file inventory", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_WRONG_PATH: "1" }), "failed");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /coverage could not be verified/u);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
+});
+
+test("minimal File nodes cannot certify discovered code-file coverage", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    assert.equal(runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_MINIMAL_CODE: "1" }), "failed");
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /coverage could not be verified/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
 });
 
@@ -363,6 +459,47 @@ test("an interrupted graph mutation cannot be overwritten or automatically repla
     await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /process settlement is unverified/u);
     assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
     assert.deepEqual(f.calls(), []);
+});
+
+test("a surviving mutation guard settles after coordinator death and permits a verified retry", async (t) => {
+    const f = fixture();
+    t.after(f.cleanup);
+    const worker = fileURLToPath(import.meta.resolve("@simulatorlife/autodev-runtime/platform/code-graph-ensure"));
+    const child = spawn(process.execPath, [worker, "--worker", f.root], {
+        cwd: f.root,
+        env: { ...f.env, FAKE_CGC_DELAY: "1" },
+        stdio: ["ignore", "pipe", "pipe"]
+    });
+    t.after(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    });
+    child.stderr.resume();
+    const closed = once(child, "close", { signal: AbortSignal.timeout(15_000) });
+    const [started] = await once(child.stdout, "data", { signal: AbortSignal.timeout(10_000) });
+    assert.match(String(started), /mutation-started/u);
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(5000) });
+    child.kill("SIGKILL");
+    await exited;
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /process settlement is unverified/u);
+    const calls = f.calls();
+    assert.equal(runCodeGraphWorker(f.root, f.env), "failed");
+    assert.deepEqual(f.calls(), calls, "a second graph mutation cannot run before settlement");
+    child.stdout.resume();
+    await closed;
+    const stateDirectory = codeGraphStateDirectory(f.root, f.env);
+    const receipt = JSON.parse(readFileSync(join(stateDirectory, "mutation-settlement.json"), "utf8")) as { id: string; exitCode: number };
+    const attempt = JSON.parse(readFileSync(join(stateDirectory, "failure.json"), "utf8")) as { id: string };
+    assert.equal(receipt.id, attempt.id);
+    assert.equal(receipt.exitCode, 0);
+    await assert.rejects(() => acquireCodeGraphReadLease(f.root, f.env), /interrupted/u);
+    const startedWorkers: string[] = [];
+    await createAdmittedCodeGraphEnsurer(f.env, (root) => {
+        startedWorkers.push(root);
+    })(f.root);
+    assert.deepEqual(startedWorkers, [f.root]);
+    assert.equal(runCodeGraphWorker(f.root, f.env), "updated");
+    const reader = await acquireCodeGraphReadLease(f.root, f.env);
+    reader.release();
 });
 
 test("a signalled index process records uncertain settlement and refuses automatic retry", async (t) => {
@@ -501,6 +638,9 @@ test("query passes a wide COLUMNS width so Rich-wrapped long paths stay valid JS
     writeFileSync(
         wrappingBinary,
         `#!/bin/sh
+if [ "$1" != "query" ] || [ "$2" = "MATCH (r:Repository)-[:CONTAINS*]->(f:File) RETURN DISTINCT f.path AS path" ]; then
+  exec "${f.env.AUTODEV_CODEGRAPHCONTEXT_BIN}" "$@"
+fi
 if [ "$1" = "query" ]; then
   # Mirror Rich Console.size: dumb-terminal mode (terminal + TERM=dumb) ignores COLUMNS and clamps to 80.
   is_terminal=0
@@ -760,6 +900,70 @@ function findInstalledCgcVenv(): {
     }
     return null;
 }
+
+test("[host] managed inventory uses the pinned upstream discovery and is read-only", (t) => {
+    const installed = findInstalledCgcVenv();
+    if (!installed) assert.fail("local codegraphcontext pipx venv is required");
+    const { python, packageDir } = installed;
+    const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-cgc-inventory-"));
+    const base = realpathSync(temporaryDirectory);
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const overlay = join(base, "overlay");
+    const packageDirectory = join(overlay, "codegraphcontext");
+    mkdirSync(overlay);
+    cpSync(packageDir, packageDirectory, { recursive: true });
+    patchManagedCodeGraphDiscovery(packageDirectory);
+    patchManagedCodeGraphDiscovery(packageDirectory);
+
+    const root = join(base, "repo");
+    const home = join(base, "home");
+    mkdirSync(root);
+    mkdirSync(home);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    writeFileSync(join(root, "main.ts"), "export function main() { return 1; }\n");
+    writeFileSync(join(root, "ignored.ts"), "export const ignored = 1;\n");
+    writeFileSync(join(root, ".gitignore"), "ignored.ts\n");
+    writeFileSync(join(root, "unsupported.xyz"), "not a source file");
+    writeFileSync(join(base, "foreign.ts"), "export const foreign = 1;\n");
+    symlinkSync(join(base, "foreign.ts"), join(root, "linked.ts"));
+    const environment = {
+        ...process.env,
+        HOME: home,
+        PYTHONPATH: overlay,
+        AUTODEV_CGC_MANAGED: "1",
+        CGC_IGNORE_PROJECT_ENV: "1",
+        CGC_RUNTIME_DB_TYPE: "falkordb",
+        DEFAULT_DATABASE: "falkordb",
+        SCIP_INDEXER: "false",
+        ENABLE_AUTO_WATCH: "false"
+    };
+    function observe(): { stamp: string; paths: string[]; codeFiles: number } {
+        const output = execFileSync(python, ["-m", "codegraphcontext.cli.main", "autodev-inventory", root], {
+            cwd: root,
+            env: environment,
+            encoding: "utf8",
+            timeout: 60_000
+        });
+        const record = output.split("\n").find((line) => line.startsWith("AUTODEV_CGC_INVENTORY="));
+        assert.ok(record, output);
+        return JSON.parse(record.slice("AUTODEV_CGC_INVENTORY=".length));
+    }
+    const initial = observe();
+    assert.ok(initial.paths.includes("main.ts"));
+    assert.equal(initial.codeFiles, 1);
+    for (const excluded of ["ignored.ts", "linked.ts", "unsupported.xyz"]) assert.ok(!initial.paths.includes(excluded));
+    assert.ok(!existsSync(join(root, ".cgcignore")));
+    assert.ok(!existsSync(join(root, ".codegraphcontext")));
+    writeFileSync(join(root, "unsupported.xyz"), "changed unsupported content");
+    assert.deepEqual(observe(), initial);
+    writeFileSync(join(root, ".cgcignore"), "!ignored.ts\n");
+    const included = observe();
+    assert.ok(included.paths.includes("ignored.ts"));
+    assert.equal(included.codeFiles, 2);
+    assert.notEqual(included.stamp, initial.stamp);
+    writeFileSync(join(root, "ignored.ts"), "export const ignored = 2;\r\n");
+    assert.notEqual(observe().stamp, included.stamp);
+});
 
 test("[host] patched FalkorDB schema preserves TypeScript symbols and parameters across RDB reloads", (t) => {
     const installed = findInstalledCgcVenv();
