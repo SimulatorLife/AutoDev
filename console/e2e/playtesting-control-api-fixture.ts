@@ -27,6 +27,7 @@ import {
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_RUNTIME_SCHEMA_ID,
     CONTROL_API_SEARCH_OPERATION_NAME,
     CONTROL_API_SEARCH_SCHEMA_ID,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
@@ -37,6 +38,8 @@ import {
     type ControlApiHooksAppliedResponse,
     type ControlApiHooksResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
+    type ControlApiRuntimeResponse,
+    controlApiRuntimeResponseSchema,
     type ControlApiSearchResponse,
     type ControlApiSearchResult,
     exactSessionReference,
@@ -66,10 +69,13 @@ import {
     playtestVisualEpisodeRecordId,
     type ReconciliationView,
     recordPlaytestOwnerDecision,
+    RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
     searchWords,
     selectPlaytestBatchReviews,
     usageExecutionPath
 } from "@simulatorlife/autodev-core";
+import { createUsageOperationDefinition } from "@simulatorlife/autodev-runtime/operations/usage";
+import { Cli } from "incur";
 
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
@@ -4539,6 +4545,80 @@ function didHandleGithubRead(request: IncomingMessage, response: ServerResponse,
 }
 
 /**
+The Runtime's live projection as this fixture reports it, or a throw while
+`/fixture/runtime/state` has taken the Runtime away. `get-runtime-status`
+and the canonical Usage operation read the same projection, as they do in
+the Runtime.
+*/
+function fixtureRuntimeStatus(): ControlApiRuntimeResponse {
+    if (runtimeState.isUnavailable) throw new Error("The fixture Runtime is unavailable.");
+    return controlApiRuntimeResponseSchema.parse({
+        schema: CONTROL_API_RUNTIME_SCHEMA_ID,
+        routerInstanceId: "fixture-router",
+        lifecycle: {
+            state: "ready",
+            draining: false,
+            changedAt: FIXTURE_APPLIED_AT,
+            activeResponseRequests: 1
+        },
+        concurrency: {
+            scope: "fixture",
+            configSource: "config_file",
+            configFileSource: "default_codex_home",
+            configFileExists: true,
+            maxConcurrentThreadsPerSession: 4,
+            effectivePerSessionLimit: 4,
+            activeSubagentThreads: RUNTIME_ACTIVE_SUBAGENT_THREADS,
+            activeSessions: RUNTIME_ACTIVE_SESSIONS
+        },
+        inFlightRequestCount: RUNTIME_IN_FLIGHT_REQUESTS,
+        liveSessions: null,
+        liveAgents: null,
+        telemetry: RUNTIME_OBSERVATION_SIGNAL_INVENTORY
+    });
+}
+
+function requiredEnvironment(name: string): string {
+    const value = process.env[name]?.trim();
+    if (!value) throw new Error(`${name} must name the OpenLIT Usage fixture the canonical Usage operation reads.`);
+    return value;
+}
+
+/**
+The canonical `get-usage` operation, served by the Runtime's own definition.
+
+The Console reads every Usage view through this one operation, so the fixture
+does not answer it from a copy: it runs the Runtime's definition against the
+OpenLIT Usage fixture, and its Active Sessions scope reads the same live
+projection `get-runtime-status` reports.
+*/
+const usageOperations = Cli.create("operations", { description: "Fixture Usage operation.", version: "1.0.0" }).command(
+    "get-usage",
+    createUsageOperationDefinition({
+        environment: {
+            ...process.env,
+            AUTODEV_OPENLIT_USAGE_URL: requiredEnvironment("AUTODEV_OPENLIT_USAGE_URL"),
+            AUTODEV_OPENLIT_USAGE_TOKEN: requiredEnvironment("AUTODEV_OPENLIT_USAGE_TOKEN")
+        },
+        readRuntimeStatus: fixtureRuntimeStatus
+    })
+);
+
+async function didRespondUsageOperation(response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== operationPath("get-usage")) return false;
+    const abortController = new AbortController();
+    response.once("close", () => {
+        if (!response.writableEnded) abortController.abort();
+    });
+    const result = await usageOperations.fetch(
+        new Request(new URL(`/get-usage${url.search}`, "http://127.0.0.1"), { signal: abortController.signal })
+    );
+    response.writeHead(result.status, Object.fromEntries(result.headers));
+    response.end(Buffer.from(await result.arrayBuffer()));
+    return true;
+}
+
+/**
 The Runtime's read-only live projection, and the fixture's control over it.
 
 `/fixture/runtime/state` takes the Runtime away, so a page that reads it
@@ -4576,29 +4656,7 @@ function didHandleRuntimeFixture(request: IncomingMessage, response: ServerRespo
         sendOperationFailure(response, operation, "autodev_control_runtime_unavailable", "The fixture Runtime is unavailable.", 503);
         return true;
     }
-    sendOperationSuccess(response, operation, {
-        schema: "autodev-control-runtime-v3",
-        routerInstanceId: "fixture-router",
-        lifecycle: {
-            state: "ready",
-            draining: false,
-            changedAt: FIXTURE_APPLIED_AT,
-            activeResponseRequests: 1
-        },
-        concurrency: {
-            scope: "fixture",
-            configSource: "config_file",
-            configFileSource: "default_codex_home",
-            configFileExists: true,
-            maxConcurrentThreadsPerSession: 4,
-            effectivePerSessionLimit: 4,
-            activeSubagentThreads: RUNTIME_ACTIVE_SUBAGENT_THREADS,
-            activeSessions: RUNTIME_ACTIVE_SESSIONS
-        },
-        inFlightRequestCount: RUNTIME_IN_FLIGHT_REQUESTS,
-        liveSessions: null,
-        liveAgents: null
-    });
+    sendOperationSuccess(response, operation, fixtureRuntimeStatus());
     return true;
 }
 
@@ -5551,7 +5609,8 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         didRespondSyntheticEpisodeDetailOperation(response, url) ||
         didRespondSyntheticReadWindowOperation(response, url) ||
         didRespondOperation(url, response) ||
-        didRespondTaskLookupOperation(url, response)
+        didRespondTaskLookupOperation(url, response) ||
+        (await didRespondUsageOperation(response, url))
     )
         return;
     if (url.pathname === operationPath("get-chatgpt-goal-status")) {

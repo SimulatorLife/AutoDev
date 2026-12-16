@@ -26,10 +26,12 @@
     },
     "devDependencies": {
         "@playwright/test": "catalog:",
+        "@simulatorlife/autodev-runtime": "workspace:*",
         "@tailwindcss/postcss": "4.3.5",
         "@types/node": "catalog:",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
+        "incur": "0.12.1",
         "tailwindcss": "4.3.5",
         "typescript": "catalog:"
     },

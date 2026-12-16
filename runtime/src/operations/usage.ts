@@ -1,5 +1,6 @@
 import {
     compareStrings,
+    type ControlApiRuntimeResponse,
     exactGoalId,
     isOpenTelemetrySpanId,
     safeAutoDevelopmentSessionId,
@@ -44,6 +45,10 @@ const READ_ONLY_MCP_ANNOTATIONS = {
     openWorldHint: false
 } as const;
 
+/**
+Reads the Runtime's live projection: router lifecycle, concurrency and observation signals.
+*/
+export type UsageRuntimeStatusSource = (now: number) => ControlApiRuntimeResponse;
 type UsageLoadResult = OpenLITUsageResult | { readonly kind: typeof RESULT_KIND_NOT_CONFIGURED };
 type UsageTelemetrySnapshot = {
     readonly result: UsageLoadResult;
@@ -74,8 +79,8 @@ const usageSpanIdSchema = z
     .string()
     .regex(/^(?!0{16}$)[0-9a-f]{16}$/iu)
     .refine(isOpenTelemetrySpanId);
-const usageSessionLimitSchema = z.number().int().min(1).max(200).default(50);
-const usageSessionOffsetSchema = z.number().int().min(0).max(100_000).default(0);
+const usageSessionLimitSchema = z.coerce.number().int().min(1).max(200).default(50);
+const usageSessionOffsetSchema = z.coerce.number().int().min(0).max(100_000).default(0);
 const usageSessionSortDirectionSchema = z.enum(["desc", "asc"]).default("desc");
 
 const DASHBOARD_READ_SCOPES: ReadonlySet<string> = new Set([SCOPE_SNAPSHOT, SCOPE_DASHBOARD_READ, SCOPE_DASHBOARD_REFRESH]);
@@ -248,7 +253,7 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
             startDate: usageDateInputSchema.describe("Inclusive custom-range start date in YYYY-MM-DD form."),
             endDate: usageDateInputSchema.describe("Inclusive custom-range end date in YYYY-MM-DD form."),
             waitForResult: z
-                .boolean()
+                .union([z.boolean(), z.stringbool({ truthy: ["true"], falsy: ["false"] })])
                 .default(true)
                 .describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting."),
             sessionId: usageSessionIdSchema.optional().describe("Exact AutoDev session identity for session spans or goal binding."),
@@ -555,14 +560,18 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
 
 const usageReadersByEnvironment = new WeakMap<NodeJS.ProcessEnv, WeakMap<() => number, UsageTelemetryReader>>();
 
-function createUsageTelemetryReader(environment: NodeJS.ProcessEnv, now: () => number): UsageTelemetryReader {
+function createUsageTelemetryReader(
+    environment: NodeJS.ProcessEnv,
+    now: () => number,
+    readRuntimeStatus: UsageRuntimeStatusSource
+): UsageTelemetryReader {
     return new UsageTelemetryReader(
         (selection, signal): Promise<UsageLoadResult> =>
             Promise.try(() => {
                 const serviceToken = readRuntimeSecret("AUTODEV_OPENLIT_USAGE_TOKEN", environment)?.trim();
                 if (!serviceToken) return Promise.resolve<UsageLoadResult>({ kind: RESULT_KIND_NOT_CONFIGURED });
                 const baseUrl = environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || DEFAULT_OPENLIT_USAGE_BASE_URL;
-                const runtimeSignals = readControlApiRuntimeStatus(now()).telemetry ?? null;
+                const runtimeSignals = readRuntimeStatus(now()).telemetry ?? null;
                 return new OpenLITUsageClient({ baseUrl, serviceToken }).query(selection, {
                     signal,
                     observationSignals: runtimeSignals
@@ -580,7 +589,7 @@ function usageTelemetryReaderFor(environment: NodeJS.ProcessEnv, now: () => numb
     }
     let reader = readersByClock.get(now);
     if (reader === undefined) {
-        reader = createUsageTelemetryReader(environment, now);
+        reader = createUsageTelemetryReader(environment, now, readControlApiRuntimeStatus);
         readersByClock.set(now, reader);
     }
     return reader;
@@ -747,10 +756,10 @@ function operationResponse(options: UsageOperationOptions, snapshot: UsageTeleme
     }
 }
 
-function activeSessionsRefreshResponse(now: number): UsageOperationResponse {
+function activeSessionsRefreshResponse(now: number, readRuntimeStatus: UsageRuntimeStatusSource): UsageOperationResponse {
     const observedAt = new Date(now).toISOString();
     try {
-        readControlApiRuntimeStatus(now);
+        readRuntimeStatus(now);
         return { schema: USAGE_API_SCHEMA, scope: SCOPE_ACTIVE_SESSIONS_REFRESH, status: "ok", observedAt };
     } catch {
         return {
@@ -787,11 +796,20 @@ export function createUsageOperationDefinition(
         readonly environment?: NodeJS.ProcessEnv;
         readonly now?: () => number;
         readonly reader?: UsageTelemetryReader;
+        /**
+        The live projection this Runtime reports; defaults to the in-process router's.
+        */
+        readonly readRuntimeStatus?: UsageRuntimeStatusSource;
     } = {}
 ): UsageOperationDefinition {
     const environment = options.environment ?? process.env;
     const now = options.now ?? Date.now;
-    const reader = options.reader ?? usageTelemetryReaderFor(environment, now);
+    const readRuntimeStatus = options.readRuntimeStatus ?? readControlApiRuntimeStatus;
+    const reader =
+        options.reader ??
+        (options.readRuntimeStatus === undefined
+            ? usageTelemetryReaderFor(environment, now)
+            : createUsageTelemetryReader(environment, now, options.readRuntimeStatus));
 
     return {
         description: "Read the canonical AutoDev Usage telemetry snapshot or one scoped Usage view.",
@@ -802,7 +820,7 @@ export function createUsageOperationDefinition(
             annotations: READ_ONLY_MCP_ANNOTATIONS
         },
         run: async ({ options: input, request, mcp }) => {
-            if (input.scope === SCOPE_ACTIVE_SESSIONS_REFRESH) return activeSessionsRefreshResponse(now());
+            if (input.scope === SCOPE_ACTIVE_SESSIONS_REFRESH) return activeSessionsRefreshResponse(now(), readRuntimeStatus);
             const signal = request?.signal ?? mcp?.signal;
             if (DIRECT_TELEMETRY_SCOPES.has(input.scope)) {
                 throwIfUsageReadAborted(signal);

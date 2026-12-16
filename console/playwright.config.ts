@@ -142,7 +142,7 @@ export default defineConfig({
     ],
     webServer: [
         {
-            command: `AUTODEV_PLAYTEST_FIXTURE_PORT=${fixturePort} node e2e/playtesting-control-api-fixture.ts`,
+            command: `AUTODEV_PLAYTEST_FIXTURE_PORT=${fixturePort} AUTODEV_OPENLIT_USAGE_URL=http://127.0.0.1:${usageFixturePort} AUTODEV_OPENLIT_USAGE_TOKEN=${serviceToken} node e2e/playtesting-control-api-fixture.ts`,
             url: `http://127.0.0.1:${fixturePort}/health`,
             reuseExistingServer: false,
             timeout: 30_000
@@ -168,7 +168,7 @@ export default defineConfig({
             // failure the server can explain -- an exception in a render truncates
             // the response -- and the explanation is in the server's output, which
             // the runner otherwise keeps to itself.
-            command: `mkdir -p acceptance-logs && AUTODEV_CONSOLE_BUILD_DIST_DIR=${e2eDistDir} pnpm build && AUTODEV_CONSOLE_SERVE_DIST_DIR=${e2eDistDir} AUTODEV_CONSOLE_PORT=${consolePort} AUTODEV_CONTROL_API_BASE_URL=http://127.0.0.1:${stateProxyPort} AUTODEV_CONTROL_API_TOKEN=${serviceToken} AUTODEV_OPENLIT_USAGE_URL=http://127.0.0.1:${usageFixturePort} AUTODEV_OPENLIT_USAGE_TOKEN=${serviceToken} AUTODEV_CONTROL_VIEWERS= AUTODEV_CONTROL_OPERATORS=autodev-local pnpm start 2>&1 | tee ${serverLogPath}`,
+            command: `mkdir -p acceptance-logs && AUTODEV_CONSOLE_BUILD_DIST_DIR=${e2eDistDir} pnpm build && AUTODEV_CONSOLE_SERVE_DIST_DIR=${e2eDistDir} AUTODEV_CONSOLE_PORT=${consolePort} AUTODEV_CONTROL_API_BASE_URL=http://127.0.0.1:${stateProxyPort} AUTODEV_CONTROL_API_TOKEN=${serviceToken} AUTODEV_CONTROL_VIEWERS= AUTODEV_CONTROL_OPERATORS=autodev-local pnpm start 2>&1 | tee ${serverLogPath}`,
             // The readiness check waits on a Console-owned route. Waiting on the
             // Playtesting surface instead would make the whole acceptance depend on
             // a page this work does not own: a surface that is being changed

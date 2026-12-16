@@ -9,10 +9,9 @@ running and accepting HTTP requests.
 It is intentionally a process-liveness probe only. It MUST NOT make
 any backend-readiness claim:
 
-  - It never reads AUTODEV_CONTROL_API_TOKEN or
-    AUTODEV_OPENLIT_USAGE_TOKEN; both values stay in
-    process.env for the server-side adapters that need them and are
-    never echoed here.
+  - It never reads AUTODEV_CONTROL_API_TOKEN; it stays in
+    process.env for the server-side Control API adapter that needs it
+    and is never echoed here.
   - It never issues a fetch to the Control API, the OpenLIT Usage
     endpoint, ClickHouse, or any other downstream service. The Console
     pages render the documented "credential not configured" /
