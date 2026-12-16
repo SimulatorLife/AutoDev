@@ -357,6 +357,21 @@ jobs:
               id: install
               run: pnpm install --frozen-lockfile
 
+            - name: Validate GitHub workflows on native host
+              env:
+                  pnpm_config_offline: "true"
+              run: pnpm run validate:actionlint
+
+            - name: Validate Shell scripts on native host
+              env:
+                  pnpm_config_offline: "true"
+              run: pnpm run validate:shell
+
+            - name: Test native static validation diagnostics
+              env:
+                  pnpm_config_offline: "true"
+              run: node --test tests/static-validation.test.ts
+
             - name: Check generated Incur operation types on latest Node 26
               run: pnpm check:operation-types
 
@@ -574,34 +589,17 @@ jobs:
               with:
                   node-version-file: .node-version
 
-            - name: Install actionlint and ShellCheck
-              shell: bash
-              env:
-                  ACTIONLINT_VERSION: 1.7.12
-                  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-              run: |
-                  set -euo pipefail
-                  sudo apt-get update
-                  sudo apt-get install --no-install-recommends -y shellcheck
-                  archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-                  curl --fail --silent --show-error --location \
-                    --output "$RUNNER_TEMP/$archive" \
-                    "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
-                  printf '%s  %s\n' "$ACTIONLINT_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
-                  tar --extract --gzip --file "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP" actionlint
-                  echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+            - name: Install AutoDev dependencies
+              run: pnpm install --frozen-lockfile
 
             - name: Validate GitHub workflows
               env:
-                  # This job validates workflows and shell scripts with system
-                  # binaries (actionlint, shellcheck) and does not install
-                  # node_modules.
-                  pnpm_config_verify_deps_before_run: "false"
+                  pnpm_config_offline: "true"
               run: pnpm run validate:actionlint
 
             - name: Validate Shell scripts
               env:
-                  pnpm_config_verify_deps_before_run: "false"
+                  pnpm_config_offline: "true"
               run: pnpm run validate:shell
 
             - name: Validate provider scripts

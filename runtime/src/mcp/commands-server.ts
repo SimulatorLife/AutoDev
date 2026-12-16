@@ -2,11 +2,12 @@
 The Commands MCP server: one independently admitted role/workspace/session
 scope, exposed through the SDK's native task primitives.
 
-The gateway owner allocates a distinct instance per admitted scope and
-supplies the trusted grant. This module never derives authority from MCP
-input, from the process environment, or from the catalogue it is given: the
-effective tool set is the intersection of the operator-approved catalogue
-and the canonical role contract, and every lifecycle operation is
+The Runtime Commands service allocates a distinct instance per admitted
+scope and supplies the trusted grant. Reconnecting projections may share the
+service-owned scheduler and native task store. This module never derives
+authority from MCP input, from the process environment, or from the catalogue
+it is given. The effective tool set is the intersection of the operator-approved
+catalogue and the canonical role contract, and every lifecycle operation is
 re-authorized before it acts.
 
 The tools are registered as **optional** task tools. The SDK refuses an
@@ -122,6 +123,14 @@ export interface CommandsServerGrant {
     readonly describeWorkspaceBlock?: () => string;
     readonly reconcileWorkspaceLease?: () => boolean;
     readonly scheduler?: CommandScheduler;
+    /**
+  A Runtime Commands session store shared by its reconnecting MCP frontends.
+  */
+    readonly taskStore?: DurableCommandTaskStore;
+    /**
+  Register cancellation with the Runtime Commands session that owns the task.
+  */
+    readonly registerTaskCancellation?: (taskId: string, cancel: () => Promise<void>) => () => void;
     readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
     readonly allowGoalObservation?: (commandId: string) => boolean;
     /**
@@ -357,29 +366,32 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     // The MCP server is created after the task store it carries, so the
     // store's status notifications reach it through this holder.
     const mcpServer: { current: McpServer | undefined } = { current: undefined };
-    const store = new DurableCommandTaskStore({
-        directory: grant.taskDirectory,
-        authorize,
-        onStatusChange: (task) => {
-            void mcpServer.current?.server
-                .notification({
-                    method: "notifications/tasks/status",
-                    params: task
-                })
-                .catch(() => {});
-        },
-        cancel: async (taskId: string): Promise<void> => {
-            const execution = active.get(taskId);
-            if (!execution) throw new Error("Command is not active in this backend.");
-            execution.cancelling = true;
-            execution.controller.abort();
-            // Wait for this subscription to detach, or, if it was the last one,
-            // for the subprocess and its descendants to settle. The shared
-            // scheduler keeps the execution's guard independently of this task.
-            const isCleanupVerified = await execution.done;
-            if (!isCleanupVerified) throw new Error("Command cleanup is uncertain; workspace lease retained.");
-        }
-    });
+    const cancelActiveTask = async (taskId: string): Promise<void> => {
+        const execution = active.get(taskId);
+        if (!execution) throw new Error("Command is not active in this backend.");
+        execution.cancelling = true;
+        execution.controller.abort();
+        // Wait for this subscription to detach, or, if it was the last one,
+        // for the subprocess and its descendants to settle. The shared
+        // scheduler keeps the execution's guard independently of this task.
+        const isCleanupVerified = await execution.done;
+        if (!isCleanupVerified) throw new Error("Command cleanup is uncertain; workspace lease retained.");
+    };
+    const store =
+        grant.taskStore ??
+        new DurableCommandTaskStore({
+            directory: grant.taskDirectory,
+            authorize,
+            onStatusChange: (task) => {
+                void mcpServer.current?.server
+                    .notification({
+                        method: "notifications/tasks/status",
+                        params: task
+                    })
+                    .catch(() => {});
+            },
+            cancel: cancelActiveTask
+        });
     const server = new McpServer(
         { name: "commands", version: "1.0.0" },
         {
@@ -608,6 +620,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                             done: Promise.resolve(true)
                         };
                         const detached = store.isDetachedTask(task.taskId);
+                        const unregisterCancellation =
+                            grant.registerTaskCancellation?.(task.taskId, () => cancelActiveTask(task.taskId)) ?? (() => {});
                         active.set(task.taskId, execution);
                         const abortRequest = (): void => execution.controller.abort();
                         if (!detached) {
@@ -675,6 +689,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 return isCleanupVerified;
                             } finally {
                                 if (!detached) extra.signal.removeEventListener("abort", abortRequest);
+                                unregisterCancellation();
                                 active.delete(task.taskId);
                             }
                         })();

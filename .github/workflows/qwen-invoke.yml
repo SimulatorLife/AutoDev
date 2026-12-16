@@ -27,6 +27,7 @@ defaults:
 jobs:
   invoke:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request && contains(github.event.comment.body || '', '@qwen')) }}
+    cache-mode: read
     uses: ./.github/workflows/agent-invoke.yml
     secrets:
       GH_USER_TOKEN: ${{ secrets.GH_USER_TOKEN }}

@@ -237,6 +237,29 @@ for (const revision of ["inputs-b", null]) {
     });
 }
 
+test("execution equivalence alone cannot project incomplete goal workspace evidence", async () => {
+    const scheduler = new CommandScheduler();
+    const workspaceRevision = "a".repeat(64);
+    const revision = `${"b".repeat(64)} ${workspaceRevision}`;
+    const inputObservation = {
+        coalescingKey: "approved-observation",
+        revision: async () => revision,
+        excludedInputs: [{ path: "tmp", kind: "directory" as const }]
+    };
+    const sharedCache = await scheduler.submit(request({ inputObservation }));
+    assert.equal(sharedCache.result.status, "succeeded");
+    assert.equal(sharedCache.result.inputFreshness, "unchanged");
+    assert.equal(sharedCache.result.workspaceRevision, undefined);
+    assert.equal(sharedCache.result.workspaceExclusions, undefined);
+
+    const workspaceOnly = await scheduler.submit(
+        request({ inputObservation: { ...inputObservation, workspaceRevisionOf: () => workspaceRevision } })
+    );
+    assert.equal(workspaceOnly.result.inputFreshness, "unchanged");
+    assert.equal(workspaceOnly.result.workspaceRevision, workspaceRevision);
+    assert.deepEqual(workspaceOnly.result.workspaceExclusions, inputObservation.excludedInputs);
+});
+
 test("an unverified start revision preserves its reason and skips a redundant end scan", async () => {
     const scheduler = new CommandScheduler();
     let observations = 0;

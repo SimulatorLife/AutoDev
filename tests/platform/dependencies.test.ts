@@ -212,6 +212,40 @@ test("CodeGraphContext installation uses typed pipx and respects skip and bin ov
     ]);
 });
 
+test("macOS CodeGraphContext installation provisions FalkorDB's OpenMP runtime before pipx", () => {
+    const calls: string[][] = [];
+    let isLibompInstalled = false;
+    let isCodeGraphInstalled = false;
+    const fixture = dependencies({
+        platform: "darwin",
+        commandPath: (command) => {
+            if (command === "brew") return "/opt/homebrew/bin/brew";
+            if (command === "pipx") return "/opt/homebrew/bin/pipx";
+            if (command === "codegraphcontext" && isCodeGraphInstalled) return "/opt/bin/codegraphcontext";
+            return null;
+        },
+        capture: (_command, arguments_) => (isLibompInstalled && arguments_.join(" ") === "list --versions libomp" ? "libomp 22.0.0" : null),
+        run: (command, arguments_) => {
+            calls.push([command, ...arguments_]);
+            if (arguments_.join(" ") === "install libomp") isLibompInstalled = true;
+            if (arguments_[1] === "codegraphcontext==0.6.13") isCodeGraphInstalled = true;
+            return 0;
+        }
+    });
+    assert.equal(installCodeGraphContext(options(), fixture), 0);
+    assert.deepEqual(calls, [
+        ["/opt/homebrew/bin/brew", "install", "libomp"],
+        ["/opt/homebrew/bin/pipx", "install", "codegraphcontext==0.6.13"]
+    ]);
+    assert.equal(installCodeGraphContext(options(), fixture), 0);
+    assert.equal(calls.length, 2, "existing dependencies must not be reinstalled");
+    isLibompInstalled = false;
+    assert.equal(installCodeGraphContext(options(), fixture), 0);
+    assert.deepEqual(calls[2], ["/opt/homebrew/bin/brew", "install", "libomp"]);
+    isLibompInstalled = false;
+    assert.equal(installCodeGraphContext(options(), { ...fixture, run: () => 7 }), 7);
+});
+
 test("macOS native installs replace a non-Apple clang from PATH", () => {
     let installEnvironment: NodeJS.ProcessEnv | undefined;
     const result = installCodeGraphContext(

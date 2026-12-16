@@ -5,6 +5,7 @@ Unknown submissions and uncollected live receipts are not retention victims.
 */
 import { closeSync, lstatSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import { CallToolResultSchema, type Task } from "@modelcontextprotocol/sdk/types.js";
@@ -65,6 +66,20 @@ export type HostedNativeRecoveryOutcome =
     | { readonly status: "working"; readonly entry: DurableHostedCommandEntry; readonly task: Task }
     | { readonly status: "settled"; readonly entry: DurableHostedCommandEntry };
 
+function isSameSubmission(left: DurableHostedCommandEntry, right: DurableHostedCommandEntry): boolean {
+    return (
+        left.key === right.key &&
+        left.owner === right.owner &&
+        left.toolName === right.toolName &&
+        left.submissionId === right.submissionId &&
+        left.requestDigest === right.requestDigest &&
+        left.goalAdmission?.goalId === right.goalAdmission?.goalId &&
+        left.goalAdmission?.scopeDigest === right.goalAdmission?.scopeDigest &&
+        left.preparationOwner?.pid === right.preparationOwner?.pid &&
+        left.preparationOwner?.start === right.preparationOwner?.start
+    );
+}
+
 function isNoAdmissionResult(value: unknown): boolean {
     const parsed = CallToolResultSchema.safeParse(value);
     return parsed.success && parsed.data.structuredContent?.status === "startup_failure" && parsed.data.structuredContent.cleanupVerified === true;
@@ -117,6 +132,17 @@ export class HostedCommandIndex {
         }
     }
 
+    private acknowledgeSettlement(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): void {
+        if (entry.status !== "settled" || !entry.submissionId) return;
+        // Storage transfer has committed. An acknowledgement failure must
+        // neither erase the native receipt nor block delivery of the copy.
+        try {
+            recovery.acknowledgeHostedTask(entry.submissionId, entry.toolName);
+        } catch {
+            // The native result remains unacknowledged and recoverable.
+        }
+    }
+
     private reconcilePreparation(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): HostedNativeRecoveryOutcome {
         const { submissionId, preparationOwner } = entry;
         if (!submissionId || !preparationOwner) throw new Error("Invalid hosted preparation ownership.");
@@ -128,7 +154,7 @@ export class HostedCommandIndex {
             throw new Error("Unexpected admitted native task in hosted preparation phase.");
         }
         const settled = this.settlePreparation(entry);
-        if (native) recovery.acknowledgeHostedTask(submissionId, entry.toolName);
+        if (native) this.acknowledgeSettlement(settled, recovery);
         return { status: "settled", entry: settled };
     }
 
@@ -184,37 +210,40 @@ export class HostedCommandIndex {
         return recovered;
     }
 
-    upsert(entry: DurableHostedCommandEntry): void {
+    upsert(entry: DurableHostedCommandEntry): DurableHostedCommandEntry {
+        let retained = entry;
         this.mutate((entries) => {
             const previous = entries.get(entry.key);
             if (previous && previous.requestDigest !== entry.requestDigest) {
                 throw new Error("Command submission request identity changed.");
             }
-            if (
+            if (entry.status === "working") {
+                if (!previous || !isSameSubmission(previous, entry)) {
+                    throw new Error("Hosted command submission identity changed before receipt registration.");
+                }
+                if (previous.status === "working" || previous.status === "settled") {
+                    if (previous.taskId !== entry.taskId || previous.createdAt !== entry.createdAt) {
+                        throw new Error("Hosted command submission identity changed before receipt registration.");
+                    }
+                    // An independent observer may already have registered or
+                    // settled the exact native task. Never move its state backwards.
+                    retained = previous;
+                    return false;
+                }
+                if (previous.status !== "creating") throw new Error("Hosted command submission identity changed before receipt registration.");
+            } else if (
                 previous &&
-                (entry.status === "preparing" || entry.status === "creating") &&
                 (entry.status !== "creating" ||
                     previous.status !== "preparing" ||
-                    previous.submissionId !== entry.submissionId ||
-                    previous.owner !== entry.owner ||
-                    previous.toolName !== entry.toolName ||
+                    !isSameSubmission(previous, entry) ||
                     previous.createdAt !== entry.createdAt)
             ) {
                 throw new Error("Hosted command submission already has a durable recovery record.");
             }
-            if (
-                entry.status === "working" &&
-                (!previous ||
-                    previous.status !== "creating" ||
-                    previous.owner !== entry.owner ||
-                    previous.submissionId !== entry.submissionId ||
-                    previous.toolName !== entry.toolName)
-            ) {
-                throw new Error("Hosted command submission identity changed before receipt registration.");
-            }
             entries.set(entry.key, entry);
             return true;
         });
+        return retained;
     }
 
     /**
@@ -225,7 +254,7 @@ export class HostedCommandIndex {
         const submissionId = entry.submissionId;
         if (!submissionId || entry.status !== "preparing") throw new Error("Invalid hosted preparation settlement.");
         const result = commandNotAdmittedResult(entry.toolName, new Date().toISOString());
-        const settled: DurableHostedCommandEntry = {
+        let settled: DurableHostedCommandEntry = {
             ...entry,
             taskId: submissionId.replaceAll("-", ""),
             status: "settled",
@@ -234,9 +263,12 @@ export class HostedCommandIndex {
         };
         this.mutate((entries) => {
             const current = entries.get(entry.key);
-            if (current?.status !== "preparing" || current.submissionId !== submissionId || current.owner !== entry.owner) {
-                throw new Error("Hosted preparation identity changed.");
+            if (!current || !isSameSubmission(current, entry)) throw new Error("Hosted preparation identity changed.");
+            if (current.status === "settled" && isNoAdmissionResult(current.settledResult)) {
+                settled = current;
+                return false;
             }
+            if (current.status !== "preparing") throw new Error("Hosted preparation identity changed.");
             entries.set(entry.key, settled);
             return true;
         });
@@ -246,9 +278,14 @@ export class HostedCommandIndex {
     /**
     Recover the original native execution from the authorized scope, never from absence alone.
     */
-    reconcileNative(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): HostedNativeRecoveryOutcome {
+    reconcileNative(expected: DurableHostedCommandEntry, recovery: NativeHostedRecovery): HostedNativeRecoveryOutcome {
+        const entry = this.read().get(expected.key);
+        if (!entry || !isSameSubmission(entry, expected)) return { status: "unavailable" };
         if (entry.status === "preparing") return this.reconcilePreparation(entry, recovery);
-        if (entry.status === "settled") return { status: "settled", entry };
+        if (entry.status === "settled") {
+            this.acknowledgeSettlement(entry, recovery);
+            return { status: "settled", entry };
+        }
         if (!entry.submissionId || (entry.status !== "creating" && entry.status !== "working")) return { status: "unavailable" };
         const native = recovery.recoverHostedTask(entry.submissionId, entry.toolName);
         if (!native || native.admissionPending) return { status: "unavailable" };
@@ -259,8 +296,8 @@ export class HostedCommandIndex {
         }
         let recovered = entry;
         if (entry.status === "creating") {
-            recovered = { ...entry, taskId: task.taskId, createdAt, status: "working" };
-            this.upsert(recovered);
+            recovered = this.upsert({ ...entry, taskId: task.taskId, createdAt, status: "working" });
+            if (recovered.status === "settled") return { status: "settled", entry: recovered };
         } else if (entry.taskId !== task.taskId || entry.createdAt !== createdAt) {
             throw new Error("Hosted native recovery receipt changed.");
         }
@@ -272,25 +309,34 @@ export class HostedCommandIndex {
         if (!command.success || command.data.commandId !== entry.toolName || command.data.status === "running") {
             return { status: "unavailable" };
         }
-        this.settle(task.taskId, result);
-        recovery.acknowledgeHostedTask(entry.submissionId, entry.toolName);
-        return { status: "settled", entry: { ...recovered, status: "settled", settledResult: result } };
+        const settled = this.settle(recovered, result);
+        this.acknowledgeSettlement(settled, recovery);
+        return { status: "settled", entry: settled };
     }
 
-    settle(taskId: string, settledResult: JsonRecord): void {
+    settle(expected: DurableHostedCommandEntry, settledResult: JsonRecord): DurableHostedCommandEntry {
+        let settled: DurableHostedCommandEntry | undefined;
         this.mutate((entries) => {
-            let isChanged = false;
-            for (const [key, entry] of entries) {
-                if (entry.taskId !== taskId || entry.status !== "working") continue;
-                entries.set(key, {
-                    ...entry,
-                    status: "settled",
-                    expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
-                    settledResult
-                });
-                isChanged = true;
+            const current = entries.get(expected.key);
+            if (!current || !isSameSubmission(current, expected) || current.taskId !== expected.taskId || current.createdAt !== expected.createdAt) {
+                throw new Error("Hosted settlement identity changed.");
             }
-            return isChanged;
+            if (current.status === "settled") {
+                if (!isDeepStrictEqual(current.settledResult, settledResult)) throw new Error("Hosted settlement result changed.");
+                settled = current;
+                return false;
+            }
+            if (current.status !== "working") throw new Error("Hosted settlement has no registered native task.");
+            settled = {
+                ...current,
+                status: "settled",
+                expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
+                settledResult
+            };
+            entries.set(current.key, settled);
+            return true;
         });
+        if (!settled) throw new Error("Hosted settlement was not retained.");
+        return settled;
     }
 }

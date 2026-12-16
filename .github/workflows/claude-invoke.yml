@@ -27,6 +27,7 @@ defaults:
 jobs:
   invoke:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request && contains(github.event.comment.body || '', '@claude')) }}
+    cache-mode: read
     uses: ./.github/workflows/agent-invoke.yml
     secrets:
       OPENAI_API_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

@@ -424,18 +424,33 @@ test("Gates provisions host test dependencies even when an independent check fai
     assert.match(workflow, /run: node runtime\/src\/platform\/dependencies\.ts install-codegraphcontext/u);
 });
 
-test("AutoDev CI makes actionlint and ShellCheck mandatory", async () => {
+test("AutoDev CI makes workspace-owned workflow and shell validation mandatory", async () => {
     const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-    assert.equal(packageJson.scripts["validate:actionlint"], "actionlint");
-    assert.equal(packageJson.scripts["validate:shell"], "find scripts -type f -name '*.sh' -exec shellcheck --severity=warning {} +");
+    const commands = parseJsoncObject(await readFile(path.join(root, "autodev.jsonc"), "utf8")) as {
+        commands: { scripts: Record<string, { executionClass: string }> };
+    };
+    for (const dependency of ["@kjanat/actionlint", "@kjanat/rshellcheck"]) {
+        assert.match(packageJson.devDependencies[dependency], /^\d+\.\d+\.\d+$/u);
+    }
 
     const workflow = await readWorkflow("gates.yml");
-    assert.match(workflow, /Install actionlint and ShellCheck/);
-    assert.match(workflow, /ACTIONLINT_VERSION: 1\.7\.12/);
-    assert.match(workflow, /ACTIONLINT_SHA256: [0-9a-f]{64}/);
-    assert.match(workflow, /apt-get install --no-install-recommends -y shellcheck/);
-    assert.match(workflow, /pnpm run validate:actionlint/);
-    assert.match(workflow, /pnpm run validate:shell/);
+    for (const job of ["workflows-and-scripts", "operations-latest-node"]) {
+        const start = workflow.indexOf(`    ${job}:\n`);
+        assert.notEqual(start, -1, job);
+        const jobEnd = /^ {4}[\w-]+:/mu.exec(workflow.slice(start + 5));
+        const section = workflow.slice(start, jobEnd ? start + 5 + jobEnd.index : undefined);
+        const install = section.indexOf("pnpm install --frozen-lockfile");
+        assert.notEqual(install, -1, job);
+        for (const script of ["validate:actionlint", "validate:shell"]) {
+            assert.ok(packageJson.scripts[script], script);
+            assert.equal(commands.commands.scripts[script]?.executionClass, "validation");
+            assert.ok(section.indexOf(`pnpm run ${script}`) > install, `${job}: ${script}`);
+        }
+        assert.match(section, /pnpm_config_offline: "true"/u);
+        if (job === "operations-latest-node") {
+            assert.ok(section.indexOf("node --test tests/static-validation.test.ts") > install);
+        }
+    }
 
     const actionlintConfig = await readFile(path.join(root, ".github", "actionlint.yaml"), "utf8");
     assert.match(actionlintConfig, /paths:/);

@@ -13,7 +13,8 @@ test("Console acceptance resolves the browser CLI through its owning workspace",
     const workflow = readFileSync(new URL("../.github/workflows/gates.yml", import.meta.url), "utf8");
     assert.ok(consoleManifest.devDependencies["@playwright/test"]);
     assert.equal(root.devDependencies["@playwright/test"], undefined);
-    assert.ok(!config.workspaces["."]?.ignoreBinaries?.includes("playwright"));
+    assert.ok(config.workspaces["."]);
+    assert.equal(config.workspaces["."].ignoreBinaries, undefined);
     for (const script of ["acceptance:install", "test:acceptance"]) {
         assert.match(consoleManifest.scripts[script], /^playwright /u);
         assert.ok(workflow.includes(`pnpm --filter ${consoleManifest.name} run ${script}`), script);

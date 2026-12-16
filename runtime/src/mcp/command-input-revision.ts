@@ -1239,6 +1239,10 @@ export function commandInputObservation(
     };
     return {
         ...(canCoalesce && { coalescingKey: key }),
+        // Completion can reobserve the workspace, not a command's
+        // mutable persistent cache. Never discard part of a verified
+        // execution revision and present it as equivalent goal evidence.
+        ...(roots.length === 1 && { workspaceRevisionOf: workspaceDigestFromRevision }),
         excludedInputs,
         failure: () => lastFailure,
         diagnostics: () => lastDiagnostics,

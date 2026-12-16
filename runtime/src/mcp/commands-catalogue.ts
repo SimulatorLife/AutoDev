@@ -339,8 +339,8 @@ const commandDefinitionSchema = z
         requiresPackageRegistry: z.boolean().optional(),
         /**
     Whether the command may serve local IPC: bind, accept and connect on
-    loopback TCP, and on Unix sockets inside its own private scratch. A test
-    suite that starts real servers needs this. It grants no route off the
+    loopback TCP, and on Unix sockets inside its own private scratch. Tests
+    and builds with local worker processes may need this. It grants no route off the
     host, no Unix socket outside the execution's scratch and no Mach or other
     host IPC; loopback is the whole host's loopback, because Seatbelt can
     restrict loopback only by port, so the services listening there must
@@ -411,11 +411,14 @@ const commandDefinitionSchema = z
                 message: "Only verified-input validation commands may declare isolated paths"
             });
         }
-        if (definition.allowsLocalListening && definition.executionClass !== "validation") {
+        if (
+            definition.allowsLocalListening &&
+            (definition.executable === "git" || (definition.executionClass !== "validation" && definition.executionClass !== "workspace_mutation"))
+        ) {
             context.addIssue({
                 code: "custom",
                 path: ["allowsLocalListening"],
-                message: "Only validation commands may serve local IPC"
+                message: "Only non-Git validation and workspace mutation commands may serve explicitly approved local IPC"
             });
         }
         const generatedPaths = definition.generatedOutputs?.map(({ path }) => path) ?? [];

@@ -197,16 +197,21 @@ launchd services and the live provider surfaces still carry the previous state.
   native force mode and clears the marker on success. Ordinary filtered
   installs do not force a workspace-wide repair. The selector does not grant
   control over package proxies or stores belonging to another workspace.
-- **A regression suite can serve local IPC, and only that command can.** A
-  validation command that declares `allowsLocalListening` (only `test` does)
-  may bind, accept and connect on loopback TCP and on Unix sockets inside its
-  own per-execution scratch. That is what a suite starting real HTTP, MCP and
-  socket servers needs. It gets no route off the host, no Unix socket outside
-  that scratch (the workspace included), and no Mach or other host IPC.
-  Seatbelt restricts loopback only by port and `localhost:*` is the narrowest
-  rule that parses, so the grant covers the whole host's loopback: any
-  service listening there is reachable from the suite and must authenticate
-  its callers. The catalogue rejects the flag on any other execution class.
+- **Local IPC is an explicitly approved command capability, separate from
+  workspace effects.** A non-Git validation or workspace mutation command
+  that declares `allowsLocalListening` may bind, accept and connect on
+  loopback TCP and on Unix sockets inside its own per-execution scratch.
+  The AutoDev profile declares it on `test` for real HTTP, MCP and socket
+  servers and on `build` for Turbopack worker IPC. Build remains an exclusive
+  workspace mutation; the entitlement does not grant coalescing, read-only
+  admission, package-registry access or a host-install capability. There is
+  no route off the host, no Unix socket outside scratch (including in the
+  workspace), and no Mach or other host IPC. Seatbelt restricts loopback
+  only by port and `localhost:*` is the narrowest rule that parses, so
+  services reachable on host loopback must authenticate callers. Git,
+  dependency installs and host installs cannot declare this capability.
+  The new approved catalogue revision requires operator approval and
+  installed production-build qualification.
 - **The suite splits into a confined lane and a host lane.** `pnpm test`
   (what `commands__test` runs) skips every test whose name starts with
   `[host] `, and `pnpm run test:host` runs exactly those. A host test needs
@@ -1053,8 +1058,50 @@ test, lint, format or build execution. The source gateway's hosted
 tools/list projection adds the submission-key property, so the observed
 connector mismatch needs installed discovery/refresh qualification rather
 than a speculative removal of the admission requirement. The admission
-and hard-link changes are source implementations with regression fixtures,
-not yet qualified.
+and hard-link changes were not yet qualified at that point.
+
+**Refreshed connector and live follow-up (2026-12-15):** Discovery now
+advertises the hosted submission key. A keyed scoped test
+(`da8ac40e80a0449baf944ce2f7722b14`) was admitted, but rejoin returned
+`UNAVAILABLE` and recovery subsequently returned interrupted/unknown
+without replay. A distinct intentional submission
+(`821469aca25d4d099a90634f325ff61d`) completed 43/43 observer/scheduler
+tests, including both new admission and hard-link regressions. Its
+pre/post observations completed with unchanged inputs: 100,695 entries,
+75,867 dependency entries, zero persistent-cache entries, 11,942 directory
+listings reused on each pass, 2,911/2,737 ms; the post-pass rehashed zero
+bytes. The installed observer now emits the directory and physical content
+reuse diagnostics. No physical hard-link hits occurred on this live warm
+scan; the hard-link benefit is established by the fixture, not a measured
+live cold-cache improvement. The prior validator task was recovered as
+cancelled without a result.
+
+The scheduler now only projects a workspace revision for goal evidence
+when its trusted observer declares that the persistent cache is outside
+the command's read boundary. A combined workspace/cache revision can
+still prove unchanged execution inputs and permit coalescing; its workspace
+component alone cannot independently prove the later state of the cache.
+Shared-cache commands retain their real outcomes and freshness diagnostics
+but cannot claim independently reobservable goal evidence through that
+partial digest. A complete coverage descriptor and external toolchain
+generation proof remain required for the full target. Expanded tests
+passed 149/149 with changed inputs during concurrent repository work;
+this is source regression evidence, not unchanged-input acceptance.
+
+For the distinct production build failure, the approved AutoDev catalogue
+now declares local IPC for build using the same narrow entitlement as
+test, preserving exclusive mutation ownership. Catalogue, approval and
+command-rules tests passed 48/48 with unchanged inputs. The actual
+installed production build remains to be qualified after operator approval
+of the changed catalogue. Full repository typecheck and scoped ESLint
+and Prettier checks subsequently passed with unchanged inputs. The full
+regression submission `c088febaa2c94ece83f5e793efc1f780` (key
+`freshness-full-regression-20261215-07`) returned running receipts with
+observable progress. Root execution reported exit 1 before continuing
+into the workspace suites; one workspace reported 556/556 tests passing.
+A terminal receipt and exact root failure details were not yet available.
+Retain the same submission key for retrieval; do not replay an uncertain
+execution.
 Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle
@@ -1195,7 +1242,9 @@ The [canonical durable lifecycle contract](autodev-console-target-state.md#durab
 
 **Observed incident (2026-12-15):** Full-suite execution `b10f4ede78b14cfa9cceb4cf60c4c831` returned a running receipt and subsequently `UNAVAILABLE` on rejoin. Root-suite execution `54b19824d53d49dba1ac9a2b45925676` also became interrupted/unknown. After a tool refresh both receipts reconciled without replay; a fresh root-suite attempt returned `UNAVAILABLE` again. Scoped tests and full typecheck succeeded. The exact transport/process failure and original commands' terminal outcomes are unconfirmed. Do not attribute this incident to the hosted deadline, installation, idle reaping, OOM or sandbox failure without evidence.
 
-**Source progress (2026-12-15):** The existing hosted/native task path now binds an explicit caller-scoped `idempotencyKey` to the canonical command request before forwarding, rejects mismatched reuse, adopts pre-cutover durable receipts rather than bypassing them, and retains terminal results non-destructively for repeat retrieval. Verified terminal records expire under the existing 15-minute retention policy; uncertain settlement records remain fenced and consume bounded capacity until reconciled. Hosted calls with an approved timeout over 30 s require a key; shorter hosted calls can opt in with a key. The hosted wait budget is 8 s, including the remaining wait for native creation acknowledgement and final attribution, without changing the approved execution deadline. Script-specific approved deadlines are resolved from the trusted script catalogue. Source-level validation: 29 recovery/goal tests and 60 Commands/gateway tests passed (9 host-dependent tests skipped), scoped lint passed. Full typecheck remains blocked by TS7022 in `tests/workflows.test.ts:339`, outside these changes. The independent service, authenticated operation-to-native-owner bridge, explicit cancellation versus abandoned request separation, and installed fault-injection qualification are still pending. This is not a verified resolution of the observed `UNAVAILABLE` incident.
+**Source progress (2026-12-15):** Hosted submissions now bind a caller-scoped `idempotencyKey` to their canonical request before forwarding, reject mismatched reuse, and recover existing durable receipts. The interactive wait budget is 8 s; the approved command deadline is unchanged, including script-specific deadlines. Verified terminal results are available non-destructively for 15 minutes; uncertain outcomes stay fenced. Explicit native admission is independent of request abandonment; implicit synchronous tasks remain request-bound and explicit task cancellation requires verified settlement. Late creation and terminal acknowledgements reconcile against the authoritative native record. Receipt registration and terminal transfer are idempotent for the same submission and cannot roll back state, replace terminal output, renew retention, or affect a different submission. Internal acknowledgement failure does not invalidate an already committed terminal result.
+
+**Validation (2026-12-15):** The refreshed installed hosted tools exposed the submission key; lint and seven selected regression suites returned their original execution IDs (`9f24136ed3c14c5093ed5c6601f29f65`, `c1e28a6731a1433d9ee02787862b5862`). 108 tests passed, 9 host-dependent tests skipped; concurrent edits changed the observed inputs. The subsequently updated hosted-index suite passed 14/14 with unchanged inputs. The preceding root/Console/Runtime typecheck passed. However, installed root-suite execution `422918e9e2594fcf97d6c0f44daef462` returned an interrupted/unknown result on same-key retrieval, without replay. This reproduces the owner-lifetime failure class, not its exact cause. Historical diagnostics were insufficient; the current session cannot read private gateway logs. Independent service ownership, authenticated canonical lifecycle operations, and installed restart/real-process qualification remain open.
 
 Confirmed pre-change source-level gaps (independent of incident causation):
 
@@ -1354,7 +1403,7 @@ Do not declare provider parity based on a generated configuration, mocked client
 
 An authorized ChatGPT session should execute the named tools for dependency install, typecheck, test and lint fix in a controlled AutoDev checkout. Observe actual exit codes and bounded diagnostics; demonstrate a failing test result, cancellation of a long-running operation, and rejection of an arbitrary alternative. A read-only explorer must not execute these operations. Do not use XACPX, a manual terminal or a separate ChatGPT-specific execution backend to complete this acceptance.
 
-Run the repository's prescribed typecheck, lint, test and relevant integration/security suites. Record commands, outcomes, scope, observed provider identities and outstanding failures. Do not claim tests passed without execution.
+Run the repository's prescribed typecheck, lint, test and relevant integration/security suites. Include whole-repository and root-scoped Knip (normal and production modes) through the live approved catalogue. Qualify the [workspace-owned validation tools](autodev-console-target-state.md#workspace-owned-validation-tools) through the approved `run_script` entries after operator approval; demonstrate actual offline execution and nonzero exit on invalid input without host-installed linters. Record commands, outcomes, scope, observed provider identities and outstanding failures. Do not claim tests passed without execution.
 
 ## 12. Definition of done
 

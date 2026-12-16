@@ -24,12 +24,10 @@
                 "release-gate.js"
             ],
             // Repository tooling and tests only; nothing here ships.
-            "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.ts", "tests/**/*.ts"],
+            "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.{ts,mjs}", "tests/**/*.ts"],
             // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
             // through runtime/package.json with createRequire.
-            "ignoreDependencies": ["@jackwener/opencli"],
-            // System workflow and shell linters pending workspace-owned qualification.
-            "ignoreBinaries": ["actionlint", "shellcheck"]
+            "ignoreDependencies": ["@jackwener/opencli"]
         },
         "console": {
             // Playwright config reserves temporary local ports during import.

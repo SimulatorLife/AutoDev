@@ -156,8 +156,13 @@ test("[host] pinned Codex ACP hides native delegation from Responses and calls X
         });
         const xacpx = spec.acpMcpServers.find(({ name }) => name === "xacpx");
         assert.ok(xacpx);
-        // The controls leave both native settings to Codex while using the same adapter and MCP declaration.
-        const environment = isManaged ? spec.env : { ...spec.env, CODEX_CONFIG: JSON.stringify({ model: MODEL }) };
+        // Controls vary only native delegation; retain the managed MCP startup policy.
+        const config = JSON.parse(spec.env.CODEX_CONFIG!) as Record<string, unknown>;
+        if (!isManaged) {
+            delete config.agents;
+            delete config.features;
+        }
+        const environment = { ...spec.env, CODEX_CONFIG: JSON.stringify(config) };
         const child = spawn(spec.program, [...spec.programArgs, ...spec.args], {
             cwd: workspace,
             env: {

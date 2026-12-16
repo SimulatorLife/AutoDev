@@ -539,7 +539,7 @@ MCP entries set `transport = "streamable_http"`, which the installed Codex
 Playwright is reserved for explicitly granted UI/browser testing roles; documentation-only and ungranted root roles do not receive it. Resolve tool names and grants from the current role contract, rather than relying on a provider's native tool surface. All ACP profiles and the shared Supergateway (including authenticated ChatGPT sessions) enforce the same canonical role and workspace policy, without provider-specific read-only restrictions.
 
 The installer installs CodeGraphContext `0.6.13` and CocoIndex Code
-`0.2.41` with pipx at pinned versions. The `codegraphcontext` MCP starts
+`0.2.41` with pipx at pinned versions. On macOS the shared CodeGraphContext installer also provisions FalkorDB Lite's native OpenMP runtime (`libomp`) through Homebrew, including when CodeGraphContext is already installed. Non-Homebrew and explicitly configured CodeGraphContext installations must provide their own native runtime. The `codegraphcontext` MCP starts
 through `run-autodev-mcp.sh` in the active workspace; its graph database
 persists between turns. Session start indexes and refreshes the active
 checkout's graph (see "CodeGraphContext graph bootstrap"). For code work, agents

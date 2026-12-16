@@ -306,6 +306,7 @@ test(
                 commandInputObservation("catalogue", "validate", command, defaultArguments(command), scope);
             const shared = observe({ ...definition, cacheScope: undefined });
             assert.ok(shared);
+            assert.equal(shared.workspaceRevisionOf, undefined);
             assert.equal(await shared.revision(AbortSignal.timeout(10_000)), null);
             assert.equal(shared.failure?.(), "byte_limit");
 
@@ -319,7 +320,8 @@ test(
             assert.equal(readFileSync(source, "utf8"), "export const value = 1;");
             truncateSync(cachedFile, 1024 ** 3 + 2);
             assert.equal(await privateCache.revision(AbortSignal.timeout(10_000)), before);
-            assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, workspaceDigestFromRevision(before));
+            assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, privateCache.workspaceRevisionOf?.(before));
+            assert.equal(privateCache.workspaceRevisionOf?.(before), workspaceDigestFromRevision(before));
             writeFileSync(source, "export const value = 2;");
             assert.notEqual(await privateCache.revision(AbortSignal.timeout(10_000)), before);
         } finally {

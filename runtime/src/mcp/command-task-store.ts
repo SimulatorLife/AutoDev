@@ -1,15 +1,12 @@
 /**
-The Commands backend's durable MCP task store.
+The Runtime Commands service's durable native MCP task store.
 
-The SDK's in-memory store documents itself as unsuitable for production: it
-loses every task when the process dies. The Commands backend is a child
-process of the gateway, so a Runtime restart -- or a killed backend -- takes
-every running command with it, and an in-memory store answers the next
-question with "not found". "Not found" is not an answer: it leaves the
-caller unable to tell a lost task from a task that never existed.
-
-This store keeps the task lifecycle in the Runtime's own private run
-directory, per role and workspace, and answers a restart honestly:
+The SDK's in-memory store loses every task when its process dies. The
+independently supervised Runtime Commands service instead keeps task records
+in the Runtime's private run directory, scoped by role, workspace and MCP
+session. Reconnecting frontends in one service process share the same store
+and cancellation owner. After a service restart, a task that was still
+running is reconciled as interrupted rather than answered with "not found":
 
 - a task that was still running when its backend ended is reconciled as
   **failed**, with the reason. It is never reported as completed, and its

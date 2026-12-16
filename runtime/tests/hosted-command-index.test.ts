@@ -37,8 +37,14 @@ test("write-ahead submission survives a restart before task acknowledgement and 
     recovered.upsert(working);
     assert.deepEqual(new HostedCommandIndex(file).read().get(original.key), working);
     const result = { content: [{ type: "text", text: "retained result" }] };
-    recovered.settle(working.taskId, result);
+    const originalSettlement = recovered.settle(working, result);
     const settled = new HostedCommandIndex(file);
+    // A late creation or result acknowledgement must not roll terminal
+    // evidence back, renew its TTL, or replace its recorded output.
+    assert.deepEqual(settled.upsert(working), originalSettlement);
+    assert.deepEqual(settled.settle(working, result), originalSettlement);
+    assert.throws(() => settled.settle(working, { content: [{ type: "text", text: "conflict" }] }), /result changed/u);
+    assert.throws(() => settled.settle({ ...working, owner: "foreign" }, result), /identity changed/u);
     assert.deepEqual(settled.read().get(original.key)?.settledResult, result);
     // Reading terminal results is non-destructive across gateway instances.
     assert.deepEqual(new HostedCommandIndex(file).read().get(original.key)?.settledResult, result);
@@ -66,12 +72,12 @@ test("explicit submission identity is scoped, immutable and distinct from a deli
     assert.equal(index.lookupSubmission(key, requestDigest, owner, toolName), undefined);
     index.upsert(original);
     const taskId = original.submissionId!.replaceAll("-", "");
-    index.upsert({ ...original, taskId, status: "working" });
+    const working = index.upsert({ ...original, taskId, status: "working" });
     const result = {
         content: [{ type: "text", text: "terminal result" }],
         structuredContent: { commandId: toolName, status: "succeeded", cleanupVerified: true }
     };
-    index.settle(taskId, result);
+    index.settle(working, result);
     for (let retry = 0; retry < 2; retry++) {
         const recovered = new HostedCommandIndex(file).lookupSubmission(key, requestDigest, owner, toolName);
         assert.equal(recovered?.taskId, taskId);
@@ -131,6 +137,40 @@ test("expired verified results are collectible but unknown settlement cannot exp
     assert.equal(index.read().has(original.key), true);
 });
 
+test("an expired stale observer cannot reconcile a newer submission using the same key", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-stale-submission-"));
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    const original = intent();
+    index.upsert({
+        ...original,
+        taskId: original.submissionId!.replaceAll("-", ""),
+        status: "settled",
+        settledResult: {
+            content: [{ type: "text", text: "verified terminal" }],
+            structuredContent: {
+                commandId: "test",
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false,
+                cleanupVerified: true
+            }
+        }
+    });
+    const replacement = intent(original.key);
+    index.upsert(replacement);
+    assert.deepEqual(
+        index.reconcileNative(original, {
+            recoverHostedTask: () => assert.fail("stale observer cannot access a replacement"),
+            acknowledgeHostedTask: () => assert.fail("stale observer cannot acknowledge a replacement")
+        }),
+        { status: "unavailable" }
+    );
+    assert.deepEqual(index.read().get(original.key), replacement);
+});
+
 test("corrupt, empty and malformed hosted recovery evidence refuses admission without replacing the evidence", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-index-"));
     const file = path.join(root.path, "index.json");
@@ -188,8 +228,19 @@ test("native recovery reconciles a lost creation acknowledgement and completed r
     };
     await owner.storeTaskResult(native.taskId, "completed", result);
     const afterRestart = new HostedCommandIndex(file);
-    const recovered = afterRestart.reconcileNative(afterRestart.read().get(original.key)!, observer);
+    // A terminal result committed by one observer is deliverable even when
+    // the separate native retention acknowledgement fails. A stale observer
+    // can retry storage transfer without re-registering or changing the task.
+    const recovered = afterRestart.reconcileNative(original, {
+        recoverHostedTask: (id, tool) => observer.recoverHostedTask(id, tool),
+        acknowledgeHostedTask: () => {
+            throw new Error("injected acknowledgement failure");
+        }
+    });
     assert.equal(recovered.status, "settled");
+    const recordFile = path.join(taskDirectory, native.taskId + ".json");
+    assert.equal(JSON.parse(readFileSync(recordFile, "utf8")).resultDeliveredAt, undefined);
+    assert.deepEqual(replacement.reconcileNative(original, observer), recovered);
     assert.deepEqual(afterRestart.read().get(original.key)?.settledResult, result);
     assert.equal(afterRestart.read().get(original.key)?.taskId, native.taskId);
     const record = JSON.parse(readFileSync(path.join(taskDirectory, native.taskId + ".json"), "utf8"));

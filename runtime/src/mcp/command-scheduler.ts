@@ -1,12 +1,11 @@
 /**
-One gateway-owned command scheduler. Each submission is an independently
-authorized subscriber; a running execution owns its recovery guard until
-verified settlement. Never use caller-supplied equivalence keys.
+One Runtime Commands service-owned scheduler. Each submission is an
+independently authorized subscriber; a running execution owns its recovery
+guard until verified settlement. Never use caller-supplied equivalence keys.
 */
 import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 
-import { workspaceDigestFromRevision } from "./command-input-revision.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import {
     type CommandInputObservationDiagnostics,
@@ -26,6 +25,12 @@ export interface CommandInputObservation {
   Null means the complete relevant inputs could not be observed.
   */
     revision(signal: AbortSignal): Promise<string | null>;
+    /**
+  Return the workspace digest only when the goal's workspace-only
+  observer can reobserve the relevant workspace and cache inputs.
+  A command may prove execution equivalence without this capability.
+  */
+    workspaceRevisionOf?(revision: string): string | undefined;
     /**
   The workspace entries every revision of this observation leaves out.
   */
@@ -566,7 +571,8 @@ export class CommandScheduler {
             controller.signal,
             observationSignal
         );
-        const workspaceRevision = inputFreshness === "unchanged" && after ? workspaceDigestFromRevision(after) : undefined;
+        const workspaceRevision =
+            inputFreshness === "unchanged" && after ? observer?.request.inputObservation?.workspaceRevisionOf?.(after) : undefined;
         return {
             ...result,
             inputFreshness,

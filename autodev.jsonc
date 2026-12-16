@@ -5,6 +5,18 @@
     "schema": "autodev-workspace-config-v1",
     "commands": {
         "scripts": {
+            "validate:actionlint": {
+                "description": "Validate GitHub workflows with the repository-owned actionlint and embedded shell linter.",
+                "args": [],
+                "executionClass": "validation",
+                "timeoutMs": 120000
+            },
+            "validate:shell": {
+                "description": "Validate repository shell scripts with the repository-owned shell linter.",
+                "args": [],
+                "executionClass": "validation",
+                "timeoutMs": 120000
+            },
             // Materialize this checkout as the live AutoDev installation. The
             // installer writes across the home directory (its runtime homes,
             // agent rules and skills, launch agents, Claude/Gemini/Copilot

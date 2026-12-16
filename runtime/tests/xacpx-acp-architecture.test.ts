@@ -1155,6 +1155,7 @@ test("Codex ACP disables native multi-agent tools and keeps XACPX available", ()
     assert.deepEqual(JSON.parse(spec.env.CODEX_CONFIG!), {
         model: "gpt-6-luna",
         model_reasoning_effort: "high",
+        mcp_optional_startup_grace_ms: 0,
         agents: { enabled: false },
         features: { multi_agent_v2: false }
     });

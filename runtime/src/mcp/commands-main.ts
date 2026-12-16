@@ -46,6 +46,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
+import type { DurableCommandTaskStore } from "./command-task-store.ts";
 import { defaultWorkspaceScriptSources, workspaceScriptCommands } from "./command-scripts.ts";
 import {
     type CommandCatalogue,
@@ -1518,12 +1519,16 @@ export async function startCommandsServer(
         scheduler,
         environment = process.env,
         beginWorkspaceCommand,
-        allowGoalObservation
+        allowGoalObservation,
+        taskStore,
+        registerTaskCancellation
     }: {
         readonly scheduler?: CommandScheduler;
         readonly environment?: NodeJS.ProcessEnv;
         readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
         readonly allowGoalObservation?: (commandId: string) => boolean;
+        readonly taskStore?: DurableCommandTaskStore;
+        readonly registerTaskCancellation?: (taskId: string, cancel: () => Promise<void>) => () => void;
     } = {}
 ): Promise<{
     readonly server: Awaited<ReturnType<typeof createCommandsMcpServer>>;
@@ -1561,6 +1566,8 @@ export async function startCommandsServer(
             currentScripts: resolved.currentScripts,
             startPostSettle: resolved.startPostSettle,
             ...(scheduler && { scheduler }),
+            ...(taskStore && { taskStore }),
+            ...(registerTaskCancellation && { registerTaskCancellation }),
             ...(beginWorkspaceCommand && { beginWorkspaceCommand }),
             ...(allowGoalObservation && { allowGoalObservation })
         });

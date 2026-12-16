@@ -214,6 +214,8 @@ pnpm test
 pnpm run test:host
 ```
 
+Workflow and shell validation use the root's lockfile-managed native linter packages, including embedded workflow shell checks; no global linter installation is required. After dependency installation the checks run offline. See the [workspace-owned validation tools contract](docs/autodev-console-target-state.md#workspace-owned-validation-tools).
+
 Console browser acceptance uses its owning workspace: `pnpm --filter @simulatorlife/autodev-console run test:playtesting:browser` provisions the pinned Chromium revision and runs the same `test:acceptance` script as CI.
 
 Additional architecture and operational documentation:

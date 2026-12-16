@@ -1567,9 +1567,18 @@ test(
     }
 );
 
-test("only a validation command may serve local IPC", () => {
-    const definition = { ...fixture, executionClass: "workspace_mutation", allowsLocalListening: true };
-    assert.throws(() => parseCommandCatalogue({ version: 1, commands: { definition } }), /Only validation commands may serve local IPC/u);
+test("local IPC is an explicit non-Git validation or workspace mutation capability, not an install capability", () => {
+    const definition = { ...fixture, executable: "pnpm", executionClass: "workspace_mutation", concurrency: "exclusive", allowsLocalListening: true };
+    const approved = parseCommandCatalogue({ version: 1, commands: { definition } });
+    assert.equal(approved.commands?.definition?.allowsLocalListening, true);
+    assert.equal(approved.commands?.definition?.executionClass, "workspace_mutation");
+    for (const denied of [
+        { ...definition, executable: "git" },
+        { ...definition, executionClass: "dependency_install" },
+        { ...definition, executionClass: "host_install", hostWriteRoots: [".autodev"] }
+    ]) {
+        assert.throws(() => parseCommandCatalogue({ version: 1, commands: { definition: denied } }), /explicitly approved local IPC/u);
+    }
 });
 
 test("the command profile denies the network, the host and the credentials", () => {
@@ -2457,7 +2466,7 @@ test("the installed catalogue separates universal git commands from reusable too
         Object.entries(autodevProfile)
             .filter(([, definition]) => definition.allowsLocalListening)
             .map(([id]) => id),
-        ["test"]
+        ["test", "build"]
     );
     const effectiveAutodev = resolveProfileCommands(parsed, "autodev");
     assert.deepEqual(Object.keys(effectiveAutodev), [

@@ -565,7 +565,7 @@ export default defineConfig([
 
     /* Lint the lint tooling itself rather than leaving JS config unchecked. */
     {
-        files: ["eslint.config.js", "release.config.js"],
+        files: ["eslint.config.js", "release.config.js", "scripts/*.mjs"],
         ...js.configs.recommended,
         languageOptions: {
             ecmaVersion: 2024,

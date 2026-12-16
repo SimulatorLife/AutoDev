@@ -434,6 +434,9 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                         ...(options.reasoningEffort && {
                             model_reasoning_effort: options.reasoningEffort
                         }),
+                        // Await the role's MCP inventory before the first turn.
+                        // A short optional startup grace can omit XACPX on a loaded host.
+                        mcp_optional_startup_grace_ms: 0,
                         // Keep native delegation disabled even if the model selects V2.
                         agents: { enabled: false },
                         features: { multi_agent_v2: false }

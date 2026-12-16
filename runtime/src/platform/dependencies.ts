@@ -200,6 +200,25 @@ export function installCocoIndex(options = resolveDependencyOptions(), dependenc
     return dependencies.run(pipx, ["install", options.cocoindexPackage], nativeBuildEnvironment(dependencies));
 }
 
+/**
+FalkorDB Lite loads the OpenMP runtime on macOS. Provision the native
+library through the same host installer used by local and CI installations.
+Custom CodeGraphContext binaries remain the operator's responsibility.
+*/
+function ensureFalkorRuntime(dependencies: DependencyDependencies): number {
+    if (dependencies.platform !== "darwin") return 0;
+    const brew = dependencies.commandPath("brew");
+    if (!brew) {
+        writeErrorLine("FalkorDB Lite requires libomp on macOS; ensure it is available if using a non-Homebrew installation.");
+        return 0;
+    }
+    const { command, args } = homebrewInvocation(brew, ["list", "--versions", "libomp"], dependencies);
+    if (dependencies.capture(command, args)) return 0;
+    const install = homebrewInvocation(brew, ["install", "libomp"], dependencies);
+    writeErrorLine("installing FalkorDB Lite's macOS OpenMP runtime with Homebrew (libomp)");
+    return dependencies.run(install.command, install.args);
+}
+
 export function installCodeGraphContext(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
     if (options.skipCodeGraphContext) {
         writeErrorLine("skipping CodeGraphContext installation (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)");
@@ -213,6 +232,8 @@ export function installCodeGraphContext(options = resolveDependencyOptions(), de
         }
         fail(`CodeGraphContext executable is missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`);
     }
+    const nativeStatus = ensureFalkorRuntime(dependencies);
+    if (nativeStatus !== 0) return nativeStatus;
     const existing = dependencies.commandPath("codegraphcontext");
     if (existing) {
         writeErrorLine(`ok CodeGraphContext executable (${existing})`);

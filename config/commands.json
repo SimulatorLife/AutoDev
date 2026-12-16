@@ -757,6 +757,7 @@
                 "timeoutMs": 900000,
                 "executionClass": "workspace_mutation",
                 "concurrency": "exclusive",
+                "allowsLocalListening": true,
                 "selectors": {
                     "workspaces": {
                         "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
@@ -765,7 +766,7 @@
                 }
             },
             "knip": {
-                "description": "Analyze the project for unused files, exports and dependencies with its Knip configuration. Uses the `knip` or `knip:production` package script; `workspaces` limits the analysis to selected packages.",
+                "description": "Analyze unused files, exports and dependencies with the project's Knip configuration. Uses the repository's Knip scripts or shared scoped-check runner; `workspaces` limits analysis to selected packages.",
                 "executable": "pnpm",
                 "args": [
                     {
