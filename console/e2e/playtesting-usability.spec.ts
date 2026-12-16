@@ -288,7 +288,9 @@ test("visual Play can Watch its exact pending session after a refreshed active-r
     const unavailable = await request.post(`${FIXTURE_BASE_URL}/fixture/readiness?unavailable=on`);
     expect(unavailable.ok()).toBe(true);
     // Run receipts remain readable even when the episode store is unavailable.
-    const activeRuns = await request.get(`${FIXTURE_BASE_URL}/control/playtesting/runs?workspaceId=${encodeURIComponent(FIXTURE_WORKSPACE_ID)}`);
+    const activeRuns = await request.post(`${FIXTURE_BASE_URL}/control/operations/playtesting/activeRuns`, {
+        data: { workspaceId: FIXTURE_WORKSPACE_ID }
+    });
     expect(activeRuns.ok()).toBe(true);
     expect(await activeRuns.text()).toContain(expectedEpisodeId);
 
@@ -760,11 +762,11 @@ test("approved run start, automatic status watching, and cancellation stay in th
         const response = await fetch(`/api/playtesting/runs/${encodeURIComponent(batchId)}?workspaceId=fixture%2Fgame`);
         const payload = (await response.json()) as {
             readonly kind?: string;
-            readonly data?: { readonly run?: { readonly status?: string } };
+            readonly data?: { readonly status?: string };
         };
         return {
             httpStatus: response.status,
-            runStatus: payload.data?.run?.status
+            runStatus: payload.data?.status
         };
     }, cancelledBatchId);
     expect(confirmedStatus).toEqual({ httpStatus: 200, runStatus: "running" });
@@ -883,7 +885,7 @@ test("a Visual retry after a transient not-found reuses the exact request and re
     expect(firstLaunch.requestId).toBe(requestId);
     const firstCount = await request.get(`${FIXTURE_BASE_URL}/fixture/run-count`);
     expect(await firstCount.json()).toEqual({ count: 1 });
-    const transientNotFound = await request.post(`${FIXTURE_BASE_URL}/fixture/run-by-request-not-found?mode=once`);
+    const transientNotFound = await request.post(`${FIXTURE_BASE_URL}/fixture/run-lookup-not-found?mode=once`);
     expect(transientNotFound.ok()).toBe(true);
 
     await page.reload();

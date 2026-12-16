@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { readRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 
@@ -236,6 +237,29 @@ test("central provider invocations accept target repository and PR number", asyn
     }
 });
 
+test("agent invocation explicitly grants the nested workflow's required token permissions", async () => {
+    const parent = await readWorkflow("agent-invoke.yml");
+    const child = await readWorkflow("agent-02-resolve-merge-conflicts.yml");
+    const permissions = (source: string) => {
+        const lines = source.split("\n");
+        const start = lines.indexOf("permissions:");
+        assert.notEqual(start, -1);
+        const entries: string[] = [];
+        const body = lines.slice(start + 1);
+        for (const line of body) {
+            if (!/^ {2}\S/u.test(line)) break;
+            entries.push(line.trim());
+        }
+        assert.ok(entries.length > 0);
+        return entries.sort(compareStrings);
+    };
+    assert.match(parent, /uses: \.\/\.github\/workflows\/agent-02-resolve-merge-conflicts\.yml/u);
+    assert.deepEqual(permissions(parent), permissions(child));
+    for (const provider of ["claude", "gemini", "minimax", "qwen"]) {
+        assert.deepEqual(permissions(await readWorkflow(`${provider}-invoke.yml`)), permissions(parent), provider);
+    }
+});
+
 test("target-aware reusable workflows use the PAT checkout", async () => {
     const openPr = await readWorkflow("_agent-open-pr-and-ping.yml");
     const invoke = await readWorkflow("agent-invoke.yml");
@@ -336,7 +360,7 @@ test("Console acceptance path filtering handles large diffs and fails open on Gi
             ["failed", "true"]
         ]) {
             await writeFile(output, "");
-            const result = spawnSync("bash", ["-s"], {
+            const result: SpawnSyncReturns<string> = spawnSync("bash", ["-s"], {
                 input: mockGit + block.body,
                 encoding: "utf8",
                 env: {

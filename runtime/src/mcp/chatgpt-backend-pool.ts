@@ -217,7 +217,6 @@ The `_meta` key of a hosted receipt for a command still running.
 */
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
 const MAX_TASK_STATUS_MESSAGE = 1200;
-const HOSTED_CANCEL_TIMEOUT_MS = 35_000;
 
 interface HostedCommandRun {
     readonly status: "working" | "settled";
@@ -1075,11 +1074,12 @@ class PooledBackendController {
         // actively awaiting tasks/result, eagerly collect its result once
         // so goal/attribution evidence settles and the durable recovery index keeps it.
         const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
+        if (isHosted && this.retainHostedTask(backend, task.taskId, pin.owner)) return;
         const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
         if (!hasResultPending && (isHosted || pin.goalCommand || pin.changeCapture) && task.status !== "cancelled") {
             pin.bgSettle = (async () => {
                 try {
-                    const reply = await this.sendRawRequest(
+                    await this.sendRawRequest(
                         backend,
                         TASK_RESULT_METHOD,
                         { taskId: task.taskId },
@@ -1090,10 +1090,6 @@ class PooledBackendController {
                         undefined,
                         pin
                     );
-                    if (isHosted && isRecord(reply.result)) {
-                        const index = this.hostedIndex();
-                        if (index) this.persistHostedResult(index, backend, task.taskId, reply.result);
-                    }
                     await pin.changeCaptureSettlement;
                 } catch {
                     // A background settle must not fail the task that triggered it.
@@ -1265,10 +1261,20 @@ class PooledBackendController {
             this.noteGoalTaskResultUnavailable(pending, "unknown", detail);
             return this.unavailableTaskReply(pending);
         }
+        // Persist the native outcome at the task-result boundary, before
+        // resolving any individual waiter or performing ancillary attribution.
+        if (this.hostedCommandTasks.values().toArray().includes(taskId) && !this.retainHostedTask(pending.backend, taskId, pin.owner)) {
+            return this.unavailableTaskReply(pending);
+        }
+        const envelope = this.taskResultEnvelope(pending, parsed.data);
+        if (!this.hostedCommandTasks.values().toArray().includes(taskId)) this.observeTaskResult(pin, taskId, parsed.data);
+        return envelope;
+    }
+
+    private observeTaskResult(pin: TaskPin, taskId: string, toolResult: JsonRecord): void {
         this.markTaskTerminal(pin);
         if (pin.goalCommand && this.workspaceControl) {
             try {
-                const toolResult = parsed.data;
                 const command = recordGoalCommandResult(
                     this.workspaceControl.goals,
                     pin.invocation.tool,
@@ -1277,16 +1283,14 @@ class PooledBackendController {
                     toolResult.isError === true
                 );
                 pin.goalCommandOutcome = classifyGoalCommandResult(command, toolResult.isError === true);
-                // Keep the correlation while execution settlement is unverified so
-                // a later result read can repair missing or unavailable evidence.
+                // Keep correlation until verified settlement; observation can
+                // be retried without changing execution or delivery ownership.
                 if (command?.cleanupVerified === true || command?.status === "startup_failure") delete pin.goalCommand;
             } catch {
                 // The caller can still fetch its result when the goal store is busy.
             }
         }
-        const envelope = this.taskResultEnvelope(pending, parsed.data);
-        this.settleTaskChangeCapture(pin, taskId, envelope);
-        return envelope;
+        this.settleTaskChangeCapture(pin, taskId, { jsonrpc: "2.0", result: toolResult });
     }
 
     private taskStatusReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): JsonRecord {
@@ -1297,6 +1301,9 @@ class PooledBackendController {
             return this.unavailableTaskReply(pending);
         }
         this.observeTask(pending.backend, parsed.data);
+        if (parsed.data.status === "cancelled" && this.hostedCommandTasks.values().toArray().includes(taskId)) {
+            this.retainHostedTask(pending.backend, taskId, pin.owner);
+        }
         if (pin.goalCommand && this.workspaceControl && pin.status === parsed.data.status) {
             try {
                 const outcome = goalTaskOutcome(parsed.data.status);
@@ -1466,6 +1473,45 @@ class PooledBackendController {
         this.armIdleTimer();
     }
 
+    /**
+    Complete a lost creation acknowledgement from the authoritative native
+    receipt, never from a notification or a caller-supplied task ID alone.
+    */
+    private recoverHostedCreation(entry: PendingRpc): void {
+        const submissionId = entry.hostedSubmissionId;
+        const tool = entry.taskInvocation?.tool;
+        if (!submissionId || !tool || !entry.backend.hostedRecovery || this.pending.get(entry.internalId) !== entry) return;
+        try {
+            const native = entry.backend.hostedRecovery.recoverHostedTask(submissionId, tool);
+            if (!native || native.admissionPending) return;
+            this.removePending(entry);
+            if (native.notAdmitted) {
+                entry.resolve(errorResponse(entry.clientId, "Native command admission ended before launch.", -32_603));
+                return;
+            }
+            entry.resolve(this.createTaskReply(entry, { jsonrpc: "2.0", result: { task: native.task } }));
+        } catch (error) {
+            // If the authoritative read failed, keep the admission pending.
+            // If processing an already recovered receipt failed, settle the
+            // waiter while retaining the durable admission fence.
+            if (!this.pending.has(entry.internalId)) entry.reject(new Error(errorMessage(error)));
+        }
+    }
+
+    private handleTaskNotification(backend: LiveBackend, message: JsonRecord): void {
+        const parsed = TaskStatusNotificationSchema.safeParse(message);
+        if (message.jsonrpc !== "2.0" || !parsed.success) return;
+        const task = parsed.data.params;
+        if (!this.taskPins.has(task.taskId)) {
+            const creation = this.pending
+                .values()
+                .find((entry) => entry.backend === backend && entry.hostedSubmissionId?.replaceAll("-", "") === task.taskId);
+            if (creation) this.recoverHostedCreation(creation);
+        }
+        this.observeTask(backend, task);
+        this.armIdleTimer();
+    }
+
     private handleBackendMessage(backend: LiveBackend, message: JsonRecord | null): void {
         if (!message) return;
         const rawId = message.id;
@@ -1486,11 +1532,7 @@ class PooledBackendController {
             } else if (message.method === "notifications/progress") {
                 this.routeProgress(backend, message);
             } else if (message.method === "notifications/tasks/status") {
-                const parsed = TaskStatusNotificationSchema.safeParse(message);
-                if (message.jsonrpc === "2.0" && parsed.success) {
-                    this.observeTask(backend, parsed.data.params);
-                    this.armIdleTimer();
-                }
+                this.handleTaskNotification(backend, message);
             }
             return;
         }
@@ -1642,20 +1684,36 @@ class PooledBackendController {
   created), then wait on its result for what remains of the hosted budget.
 
   A dropped connection only ends the wait; the task and its result stay with
-  the owner for the next identical call. Only an explicit cancellation of the
-  call cancels the task (`handleCancellation`).
+  the owner for the next identical call. Only the explicit tasks/cancel
+  lifecycle operation cancels the task.
   */
-    private persistHostedResult(index: HostedCommandIndex, backend: LiveBackend, taskId: string, result: JsonRecord): void {
-        index.settle(taskId, result);
-        const entry = index
-            .read()
-            .values()
-            .find((record) => record.taskId === taskId && record.status === "settled");
-        if (entry?.submissionId) backend.hostedRecovery?.acknowledgeHostedTask(entry.submissionId, entry.toolName);
+    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string): boolean {
+        try {
+            const index = this.hostedIndex();
+            const recovery = backend.hostedRecovery;
+            const record = index
+                ?.read()
+                .values()
+                .find((entry) => entry.taskId === taskId && entry.owner === owner);
+            if (!index || !recovery || !record) return false;
+            // Only transfer an independently stored native outcome. Never
+            // acknowledge storage transfer based solely on a wire response.
+            const outcome = index.reconcileNative(record, recovery);
+            if (outcome.status !== "settled" || !outcome.entry.settledResult) return false;
+            const pin = this.taskPins.get(taskId);
+            if (pin?.backend === backend && pin.owner === owner) {
+                this.observeTaskResult(pin, taskId, outcome.entry.settledResult);
+            }
+            return true;
+        } catch {
+            // The native store retains an unacknowledged result; callers
+            // can reconcile it later without launching another command.
+            return false;
+        }
     }
 
     private rejoinHostedCommand(index: HostedCommandIndex, persisted: DurableHostedCommandEntry, request: HostedCommandRequest): JsonRecord {
-        const { backend, toolName, id, goalCommand, signal, parameters } = request;
+        const { backend, toolName, id, goalCommand, signal } = request;
         let recovered = persisted;
         if (["preparing", "creating", "working"].includes(persisted.status)) {
             if (!backend.hostedRecovery) return errorResponse(id, "Hosted native recovery is unavailable.", -32_603);
@@ -1669,20 +1727,12 @@ class PooledBackendController {
             }
             recovered = outcome.entry;
             if (outcome.status === "working") {
-                const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments);
-                return {
-                    jsonrpc: "2.0",
-                    id,
-                    result: hostedCommandRunningResult(
-                        toolName,
-                        { status: "working", taskId: recovered.taskId, createdAt: recovered.createdAt },
-                        {
-                            elapsedMs: Math.max(0, Date.now() - recovered.createdAt),
-                            ...(outcome.task.statusMessage !== undefined && { phase: outcome.task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE) }),
-                            ...(deadlineMs !== undefined && { deadlineMs })
-                        }
-                    )
-                };
+                return this.hostedPendingResponse(
+                    request,
+                    recovered.taskId,
+                    recovered.createdAt,
+                    outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE)
+                );
             }
         }
         if (recovered.status !== "settled" || !recovered.settledResult) {
@@ -1691,7 +1741,15 @@ class PooledBackendController {
         if (goalCommand?.isGoalWorkspaceRoot) {
             this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
         }
-        if (recovered.submissionId) backend.hostedRecovery?.acknowledgeHostedTask(recovered.submissionId, toolName);
+        if (recovered.submissionId && backend.hostedRecovery) {
+            // A durable terminal result is already available. Retrying the
+            // internal storage acknowledgement must not gate its delivery.
+            try {
+                backend.hostedRecovery.acknowledgeHostedTask(recovered.submissionId, toolName);
+            } catch {
+                // The unacknowledged native result is still retained.
+            }
+        }
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
         return hostedSettledResponse(id, recovered.settledResult, recovered.taskId, recovered.createdAt);
     }
@@ -1756,43 +1814,51 @@ class PooledBackendController {
         if (!backend.hostedRecovery) return { kind: "reply", response: errorResponse(id, "Hosted native admission identity unavailable.", -32_603) };
         const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments) ?? 900_000;
         const intent = this.prepareHostedCommand(index, key, request, deadlineMs);
-        const created = await this.sendRawRequest(
-            backend,
-            TOOL_CALL_METHOD,
-            { ...parameters, task: {} },
-            id,
-            sessionId,
-            this.toolCallTimeoutMs,
-            owner,
-            undefined,
-            undefined,
-            invocation,
-            goalCommand,
-            changeCapture ?? undefined,
-            intent.submissionId
-        );
-        const receipt = CreateTaskResultSchema.safeParse(created.result);
-        if (!receipt.success) {
-            // A validated invalid-arguments response is a pre-admission rejection.
-            // Retain all ambiguous acknowledgements until independently reconciled.
-            if (isRecord(created.error) && created.error.code === -32_602) {
+        // The capture belongs to the native admission from here, even if
+        // the hosted request returns before its creation acknowledgement.
+        if (changeCapture) changeCapture.handedOff = true;
+        let pin: TaskPin | undefined;
+        try {
+            const created = await this.sendRawRequest(
+                backend,
+                TOOL_CALL_METHOD,
+                { ...parameters, task: {} },
+                id,
+                sessionId,
+                this.toolCallTimeoutMs,
+                owner,
+                undefined,
+                undefined,
+                invocation,
+                goalCommand,
+                changeCapture ?? undefined,
+                intent.submissionId
+            );
+            const receipt = CreateTaskResultSchema.safeParse(created.result);
+            if (!receipt.success) {
+                // Reconcile independently proven non-admission or settlement;
+                // an ambiguous wire response alone cannot authorize a replay.
                 index.reconcileNative(intent, backend.hostedRecovery);
+                return { kind: "reply", response: created };
             }
-            return { kind: "reply", response: created };
+            const taskId = receipt.data.task.taskId;
+            if (taskId !== intent.submissionId?.replaceAll("-", "")) throw new Error("Hosted native task identity did not match submission.");
+            pin = this.taskPins.get(taskId);
+            if (!pin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable", -32_603) };
+            index.upsert({
+                ...intent,
+                taskId,
+                createdAt: pin.createdAt,
+                expiresAt: pin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
+                status: "working"
+            });
+            this.hostedCommandTasks.set(key, taskId);
+            // A command can settle before the creation reply reaches the pool.
+            if (pin.status === "terminal_unknown" || isTerminal(pin.status)) this.retainHostedTask(backend, taskId, owner);
+            return { kind: "created", taskId, pin };
+        } finally {
+            if (!pin && changeCapture) abortChangeAttributionCapture(changeCapture);
         }
-        const taskId = receipt.data.task.taskId;
-        if (taskId !== intent.submissionId?.replaceAll("-", "")) throw new Error("Hosted native task identity did not match submission.");
-        const pin = this.taskPins.get(taskId);
-        if (!pin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable", -32_603) };
-        index.upsert({
-            ...intent,
-            taskId,
-            createdAt: pin.createdAt,
-            expiresAt: pin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
-            status: "working"
-        });
-        this.hostedCommandTasks.set(key, taskId);
-        return { kind: "created", taskId, pin };
     }
 
     private hostedWaitRemaining(startedAt: number): number {
@@ -1830,6 +1896,10 @@ class PooledBackendController {
             changeCapture.handedOff = true;
             abortChangeAttributionCapture(changeCapture);
         };
+        if (persisted?.status === "settled") {
+            discardRejoinCapture();
+            return this.rejoinHostedCommand(index, persisted, request);
+        }
         this.pruneTaskPins();
         const taskId = this.hostedCommandTasks.get(key);
         const pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
@@ -1842,6 +1912,10 @@ class PooledBackendController {
         let creation = this.hostedCommandCreations.get(key);
         if (creation) {
             discardRejoinCapture();
+            const pending = this.pending
+                .values()
+                .find((entry) => entry.backend === backend && entry.hostedSubmissionId === persisted?.submissionId && entry.taskOwner === owner);
+            if (pending?.hostedSubmissionId) this.recoverHostedCreation(pending);
         } else {
             if (persisted) {
                 discardRejoinCapture();
@@ -1873,7 +1947,7 @@ class PooledBackendController {
             );
         }
         const outcome = await creation;
-        if (outcome.kind === "reply") return outcome.response;
+        if (outcome.kind === "reply") return { ...outcome.response, id };
         return this.waitHostedCommand(index, key, request, { taskId: outcome.taskId, pin: outcome.pin, startedAt });
     }
 
@@ -1889,6 +1963,8 @@ class PooledBackendController {
     ): Promise<JsonRecord> {
         const { backend, toolName, id, sessionId, owner, signal, parameters } = request;
         const { taskId, pin, startedAt } = run;
+        const retained = index.read().get(key);
+        if (retained?.status === "settled") return this.rejoinHostedCommand(index, retained, request);
         const budget = new AbortController();
         const timer = setTimeout(() => budget.abort(), this.hostedWaitRemaining(startedAt));
         timer.unref();
@@ -1908,10 +1984,13 @@ class PooledBackendController {
             if (budget.signal.aborted && !signal?.aborted) {
                 return this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage);
             }
-            if (signal?.aborted || !isRecord(reply.result)) return reply;
-            // The native terminal outcome is authoritative. Persist it
-            // before waiting for ancillary attribution or sending a reply.
-            this.persistHostedResult(index, backend, taskId, reply.result);
+            if (signal?.aborted) return reply;
+            if (!isRecord(reply.result)) {
+                const recovered = index.read().get(key);
+                return recovered?.status === "settled" ? this.rejoinHostedCommand(index, recovered, request) : reply;
+            }
+            // The task reply handler has already durably retained the result,
+            // regardless of whether this caller is still waiting.
             if (pin.changeCaptureSettlement && !(await didSettleWithin(pin.changeCaptureSettlement, this.hostedWaitRemaining(startedAt), signal))) {
                 if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
                 return this.hostedPendingResponse(request, taskId, pin.createdAt, "Command result retained; final attribution settlement pending.");
@@ -1919,7 +1998,11 @@ class PooledBackendController {
             await pin.changeCaptureSettlement;
             if (signal?.aborted) return reply;
             this.hostedCommandTasks.delete(key);
-            return hostedSettledResponse(id, reply.result, taskId, pin.createdAt);
+            const settled = index.read().get(key);
+            if (!settled?.settledResult || settled.taskId !== taskId) {
+                return errorResponse(id, "Native command result retention is unverified; retry the same submission.", -32_603);
+            }
+            return hostedSettledResponse(id, settled.settledResult, taskId, pin.createdAt);
         } finally {
             clearTimeout(timer);
         }
@@ -1968,9 +2051,16 @@ class PooledBackendController {
         return new Promise<JsonRecord>((resolve, reject) => {
             const timer = setTimeout(() => {
                 const entry = this.pending.get(internalId);
+                // The outer hosted caller already has a bounded wait. Keep
+                // native admission single-flighted and accept a late receipt
+                // rather than dropping it and allowing the owner to idle-reap.
                 if (!entry) return;
+                if (entry.hostedSubmissionId) {
+                    this.recoverHostedCreation(entry);
+                    return;
+                }
                 this.removePending(entry);
-                if (entry.createsTask && !entry.hostedSubmissionId) this.uncertainTaskBackend = backend;
+                if (entry.createsTask) this.uncertainTaskBackend = backend;
                 if (!entry.cancelled) {
                     backend.send({
                         jsonrpc: "2.0",
@@ -3090,45 +3180,11 @@ tasks its caller created.
             .toArray();
         const [entry] = matches;
         if (!entry || matches.length !== 1) return;
+        // A cancelled RPC (including a hosted result wait) is not a
+        // cancellation of the admitted task. Native creation must still
+        // reconcile its acknowledgement even when the originating RPC ends.
+        if (entry.hostedSubmissionId) return;
         this.cancelPending(entry);
-        // Explicitly cancelling a hosted command call cancels the task serving it.
-        const hosted = entry.method === TASK_RESULT_METHOD && entry.taskId !== undefined ? entry.taskId : undefined;
-        if (hosted === undefined || entry.taskPin === undefined || !this.hostedCommandTasks.values().toArray().includes(hosted)) return;
-        // Keep the durable mapping until the backend acknowledges cancellation
-        // after cleanup. A dropped acknowledgement must not enable another run.
-        void this.sendRawRequest(
-            entry.backend,
-            "tasks/cancel",
-            { taskId: hosted },
-            requestId,
-            sessionId,
-            Math.max(this.requestTimeoutMs, HOSTED_CANCEL_TIMEOUT_MS),
-            entry.taskOwner,
-            undefined,
-            entry.taskPin
-        )
-            .then((reply) => {
-                const task = TaskSchema.safeParse(reply.result);
-                if (!task.success || task.data.taskId !== hosted || task.data.status !== "cancelled") return undefined;
-                const index = this.hostedIndex();
-                const recovery = entry.backend.hostedRecovery;
-                if (!index || !recovery) return undefined;
-                for (const [key, taskId] of this.hostedCommandTasks) {
-                    if (taskId !== hosted) continue;
-                    const record = index.read().get(key);
-                    if (!record || record.taskId !== hosted) continue;
-                    // Cancellation replies are not delivery of the original
-                    // call's result. Retain the native outcome for rejoin,
-                    // including its settlement time and cleanup evidence.
-                    const outcome = index.reconcileNative(record, recovery);
-                    if (outcome.status !== "settled") continue;
-                    this.hostedCommandTasks.delete(key);
-                }
-                return undefined;
-            })
-            .catch(() => {
-                // Unknown cancellation outcome retains the original record.
-            });
     }
 
     handleRequest(

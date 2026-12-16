@@ -680,8 +680,30 @@ print(json.dumps({
 }))
 `;
 
-    const result = spawnSync(installed.python, ["-c", probeScript, base, patchedSchemaPath], { encoding: "utf8" });
-    assert.equal(result.status, 0, `isolated FalkorDB probe failed: ${result.stderr || result.stdout}`);
+    // redislite writes its server log in a separate temporary directory, not
+    // in the worker stderr captured by FalkorDBManager. Keep those files in
+    // the private fixture so a startup failure includes the native cause.
+    const redisTemporaryRoot = join(base, "redis-tmp");
+    mkdirSync(redisTemporaryRoot, { mode: 0o700 });
+    const result = spawnSync(installed.python, ["-c", probeScript, base, patchedSchemaPath], {
+        encoding: "utf8",
+        env: { ...process.env, TMPDIR: redisTemporaryRoot }
+    });
+    if (result.status !== 0) {
+        const redisLogs = readdirSync(redisTemporaryRoot, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => join(redisTemporaryRoot, entry.name, "redis.log"))
+            .filter((log) => existsSync(log))
+            .map((log) => readFileSync(log, "utf8").slice(-8192));
+        const versions = spawnSync(installed.python, ["-m", "pip", "show", "codegraphcontext", "falkordblite", "redis"], {
+            encoding: "utf8"
+        });
+        assert.fail(
+            `isolated FalkorDB probe failed: ${result.stderr || result.stdout}\n` +
+                `Native Redis logs:\n${redisLogs.join("\n") || "No retained Redis log."}\n` +
+                `Installed package versions:\n${versions.stdout || versions.stderr}`
+        );
+    }
     const parsed = JSON.parse(result.stdout.trim()) as {
         repairedStats: { files: number; functions: number; classes: number };
         persistedStats: { files: number; functions: number; classes: number };

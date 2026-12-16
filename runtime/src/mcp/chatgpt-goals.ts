@@ -301,6 +301,12 @@ const observedCheckSchema = z.strictObject({
   */
     workspaceExclusions: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS).optional(),
     stale: z.boolean().default(false),
+    /**
+  A previously verified pass invalidated by a later workspace mutation.
+  It remains stale until an independent observation proves the same input
+  revision. Stale-on-arrival or measured-changed runs never get this flag.
+  */
+    reobservationRequired: z.literal(true).optional(),
     invalidatedAt: z.iso.datetime().nullable().default(null),
     detail: z
         .string()
@@ -1453,16 +1459,14 @@ function latestGoalChecks(checks: readonly ChatgptGoalObservedCheck[]): Map<stri
 }
 
 /**
-Only current passing runs with observed workspace inputs can back a goal's
-completion. Superseded runs must not trigger additional filesystem scans.
+Only current or independently reobservable passing runs with verified
+workspace inputs need a completion observation. Superseded runs never
+trigger additional filesystem scans.
 */
 export function goalChecksRequiringRevision(goal: Pick<ChatgptGoal, "observedChecks">): ChatgptGoalObservedCheck[] {
     return latestGoalChecks(goal.observedChecks)
         .values()
-        .filter(
-            (check) =>
-                check.source === "gateway_command" && check.outcome === "passed" && !isGoalCheckStale(check) && check.workspaceRevision !== undefined
-        )
+        .filter((check) => hasVerifiedWorkspaceInputs(check) && (!isGoalCheckStale(check) || check.reobservationRequired === true))
         .toArray();
 }
 
@@ -1475,6 +1479,10 @@ export function goalRevisionObservationSnapshot(goal: Pick<ChatgptGoal, "id" | "
     const checks = latestGoalChecks(goal.observedChecks);
     const ordered = Array.from(checks.values()).sort(compareGoalChecks);
     return sha256Hex(canonical([goal.id, goal.lastWorkspaceMutationAt, ordered]));
+}
+
+function hasVerifiedWorkspaceInputs(check: ChatgptGoalObservedCheck): boolean {
+    return check.source === "gateway_command" && check.outcome === "passed" && check.startedAt !== undefined && check.workspaceRevision !== undefined;
 }
 
 function isGoalCheckStale(check: ChatgptGoalObservedCheck): boolean {
@@ -1542,9 +1550,15 @@ function assertRetainedUserRequirements(goal: Pick<ChatgptGoal, "userRequirement
 }
 
 function invalidateGoalChecks(checks: readonly ChatgptGoalObservedCheck[], invalidatedAt: string, startedBy = Infinity): ChatgptGoalObservedCheck[] {
-    return checks.map((check) =>
-        check.stale || Date.parse(check.startedAt ?? check.observedAt) > startedBy ? check : { ...check, stale: true, invalidatedAt }
-    );
+    return checks.map((check) => {
+        if (check.stale || Date.parse(check.startedAt ?? check.observedAt) > startedBy) return check;
+        return {
+            ...check,
+            stale: true,
+            invalidatedAt,
+            ...(hasVerifiedWorkspaceInputs(check) && { reobservationRequired: true as const })
+        };
+    });
 }
 
 /**
@@ -2049,7 +2063,19 @@ function refreshObservationFreshness(goal: ChatgptGoal, options: ChatgptGoalUpda
             // before reaching the limit. Preserve its measured results,
             // leave unmeasured sets pending reobservation, and hold completion.
             if (isCapacityLimited && !Object.hasOwn(revisions, key)) return check;
-            return check.workspaceRevision === (revisions[key] ?? null) ? check : { ...check, stale: true, invalidatedAt: nowIso };
+            const revision = revisions[key] ?? null;
+            if (revision === check.workspaceRevision) {
+                // Only the trusted, fenced completion path may restore
+                // previously invalidated evidence.
+                if (check.reobservationRequired && options.workspaceRevisionSnapshot !== undefined) {
+                    const { reobservationRequired: _required, ...observed } = check;
+                    return { ...observed, stale: false, invalidatedAt: null };
+                }
+                return check;
+            }
+            if (revision === null && check.reobservationRequired) return check;
+            const { reobservationRequired: _required, ...observed } = check;
+            return { ...observed, stale: true, invalidatedAt: nowIso };
         })
     };
 }

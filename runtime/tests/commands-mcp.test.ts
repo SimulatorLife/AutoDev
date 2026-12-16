@@ -26,7 +26,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, CancelTaskResultSchema, CreateTaskResultSchema, ListTasksResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { z } from "zod";
 
@@ -34,7 +34,7 @@ import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/ch
 import { runWithDependencyState } from "../src/mcp/command-dependency-state.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
-import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
     CommandCatalogueError,
@@ -447,6 +447,80 @@ test("a grant with no launchable command still serves an empty tools/list", asyn
     await client.connect(clientTransport);
     assert.deepEqual(created.commandIds, []);
     assert.deepEqual((await client.listTools()).tools, []);
+});
+
+test("an abandoned native creation RPC leaves its admitted task running until explicit cancellation", { timeout: 10_000 }, async (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "ad-detached-task-"));
+    const taskDirectory = taskDirectoryFixture();
+    const scheduler = new CommandScheduler();
+    const entered = Promise.withResolvers<AbortSignal>();
+    let launches = 0;
+    t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
+        launches++;
+        entered.resolve(request.signal);
+        if (!request.signal.aborted) await once(request.signal, "abort");
+        return {
+            cleanupVerified: true,
+            result: {
+                commandId: request.commandId,
+                status: "cancelled",
+                exitCode: null,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false
+            }
+        };
+    });
+    const created = createCommandsMcpServer({
+        role: "worker",
+        workspaceId: null,
+        catalogue: parseCommandCatalogue({ version: 1, commands: { test: fixture } }),
+        scope: scopeFixture(root),
+        taskDirectory,
+        scheduler,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => inertLease()
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "detached-task-test", version: "1" });
+    try {
+        const send = serverTransport.send.bind(serverTransport);
+        t.mock.method(serverTransport, "send", async (...args: Parameters<typeof send>) => {
+            const message = args[0];
+            // Fault injection: the admission was durable but its response never
+            // reached the client. Leave every other protocol message intact.
+            if ("result" in message && CreateTaskResultSchema.safeParse(message.result).success) return;
+            await send(...args);
+        });
+        await created.server.connect(serverTransport);
+        await client.connect(clientTransport);
+        const cancellation = new AbortController();
+        const submission = client.request({ method: "tools/call", params: { name: "test", arguments: {}, task: {} } }, CreateTaskResultSchema, {
+            signal: cancellation.signal
+        });
+        const rejected = assert.rejects(submission);
+        const executionSignal = await entered.promise;
+        cancellation.abort();
+        await rejected;
+        const { tasks } = await client.request({ method: "tasks/list", params: {} }, ListTasksResultSchema);
+        assert.equal(tasks.length, 1);
+        assert.equal(tasks[0]!.status, "working");
+        assert.equal(executionSignal.aborted, false);
+        const taskId = tasks[0]!.taskId;
+        const cancelled = await client.request({ method: "tasks/cancel", params: { taskId } }, CancelTaskResultSchema);
+        assert.equal(cancelled.status, "cancelled");
+        assert.equal(executionSignal.aborted, true);
+        const result = await client.request({ method: "tasks/result", params: { taskId } }, CallToolResultSchema);
+        assert.partialDeepStrictEqual(result.structuredContent, { status: "cancelled", cleanupVerified: true });
+        assert.equal(launches, 1);
+    } finally {
+        await created.close();
+        await client.close();
+        await scheduler.close();
+        rmSync(root, { recursive: true, force: true });
+        rmSync(taskDirectory, { recursive: true, force: true });
+    }
 });
 
 test(
@@ -2814,15 +2888,16 @@ test("typecheck resolves changed paths to their packages plus dependents and the
     }
 });
 
-test("Knip invocations use the matching package script for each analysis mode", () => {
+test("Knip invocations use the matching package script or scoped runner for each analysis mode", () => {
     const commands = installedCommands();
     const workspace = selectorWorkspace();
     try {
         for (const [input, expected] of [
             [{}, ["run", "knip"]],
             [{ production: true }, ["run", "knip:production"]],
-            [{ workspaces: ["lib"] }, ["run", "knip", "--", "--workspace=lib"]],
-            [{ workspaces: ["lib"], production: true }, ["run", "knip:production", "--", "--workspace=lib"]]
+            [{ workspaces: ["lib"] }, ["run", "check:scoped", "--", "knip", "--workspace=lib"]],
+            [{ workspaces: ["lib"], production: true }, ["run", "check:scoped", "--", "knip", "--production", "--workspace=lib"]],
+            [{ workspaces: ["."] }, ["run", "check:scoped", "--", "knip", "--workspace=."]]
         ] as const) {
             assert.deepEqual(resolveCommandInvocation(commands.knip!, input, workspace).argv, expected);
         }

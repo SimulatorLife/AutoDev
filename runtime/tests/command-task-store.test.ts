@@ -63,6 +63,26 @@ test("the task store isolates explicit and absent transport sessions", async () 
     }
 });
 
+test("only explicit task augmentation detaches execution from the request, including an empty task object", async () => {
+    const directory = directoryFixture();
+    try {
+        const store = new DurableCommandTaskStore({ directory, authorize: () => {} });
+        const synchronous = await store.createTask({ ttl: 600_000 }, 1, request);
+        const explicit = await store.createTask({ ttl: 600_000 }, 2, { ...request, params: { ...request.params, task: {} } });
+        assert.equal(store.isDetachedTask(synchronous.taskId), false);
+        assert.equal(store.isDetachedTask(explicit.taskId), true);
+        const submissionId = randomUUID();
+        store.prepareHostedSubmission(submissionId, "test");
+        store.registerHostedSubmission(3, submissionId);
+        const hosted = await store.createTask({ ttl: 600_000 }, 3, request);
+        assert.equal(store.isDetachedTask(hosted.taskId), true);
+        const sibling = new DurableCommandTaskStore({ directory, authorize: () => {} });
+        assert.throws(() => sibling.isDetachedTask(explicit.taskId), /another backend/u);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test("a finished task keeps its result when the backend that ran it is gone", async () => {
     const directory = directoryFixture();
     try {

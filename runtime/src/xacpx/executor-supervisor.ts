@@ -401,6 +401,7 @@ function supervise(): void {
     let isStarted = false;
     let isStopping = false;
     let specializedSignal: "SIGTERM" | "SIGINT" | "SIGHUP" | null = null;
+    let isGracefulStopRequested = false;
     const startupCancellation = new AbortController();
     let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
     let settlement: Promise<void> | undefined;
@@ -454,7 +455,10 @@ function supervise(): void {
                 try {
                     // A native CLI may flush its output on termination. Retain
                     // ownership during this bounded grace, then reap descendants.
-                    if (isSpecialized && specializedSignal && executor.isAlive()) {
+                    // On launcher loss, keep the root alive until process-tree
+                    // cleanup has observed its descendants. Signalling it first
+                    // can orphan a newly detached child before the first poll.
+                    if (isSpecialized && isGracefulStopRequested && specializedSignal && executor.isAlive()) {
                         executor.child.kill(specializedSignal);
                         await Promise.race([executor.exited, delay(3000, undefined, { ref: false })]);
                     }
@@ -470,12 +474,15 @@ function supervise(): void {
             })();
         }
     };
-    const interrupt = (signal: "SIGTERM" | "SIGINT" | "SIGHUP"): void => {
-        if (isSpecialized) specializedSignal ??= signal;
+    const interrupt = (signal: "SIGTERM" | "SIGINT" | "SIGHUP", isGraceful = true): void => {
+        if (isSpecialized && specializedSignal === null) {
+            specializedSignal = signal;
+            isGracefulStopRequested = isGraceful;
+        }
         stop();
     };
     const startup = setTimeout(stop, 10_000);
-    process.on("disconnect", () => interrupt("SIGTERM"));
+    process.on("disconnect", () => interrupt("SIGTERM", false));
     process.on("error", stop);
     process.on("SIGTERM", () => interrupt("SIGTERM"));
     process.on("SIGINT", () => interrupt("SIGINT"));

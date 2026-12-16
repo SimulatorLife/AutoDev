@@ -939,8 +939,8 @@ distinct from the input observation capacity defect.
 
 **Incremental coverage follow-up:** The digest cache now also retains
 verified raw directory membership, keyed by full directory stat identity
-and read boundary. The current cache format (3) rejects prior formats
-without a compatibility path. Warm coverage reuses unchanged listings;
+and read boundary. The cache rejects obsolete formats without a
+compatibility path. Warm coverage reuses unchanged listings;
 it still stats every entry, reapplies the approved exclusions, and
 performs the closing metadata verification. Content digests crossing read
 boundaries require an independent successful file open and identity check.
@@ -968,8 +968,32 @@ from older measurements. When capacity is exhausted partway through
 multiple exclusion sets, completed measurements are retained, changed
 measured checks are marked stale, unmeasured checks remain pending
 reobservation and completion remains held. Unknown workspace mutations
-still invalidate conservatively; this does not implement complete
-path-aware mutation invalidation or transitive command input confinement.
+still invalidate conservatively.
+
+**Verified evidence recovery and read-policy audit:** Previously verified
+passing checks invalidated by workspace mutation now retain a durable
+reobservation requirement. They remain stale until the trusted completion
+path independently observes the identical workspace digest under the
+original exclusions and checks the evidence snapshot under the writer
+lock. A missing observation never restores evidence; a measured mismatch
+ends recovery eligibility, and a result that arrived stale is never made
+eligible. This retains unaffected workspace evidence without assuming that
+a mutation was confined to the path the caller named. The current
+workspace-revision contract is unchanged; complete external toolchain and
+persistent-cache generation proof, path-aware mutation invalidation and
+transitive command input confinement remain outstanding.
+
+The current disposable cache format (4) binds read attestations to the
+trusted probe profile (with the execution-private scratch boundary
+normalized), physical read roots, isolated paths and process user/group
+credentials. Each identical file or directory identity retains at most
+eight independently established read attestations. A different policy
+must confirm readability before reusing a content digest, and independently
+enumerate a directory before reusing its listing. Regression coverage
+holds roots and file identity constant while changing policy, confirms
+denial cannot inherit a readable hash, and verifies that alternating two
+readable policies retain warm directory reuse. No completed revision,
+unverified content digest, or previous cache format supplies proof.
 
 The combined observer/scheduler/Commands/goal/CLI-MCP parity suite passed
 142/142 with unchanged inputs; the deployed observer still inspected zero
@@ -981,7 +1005,17 @@ typecheck was blocked by the concurrent workflow validation change
 (`tests/workflows.test.ts:339`, TS7022); the earlier manifest/lockfile
 mismatch was resolved by the concurrent dependency work. Full repository
 regression, production build, host-only confinement and installed goal
-completion qualification remain open.
+completion qualification remain open. Follow-up source regression passed
+143/143 combined tests before the read-policy change, and 82/82 goal and
+observer tests including the read-policy change. Final combined
+qualification passed 145/145 tests (143 Runtime plus two generated
+operation-type tests); scoped lint and formatting passed. The live
+observer completed both coverage passes (100,581 entries each, zero
+persistent-cache entries) but correctly reported changed inputs during
+the concurrent work, so this is successful process/regression evidence,
+not an unchanged-input acceptance receipt. The source cache format is
+not yet independently qualified in the installed gateway. Full typecheck
+continued to report the unrelated workflow-test TS7022 (now line 354).
 Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle

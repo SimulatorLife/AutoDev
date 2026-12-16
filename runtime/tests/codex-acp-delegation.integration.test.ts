@@ -209,12 +209,12 @@ test("[host] pinned Codex ACP hides native delegation from Responses and calls X
         const [request] = responses;
         assert.ok(request, "the adapter must make a Responses request");
         const tools = toolCatalogue(request);
+        const names = toolNames(tools);
         const xacpxNamespace = tools.find(({ name }) => name === TOOL_NAMESPACE);
         assert.ok(
             xacpxNamespace?.tools?.some(({ name }) => name === TOOL_NAME),
-            scenario + ": missing XACPX tool"
+            `${scenario}: missing XACPX tool; advertised names: ${JSON.stringify(names)}; adapter stderr: ${stderr}`
         );
-        const names = toolNames(tools);
         assert.equal(names.includes("multi_agent_v1"), scenario === "native-v1", JSON.stringify(names));
         assert.equal(names.includes("collaboration"), scenario === "native-v2", JSON.stringify(names));
         assert.equal(names.includes("spawn_agent"), !isManaged, JSON.stringify(names));

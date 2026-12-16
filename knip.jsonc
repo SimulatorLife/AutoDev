@@ -28,14 +28,8 @@
             // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
             // through runtime/package.json with createRequire.
             "ignoreDependencies": ["@jackwener/opencli"],
-            // Binaries this workspace does not provide: system tools installed
-            // outside pnpm, and the Console workspace's Playwright CLI. The
-            // acceptance workflow runs that CLI from the repository root, where
-            // only the Console workspace declares @playwright/test. A whole-
-            // repository analysis resolves the binary to the Console workspace
-            // and never reports it; an analysis scoped to the root cannot see
-            // that workspace, so the root has to say the binary is not its own.
-            "ignoreBinaries": ["actionlint", "shellcheck", "playwright"]
+            // System workflow and shell linters pending workspace-owned qualification.
+            "ignoreBinaries": ["actionlint", "shellcheck"]
         },
         "console": {
             // Playwright config reserves temporary local ports during import.

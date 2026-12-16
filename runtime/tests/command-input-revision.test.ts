@@ -50,7 +50,8 @@ function runProbe(
     maxBytes = 100_000,
     generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = [],
     probe = COMMAND_INPUT_PROBE,
-    readRoots: readonly string[] = []
+    readRoots: readonly string[] = [],
+    policy = "fixture"
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
     const arguments_ = [
@@ -61,7 +62,7 @@ function runProbe(
         String(maxBytes),
         "60000",
         cacheFile,
-        JSON.stringify(readRoots),
+        JSON.stringify({ roots: readRoots, policy }),
         JSON.stringify(generatedOutputs),
         ...roots
     ];
@@ -417,7 +418,7 @@ const open = (file, ...args) => file === ${JSON.stringify(file)}
     : actualOpen(file, ...args);`
         );
         assert.notEqual(deniedProbe, COMMAND_INPUT_PROBE);
-        const denied = runProbe([workspace], 1000, 100_000, [], deniedProbe);
+        const denied = runProbe([workspace], 1000, 100_000, [], deniedProbe, [], "denied-policy");
         assert.equal(denied.diagnostics.bytesProcessed, 0);
         const readable = runProbe([workspace]);
         assert.notEqual(readable.revision, denied.revision);
@@ -428,11 +429,21 @@ const open = (file, ...args) => file === ${JSON.stringify(file)}
         assert.equal(warm.diagnostics.cacheHits, 1);
         assert.equal(warm.diagnostics.bytesProcessed, 0);
         // A readable hash cannot bypass a later boundary denying that file.
-        const deniedAgain = runProbe([workspace], 1000, 100_000, [], deniedProbe, [workspace]);
+        const deniedAgain = runProbe([workspace], 1000, 100_000, [], deniedProbe, [], "another-denied-policy");
         assert.equal(deniedAgain.revision, denied.revision);
         assert.equal(deniedAgain.diagnostics.cacheHits, 0);
         assert.equal(deniedAgain.diagnostics.directoryListingsReused, 0);
-        assert.equal(runProbe([workspace]).revision, readable.revision);
+        const secondReadable = runProbe([workspace], 1000, 100_000, [], COMMAND_INPUT_PROBE, [], "second-readable-policy");
+        assert.equal(secondReadable.revision, readable.revision);
+        assert.equal(secondReadable.diagnostics.cacheHits, 1);
+        assert.equal(secondReadable.diagnostics.directoryListingsReused, 0);
+        const firstAgain = runProbe([workspace]);
+        assert.equal(firstAgain.revision, readable.revision);
+        assert.equal(firstAgain.diagnostics.directoryListingsReused, 1);
+        const secondAgain = runProbe([workspace], 1000, 100_000, [], COMMAND_INPUT_PROBE, [], "second-readable-policy");
+        assert.equal(secondAgain.revision, readable.revision);
+        assert.equal(secondAgain.diagnostics.directoryListingsReused, 1);
+        assert.equal(secondAgain.diagnostics.bytesProcessed, 0);
     } finally {
         dispose();
     }
@@ -1037,7 +1048,18 @@ test("the probe stops at its own deadline and reports where, before its supervis
         try {
             execFileSync(
                 process.execPath,
-                ["--input-type=module", "--eval", COMMAND_INPUT_PROBE, "1000", "100000", "-1", "", "[]", "[]", workspace],
+                [
+                    "--input-type=module",
+                    "--eval",
+                    COMMAND_INPUT_PROBE,
+                    "1000",
+                    "100000",
+                    "-1",
+                    "",
+                    JSON.stringify({ roots: [], policy: "fixture" }),
+                    "[]",
+                    workspace
+                ],
                 {
                     encoding: "utf8",
                     stdio: ["ignore", "pipe", "pipe"]
@@ -1110,7 +1132,7 @@ test("workspace observation cache merges entries across differing exclusion sets
                     "100000",
                     "5000",
                     cacheFile,
-                    "[]",
+                    JSON.stringify({ roots: [], policy: "fixture" }),
                     JSON.stringify(excluded),
                     workspace
                 ],

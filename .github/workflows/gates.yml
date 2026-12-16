@@ -638,16 +638,14 @@ jobs:
               run: pnpm install --frozen-lockfile
 
             - name: Install the acceptance browser
-              working-directory: console
-              run: pnpm exec playwright install --with-deps chromium
+              run: pnpm --filter @simulatorlife/autodev-console run acceptance:install
 
             - name: Run the Console acceptance
-              working-directory: console
-              run: pnpm exec playwright test --config playwright.config.ts
+              run: pnpm --filter @simulatorlife/autodev-console run test:acceptance
 
             - name: Upload the acceptance evidence
               if: failure()
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: console-acceptance-evidence-${{ github.run_id }}
                   path: |

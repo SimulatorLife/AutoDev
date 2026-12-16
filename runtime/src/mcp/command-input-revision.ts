@@ -186,6 +186,15 @@ function probeDeadlineMs(timeoutMs: number): number {
 }
 
 /**
+Bind cached read attestations to the actual trusted profile, not merely
+its list of allowed roots. Scratch is normalized to the execution's
+private root when constructing the profile identity.
+*/
+function probeReadBoundary(roots: readonly string[], profile: string): string {
+    return JSON.stringify({ roots, policy: createHash("sha256").update(profile).digest("hex") });
+}
+
+/**
 Fixed code passed to the installed Node binary; not a shell and not
 workspace-controlled code. Full content hashes, file identities and a
 second metadata pass prevent reusing a partial or raced observation.
@@ -201,7 +210,7 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
 
-const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readRootsJson, excludedJson, ...roots] = process.argv.slice(1);
+const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readBoundaryJson, excludedJson, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);
 const maxBytes = Number(maxBytesText);
 const startedAt = performance.now();
@@ -273,8 +282,10 @@ async function forEachBounded(entries, concurrency, operation) {
 const HASH_CHUNK_BYTES = 1024 * 1024;
 // This cache is disposable. Only the current format supplies reusable
 // content and directory identities; older records are never interpreted.
-const digestCacheVersion = 3;
-const readableRoots = JSON.parse(readRootsJson).map((root) => {
+const digestCacheVersion = 4;
+const MAX_READ_ATTESTATIONS = 8;
+const readBoundary = JSON.parse(readBoundaryJson);
+const readableRoots = readBoundary.roots.map((root) => {
   try { return realpathSync(root); } catch { return root; }
 });
 const workspaceRoot = roots[0];
@@ -293,8 +304,20 @@ const isolated = excluded.filter((output) => output.kind === "isolated");
 // Directory membership depends on the effective read boundary. Content
 // digests can cross boundaries only after confirming current readability.
 const readScope = createHash("sha256").update(JSON.stringify([
+  readBoundary.policy,
+  process.getuid?.(), process.geteuid?.(), process.getgid?.(), process.getegid?.(),
+  process.getgroups?.().sort((a, b) => a - b),
   readableRoots.slice().sort(), isolated.map((output) => output.file).sort()
 ])).digest("hex");
+
+function validAttestations(scopes) {
+  return Array.isArray(scopes) && scopes.length <= MAX_READ_ATTESTATIONS &&
+    scopes.every((scope) => typeof scope === "string" && /^[a-f0-9]{64}$/u.test(scope));
+}
+
+function attest(scopes = []) {
+  return [...scopes.filter((scope) => scope !== readScope), readScope].slice(-MAX_READ_ATTESTATIONS);
+}
 
 function validateExcluded(output) {
   const segments = path.relative(workspaceRoot, output.file).split(path.sep);
@@ -339,18 +362,18 @@ function readCachedFiles() {
     if (parsed?.version !== digestCacheVersion || !Array.isArray(parsed.files) ||
         !Array.isArray(parsed.directories) || parsed.files.length > 500_000 ||
         parsed.directories.length > 225_000) return;
-    for (const [file, signature, digest, scope] of parsed.files) {
+    for (const [file, signature, digest, scopes] of parsed.files) {
       if (typeof file === "string" && typeof signature === "string" &&
           typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest) &&
-          typeof scope === "string")
-        cachedFiles.set(file, { signature, digest, scope });
+          validAttestations(scopes))
+        cachedFiles.set(file, { signature, digest, scopes });
     }
-    for (const [file, signature, names, scope] of parsed.directories) {
+    for (const [file, signature, names, scopes] of parsed.directories) {
       if (typeof file === "string" && typeof signature === "string" &&
-          typeof scope === "string" && Array.isArray(names) &&
+          validAttestations(scopes) && Array.isArray(names) &&
           names.every((name) => typeof name === "string" && name !== "." &&
             name !== ".." && name.length > 0 && !name.includes(path.sep) && !name.includes("\0")))
-        cachedDirectories.set(file, { signature, names, scope });
+        cachedDirectories.set(file, { signature, names, scopes });
     }
   } catch {
     // A missing or corrupt cache costs time; it cannot supply proof.
@@ -365,9 +388,12 @@ function writeCache() {
     for (const entry of observed) {
       if (entry.regularFile && !entry.deniedFile && /^[a-f0-9]{64}$/u.test(entry.contentDigest)) {
         const existing = cachedFiles.get(entry.file);
-        if (existing?.signature !== entry.signature || existing?.digest !== entry.contentDigest ||
-            existing?.scope !== readScope) {
-          cachedFiles.set(entry.file, { signature: entry.signature, digest: entry.contentDigest, scope: readScope });
+        const sameContent = existing?.signature === entry.signature && existing?.digest === entry.contentDigest;
+        if (!sameContent || !existing.scopes.includes(readScope)) {
+          cachedFiles.set(entry.file, {
+            signature: entry.signature, digest: entry.contentDigest,
+            scopes: attest(sameContent ? existing.scopes : undefined)
+          });
           addedOrUpdated++;
         }
       }
@@ -375,8 +401,13 @@ function writeCache() {
       // recheck succeeded. A partial coverage/hash pass cannot cache it.
       if (entry.membershipVerified && entry.rawNames) {
         const existing = cachedDirectories.get(entry.file);
-        if (existing?.signature !== entry.membershipSignature || existing?.scope !== readScope) {
-          cachedDirectories.set(entry.file, { signature: entry.membershipSignature, names: entry.rawNames, scope: readScope });
+        const sameMembership = existing?.signature === entry.membershipSignature &&
+          (existing.names === entry.rawNames || JSON.stringify(existing.names) === JSON.stringify(entry.rawNames));
+        if (!sameMembership || !existing.scopes.includes(readScope)) {
+          cachedDirectories.set(entry.file, {
+            signature: entry.membershipSignature, names: entry.rawNames,
+            scopes: attest(sameMembership ? existing.scopes : undefined)
+          });
           addedOrUpdated++;
         }
       }
@@ -384,13 +415,13 @@ function writeCache() {
     // An unchanged cache needs no rewrite: every digest was a hit.
     if (addedOrUpdated === 0) return;
     const files = [];
-    for (const [file, { signature, digest, scope }] of cachedFiles) {
-      files.push([file, signature, digest, scope]);
+    for (const [file, { signature, digest, scopes }] of cachedFiles) {
+      files.push([file, signature, digest, scopes]);
       if (files.length >= 500_000) break;
     }
     const directories = [];
-    for (const [file, { signature, names, scope }] of cachedDirectories) {
-      directories.push([file, signature, names, scope]);
+    for (const [file, { signature, names, scopes }] of cachedDirectories) {
+      directories.push([file, signature, names, scopes]);
       if (directories.length >= 225_000) break;
     }
     const compressed = gzipSync(JSON.stringify({ version: digestCacheVersion, files, directories }), { level: 1 });
@@ -520,7 +551,7 @@ async function visit(file, root, hash, inputClass) {
       try {
         const cached = cachedDirectories.get(file);
         const signature = identity(initial);
-        if (cached?.signature === signature && cached.scope === readScope) {
+        if (cached?.signature === signature && cached.scopes.includes(readScope)) {
           entry.rawNames = cached.names;
           directoryListingsReused++;
         } else {
@@ -593,7 +624,7 @@ async function hashFile(entry) {
   // private cache maps exactly that identity to its digest; the recheck pass
   // still proves the identity held to the end.
   const cached = cachedFiles.get(entry.file);
-  if (cached?.signature === entry.signature && cached.scope === readScope) {
+  if (cached?.signature === entry.signature && cached.scopes.includes(readScope)) {
     entry.contentDigest = cached.digest;
     cacheHits++;
     return;
@@ -978,7 +1009,7 @@ function observeWorkspaceRevision(
                         String(limits.maxBytes),
                         String(probeDeadlineMs(limits.timeoutMs)),
                         cache?.file ?? "",
-                        JSON.stringify(readRoots),
+                        probeReadBoundary(readRoots, profile),
                         JSON.stringify(excludedInputs),
                         workspace
                     ],
@@ -1110,7 +1141,7 @@ export function commandInputObservation(
     };
     // What any command of this scope can read: each execution's scratch is a
     // fresh private directory, so no part of the scratch root is readable.
-    const readRoots = JSON.stringify(commandSandboxReadRoots(scope.workspace, "/dev/null", roots[1] ?? "/dev/null", scope.toolchainRoots));
+    const readRoots = commandSandboxReadRoots(scope.workspace, "/dev/null", roots[1] ?? "/dev/null", scope.toolchainRoots);
     const observe = async (
         { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
         signal: AbortSignal
@@ -1125,6 +1156,20 @@ export function commandInputObservation(
             failure,
             diagnostics: observationDiagnostics(purpose, stage, classification, performance.now() - probeStartedAt)
         });
+        const probeDefinition: CommandDefinition = {
+            description: "Observe the command's complete readable input revision",
+            executable: "node",
+            args: [],
+            parameters: {},
+            timeoutMs,
+            executionClass: "validation",
+            concurrency: "read_only",
+            ...(definition.cacheScope && { cacheScope: definition.cacheScope }),
+            ...(definition.isolatedPaths && { isolatedPaths: definition.isolatedPaths })
+        };
+        const prepared = prepareCommand(probeScope, probeDefinition, [], scope.scratch);
+        const profile = prepared.args[1];
+        if (!profile) return failed("execution_identity_unavailable", "execution_identity", "unknown");
         const probeArgv = [
             "--input-type=module",
             "--eval",
@@ -1133,22 +1178,11 @@ export function commandInputObservation(
             String(maxBytes),
             String(probeDeadlineMs(timeoutMs)),
             cache?.file ?? "",
-            readRoots,
+            probeReadBoundary(readRoots, profile),
             JSON.stringify(excludedInputs),
             ...roots
         ];
-        const probeDefinition: CommandDefinition = {
-            description: "Observe the command's complete readable input revision",
-            executable: "node",
-            args: probeArgv,
-            parameters: {},
-            timeoutMs,
-            executionClass: "validation",
-            concurrency: "read_only",
-            ...(definition.cacheScope && { cacheScope: definition.cacheScope }),
-            ...(definition.isolatedPaths && { isolatedPaths: definition.isolatedPaths })
-        };
-        const result = await runApprovedCommand("input_revision", probeDefinition, probeArgv, probeScope, signal);
+        const result = await runApprovedCommand("input_revision", { ...probeDefinition, args: probeArgv }, probeArgv, probeScope, signal);
         if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");
         if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "capacity_limit");
         if (effectiveKey() !== key) return failed("execution_identity_changed", "execution_identity", "filesystem_race");

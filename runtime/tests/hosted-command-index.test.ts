@@ -301,6 +301,27 @@ test("crashes at each pre-admission boundary produce affirmative no-start eviden
     }
 });
 
+test("a terminal native status without a verified result never authorizes hosted settlement or acknowledgement", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-missing-result-"));
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    const original = intent();
+    const submissionId = original.submissionId!;
+    index.upsert(original);
+    const owner = new DurableCommandTaskStore({ directory: path.join(root.path, "tasks"), authorize: () => {} });
+    owner.prepareHostedSubmission(submissionId, "test");
+    owner.registerHostedSubmission("pool:1", submissionId);
+    const task = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+    assert.equal(index.reconcileNative(original, owner).status, "working");
+    // No cancellation handler exists in this fixture, so there is no
+    // independently verified cleanup receipt to transfer.
+    await owner.updateTaskStatus(task.taskId, "cancelled");
+    const record = index.read().get(original.key)!;
+    assert.equal(index.reconcileNative(record, owner).status, "unavailable");
+    assert.equal(index.read().get(original.key)?.status, "working");
+    const native = JSON.parse(readFileSync(path.join(root.path, "tasks", task.taskId + ".json"), "utf8"));
+    assert.equal(native.resultDeliveredAt, undefined);
+});
+
 test("lost cancellation acknowledgement recovers the original verified terminal receipt without replay", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-cancellation-"));
     const file = path.join(root.path, "index.json");

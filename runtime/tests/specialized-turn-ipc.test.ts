@@ -141,8 +141,8 @@ test(
             pids = JSON.parse(await readFile(pidsFile, "utf8")) as number[];
             assert.equal(pids.length, 2);
             assert.ok(pids.every((pid) => isRecordedProcessAlive(pid)));
-            // Allow the independent supervisor to observe the detached child.
-            await delay(500);
+            // Crash as soon as the child exists, without waiting for a
+            // periodic supervisor snapshot to discover the detached process.
             assert.deepEqual(await fixture.reserveWorker("conflict"), { reason: "agent_limit_across_sessions" });
             launcher.kill("SIGKILL");
             await exited;

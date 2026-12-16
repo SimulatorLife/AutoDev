@@ -214,6 +214,8 @@ pnpm test
 pnpm run test:host
 ```
 
+Console browser acceptance uses its owning workspace: `pnpm --filter @simulatorlife/autodev-console run test:playtesting:browser` provisions the pinned Chromium revision and runs the same `test:acceptance` script as CI.
+
 Additional architecture and operational documentation:
 
 - [`docs/README.md`](docs/README.md) — Documentation index and writing rules

@@ -4657,15 +4657,26 @@ test(
             );
             rmSync(hostedRelease);
 
-            // Explicit cancellation settles the original task. Losing the
-            // call's reply does not authorize another command invocation.
+            // Cancelling a wait only abandons the RPC. The original command
+            // remains active until an explicitly authenticated tasks/cancel.
             const beforeCancel = runs();
+            const activeReceipt = await callPrimary(testCall("cancelled"), undefined, { timeout: 30_000 });
+            const activeId = receiptOf(activeReceipt);
             const cancelling = new AbortController();
             const cancelledCall = callPrimary(testCall("cancelled"), undefined, { timeout: 30_000, signal: cancelling.signal });
             void cancelledCall.catch(() => undefined);
-            await delay(1000);
+            await delay(300);
             cancelling.abort();
-            await delay(500);
+            await assert.rejects(cancelledCall);
+            const stillRunning = await callPrimary(testCall("cancelled"), undefined, { timeout: 30_000 });
+            assert.equal(receiptOf(stillRunning), activeId);
+            assert.equal(runs(), beforeCancel + 1);
+            const taskCancellation = await inspector.request(
+                { method: "tasks/cancel", params: { taskId: activeId, _meta: { "openai/session": "command-deadline-conv" } } },
+                CancelTaskResultSchema,
+                { timeout: 30_000 }
+            );
+            assert.equal(taskCancellation.status, "cancelled");
             const cancelledHosted = await settledRun("cancelled");
             assert.partialDeepStrictEqual(cancelledHosted.structuredContent, { commandId: "test", status: "cancelled", cleanupVerified: true });
             const cancelledId = (cancelledHosted.structuredContent as { executionId?: string }).executionId;

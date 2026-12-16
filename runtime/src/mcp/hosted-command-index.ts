@@ -70,22 +70,6 @@ function isNoAdmissionResult(value: unknown): boolean {
     return parsed.success && parsed.data.structuredContent?.status === "startup_failure" && parsed.data.structuredContent.cleanupVerified === true;
 }
 
-function nativeCancellationResult(toolName: string, createdAt: number): JsonRecord {
-    return {
-        isError: true,
-        content: [{ type: "text", text: "The original command task was cancelled." }],
-        structuredContent: {
-            commandId: toolName,
-            status: "cancelled",
-            exitCode: null,
-            durationMs: Math.max(0, Date.now() - createdAt),
-            stdout: "",
-            stderr: "",
-            outputTruncated: false
-        }
-    };
-}
-
 function isRetained(entry: DurableHostedCommandEntry, now: number): boolean {
     if (entry.status === "preparing" || entry.status === "creating" || entry.status === "working" || entry.expiresAt > now) return true;
     // A missing or uncertain settlement must not become permission to
@@ -282,8 +266,12 @@ export class HostedCommandIndex {
         }
         if (!isTerminal(task.status)) return { status: "working", entry: recovered, task };
         const nativeResult = CallToolResultSchema.safeParse(native.result);
-        if (!nativeResult.success && task.status !== "cancelled") return { status: "unavailable" };
-        const result = nativeResult.success ? nativeResult.data : nativeCancellationResult(entry.toolName, createdAt);
+        if (!nativeResult.success) return { status: "unavailable" };
+        const result = nativeResult.data;
+        const command = commandResultSchema.safeParse(result.structuredContent);
+        if (!command.success || command.data.commandId !== entry.toolName || command.data.status === "running") {
+            return { status: "unavailable" };
+        }
         this.settle(task.taskId, result);
         recovery.acknowledgeHostedTask(entry.submissionId, entry.toolName);
         return { status: "settled", entry: { ...recovered, status: "settled", settledResult: result } };

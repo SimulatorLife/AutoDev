@@ -772,12 +772,13 @@
                         "when": ["workspaces"],
                         "args": [
                             "run",
+                            "check:scoped",
+                            "--",
+                            "knip",
                             {
                                 "when": ["production"],
-                                "args": ["knip:production"],
-                                "otherwise": ["knip"]
+                                "args": ["--production"]
                             },
-                            "--",
                             {
                                 "each": "workspaces",
                                 "prefix": "--workspace="

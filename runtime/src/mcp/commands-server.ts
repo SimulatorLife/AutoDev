@@ -587,6 +587,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     let createdTaskId: string | undefined;
                     try {
                         authorize();
+                        // Cancellation before admission is still a request cancellation.
+                        // Once the task exists, its explicit lifecycle owns cancellation.
+                        extra.signal.throwIfAborted();
                         let task;
                         try {
                             task = await extra.taskStore.createTask({
@@ -604,10 +607,13 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                             cancelling: false,
                             done: Promise.resolve(true)
                         };
+                        const detached = store.isDetachedTask(task.taskId);
                         active.set(task.taskId, execution);
                         const abortRequest = (): void => execution.controller.abort();
-                        extra.signal.addEventListener("abort", abortRequest, { once: true });
-                        if (extra.signal.aborted) abortRequest();
+                        if (!detached) {
+                            extra.signal.addEventListener("abort", abortRequest, { once: true });
+                            if (extra.signal.aborted) abortRequest();
+                        }
                         execution.done = (async () => {
                             let isCleanupVerified = false;
                             let lastUpdateAt = 0;
@@ -668,7 +674,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 store.interrupt(task.taskId, "Command subscription could not be settled.");
                                 return isCleanupVerified;
                             } finally {
-                                extra.signal.removeEventListener("abort", abortRequest);
+                                if (!detached) extra.signal.removeEventListener("abort", abortRequest);
                                 active.delete(task.taskId);
                             }
                         })();

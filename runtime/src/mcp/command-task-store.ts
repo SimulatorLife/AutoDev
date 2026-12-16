@@ -281,7 +281,9 @@ export class DurableCommandTaskStore implements TaskStore {
     private readonly ownerStart = observeCurrentOwnerStart();
     // A sibling backend may read durable records, but only this store's
     // own invocations may publish results or acknowledge cancellation.
-    private readonly ownedTasks = new Set<string>();
+    // True means the caller explicitly requested a native task. Implicit
+    // SDK tasks used for synchronous calls remain bound to their RPC.
+    private readonly ownedTasks = new Map<string, boolean>();
     // Populated only by the trusted in-process gateway, never client metadata.
     private readonly hostedSubmissions = new Map<RequestId, string>();
     private readonly ownedPreparations = new Set<string>();
@@ -294,6 +296,14 @@ export class DurableCommandTaskStore implements TaskStore {
         this.maxTasks = options.maxTasks ?? MAX_RETAINED_TASKS;
         ensurePrivateDirectory(this.directory);
         this.reconcile();
+    }
+
+    private notifyTerminal(task: Task): void {
+        try {
+            this.onStatusChange?.(task);
+        } catch {
+            // Notification is best effort; disk state is already durable.
+        }
     }
 
     /**
@@ -627,9 +637,15 @@ export class DurableCommandTaskStore implements TaskStore {
             });
             this.hostedSubmissions.delete(requestId);
             if (submissionId) this.ownedPreparations.delete(submissionId);
-            this.ownedTasks.add(task.taskId);
+            this.ownedTasks.set(task.taskId, submissionId !== undefined || request.params?.task !== undefined);
             return task;
         });
+    }
+
+    isDetachedTask(taskId: string): boolean {
+        this.authorize();
+        if (!this.ownedTasks.has(taskId)) throw new Error("Command task belongs to another backend.");
+        return this.ownedTasks.get(taskId) === true;
     }
 
     getTask(taskId: string, sessionId?: string): Promise<Task | null> {
@@ -684,6 +700,7 @@ export class DurableCommandTaskStore implements TaskStore {
                 expiresAt: terminalExpiry(task.ttl)
             });
             this.ownedTasks.delete(taskId);
+            this.notifyTerminal(task);
         });
     }
 
@@ -719,7 +736,9 @@ export class DurableCommandTaskStore implements TaskStore {
             ...(status === "cancelled" && this.cancel && record.commandId && { result: cancelledResult(record.commandId, task) }),
             expiresAt: isTerminal(status) ? terminalExpiry(task.ttl) : task.ttl === null ? null : Date.now() + task.ttl
         });
-        if (isTerminal(status)) this.ownedTasks.delete(taskId);
+        if (!isTerminal(status)) return;
+        this.ownedTasks.delete(taskId);
+        this.notifyTerminal(task);
     }
 
     /**
@@ -748,11 +767,7 @@ export class DurableCommandTaskStore implements TaskStore {
             expiresAt: terminalExpiry(task.ttl)
         });
         this.ownedTasks.delete(taskId);
-        try {
-            this.onStatusChange?.(task);
-        } catch {
-            // Notification is best effort; disk state is already durable.
-        }
+        this.notifyTerminal(task);
     }
 
     listTasks(cursor?: string, sessionId?: string): Promise<{ tasks: Task[]; nextCursor?: string }> {

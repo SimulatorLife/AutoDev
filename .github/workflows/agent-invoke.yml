@@ -35,6 +35,13 @@ on:
       GH_USER_TOKEN:
         required: true
 
+# Both jobs require the same bounded token permissions, including the
+# nested conflict-resolution workflow call.
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
 concurrency:
   group: '${{ github.workflow }}-invoke-${{ inputs.target_repository }}-${{ inputs.pr_number }}'
   cancel-in-progress: false
@@ -51,11 +58,6 @@ jobs:
       OPENAI_BASE_URL: ${{ inputs.openai_base_url }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'ollama' }}
       NODE_OPTIONS: --disable-warning=ExperimentalWarning
-    permissions:
-      contents: write
-      issues: write
-      pull-requests: write
-
     steps:
       - name: Verify gh CLI available
         run: gh --version

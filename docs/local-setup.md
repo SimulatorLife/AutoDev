@@ -1328,8 +1328,11 @@ the Runtime's pinned `playwright-core` launches, or runs that package's
 `install chromium` when the revision is missing, and `--check` reports whether
 it resolves. Visual playtesting drives this revision, and the Console's
 `@playwright/test` reads the same catalog version, so its browser acceptance
-(`pnpm --filter @simulatorlife/autodev-console test:playtesting:browser`, which
-runs the same install step first) uses it too. A browser left by an earlier
+(`pnpm --filter @simulatorlife/autodev-console run test:playtesting:browser`, which
+runs the same install step first) uses it too. CI provisions browser and OS
+dependencies through the Console-owned `acceptance:install` script and
+runs `test:acceptance` through that same workspace; the local convenience
+script also invokes `test:acceptance` after provisioning. A browser left by an earlier
 Playwright release is never adopted in its place: after a Playwright upgrade,
 run the installer again (or
 `node runtime/src/platform/dependencies.ts install-playwright-chromium`).
