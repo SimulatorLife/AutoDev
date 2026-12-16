@@ -19,7 +19,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { hasModeBits, isPathWithin } from "@simulatorlife/autodev-data/files";
 import type { RoleMcpGrant, RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { parseTomlFile, type TomlTable, type TomlValue } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
@@ -37,7 +37,6 @@ import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import type { ExecutorLaunch } from "../shared/executor-launch.ts";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
 

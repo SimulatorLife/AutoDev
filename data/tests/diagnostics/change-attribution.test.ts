@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -53,6 +53,27 @@ function fileRecord(overrides: Partial<Extract<ChangeAttributionLedgerRecord, { 
         ...overrides
     };
 }
+
+test("the attribution reader rejects multiply linked ledgers on every platform", () => {
+    const { codexHome, cleanup } = writeLedger([fileRecord({})]);
+    try {
+        assert.equal(queryChangeAttribution({ codexHome }).inclusive.distinctFilesTouched, 1);
+        linkSync(path.join(codexHome, "run", "change-attribution.jsonl"), path.join(codexHome, "another-link.jsonl"));
+        assert.equal(queryChangeAttribution({ codexHome }).coverage.status, "unavailable");
+    } finally {
+        cleanup();
+    }
+});
+
+test("the attribution reader rejects a group-readable POSIX ledger", { skip: process.platform === "win32" }, () => {
+    const { codexHome, cleanup } = writeLedger([fileRecord({})]);
+    try {
+        chmodSync(path.join(codexHome, "run", "change-attribution.jsonl"), 0o640);
+        assert.equal(queryChangeAttribution({ codexHome }).coverage.status, "unavailable");
+    } finally {
+        cleanup();
+    }
+});
 
 test("queryChangeAttribution deduplicates direct vs delegated renames and paginates deterministically", () => {
     const { codexHome, cleanup } = writeLedger([

@@ -1,9 +1,9 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { createConnection, type Server, type Socket } from "node:net";
 
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
 import { flockSync } from "fs-ext";
 
-import { hasModeBits } from "./posix-file-mode.ts";
 import { isWindowsNamedPipePath } from "./xacpx-socket-path.ts";
 
 /**

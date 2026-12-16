@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import {
@@ -319,6 +322,52 @@ test(
         } finally {
             if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
             await closed;
+        }
+    }
+);
+
+test(
+    "[host] private launch gate preserves redirected file output and ignored stderr",
+    { timeout: 10_000, skip: typeof process.execve !== "function" },
+    async () => {
+        const directory = mkdtempSync(path.join(tmpdir(), "executor-gate-"));
+        const output = path.join(directory, "stdout");
+        const fd = openSync(output, "w");
+        const gate = observedExecutorGate();
+        const child = spawn(gate.program, gate.args, {
+            env: gate.env,
+            detached: true,
+            stdio: ["ignore", fd, "ignore", "pipe"]
+        });
+        closeSync(fd);
+        const tree = new CommandProcessTree(child.pid);
+        child.stdio[3]!.on("error", () => {});
+        const closed = once(child, "close");
+        child.once("exit", () => tree.markRootExited());
+        try {
+            await observeExecutorGate(tree, () => child.exitCode === null && child.signalCode === null);
+            assert.equal(tree.hasObservedIndependentRoot, true);
+            assert.equal(
+                didReleaseObservedExecutor(
+                    child,
+                    tree,
+                    encodeExecutorLaunch({
+                        program: process.execPath,
+                        args: ["-e", "process.stdout.write(String(process.pid)); process.stderr.write('ignored')"],
+                        env: {}
+                    }),
+                    () => true,
+                    () => {}
+                ),
+                true
+            );
+            assert.deepEqual(await closed, [0, null]);
+            assert.equal(readFileSync(output, "utf8"), String(child.pid));
+            await tree.terminate();
+        } finally {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            await closed;
+            rmSync(directory, { recursive: true, force: true });
         }
     }
 );

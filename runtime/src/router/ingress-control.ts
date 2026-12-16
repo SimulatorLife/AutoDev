@@ -6,12 +6,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, hasModeBits } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import {
     ROUTER_INGRESS_CONTRACT_VERSION,

@@ -4,6 +4,7 @@ A process group is not a lifetime boundary. All command descendants inherit
 the command's Seatbelt profile, regardless of their process group.
 */
 import type { ChildProcess } from "node:child_process";
+import { fstatSync } from "node:fs";
 import { Socket } from "node:net";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -85,13 +86,19 @@ export function observedExecutorGate() {
     };
 }
 
-function setBlockingOutput(stream: NodeJS.WriteStream): void {
+function setBlockingOutput(stream: NodeJS.WriteStream, fd: number): void {
     type BlockingWriteStream = NodeJS.WriteStream & {
         readonly _handle?: { setBlocking(isBlocking: boolean): void };
     };
     const handle = (stream as BlockingWriteStream)._handle;
-    if (typeof handle?.setBlocking !== "function") throw new TypeError("Executor output pipe is unavailable.");
-    handle.setBlocking(true);
+    if (typeof handle?.setBlocking === "function") {
+        handle.setBlocking(true);
+        return;
+    }
+    // Redirected files and /dev/null use synchronous file streams, without
+    // a libuv pipe handle. Only unsupported output descriptors fail closed.
+    const stat = fstatSync(fd);
+    if (!stat.isFile() && !stat.isCharacterDevice()) throw new TypeError("Executor output pipe is unavailable.");
 }
 
 /**
@@ -127,8 +134,8 @@ async function runExecutorGate(): Promise<void> {
         // A fast writer can fill a nonblocking inherited pipe before the
         // supervisor drains its first chunk. Keep backpressure in the child;
         // the supervisor remains responsible for the bounded output limit.
-        setBlockingOutput(process.stdout);
-        setBlockingOutput(process.stderr);
+        setBlockingOutput(process.stdout, 1);
+        setBlockingOutput(process.stderr, 2);
         process.execve(launch.program, [launch.program, ...launch.args], launch.env);
     } finally {
         channel.destroy();

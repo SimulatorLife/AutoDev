@@ -8,8 +8,8 @@ import {
     MAX_ACP_PIN_LEDGER_ENTRIES,
     parseAcpPinLedger
 } from "@simulatorlife/autodev-core";
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
 
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isProcessAlive } from "../shared/subprocess.ts";
 

@@ -560,7 +560,7 @@ function findInstalledCgcVenv(): {
     readonly python: string;
     readonly packageDir: string;
 } | null {
-    const venvRoot = join(homedir(), ".local", "pipx", "venvs", "codegraphcontext");
+    const venvRoot = join(process.env.PIPX_HOME ?? join(homedir(), ".local", "pipx"), "venvs", "codegraphcontext");
     const python = join(venvRoot, "bin", "python");
     const libraryDirectory = join(venvRoot, "lib");
     if (!existsSync(python) || !existsSync(libraryDirectory)) return null;

@@ -9,7 +9,7 @@ double-counting distinct files, and reports explicit coverage and
 partial/unavailable line-measurement semantics.
 */
 
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 
 import {
@@ -34,6 +34,8 @@ import {
     type SessionChangeAttributionReport
 } from "@simulatorlife/autodev-core";
 
+import { hasModeBits } from "../files/posix-file-mode.ts";
+
 const LEDGER_FILENAME = "change-attribution.jsonl";
 const LEDGER_ROTATED_FILENAME = "change-attribution.1.jsonl";
 const MAX_LEDGER_READ_BYTES = 16 * 1024 * 1024;
@@ -53,14 +55,17 @@ function readPrivateLedgerFile(
 ): { readonly status: "ok" | "missing" | "unreadable"; readonly text: string; readonly truncated: boolean } {
     if (!existsSync(file)) return { status: "missing", text: "", truncated: false };
     let descriptor: number;
+    let before: Stats;
     try {
+        before = lstatSync(file);
+        if (!before.isFile()) return { status: "unreadable", text: "", truncated: false };
         descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch {
         return { status: "unreadable", text: "", truncated: false };
     }
     try {
         const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0) {
+        if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || stat.nlink !== 1 || hasModeBits(stat.mode, 0o077)) {
             return { status: "unreadable", text: "", truncated: false };
         }
         const raw = readFileSync(descriptor, "utf8");

@@ -6,8 +6,9 @@ inode survives lost IPC replies and ingress replacement.
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import path from "node:path";
 
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
+
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
-import { hasModeBits } from "./posix-file-mode.ts";
 
 export const MANAGED_TURN_AUTHORIZED = "managed-turn-authorized\n";
 export const MANAGED_TURN_SETTLED = MANAGED_TURN_AUTHORIZED + "managed-turn-settled\n";

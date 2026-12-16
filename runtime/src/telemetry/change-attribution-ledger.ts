@@ -41,10 +41,10 @@ import {
     safeAutoDevelopmentSessionId,
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
 import { runCommand } from "../shared/subprocess.ts";
 import { measureGitCommitDetail } from "./git-change-metrics.ts";

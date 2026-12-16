@@ -50,7 +50,8 @@ confined package manager is told the same number, so it never asks for more
 than the proxy serves.
 */
 export const REGISTRY_PROXY_MAX_ACTIVE_REQUESTS = 8;
-const UPSTREAM_DEADLINE_MS = 120_000;
+export const REGISTRY_PROXY_UPSTREAM_DEADLINE_MS = 120_000;
+export const REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS = REGISTRY_PROXY_UPSTREAM_DEADLINE_MS + 5_000;
 
 /**
 The failure a caller sees when the registry's response is larger than the
@@ -203,7 +204,7 @@ function relay(
     // Only the previously validated path is forwarded. No request body,
     // credentials, query string, absolute-form URL or redirects are relayed.
     const target = new URL(options.pathname, options.origin);
-    const deadline = AbortSignal.timeout(UPSTREAM_DEADLINE_MS);
+    const deadline = AbortSignal.timeout(REGISTRY_PROXY_UPSTREAM_DEADLINE_MS);
     const upstream = (options.secure ? httpsRequest : httpRequest)(
         target,
         {
@@ -330,7 +331,11 @@ export async function startRegistryProxy(options: RegistryProxyOptions): Promise
         response.once("close", () => {
             active -= 1;
         });
-        response.setTimeout(30_000, () => response.destroy());
+        // Metadata is buffered until URL rewriting finishes, so the client sees no
+        // body while the upstream response is being read. Keep this idle timeout
+        // beyond the upstream deadline so a slow metadata response is not cut off
+        // while the proxy is still receiving it.
+        response.setTimeout(REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS, () => response.destroy());
         const address = server.address();
         const port = typeof address === "object" && address ? address.port : 0;
         const endpoint = `http://127.0.0.1:${port}`;

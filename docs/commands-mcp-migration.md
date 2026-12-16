@@ -1634,7 +1634,9 @@ and a private launch descriptor, not provider or workspace-controlled code.
 Only after root PID/start identity and group ownership are observed may the
 supervisor send a complete bounded launch record. POSIX exec replaces the
 gate with the original executable in the same PID, preserving the approved
-argv, cwd, environment and sandbox. No shell, supervisor IPC or recovery
+argv, cwd, environment and sandbox. Output pipes are placed in blocking
+mode before exec; redirected files and ignored output descriptors remain
+valid synchronous streams. No shell, supervisor IPC or recovery
 descriptor reaches the payload. Missing/incomplete launch records cannot
 execute work. The supervisor may retry initial snapshots before release;
 observation errors after release still require verified settlement or a

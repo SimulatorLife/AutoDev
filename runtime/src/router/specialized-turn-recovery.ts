@@ -8,12 +8,12 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import path from "node:path";
 
 import type { ManagedTurnReservation, ManagedTurnReservations, SpecializedTurnRecoveryReportContract } from "@simulatorlife/autodev-core";
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
 import { type OpencliExecutionLookupResult, verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { MANAGED_TURN_AUTHORIZED, MANAGED_TURN_SETTLED, MANAGED_TURN_UNCERTAIN } from "../shared/managed-turn-receipt.ts";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { ACP_EXECUTOR_SETTLED } from "../xacpx/executor-supervisor.ts";

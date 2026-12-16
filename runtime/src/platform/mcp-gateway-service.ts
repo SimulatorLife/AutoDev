@@ -17,6 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { z } from "zod";
@@ -57,7 +58,6 @@ import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, mcpGatewayLogsDirectory, readLocalAdmission } from "../shared/local-admission.ts";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";

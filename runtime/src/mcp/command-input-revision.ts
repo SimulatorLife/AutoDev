@@ -8,8 +8,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { hasModeBits } from "@simulatorlife/autodev-data/files";
+
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";

@@ -2,9 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
-
-import { hasModeBits } from "./posix-file-mode.ts";
+import { atomicWriteSync, hasModeBits } from "@simulatorlife/autodev-data/files";
 
 function privateFileStat(file: string) {
     try {

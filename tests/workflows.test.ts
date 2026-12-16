@@ -307,6 +307,15 @@ test("AutoDev CI ships reusable validation profiles separate from consumer targe
     assert.match(gates, /node-version-file: \.node-version/);
 });
 
+test("Gates provisions host test dependencies even when an independent check fails", async () => {
+    const workflow = await readWorkflow("gates.yml");
+    for (const id of ["setup-uv", "install-chromium", "install-codegraphcontext"]) {
+        assert.ok(workflow.includes("id: " + id + "\n              if: ${{ !cancelled() && steps.install.outcome == 'success' }}"));
+        assert.ok(workflow.includes("steps." + id + ".outcome == 'success'"));
+    }
+    assert.match(workflow, /run: node runtime\/src\/platform\/dependencies\.ts install-codegraphcontext/u);
+});
+
 test("AutoDev CI makes actionlint and ShellCheck mandatory", async () => {
     const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
     assert.equal(packageJson.scripts["validate:actionlint"], "actionlint");

@@ -114,6 +114,8 @@ jobs:
             # refuses to analyze with a drifted one, so a runner without `uv` is a
             # runner that cannot run the product's own analysis at all.
             - name: Setup uv
+              id: setup-uv
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               uses: astral-sh/setup-uv@v10.3.2
 
             # The visual browser driver drives a Playwright Chromium. Without one the
@@ -121,8 +123,20 @@ jobs:
             # measure a machine that has no browser rather than a product that
             # works.
             - name: Install the browser the visual driver needs
+              id: install-chromium
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               working-directory: runtime
               run: pnpm exec playwright-core install --with-deps chromium
+
+            # The FalkorDB reload integration uses the same pinned CodeGraphContext
+            # package as the product installer, in a runner-owned pipx environment.
+            - name: Install CodeGraphContext for host integration
+              id: install-codegraphcontext
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+              env:
+                  PIPX_HOME: ${{ runner.temp }}/autodev-pipx
+                  PIPX_BIN_DIR: ${{ runner.temp }}/autodev-pipx-bin
+              run: node runtime/src/platform/dependencies.ts install-codegraphcontext
 
             # The four gates, in the order that fails fastest. Formatting first
             # because it is a second, and the slowest gate is the test suite.
@@ -175,8 +189,9 @@ jobs:
             # Python, Chromium or network. `pnpm test` skips them so it passes inside
             # the Commands sandbox; this lane runs exactly those, unconfined.
             - name: Host integration tests
-              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.setup-uv.outcome == 'success' && steps.install-chromium.outcome == 'success' && steps.install-codegraphcontext.outcome == 'success' }}
               env:
+                  PIPX_HOME: ${{ runner.temp }}/autodev-pipx
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: pnpm run test:host

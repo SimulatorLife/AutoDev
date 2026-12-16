@@ -17,12 +17,11 @@ import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, s
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, hasModeBits, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 import type { SupervisedCommandProgress, SupervisedCommandStart } from "./command-supervisor.ts";
 import {
     type CommandDefinition,
