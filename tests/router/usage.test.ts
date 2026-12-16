@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { createAgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import {
+    doesMatchProjectedAgent,
     emptyUsageBucket,
     extractWorkspaceIdWithAmbiguity,
     formatWorkspaceSkills,
@@ -18,6 +19,7 @@ import {
     UNATTRIBUTED_DIMENSION,
     usageKey,
     usageOrigin,
+    usageSnapshot,
     UsageTracker
 } from "@simulatorlife/autodev-runtime/router/usage";
 
@@ -512,4 +514,82 @@ test("a failed skill read is a skill error, not a use", () => {
     assert.equal(bucket?.skillUses, 0);
     assert.equal(bucket?.skills.get("orchestration")?.uses, 0);
     assert.equal(bucket?.skills.get("orchestration")?.errors, 1);
+});
+test("usageSnapshot counts live agents per dimension key and scopes them by workspace", () => {
+    const activityTracker = createAgentActivityTracker({
+        ttlMs: 60_000,
+        now: () => 1000
+    });
+    const tracker = new UsageTracker({ activityTracker });
+
+    activityTracker.beginRequest("req-snapshot-1", {
+        requestId: "req-snapshot-1",
+        provider: "openai",
+        model: "gpt-4o",
+        role: "explorer",
+        workspace: "RepoX"
+    });
+    activityTracker.beginRequest("req-snapshot-2", {
+        requestId: "req-snapshot-2",
+        provider: "openai",
+        model: "openai/gpt-4o",
+        role: "explorer",
+        workspace: "RepoX"
+    });
+    activityTracker.beginRequest("req-snapshot-3", {
+        requestId: "req-snapshot-3",
+        provider: "anthropic",
+        model: "claude-3-5-sonnet",
+        role: "worker",
+        workspace: "RepoY"
+    });
+    activityTracker.beginRequest("req-snapshot-4", {
+        requestId: "req-snapshot-4",
+        provider: null,
+        model: null,
+        role: null,
+        workspace: "RepoY"
+    });
+
+    const projection = tracker.projectLiveAgents(1000);
+
+    const roleSnapshot = usageSnapshot({ explorer: emptyUsageBucket() }, "role", projection);
+    assert.equal(roleSnapshot.explorer!.active, 2);
+    assert.equal(roleSnapshot.worker!.active, 1);
+    assert.equal(roleSnapshot.unattributed!.active, 1);
+    // The role dimension always reports the orchestrator, live or not.
+    assert.equal(roleSnapshot.orchestrator!.active, 0);
+
+    // A model bucket is keyed by provider and model, and a model that already
+    // carries its provider prefix is not prefixed twice.
+    const modelSnapshot = usageSnapshot({ "openai/gpt-4o": emptyUsageBucket(), unattributed: emptyUsageBucket() }, "model", projection);
+    assert.equal(modelSnapshot["openai/gpt-4o"]!.active, 2);
+    assert.equal(modelSnapshot["anthropic/claude-3-5-sonnet"]!.active, 1);
+    // An agent without a provider contributes to no model bucket, and the
+    // unattributed model bucket is never reported.
+    assert.equal(modelSnapshot.unattributed, undefined);
+
+    const providerSnapshot = usageSnapshot({ openai: emptyUsageBucket() }, "provider", projection);
+    assert.equal(providerSnapshot.openai!.active, 2);
+    assert.equal(providerSnapshot.anthropic!.active, 1);
+
+    // The workspace filter scopes the snapshot to a single workspace.
+    const repositoryX = usageSnapshot({ explorer: emptyUsageBucket() }, "role", projection, { workspace: "RepoX" });
+    assert.equal(repositoryX.explorer!.active, 2);
+    assert.equal(repositoryX.worker, undefined);
+
+    const repositoryY = usageSnapshot({}, "role", projection, { workspace: "RepoY" });
+    assert.equal(repositoryY.worker!.active, 1);
+    assert.equal(repositoryY.unattributed!.active, 1);
+
+    // The matcher answers for one agent and one bucket key at a time.
+    const explorer = projection.allLiveAgents.find((agent) => agent.role === "explorer")!;
+    assert.equal(doesMatchProjectedAgent(explorer, "role", "explorer"), true);
+    assert.equal(doesMatchProjectedAgent(explorer, "role", "worker"), false);
+    assert.equal(doesMatchProjectedAgent(explorer, "provider", "openai"), true);
+    assert.equal(doesMatchProjectedAgent(explorer, "model", "openai/gpt-4o"), true);
+    assert.equal(doesMatchProjectedAgent(explorer, "model", "gpt-4o"), false);
+    assert.equal(doesMatchProjectedAgent(explorer, "workspace", "RepoX"), true);
+    assert.equal(doesMatchProjectedAgent(explorer, "workspace", "RepoY"), false);
+    assert.equal(doesMatchProjectedAgent(explorer, "role", "explorer", { workspace: "RepoY" }), false);
 });

@@ -544,22 +544,33 @@ export function workspaceDimensionBuckets(
 }
 
 /**
-Dimension key a live agent contributes to, or `undefined` when the agent
-carries no value for that dimension. An agent without a provider contributes
-to no provider bucket, and an agent without a provider or a model contributes
-to no model bucket; the remaining dimensions fall back to the unattributed
-key.
+Whether a live agent belongs to the bucket `key` of `dimension`.
 */
-function projectedAgentDimensionKey(agent: ProjectedAgent, dimension: string): string | undefined {
+export function doesMatchProjectedAgent(agent: ProjectedAgent, dimension: string, key: string, extraFilter: Record<string, unknown> = {}): boolean {
+    if (extraFilter.workspace !== undefined) {
+        const wsTarget = extraFilter.workspace ?? UNATTRIBUTED_DIMENSION;
+        const wsAgent = agent.workspace ?? UNATTRIBUTED_DIMENSION;
+        if (wsAgent !== wsTarget) return false;
+    }
+    return projectedAgentDimensionKey(agent, dimension) === key;
+}
+
+/**
+Dimension key a live agent contributes to, or `null` when the agent carries
+no value for that dimension. An agent without a provider contributes to no
+provider bucket, and an agent without a provider or a model contributes to no
+model bucket; the remaining dimensions fall back to the unattributed key.
+*/
+function projectedAgentDimensionKey(agent: ProjectedAgent, dimension: string): string | null {
     if (dimension === "role") return agent.role ?? UNATTRIBUTED_DIMENSION;
     if (dimension === "origin") return agent.origin ?? UNATTRIBUTED_DIMENSION;
-    if (dimension === "provider") return agent.provider ? agent.provider : undefined;
+    if (dimension === "provider") return agent.provider || null;
     if (dimension === "model") {
-        if (!agent.provider || !agent.model) return undefined;
+        if (!agent.provider || !agent.model) return null;
         return agent.model.startsWith(`${agent.provider}/`) ? agent.model : `${agent.provider}/${agent.model}`;
     }
     if (dimension === "workspace") return agent.workspace ?? UNATTRIBUTED_DIMENSION;
-    return undefined;
+    return null;
 }
 
 /**
@@ -574,12 +585,12 @@ function liveAgentDimensionCounts(
     extraFilter: Record<string, unknown> = {}
 ): Map<string, number> {
     const counts = new Map<string, number>();
-    const isWorkspaceScoped = extraFilter.workspace !== undefined;
-    const workspaceTarget = extraFilter.workspace ?? UNATTRIBUTED_DIMENSION;
     for (const agent of agents) {
-        if (isWorkspaceScoped && (agent.workspace ?? UNATTRIBUTED_DIMENSION) !== workspaceTarget) continue;
+        // A live agent belongs to exactly one bucket per dimension: the one
+        // named after the agent itself. The matcher confirms that reading and
+        // applies the workspace filter.
         const key = projectedAgentDimensionKey(agent, dimension);
-        if (key === undefined) continue;
+        if (key === null || !doesMatchProjectedAgent(agent, dimension, key, extraFilter)) continue;
         counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
@@ -606,7 +617,8 @@ function usageSnapshotFromCounts(
     counts: Map<string, number>
 ): Record<string, UsageBucket & { active: number; averageDurationMs: number }> {
     const result: Record<string, UsageBucket & { active: number; averageDurationMs: number }> = {};
-    for (const [key, bucket] of Object.entries(collection ?? {})) {
+    const buckets = Object.entries(collection ?? {});
+    for (const [key, bucket] of buckets) {
         if (key === UNATTRIBUTED_DIMENSION && (dimension === "provider" || dimension === "model")) continue;
         result[key] = {
             ...bucket,
@@ -621,7 +633,8 @@ function usageSnapshotFromCounts(
     }
     // Live keys the telemetry collection does not know yet still belong in the
     // snapshot.
-    for (const [key, active] of counts) {
+    const liveEntries = [...counts];
+    for (const [key, active] of liveEntries) {
         if (Object.hasOwn(result, key)) continue;
         result[key] = { ...emptyUsageBucket(), active, averageDurationMs: 0 };
     }
@@ -634,11 +647,7 @@ export function usageSnapshot(
     projection: LiveAgentsProjection,
     extraFilter: Record<string, unknown> = {}
 ): Record<string, UsageBucket & { active: number; averageDurationMs: number }> {
-    return usageSnapshotFromCounts(
-        collection,
-        dimension,
-        liveAgentDimensionCounts(projection.allLiveAgents, dimension, extraFilter)
-    );
+    return usageSnapshotFromCounts(collection, dimension, liveAgentDimensionCounts(projection.allLiveAgents, dimension, extraFilter));
 }
 
 function withoutActive(bucket: UsageBucket): Omit<UsageBucket, "active"> {
@@ -1383,11 +1392,7 @@ export class UsageTracker {
                         skillUses: bucket.skillUses ?? 0,
                         byRole: usageSnapshotFromCounts(bucket.byRole, "role", liveAgentDimensionCounts(workspaceAgents, "role")),
                         byModel: usageSnapshotFromCounts(bucket.byModel, "model", liveAgentDimensionCounts(workspaceAgents, "model")),
-                        byProvider: usageSnapshotFromCounts(
-                            bucket.byProvider,
-                            "provider",
-                            liveAgentDimensionCounts(workspaceAgents, "provider")
-                        ),
+                        byProvider: usageSnapshotFromCounts(bucket.byProvider, "provider", liveAgentDimensionCounts(workspaceAgents, "provider")),
                         bySkill: isSkillsCapable ? formatWorkspaceSkills(skills) : null
                     }
                 ];
