@@ -79,6 +79,7 @@ import {
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 import { findExecutable } from "../src/shared/executable-path.ts";
+import { pnpmHome } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 
 /**
@@ -1309,7 +1310,12 @@ test("approved catalogue reads reject symlinks, shared hard links and writable m
         assert.throws(() => createApprovedCatalogueGrant(approved), /protected regular file/u);
         rmSync(original);
         const grant = createApprovedCatalogueGrant(approved);
-        chmodSync(approved, 0o666);
+        if (process.platform !== "win32") {
+            chmodSync(approved, 0o666);
+            assert.equal(grant.isAuthorized(), false);
+        }
+        // Content revocation must still work on every platform.
+        writeFileSync(approved, JSON.stringify(catalogue) + "\n");
         assert.equal(grant.isAuthorized(), false);
     } finally {
         rmSync(root, { recursive: true, force: true });
@@ -1811,14 +1817,16 @@ test(
 );
 
 test("trusted executables never resolve out of the workspace", () => {
-    const resolved = resolveTrustedExecutables(["git"]);
-    assert.ok(path.isAbsolute(resolved.executables.git!));
+    // The managed Node binary is available even on hosts without qualified
+    // native Commands execution or a trusted system Git location.
+    const resolved = resolveTrustedExecutables(["node"]);
+    assert.ok(path.isAbsolute(resolved.executables.node!));
     assert.ok(resolved.toolchainRoots.length > 0);
     const filesystemRoot = path.parse(path.resolve("/")).root;
     assert.ok(!resolved.toolchainRoots.includes(filesystemRoot));
-    const partial = resolveTrustedExecutables(["git", "definitely-not-installed-xyz", ".", ".."]);
-    assert.equal(partial.executables.git, resolved.executables.git);
-    assert.deepEqual(Object.keys(partial.executables), ["git"]);
+    const partial = resolveTrustedExecutables(["node", "definitely-not-installed-xyz", ".", ".."]);
+    assert.equal(partial.executables.node, resolved.executables.node);
+    assert.deepEqual(Object.keys(partial.executables), ["node"]);
     assert.deepEqual(partial.toolchainRoots, resolved.toolchainRoots);
 });
 
@@ -3059,7 +3067,7 @@ test("resolveTrustedExecutables admits platform and custom PNPM_HOME subtrees wi
     try {
         const home = path.join(root, "home");
         // 1. Default platform pnpm home (e.g. ~/Library/pnpm on macOS, ~/.local/share/pnpm on Linux)
-        const defaultPnpmHome = path.join(home, process.platform === "darwin" ? "Library/pnpm" : ".local/share/pnpm");
+        const defaultPnpmHome = pnpmHome({ HOME: home }, home);
         mkdirSync(path.join(defaultPnpmHome, "bin"), { recursive: true });
         const globalTargetDirectory = path.join(
             defaultPnpmHome,

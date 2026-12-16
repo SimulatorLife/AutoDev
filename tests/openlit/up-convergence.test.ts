@@ -11,6 +11,12 @@ const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const IMAGE_ID = "sha256:92b0ff83ef1cd99278da42deccec15fb0797620e11a931ced5fa0fae0bcf575b";
 
 /**
+The OTLP receiver token the fixture publishes. The secret file and the key
+file state the same value, the way the real bootstrap does.
+*/
+const STUB_OTLP_API_KEY = "stub-openlit-otlp-api-key-00000000000000000000000000000000";
+
+/**
 The failure Docker Desktop's API proxy produces when the Engine does not
 answer within its 10-second deadline, and the message Compose derives from
 it. The version in the message is the one Compose asked with, and the Engine
@@ -57,7 +63,6 @@ function createFixture(): Fixture {
 
     mkdirSync(join(root, "config", "openlit", "assets"), { recursive: true });
     mkdirSync(join(root, "patches", "openlit"), { recursive: true });
-    mkdirSync(join(root, "console"), { recursive: true });
     mkdirSync(join(root, "scripts", "openlit"), { recursive: true });
 
     writeFileSync(
@@ -75,10 +80,52 @@ function createFixture(): Fixture {
     writeFileSync(join(root, "patches", "openlit", "01-stub.patch"), "stub\n");
 
     copyFileSync(join(repositoryRoot, "scripts", "openlit", "up.sh"), join(root, "scripts", "openlit", "up.sh"));
-    copyFileSync(join(repositoryRoot, "scripts", "openlit", "bootstrap-secrets.sh"), join(root, "scripts", "openlit", "bootstrap-secrets.sh"));
-    copyFileSync(join(repositoryRoot, "scripts", "openlit", "bootstrap-otlp-key.sh"), join(root, "scripts", "openlit", "bootstrap-otlp-key.sh"));
-    chmodSync(join(root, "scripts", "openlit", "bootstrap-secrets.sh"), 0o755);
-    chmodSync(join(root, "scripts", "openlit", "bootstrap-otlp-key.sh"), 0o755);
+
+    // The secret bootstrap only has to publish the files the runner reads,
+    // the way the build step only has to publish the lock file the runner
+    // verifies. Generating, rotating, and persisting secrets is the
+    // bootstrap suite's subject (tests/openlit/bootstrap-secrets.test.ts),
+    // and every scenario here was paying for it with a dozen process
+    // spawns: five random secrets, five reads of the secret file, and a
+    // git lookup, none of which the runner's convergence depends on.
+    writeExecutable(
+        join(root, "scripts", "openlit", "bootstrap-secrets.sh"),
+        `#!/usr/bin/env bash
+set -euo pipefail
+secret_file=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --secret-file) secret_file="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$(dirname "$secret_file")"
+cat > "$secret_file" <<'SECRETS'
+OPENLIT_DB_PASSWORD=stub-openlit-database-password
+AUTODEV_CONTROL_API_TOKEN=stub-autodev-control-api-token
+OPENLIT_OTLP_API_KEY=${STUB_OTLP_API_KEY}
+AUTODEV_OPENLIT_USAGE_TOKEN=stub-autodev-openlit-usage-token
+AUTODEV_PLAYTEST_CONTROL_API_TOKEN=stub-autodev-playtest-control-token
+SECRETS
+chmod 0600 "$secret_file"
+`
+    );
+    writeExecutable(
+        join(root, "scripts", "openlit", "bootstrap-otlp-key.sh"),
+        `#!/usr/bin/env bash
+set -euo pipefail
+key_file=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --key-file) key_file="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$(dirname "$key_file")"
+echo "${STUB_OTLP_API_KEY}" > "$key_file"
+chmod 0600 "$key_file"
+`
+    );
 
     // The build step only has to publish the lock file the runner verifies.
     writeExecutable(

@@ -19,7 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import { commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
-const STORE = path.resolve(import.meta.dirname, "..", "src", "mcp", "command-task-store.ts");
+const STORE = new URL("../src/mcp/command-task-store.ts", import.meta.url).href;
 
 const request = {
     method: "tools/call",
@@ -393,7 +393,11 @@ test("the task store's records are private to their scope", async () => {
         assert.ok(files[0]?.endsWith(".json"));
         const recordFile = path.join(directory, files[0]!);
         assert.ok(existsSync(recordFile));
-        assert.equal(statSync(recordFile).mode & 0o777, 0o600);
+        const stat = statSync(recordFile);
+        assert.ok(stat.isFile());
+        assert.equal(stat.nlink, 1);
+        // Windows reports synthesized POSIX modes; ACL qualification is separate.
+        if (process.platform !== "win32") assert.equal(stat.mode & 0o777, 0o600);
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }

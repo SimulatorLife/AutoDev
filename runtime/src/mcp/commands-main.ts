@@ -144,15 +144,25 @@ directory must also be protected by the Runtime admission boundary.
 */
 const MAX_CATALOGUE_BYTES = 1024 * 1024;
 
+function isSameRegularFile(left: ReturnType<typeof fstatSync>, right: NonNullable<ReturnType<typeof lstatSync>>): boolean {
+    return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
+}
+
 export function readApprovedCatalogue(cataloguePath: string): string {
     if (lstatSync(path.dirname(cataloguePath)).isSymbolicLink()) {
         throw new CommandsAdmissionError("The approved command catalogue directory must not be a symbolic link.");
     }
+    // O_NOFOLLOW is not implemented on Windows. Check the leaf itself and
+    // compare its identity with the opened descriptor on every platform.
+    const before = lstatSync(cataloguePath);
+    if (!before.isFile()) throw new CommandsAdmissionError("The approved command catalogue is not a protected regular file.");
     const descriptor = openSync(cataloguePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
         const stat = fstatSync(descriptor);
+        const current = lstatSync(cataloguePath);
         if (
-            !stat.isFile() ||
+            !isSameRegularFile(stat, before) ||
+            !isSameRegularFile(stat, current) ||
             stat.nlink !== 1 ||
             hasModeBits(stat.mode, 0o022, process.platform) ||
             (process.getuid && stat.uid !== process.getuid())
@@ -473,10 +483,13 @@ interface CommandLeaseSnapshot {
 function readLeaseSnapshot(lockPath: string): CommandLeaseSnapshot | null {
     let descriptor: number | undefined;
     try {
+        const before = lstatSync(lockPath);
+        if (!before.isFile()) return null;
         descriptor = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         const identity = fstatSync(descriptor);
         if (
-            !identity.isFile() ||
+            !isSameRegularFile(identity, before) ||
+            !isSameRegularFile(identity, lstatSync(lockPath)) ||
             identity.nlink !== 1 ||
             hasModeBits(identity.mode, 0o077, process.platform) ||
             (process.getuid && identity.uid !== process.getuid()) ||

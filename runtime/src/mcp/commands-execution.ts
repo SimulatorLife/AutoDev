@@ -395,7 +395,7 @@ export function commandSandboxProfile(
     // and environment file to project them; for it, the workspace is exempt
     // from those denies exactly like its approved roots.
     const hostExempt = hostRoots.length > 0 ? [...hostRoots, workspace] : [];
-    const virtualStore = path.join(workspace, "node_modules", ".pnpm");
+    const virtualStore = path.posix.join(workspace, "node_modules", ".pnpm");
     // Packages can ship literal .env and .npmrc files. Only the canonical
     // generated virtual store of an explicit pnpm install may handle them;
     // project configuration, credential directories and Runtime state stay denied.
@@ -475,7 +475,7 @@ export function commandSandboxProfile(
         ...(options.isolatedPaths?.length
             ? [
                   "(deny file-read-data file-write* " +
-                      options.isolatedPaths.map((isolatedPath) => subtree(path.join(workspace, ...isolatedPath.split("/")))).join(" ") +
+                      options.isolatedPaths.map((isolatedPath) => subtree(path.posix.join(workspace, ...isolatedPath.split("/")))).join(" ") +
                       ")"
               ]
             : [])

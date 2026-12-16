@@ -9,7 +9,7 @@ that an abandoned lease can be told from a live one instead of blocking the
 workspace forever.
 */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
     appendFileSync,
     existsSync,
@@ -32,22 +32,17 @@ import { commandWorkspaceKey, runApprovedCommand } from "../src/mcp/commands-exe
 import { createWorkspaceLease, inspectCommandLeases, inspectCommandWorkspaceActivity, releaseCommandLease } from "../src/mcp/commands-main.ts";
 
 const WORKSPACE_KEY = "workspace-key";
-const PRINTF = realpathSync("/usr/bin/printf");
 
 /**
-A process id that is certainly not running.
-
-`execFileSync` waits for the process it started to exit, so the id it
-reports belongs to a process the operating system has already reaped, and
-macOS does not reuse a process id until it wraps around.
+A process ID from a child that has already exited. Use Node rather than
+a POSIX shell so the portable recovery tests exercise the same fixture
+on all hosts.
 */
 function exitedProcessId(): number {
-    const output = execFileSync("/bin/sh", ["-c", "echo $$; exit 0"], {
-        encoding: "utf8"
-    });
-    const pid = Number(output.trim());
-    assert.ok(Number.isSafeInteger(pid) && pid > 0, "the shell reported no pid");
-    return pid;
+    const result = spawnSync(process.execPath, ["-e", ""]);
+    assert.equal(result.status, 0);
+    assert.ok(Number.isSafeInteger(result.pid) && result.pid > 0);
+    return result.pid;
 }
 
 test("a workspace lease is exclusive across sessions and released on completion", () => {
@@ -401,6 +396,7 @@ test("there is no lease to release for a workspace that holds none", () => {
 });
 
 test("[host] the lease records the command that ran, and the operating system agrees it ran", async () => {
+    const printf = realpathSync("/usr/bin/printf");
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const lease = createWorkspaceLease(root, WORKSPACE_KEY);
@@ -428,8 +424,8 @@ test("[host] the lease records the command that ran, and the operating system ag
                 workspace,
                 scratch,
                 cache,
-                toolchainRoots: [path.dirname(PRINTF)],
-                executables: { printf: PRINTF }
+                toolchainRoots: [path.dirname(printf)],
+                executables: { printf }
             },
             AbortSignal.timeout(30_000),
             (pid) => held.noteCommand(pid)

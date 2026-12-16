@@ -21,6 +21,7 @@ import {
     CONTROL_API_MCP_APPLIED_OPERATION_NAME,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_MODELS_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
@@ -1010,11 +1011,6 @@ function fixtureSearch(rawQuery: string): ControlApiSearchResponse {
 }
 
 /**
-The path of one MCP server's canonical declaration.
-*/
-const MCP_SERVER_ROUTE = /^\/control\/mcps\/([^/]+)$/u;
-
-/**
 The moment the fixture's synthetic applied state was observed.
 */
 const MCP_OBSERVED_AT = "2026-10-22T12:00:00.000Z";
@@ -1297,37 +1293,40 @@ decided on an older declaration is refused. A write that lands moves the
 declaration, applies it, and the Runtime's verdict follows.
 */
 async function didHandleMcpDeclarationWrite(response: ServerResponse, request: IncomingMessage, url: URL): Promise<boolean> {
-    const match = url.pathname.match(MCP_SERVER_ROUTE);
-    if (match === null || request.method !== "PATCH") return false;
-    const server = decodeURIComponent(match[1] ?? "");
+    const operation = CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME;
+    if (url.pathname !== operationPath(operation) || request.method !== "PATCH") return false;
     const body = await readJsonBody(request);
+    const server = body?.name;
     const expectedRevision = body?.expectedRevision;
     const launch = body?.launch;
-    if (typeof expectedRevision !== "string" || !isRecord(launch)) {
-        sendCanonicalSourceError(
+    if (typeof server !== "string" || typeof expectedRevision !== "string" || !isRecord(launch)) {
+        sendOperationFailure(
             response,
-            400,
+            operation,
             "autodev_control_api_invalid_body",
-            "MCP declaration updates require exactly the expected revision and a launch configuration."
+            "MCP declaration updates require exactly the expected revision and a launch configuration.",
+            400
         );
         return true;
     }
     if (expectedRevision !== declarationState.mcp.revision) {
-        sendCanonicalSourceError(
+        sendOperationFailure(
             response,
-            409,
+            operation,
             "autodev_control_mcp_revision_conflict",
-            "The canonical MCP declaration changed since it was loaded."
+            "The canonical MCP declaration changed since it was loaded.",
+            409
         );
         return true;
     }
     const current = declarationState.mcp.declaredServers.find((entry) => entry.name === server);
     if (current === undefined) {
-        sendCanonicalSourceError(
+        sendOperationFailure(
             response,
-            400,
+            operation,
             "autodev_control_mcp_invalid_declaration",
-            `MCP server "${server}" is not declared for the target "codexcli".`
+            `MCP server "${server}" is not declared for the target "codexcli".`,
+            400
         );
         return true;
     }
@@ -1351,7 +1350,7 @@ async function didHandleMcpDeclarationWrite(response: ServerResponse, request: I
         observedGeneration: desiredGeneration,
         converged: true
     };
-    sendJson(response, {
+    sendOperationSuccess(response, operation, {
         schema: "autodev-control-mcp-server-patch-v2",
         name: server,
         target: "codexcli",
@@ -1386,16 +1385,6 @@ function readLaunchArguments(raw: unknown, current: readonly string[]): readonly
         return raw as string[];
     }
     return current;
-}
-
-/**
-A refusal, in the shape the Runtime refuses a request in.
-
-The Console reads the code out of the error, so a refusal that does not
-carry one leaves the Console guessing what happened from the status alone.
-*/
-function sendCanonicalSourceError(response: ServerResponse, status: number, code: string, message: string): void {
-    sendJson(response, { error: { message, type: "autodev_control_api_error", code } }, status);
 }
 
 function page(resource: string, rows: readonly unknown[], total: number) {
@@ -1538,21 +1527,35 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
     }
 }
 
-const approvalPath = `/control/workspaces/${encodeURIComponent(WORKSPACE_ID)}/playtesting-approval`;
-const revokePath = `${approvalPath}/revoke`;
+const APPROVAL_READ_OPERATION = "get-workspace-playtest-approval";
+const APPROVAL_WRITE_OPERATION = "approve-workspace-playtest";
+const APPROVAL_REVOKE_OPERATION = "revoke-workspace-playtest";
+
+function sendWorkspaceApproval(response: ServerResponse, operation: string): void {
+    sendOperationSuccess(response, operation, {
+        schema: "autodev-control-workspace-playtest-approval-v1",
+        workspaceId: WORKSPACE_ID,
+        workspaceEnabled: true,
+        approval: playtestingState.workspaceApproval
+    });
+}
 
 async function approveSyntheticWorkspace(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const body = await readJsonBody(request);
     const limits = body?.limits;
-    if (!body || typeof limits !== "object" || limits === null || Array.isArray(limits)) {
-        response.writeHead(400).end();
+    if (!body || body.workspaceId !== WORKSPACE_ID || !isRecord(limits)) {
+        sendOperationFailure(response, APPROVAL_WRITE_OPERATION, "autodev_control_invalid_operation_input", "Invalid workspace approval.", 400);
         return;
     }
-    const priorRevision = typeof body.expectedRevision === "number" ? body.expectedRevision : 0;
+    const currentRevision = playtestingState.workspaceApproval?.revision ?? null;
+    if (body.expectedRevision !== currentRevision) {
+        sendOperationFailure(response, APPROVAL_WRITE_OPERATION, "autodev_control_playtest_approval_conflict", "The approval revision changed.", 409);
+        return;
+    }
     playtestingState.workspaceApproval = {
         schema: "autodev-workspace-playtest-approval-v2",
         workspaceId: WORKSPACE_ID,
-        revision: priorRevision + 1,
+        revision: Number(currentRevision ?? 0) + 1,
         approvalId: "synthetic-approval-1",
         checkoutRoot: body.checkoutRoot,
         adapterImageDigest: body.adapterImageDigest,
@@ -1570,23 +1573,25 @@ async function approveSyntheticWorkspace(request: IncomingMessage, response: Ser
         revokedBy: null,
         revocationReason: null
     };
-    sendJson(response, {
-        schema: "autodev-control-workspace-playtest-approval-v1",
-        workspaceId: WORKSPACE_ID,
-        workspaceEnabled: true,
-        approval: playtestingState.workspaceApproval
-    });
+    sendWorkspaceApproval(response, APPROVAL_WRITE_OPERATION);
 }
 
 async function revokeSyntheticWorkspace(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const body = await readJsonBody(request);
     if (
         !body ||
+        body.workspaceId !== WORKSPACE_ID ||
         !playtestingState.workspaceApproval ||
         body.approvalId !== playtestingState.workspaceApproval.approvalId ||
         body.expectedRevision !== playtestingState.workspaceApproval.revision
     ) {
-        response.writeHead(409).end();
+        sendOperationFailure(
+            response,
+            APPROVAL_REVOKE_OPERATION,
+            "autodev_control_playtest_approval_conflict",
+            "The approval revision changed.",
+            409
+        );
         return;
     }
     playtestingState.workspaceApproval = {
@@ -1596,34 +1601,24 @@ async function revokeSyntheticWorkspace(request: IncomingMessage, response: Serv
         revokedBy: "synthetic-operator",
         revocationReason: body.reason
     };
-    sendJson(response, {
-        schema: "autodev-control-workspace-playtest-approval-v1",
-        workspaceId: WORKSPACE_ID,
-        workspaceEnabled: true,
-        approval: playtestingState.workspaceApproval
-    });
+    sendWorkspaceApproval(response, APPROVAL_REVOKE_OPERATION);
 }
 
-async function didHandleSyntheticWorkspaceApproval(request: IncomingMessage, response: ServerResponse, pathname: string): Promise<boolean> {
-    if (pathname === revokePath && request.method === "POST") {
+async function didHandleSyntheticWorkspaceApproval(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname === operationPath(APPROVAL_REVOKE_OPERATION) && request.method === "POST") {
         await revokeSyntheticWorkspace(request, response);
         return true;
     }
-    if (pathname !== approvalPath) return false;
-    if (request.method === "GET") {
-        sendJson(response, {
-            schema: "autodev-control-workspace-playtest-approval-v1",
-            workspaceId: WORKSPACE_ID,
-            workspaceEnabled: true,
-            approval: playtestingState.workspaceApproval
-        });
-        return true;
-    }
-    if (request.method === "POST") {
+    if (url.pathname === operationPath(APPROVAL_WRITE_OPERATION) && request.method === "POST") {
         await approveSyntheticWorkspace(request, response);
         return true;
     }
-    response.writeHead(405).end();
+    if (url.pathname !== operationPath(APPROVAL_READ_OPERATION) || request.method !== "GET") return false;
+    if (url.searchParams.get("workspaceId") !== WORKSPACE_ID) {
+        sendOperationFailure(response, APPROVAL_READ_OPERATION, "autodev_control_workspace_unknown", "Unknown workspace.", 404);
+        return true;
+    }
+    sendWorkspaceApproval(response, APPROVAL_READ_OPERATION);
     return true;
 }
 
@@ -1713,20 +1708,21 @@ function actorIdFromRequest(request: IncomingMessage): string {
     return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
 }
 
+const dispatchOperation = "playtesting/dispatchCrossSessionReview";
+const listOperation = "playtesting/listAnalystReviewRuns";
+
 async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    if (url.pathname !== "/control/playtesting/analyses") return false;
-    if (request.method === "POST") {
+    if (url.pathname === operationPath(dispatchOperation) && request.method === "POST") {
         const body = await readJsonBody(request);
         const episodeIds = body?.episodeIds;
         if (
             !body ||
-            body.operation !== "dispatch" ||
+            body.workspaceId !== WORKSPACE_ID ||
             !Array.isArray(episodeIds) ||
             episodeIds.length === 0 ||
             episodeIds.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS ||
             episodeIds.some((id) => typeof id !== "string") ||
-            new Set(episodeIds).size !== episodeIds.length ||
-            url.searchParams.get("workspaceId") !== WORKSPACE_ID
+            new Set(episodeIds).size !== episodeIds.length
         ) {
             response.writeHead(400).end();
             return true;
@@ -1780,30 +1776,26 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
             reviews: []
         };
         syntheticAnalystRuns.set(analysisId, run);
-        sendJson(
-            response,
-            {
-                schema: "autodev-control-playtesting-analysis-v1",
-                operation: "dispatch",
-                workspaceId: WORKSPACE_ID,
-                requested: episodeIds.length,
-                packets,
-                receipts,
-                budget,
-                analysis: {
-                    ...run.run,
-                    status: "running",
-                    finishedAt: null,
-                    reviews: [],
-                    synthesis: null,
-                    error: null
-                }
-            },
-            202
-        );
+        sendOperationSuccess(response, dispatchOperation, {
+            schema: "autodev-control-playtesting-analysis-v1",
+            operation: "dispatch",
+            workspaceId: WORKSPACE_ID,
+            requested: episodeIds.length,
+            packets,
+            receipts,
+            budget,
+            analysis: {
+                ...run.run,
+                status: "running",
+                finishedAt: null,
+                reviews: [],
+                synthesis: null,
+                error: null
+            }
+        });
         return true;
     }
-    if (request.method === "GET") {
+    if (url.pathname === operationPath(listOperation) && request.method === "GET") {
         if (playtestingState.isSyntheticAnalystRunsReadFails) {
             sendJson(
                 response,
@@ -1933,7 +1925,7 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
                 error: null
             };
         });
-        sendJson(response, {
+        sendOperationSuccess(response, listOperation, {
             schema: "autodev-control-playtesting-analyses-v1",
             workspaceId: WORKSPACE_ID,
             runs: playtestingState.isSyntheticAnalystTaskHistoryMissing ? [] : runs,
@@ -1941,8 +1933,7 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
         });
         return true;
     }
-    response.writeHead(405).end();
-    return true;
+    return false;
 }
 
 async function didHandleSyntheticComparisonMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
@@ -3666,7 +3657,7 @@ function didConfigureAgentEnablementFixture(request: IncomingMessage, response: 
 /**
 One workspace's own configuration route.
 */
-const WORKSPACE_CONFIGURATION_ROUTE = /^\/control\/workspaces\/([^/]+)\/([^/]+)$/u;
+const WORKSPACE_CONFIGURATION_OPERATION = "update-workspace-catalog-entry";
 
 /**
 The write to one workspace's canonical configuration.
@@ -3677,42 +3668,38 @@ holds, refuse a write that names a revision the catalog has moved past, and
 answer a write that lands with the catalog's new revision.
 */
 async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const match = url.pathname.match(WORKSPACE_CONFIGURATION_ROUTE);
-    if (match === null || request.method !== "PATCH") return false;
+    if (url.pathname !== operationPath(WORKSPACE_CONFIGURATION_OPERATION) || request.method !== "PATCH") return false;
 
-    const workspaceId = `${decodeURIComponent(match[1] ?? "")}/${decodeURIComponent(match[2] ?? "")}`;
+    const body = await readJsonBody(request);
+    const workspaceId = body?.workspaceId;
     if (workspaceId !== workspaceConfig.id) {
-        sendJson(
+        sendOperationFailure(
             response,
-            {
-                code: "autodev_control_workspace_unknown",
-                message: `Workspace ${workspaceId} is not in the canonical catalog.`
-            },
+            WORKSPACE_CONFIGURATION_OPERATION,
+            "autodev_control_workspace_unknown",
+            `Workspace ${workspaceId} is not in the canonical catalog.`,
             404
         );
         return true;
     }
 
-    const body = await readJsonBody(request);
     const expectedRevision = body?.expectedRevision;
     if (!body || typeof expectedRevision !== "string") {
-        sendJson(
+        sendOperationFailure(
             response,
-            {
-                code: "autodev_control_workspace_invalid_update",
-                message: "The fixture needs an expectedRevision."
-            },
+            WORKSPACE_CONFIGURATION_OPERATION,
+            "autodev_control_workspace_invalid_update",
+            "The fixture needs an expectedRevision.",
             400
         );
         return true;
     }
     if (expectedRevision !== workspaceConfig.revision) {
-        sendJson(
+        sendOperationFailure(
             response,
-            {
-                code: "autodev_control_workspace_revision_conflict",
-                message: "The workspace catalog changed after it was read, so the write was not applied."
-            },
+            WORKSPACE_CONFIGURATION_OPERATION,
+            "autodev_control_workspace_revision_conflict",
+            "The workspace catalog changed after it was read, so the write was not applied.",
             409
         );
         return true;
@@ -3725,12 +3712,11 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
     });
     if ("enabled" in body) {
         if (typeof body.enabled !== "boolean") {
-            sendJson(
+            sendOperationFailure(
                 response,
-                {
-                    code: "autodev_control_workspace_invalid_update",
-                    message: "The fixture needs an enabled boolean."
-                },
+                WORKSPACE_CONFIGURATION_OPERATION,
+                "autodev_control_workspace_invalid_update",
+                "The fixture needs an enabled boolean.",
                 400
             );
             return true;
@@ -3739,12 +3725,11 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
     }
     if ("baseBranch" in body) {
         if (typeof body.baseBranch !== "string" || body.baseBranch.trim() === "") {
-            sendJson(
+            sendOperationFailure(
                 response,
-                {
-                    code: "autodev_control_workspace_invalid_update",
-                    message: "The fixture needs a base branch."
-                },
+                WORKSPACE_CONFIGURATION_OPERATION,
+                "autodev_control_workspace_invalid_update",
+                "The fixture needs a base branch.",
                 400
             );
             return true;
@@ -3753,12 +3738,11 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
     }
     if ("agentRoles" in body) {
         if (body.agentRoles !== null && (!Array.isArray(body.agentRoles) || body.agentRoles.some((role: unknown) => typeof role !== "string"))) {
-            sendJson(
+            sendOperationFailure(
                 response,
-                {
-                    code: "autodev_control_workspace_invalid_update",
-                    message: "The fixture needs a role scope of null or a list of role names."
-                },
+                WORKSPACE_CONFIGURATION_OPERATION,
+                "autodev_control_workspace_invalid_update",
+                "The fixture needs a role scope of null or a list of role names.",
                 400
             );
             return true;
@@ -3774,7 +3758,7 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
     if (isChanged) {
         workspaceConfig.revision = nextWorkspaceRevision(workspaceConfig.revision);
     }
-    sendJson(response, {
+    sendOperationSuccess(response, WORKSPACE_CONFIGURATION_OPERATION, {
         schema: "autodev-control-workspace-patch-v2",
         id: workspaceConfig.id,
         revision: workspaceConfig.revision,
@@ -5232,11 +5216,12 @@ function didHandleFixtureCatalogRoutes(request: IncomingMessage, response: Serve
         didConfigureWorkspaceFixture(request, response, url) ||
         didConfigurePermissionPolicyFixture(request, response, url) ||
         didConfigureCanonicalSourceFixture(request, response, url) ||
-        didHandleRuntimeFixture(request, response, url)
+        didHandleRuntimeFixture(request, response, url) ||
+        didHandleGithubRead(request, response, url)
     )
         return true;
     if (request.method !== "GET") return false;
-    if (didHandleGithubRead(request, response, url) || didHandleEvaluationsRead(url, response)) return true;
+    if (didHandleEvaluationsRead(url, response)) return true;
     return didHandleCatalogResourceRead(url, response);
 }
 
@@ -5403,7 +5388,7 @@ route that does not exist.
 */
 async function didHandleSyntheticMutationRoutes(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     if (
-        (await didHandleSyntheticWorkspaceApproval(request, response, url.pathname)) ||
+        (await didHandleSyntheticWorkspaceApproval(request, response, url)) ||
         (await didHandleSyntheticAnalysisMutation(request, response, url)) ||
         (await didHandleSyntheticRunOperations(request, response, url)) ||
         didHandleSyntheticReadinessInitialization(request, response, url) ||
