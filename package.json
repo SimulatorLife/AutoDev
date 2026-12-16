@@ -50,6 +50,8 @@
     "@e18e/eslint-plugin": "^0.8.1",
     "@eslint/compat": "^2.1.1",
     "@eslint/js": "^10.0.1",
+    "@kjanat/actionlint": "1.17.1",
+    "@kjanat/rshellcheck": "2.0.0",
     "@opentelemetry/api": "catalog:",
     "@opentelemetry/sdk-metrics": "catalog:",
     "@opentelemetry/sdk-trace": "catalog:",

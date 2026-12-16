@@ -486,12 +486,12 @@ test("an abandoned native creation RPC leaves its admitted task running until ex
     const client = new Client({ name: "detached-task-test", version: "1" });
     try {
         const send = serverTransport.send.bind(serverTransport);
-        t.mock.method(serverTransport, "send", async (...args: Parameters<typeof send>) => {
-            const message = args[0];
+        t.mock.method(serverTransport, "send", async (...arguments_: Parameters<typeof send>) => {
+            const message = arguments_[0];
             // Fault injection: the admission was durable but its response never
             // reached the client. Leave every other protocol message intact.
             if ("result" in message && CreateTaskResultSchema.safeParse(message.result).success) return;
-            await send(...args);
+            await send(...arguments_);
         });
         await created.server.connect(serverTransport);
         await client.connect(clientTransport);

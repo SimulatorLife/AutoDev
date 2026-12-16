@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import {
     COMMAND_INPUT_PROBE,
     commandInputObservation,
     commandInputRoots,
+    createRevisionObservationAdmission,
     createRevisionObservationBatcher,
     observeCommandWorkspaceRevision,
     observeWithRaceRecovery,
@@ -147,6 +148,37 @@ test("the last observation subscriber waits for cancellation cleanup, and abando
     assert.equal(isSettled, false, "the last subscriber must retain its guard until probe cleanup");
     cleaned.resolve({ revision: null, failure: "observation_cancelled" });
     assert.equal((await running).failure, "observation_cancelled");
+});
+
+test("revision admission bounds both process lanes, declines overflow and releases failed slots", async () => {
+    const admit = createRevisionObservationAdmission();
+    const gate = Promise.withResolvers<WorkspaceRevisionObservation>();
+    const budgets: number[] = [];
+    const observe = (limits: { maxEntries: number }) => {
+        budgets.push(limits.maxEntries);
+        return gate.promise;
+    };
+    const first = admit(true, "goal_validation", observe);
+    const second = admit(true, "goal_validation", observe);
+    const third = admit(false, "command_coalescing", observe);
+    const fourth = admit(true, "goal_validation", observe);
+    const rejectProbe = () => {
+        assert.fail("capacity must not launch another probe");
+    };
+    const overflow = await Promise.all([admit(false, "command_coalescing", rejectProbe), admit(true, "goal_validation", rejectProbe)]);
+    for (const result of overflow) {
+        assert.equal(result.failure, "observation_capacity");
+        assert.equal(result.diagnostics?.stage, "capacity");
+    }
+    assert.deepEqual(budgets, [225_000, 225_000, 150_000, 150_000]);
+    gate.resolve({ revision: "verified" });
+    await Promise.all([first, second, third, fourth]);
+    await assert.rejects(
+        admit(false, "command_coalescing", () => Promise.reject(new Error("fixture failed"))),
+        /fixture failed/u
+    );
+    assert.equal((await admit(false, "command_coalescing", () => Promise.resolve({ revision: "recovered" }))).revision, "recovered");
+    assert.equal((await admit(true, "goal_validation", () => Promise.resolve({ revision: "recovered" }))).revision, "recovered");
 });
 
 test("workspace digest extraction preserves the workspace part of a combined revision", () => {
@@ -398,6 +430,50 @@ test("wide nested directory coverage is bounded and warm snapshots detect additi
         assert.equal(changed.diagnostics.cacheHits, 159);
         assert.equal(changed.diagnostics.cacheMisses, 1);
         assert.equal(runProbe([workspace]).revision, changed.revision);
+    } finally {
+        dispose();
+    }
+});
+
+test("hard-linked dependency aliases share a content read without sharing path authorization", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        const source = path.join(workspace, "source.js");
+        const alias = path.join(workspace, "alias.js");
+        const bytes = "export const count = 1;";
+        writeFileSync(source, bytes);
+        linkSync(source, alias);
+        const cold = runProbe([workspace], 1000, Buffer.byteLength(bytes));
+        assert.equal(cold.diagnostics.entriesInspected, 3);
+        assert.equal(cold.diagnostics.cacheMisses, 1);
+        assert.equal(cold.diagnostics.contentIdentityHits, 1);
+        assert.equal(cold.diagnostics.bytesProcessed, Buffer.byteLength(bytes));
+        const warm = runProbe([workspace]);
+        assert.equal(warm.revision, cold.revision);
+        assert.equal(warm.diagnostics.bytesProcessed, 0);
+        const deniedProbe = COMMAND_INPUT_PROBE.replace(
+            'import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";',
+            () => `import { lstat, open as actualOpen, readdir, readlink, realpath } from "node:fs/promises";
+const open = (file, ...args) => file === ${JSON.stringify(alias)}
+    ? Promise.reject(Object.assign(new Error("fixture denied"), { code: "EACCES" }))
+    : actualOpen(file, ...args);`
+        );
+        const denied = runProbe([workspace], 1000, 100_000, [], deniedProbe, [], "denied-alias");
+        assert.notEqual(denied.revision, warm.revision);
+        assert.equal(denied.diagnostics.cacheHits, 1);
+        assert.equal(denied.diagnostics.contentIdentityHits, 0);
+        writeFileSync(alias, "export const count = 2;");
+        const changed = runProbe([workspace]);
+        assert.notEqual(changed.revision, warm.revision);
+        assert.equal(changed.diagnostics.cacheMisses, 1);
+        assert.equal(changed.diagnostics.contentIdentityHits, 1);
+        assert.equal(changed.diagnostics.bytesProcessed, Buffer.byteLength(bytes));
+        rmSync(alias);
+        writeFileSync(alias, bytes);
+        const replaced = runProbe([workspace]);
+        assert.notEqual(replaced.revision, changed.revision);
+        assert.equal(replaced.diagnostics.contentIdentityHits, 0);
+        assert.equal(replaced.diagnostics.cacheMisses, 2);
     } finally {
         dispose();
     }
@@ -759,7 +835,13 @@ test(
             const repeated = await observeCommandWorkspaceRevision(workspace);
             assert.equal(repeated.revision, observed.revision);
             assert.equal(repeated.failure, observed.failure);
-            assert.deepEqual({ ...repeated.diagnostics, elapsedMs: undefined }, { ...observed.diagnostics, elapsedMs: undefined });
+            assert.equal(observed.diagnostics?.stage, "complete");
+            assert.equal(repeated.diagnostics?.stage, "complete");
+            assert.equal(observed.diagnostics?.entriesInspected, 2);
+            assert.equal(repeated.diagnostics?.entriesInspected, 2);
+            assert.equal(observed.diagnostics?.directoryListingsReused, 0);
+            assert.equal(repeated.diagnostics?.directoryListingsReused, 1);
+            assert.equal(repeated.diagnostics?.bytesProcessed, 0);
             // Outside metadata remains significant even when these bytes cannot be read.
             writeFileSync(target, "external contents changed");
             assert.notEqual((await observeCommandWorkspaceRevision(workspace)).revision, observed.revision);

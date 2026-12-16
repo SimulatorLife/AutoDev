@@ -260,13 +260,13 @@ clickhouse_has_otel_schema() {
 		--user "${OPENLIT_DB_USER:-default}:${OPENLIT_DB_PASSWORD}" \
 		--data-urlencode "query=${query}" \
 		"http://127.0.0.1:${CLICKHOUSE_HTTP_PORT}/" 2>/dev/null \
-		| tr -d '[:space:]' | grep -qx "1"; then
+		| tr -d '[:space:]' | grep -x "1" >/dev/null; then
 		return 0
 	fi
 	"${DOCKER_COMPOSE[@]}" -f "$COMPOSE_FILE" exec -T clickhouse \
 		clickhouse-client \
 		--query="$query" \
-		2>/dev/null | tr -d '[:space:]' | grep -qx "1"
+		2>/dev/null | tr -d '[:space:]' | grep -x "1" >/dev/null
 }
 
 # Create the Collector's OTEL schema in the running ClickHouse.

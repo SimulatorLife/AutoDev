@@ -252,6 +252,12 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@kjanat/actionlint':
+        specifier: 1.17.1
+        version: 1.17.1
+      '@kjanat/rshellcheck':
+        specifier: 2.0.0
+        version: 2.0.0
       '@opentelemetry/api':
         specifier: 'catalog:'
         version: 1.10.0
@@ -1405,6 +1411,71 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
+  '@kjanat-actionlint/actionlint-darwin-arm64@1.17.1':
+    resolution: {integrity: sha512-HBlaSkyboFU/XIqI5wmhN8dc6esk2zGHdIgbtSdlQDPBFpmGeAkdtJQ/RPWzsP8u9zSAMdG8N4p9h9ouE7/nVA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@kjanat-actionlint/actionlint-darwin-x64@1.17.1':
+    resolution: {integrity: sha512-81RqM1XoI6m8WWrOZFogzFbOJ90XD6fi/1ZVG7c+0cZKtqI3/5ZzjbO/7LnTtc6l2F+r/weuETEVZ6+By+UUTw==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@kjanat-actionlint/actionlint-freebsd-ia32@1.17.1':
+    resolution: {integrity: sha512-urg9wljHtIM6n9mVY1bRFVyOaaxTd4M/nx8GMAiQ5UWV2yImXsW/d5hDIbAyexRGw8YglSzT4EIRc2Al7YUuCQ==}
+    cpu: [ia32]
+    os: [freebsd]
+
+  '@kjanat-actionlint/actionlint-freebsd-x64@1.17.1':
+    resolution: {integrity: sha512-284SC35cZEy+C7VWIVQHmNnuy3BzrLB3JERy6+F+t8jmx2mAWD81M+ZeOGOFLdjogFZwJPpXG/h0D1oNxwQJrQ==}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@kjanat-actionlint/actionlint-linux-arm64@1.17.1':
+    resolution: {integrity: sha512-QVcWLMt8PhTgfOGT/vaU2S59ZCXtabJAM8Ap/XCVFyzPyEKzkfI6WgYUaJcfbGjiNLlpYBoc602CYEbo6lN4bw==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@kjanat-actionlint/actionlint-linux-arm@1.17.1':
+    resolution: {integrity: sha512-V7CVSwitF8NoSwTEp9rrya03u60crs+7Ck0etuz2YHayPEMpyqwT0bKoC0I/GckBfnX+0k/4eb8f7jeDnEzTJw==}
+    cpu: [arm]
+    os: [linux]
+
+  '@kjanat-actionlint/actionlint-linux-ia32@1.17.1':
+    resolution: {integrity: sha512-Og+9+YlkO37+0TsljQMry39SMdx+szgcWDnSODXhpwfMc9aJhFlYRLqezqMAucJx4UtJD5KYPGsVQW5bbs2JOA==}
+    cpu: [ia32]
+    os: [linux]
+
+  '@kjanat-actionlint/actionlint-linux-x64@1.17.1':
+    resolution: {integrity: sha512-PHtYeSNHQ3rzXjUgXx2MDWYLuYygzmtgDtSJ8NFZZ5vVo/mHVSMRiN6B9NGIgcSXEeikhPsOV0b6jqr167e5LA==}
+    cpu: [x64]
+    os: [linux]
+
+  '@kjanat-actionlint/actionlint-win32-arm64@1.17.1':
+    resolution: {integrity: sha512-cP67XZjLso1Ju4j+xrUccJYz8UYpC5XOjFub/0ZOUIjGy65SK8FimZazhH0E2OJOqtlkJDrvFiNAuy34/qqlVg==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@kjanat-actionlint/actionlint-win32-ia32@1.17.1':
+    resolution: {integrity: sha512-CxxStMWCboJ46E53HAyqAyXaSgSvWk18FdT3Yu5vtKd6KD0P73SYq46b9iU/0qgyrzc8VsPGFxEfUQv4UnXIRg==}
+    cpu: [ia32]
+    os: [win32]
+
+  '@kjanat-actionlint/actionlint-win32-x64@1.17.1':
+    resolution: {integrity: sha512-iJBTShvGnjeL4sl7WBavG0w75TASRq4gJCZiFHUQgImzUFRUdaFETeY8yke1Nakit65s141fXM5D0EtuAyZ0WQ==}
+    cpu: [x64]
+    os: [win32]
+
+  '@kjanat/actionlint@1.17.1':
+    resolution: {integrity: sha512-QQ0CQk7kkzyg2aF/m/ByRIEdIxv31Npbr6YdyHZ7E47I3XmFSleo5DovF7gbKp31Hq/oaX/EyWkE7sbrF8VU8Q==}
+    engines: {node: '>=18.20.0'}
+    hasBin: true
+
+  '@kjanat/rshellcheck@2.0.0':
+    resolution: {integrity: sha512-eB1bd4FL6XjhfjSmeHtc+Wp8BkDeaAxv6HmQ4HN2wY+pKZrInLIYtYWd5NqHYtbjDTv5D+yfMU7h0Go2qE+i5w==}
+    engines: {node: '>=22'}
+    hasBin: true
+
   '@letta-ai/trajectory@0.5.0':
     resolution: {integrity: sha512-YMIWPJ5bN9XhBK0RtfolOSpLjNyFfb00Xhwq4cCJp37r5FPoVBDDnr7HHLB8GZO1Cko6xI1cpKyRr4BdqjJjSQ==}
     engines: {node: '>=20'}
@@ -2284,6 +2355,81 @@ packages:
     resolution: {integrity: sha512-f4X045YvM+H2q7C3yyeyNSxBXtAipqA0PVDztV5/TgBTIrvi2HwHxZB4XK19Yuc+q6Vpkx47ejFNODGmSd631g==}
     engines: {node: '>=18.17.0', npm: '>=9.5.0'}
 
+  '@rshellcheck/rshellcheck-android-arm64@2.0.0':
+    resolution: {integrity: sha512-qOVdxlz4+11+IKuy6E1qbbyqKNCijgfi34YZgjvP2TeRGT7C527fqlVBc2bhkhGjV/DsRwGshIyg3dtYb3fgJQ==}
+    cpu: [arm64]
+    os: [android]
+
+  '@rshellcheck/rshellcheck-android-arm@2.0.0':
+    resolution: {integrity: sha512-MCqjk9HYuhXF/BIkfFMMmyEfe86OWX0aaXbhUgGQWdeCkEtPrvlXS+KU1U6CGnsVNRN0mBEw+bylw7dlXq1hig==}
+    cpu: [arm]
+    os: [android]
+
+  '@rshellcheck/rshellcheck-android-ia32@2.0.0':
+    resolution: {integrity: sha512-x0EZxMGKwBksvkrGAwlNkF4vae+0YJfO1twp08PoU/bpotmZReWYOj9a3t7IM5x5S4Wo1qb1v6jnALJR8TkEZA==}
+    cpu: [ia32]
+    os: [android]
+
+  '@rshellcheck/rshellcheck-android-x64@2.0.0':
+    resolution: {integrity: sha512-GbLfMjblogrlsY0Calhe8uYpmEshHK1Vsp/EJZrbd5acjvAKA674Ls2uMUrjZb1Spt5XUTU7hMnwbX2RRh7XWg==}
+    cpu: [x64]
+    os: [android]
+
+  '@rshellcheck/rshellcheck-darwin-arm64@2.0.0':
+    resolution: {integrity: sha512-kpHi3VkGOaFUkdkhRP61qzwqwL9IHvxl3mxLDNnrC75UnKjHCQfV06//Ocp6ASXLd/ZvaMIH61vLByQG/zU7bA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@rshellcheck/rshellcheck-darwin-x64@2.0.0':
+    resolution: {integrity: sha512-1tXZQ1pDWOtPuqczpqDrDWDfKHvrMGoUYKMVMOhytlhbK1dtIOgUjeZtmteBQlyFnkUuettdkcVAGYPkYDDyRg==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@rshellcheck/rshellcheck-freebsd-ia32@2.0.0':
+    resolution: {integrity: sha512-nhTYPkXvTFvk1w/3f7uCzRrJQp6sWnb7wVwY8JgSoSJv8eWOr8cVU+igSAp4KoiNMgcghJKHvhRaTzyI4hmoAg==}
+    cpu: [ia32]
+    os: [freebsd]
+
+  '@rshellcheck/rshellcheck-freebsd-x64@2.0.0':
+    resolution: {integrity: sha512-dRU83QZkjNE217W5MHdg74jhVULH7oRy0jCIS1Xn8YXm1rqqpY38Q9/ApiE1fp0wR/zrdByaLSC/be/epsYUrQ==}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@rshellcheck/rshellcheck-linux-arm64@2.0.0':
+    resolution: {integrity: sha512-FBi0OXcic18mAsPRWvWaWsI14d3j5MEA7oCVDdf248BmVfs9DDUr9tjYqHeXV5bgOuBF/zSZDeQL9EC9vnN8+A==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@rshellcheck/rshellcheck-linux-arm@2.0.0':
+    resolution: {integrity: sha512-I/J1Njr1HR2UOmjRVAbW1zuKnNNdR8myXd2zt/YSLUMUe39AUl8vlX+DnN8x5mCfXHdUCU5/4cIZXtqNI58T5Q==}
+    cpu: [arm]
+    os: [linux]
+
+  '@rshellcheck/rshellcheck-linux-ia32@2.0.0':
+    resolution: {integrity: sha512-zKgxWWZbfAT5xrN9QWlzjUgHxa1aNt7PawNCvcnLIEARGJaDTLR43N8wVoPsX6AUekGzj7fwJxggpRnqhIpcFQ==}
+    cpu: [ia32]
+    os: [linux]
+
+  '@rshellcheck/rshellcheck-linux-x64@2.0.0':
+    resolution: {integrity: sha512-HGqsY8Br2sZi6wkk/p0FkU8XDQriRNKMh/8LxDGWqCMBUz3eqzlJPh1teDbu4K1wf6hNg9z9hJ5L2Nt3/nO0Lw==}
+    cpu: [x64]
+    os: [linux]
+
+  '@rshellcheck/rshellcheck-win32-arm64@2.0.0':
+    resolution: {integrity: sha512-rwaL8PXM7nH7L+rY1MDYjAU3SVpJ2wnq6QrRLWJrULBdNNL3hALeGWKbqSgmSMEi2tHoBu24yyHGAZ/PfMlKuA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@rshellcheck/rshellcheck-win32-ia32@2.0.0':
+    resolution: {integrity: sha512-xyOTxZEnkn7Ub/dC2kHtEmXwsOxD7Vpk603liBjqSpeh6V5DriM+8lw0x3yiYrQZSCG3UATC1uRcXWy4W9SsiQ==}
+    cpu: [ia32]
+    os: [win32]
+
+  '@rshellcheck/rshellcheck-win32-x64@2.0.0':
+    resolution: {integrity: sha512-UCSxgkCjwtIBuEVUSMrvOYPdt22rveBV5+ROYMe32sADtdIDIQ4C7Bzh0zm/iDPq4lo0vtx+vd6Ylvbrdmbcew==}
+    cpu: [x64]
+    os: [win32]
+
   '@scalar/openapi-types@0.8.0':
     resolution: {integrity: sha512-WmaxVSfvY5K/TwcG2B2TU1WOe1As1uc2s7myswtP6dBlcjU3hM08SApxv/jmyGaCE8t4gO5BBhmHY4pDUfmr2g==}
     engines: {node: '>=22'}
@@ -3066,6 +3212,9 @@ packages:
   ansi-styles@6.2.3:
     resolution: {integrity: sha512-4Dj6M28JB+oAH8kFkTLUo+a2jwOFkuqb3yucU0CANcRRUbxS0cP0nZYCGjcc3BNXwRIsUVmDGgzawme7zvJHvg==}
     engines: {node: '>=12'}
+
+  ansispeck@0.4.3:
+    resolution: {integrity: sha512-+U6dFeORz6VrHK0AYqkVpLsjsRZGWgVQDqp7c6KpKDzpGbCdNAyEH7K8wtomuElS3sX1Nne1YeMgCK0kfPB/9A==}
 
   any-promise@1.3.0:
     resolution: {integrity: sha512-7UvmKalWRt1wgjL1RrGxoSJW/0QZFIegpeGvZG9kjp8vrRu55XTHbwnqq2GpXm9uLbcuhxm3IqX9OB4MZR1b2A==}
@@ -6770,6 +6919,73 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
+  '@kjanat-actionlint/actionlint-darwin-arm64@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-darwin-x64@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-freebsd-ia32@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-freebsd-x64@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-linux-arm64@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-linux-arm@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-linux-ia32@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-linux-x64@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-win32-arm64@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-win32-ia32@1.17.1':
+    optional: true
+
+  '@kjanat-actionlint/actionlint-win32-x64@1.17.1':
+    optional: true
+
+  '@kjanat/actionlint@1.17.1':
+    dependencies:
+      ansispeck: 0.4.3
+    optionalDependencies:
+      '@kjanat-actionlint/actionlint-darwin-arm64': 1.17.1
+      '@kjanat-actionlint/actionlint-darwin-x64': 1.17.1
+      '@kjanat-actionlint/actionlint-freebsd-ia32': 1.17.1
+      '@kjanat-actionlint/actionlint-freebsd-x64': 1.17.1
+      '@kjanat-actionlint/actionlint-linux-arm': 1.17.1
+      '@kjanat-actionlint/actionlint-linux-arm64': 1.17.1
+      '@kjanat-actionlint/actionlint-linux-ia32': 1.17.1
+      '@kjanat-actionlint/actionlint-linux-x64': 1.17.1
+      '@kjanat-actionlint/actionlint-win32-arm64': 1.17.1
+      '@kjanat-actionlint/actionlint-win32-ia32': 1.17.1
+      '@kjanat-actionlint/actionlint-win32-x64': 1.17.1
+
+  '@kjanat/rshellcheck@2.0.0':
+    optionalDependencies:
+      '@rshellcheck/rshellcheck-android-arm': 2.0.0
+      '@rshellcheck/rshellcheck-android-arm64': 2.0.0
+      '@rshellcheck/rshellcheck-android-ia32': 2.0.0
+      '@rshellcheck/rshellcheck-android-x64': 2.0.0
+      '@rshellcheck/rshellcheck-darwin-arm64': 2.0.0
+      '@rshellcheck/rshellcheck-darwin-x64': 2.0.0
+      '@rshellcheck/rshellcheck-freebsd-ia32': 2.0.0
+      '@rshellcheck/rshellcheck-freebsd-x64': 2.0.0
+      '@rshellcheck/rshellcheck-linux-arm': 2.0.0
+      '@rshellcheck/rshellcheck-linux-arm64': 2.0.0
+      '@rshellcheck/rshellcheck-linux-ia32': 2.0.0
+      '@rshellcheck/rshellcheck-linux-x64': 2.0.0
+      '@rshellcheck/rshellcheck-win32-arm64': 2.0.0
+      '@rshellcheck/rshellcheck-win32-ia32': 2.0.0
+      '@rshellcheck/rshellcheck-win32-x64': 2.0.0
+
   '@letta-ai/trajectory@0.5.0': {}
 
   '@mariozechner/clipboard-darwin-arm64@0.3.9':
@@ -7489,6 +7705,51 @@ snapshots:
       yaml-ast-parser: 0.0.43
     transitivePeerDependencies:
       - supports-color
+
+  '@rshellcheck/rshellcheck-android-arm64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-android-arm@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-android-ia32@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-android-x64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-darwin-arm64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-darwin-x64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-freebsd-ia32@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-freebsd-x64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-linux-arm64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-linux-arm@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-linux-ia32@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-linux-x64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-win32-arm64@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-win32-ia32@2.0.0':
+    optional: true
+
+  '@rshellcheck/rshellcheck-win32-x64@2.0.0':
+    optional: true
 
   '@scalar/openapi-types@0.8.0': {}
 
@@ -8217,6 +8478,8 @@ snapshots:
       color-convert: 2.0.1
 
   ansi-styles@6.2.3: {}
+
+  ansispeck@0.4.3: {}
 
   any-promise@1.3.0: {}
 

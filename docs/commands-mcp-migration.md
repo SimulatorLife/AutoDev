@@ -1016,6 +1016,45 @@ the concurrent work, so this is successful process/regression evidence,
 not an unchanged-input acceptance receipt. The source cache format is
 not yet independently qualified in the installed gateway. Full typecheck
 continued to report the unrelated workflow-test TS7022 (now line 354).
+
+**Observation admission and physical content reuse:** Both observation
+lanes now have explicit per-process admission limits (two larger-budget
+goal probes and two standard probes). A goal may use available standard
+capacity; an overflow returns `observation_capacity` without starting a
+probe. Capacity remains occupied until the admitted observation settles,
+including failure cleanup. This bounds the previously unlimited standard
+fallback lane without changing the entry, byte or timeout limits.
+Host-wide qualification across distinct backend processes remains open.
+
+The hash stage now shares a single in-flight content digest among
+hard-linked paths with the same full physical file identity. Each path
+remains independently covered and must have its own cached read
+attestation or independently open and check its file identity before
+digest reuse. The closing metadata check still covers every path. This
+reduces duplicate reads of installed hard-linked artifacts without
+equating different inodes, excluding dependencies, or ignoring a link
+replacement. The `contentIdentityHits` diagnostic distinguishes this
+reuse from ordinary path-cache hits. Added deterministic regressions
+for saturated observation lanes, failure settlement, hard-link content
+mutation/replacement and a denied alias under a different read policy.
+The host external-link fixture now separately verifies stable digest
+coverage and expected cold/warm directory-listing counters.
+
+**Validation blocker (2026-12-15):** After the hosted durable-receipt
+cutover, a scoped Commands test was rejected before execution because a
+valid `idempotencyKey` is required, but the available connector's
+advertised test schema did not contain that argument. No admission
+requirement was bypassed. Delegated validator task
+`task-8eae3183-e97` started, but a later watch failed with the XACPX
+backend exiting (code 2) before MCP initialization. Terminal validation
+results were unavailable. TypeScript language-server diagnostics reported
+zero errors for the three changed TypeScript files; this does not replace
+test, lint, format or build execution. The source gateway's hosted
+tools/list projection adds the submission-key property, so the observed
+connector mismatch needs installed discovery/refresh qualification rather
+than a speculative removal of the admission requirement. The admission
+and hard-link changes are source implementations with regression fixtures,
+not yet qualified.
 Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle

@@ -3179,11 +3179,10 @@ tasks its caller created.
             .take(2)
             .toArray();
         const [entry] = matches;
-        if (!entry || matches.length !== 1) return;
         // A cancelled RPC (including a hosted result wait) is not a
         // cancellation of the admitted task. Native creation must still
         // reconcile its acknowledgement even when the originating RPC ends.
-        if (entry.hostedSubmissionId) return;
+        if (!entry || matches.length !== 1 || entry.hostedSubmissionId) return;
         this.cancelPending(entry);
     }
 

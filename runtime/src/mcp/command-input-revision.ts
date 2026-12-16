@@ -46,13 +46,13 @@ const goalObservationLimits = {
 };
 type InputObservationLimits = typeof commandObservationLimits;
 const MAX_GOAL_OBSERVATIONS = 2;
+const MAX_COMMAND_OBSERVATIONS = 2;
 /**
 The absence of a revision cache or a workspace digest. The sentinel is named
 so that every path of a function states the value it returns.
 */
 const NO_REVISION_CACHE = undefined;
 const NO_WORKSPACE_DIGEST = undefined;
-const activeGoalObservations = new Set<symbol>();
 const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entry_limit", "byte_limit", "observation_timeout"]);
 
 function isPrivateDirectory(directory: string): boolean {
@@ -98,38 +98,60 @@ function revisionCache(roots: readonly string[]):
     }
 }
 
-async function observeWithLimits(
-    canUseGoalObservation: boolean,
-    purpose: CommandInputObservationDiagnostics["purpose"],
-    observe: (limits: InputObservationLimits) => Promise<WorkspaceRevisionObservation>
-): Promise<WorkspaceRevisionObservation> {
-    if (!canUseGoalObservation || activeGoalObservations.size >= MAX_GOAL_OBSERVATIONS) {
-        const result = await observe(commandObservationLimits);
-        if (canUseGoalObservation && result.failure && capacitySensitiveFailures.has(result.failure)) {
+/**
+Both observation lanes have a finite process budget. A goal may use spare
+standard capacity, but an overloaded observer never starts another probe.
+Commands can still execute independently without a freshness proof.
+*/
+export function createRevisionObservationAdmission() {
+    let activeGoalObservations = 0;
+    let activeCommandObservations = 0;
+    return async (
+        canUseGoalObservation: boolean,
+        purpose: CommandInputObservationDiagnostics["purpose"],
+        observe: (limits: InputObservationLimits) => Promise<WorkspaceRevisionObservation>
+    ): Promise<WorkspaceRevisionObservation> => {
+        if (canUseGoalObservation && activeGoalObservations < MAX_GOAL_OBSERVATIONS) {
+            activeGoalObservations++;
+            try {
+                return await observe(goalObservationLimits);
+            } finally {
+                activeGoalObservations--;
+            }
+        }
+        if (activeCommandObservations >= MAX_COMMAND_OBSERVATIONS) {
             return {
-                ...result,
                 revision: null,
                 failure: "observation_capacity",
-                ...(result.diagnostics && {
-                    diagnostics: commandInputObservationDiagnosticsSchema.parse({
-                        ...result.diagnostics,
-                        purpose,
-                        stage: "capacity",
-                        classification: "capacity_limit"
-                    })
-                })
+                diagnostics: observationDiagnostics(purpose, "capacity", "capacity_limit")
             };
         }
-        return result;
-    }
-    const observation = Symbol();
-    activeGoalObservations.add(observation);
-    try {
-        return await observe(goalObservationLimits);
-    } finally {
-        activeGoalObservations.delete(observation);
-    }
+        activeCommandObservations++;
+        try {
+            const result = await observe(commandObservationLimits);
+            if (canUseGoalObservation && result.failure && capacitySensitiveFailures.has(result.failure)) {
+                return {
+                    ...result,
+                    revision: null,
+                    failure: "observation_capacity",
+                    ...(result.diagnostics && {
+                        diagnostics: commandInputObservationDiagnosticsSchema.parse({
+                            ...result.diagnostics,
+                            purpose,
+                            stage: "capacity",
+                            classification: "capacity_limit"
+                        })
+                    })
+                };
+            }
+            return result;
+        } finally {
+            activeCommandObservations--;
+        }
+    };
 }
+
+const observeWithLimits = createRevisionObservationAdmission();
 
 /**
 Repeat an observation pass that met a concurrent change, within the one
@@ -231,6 +253,7 @@ let cacheHits = 0;
 let cacheMisses = 0;
 let directoryRechecksAvoided = 0;
 let directoryListingsReused = 0;
+let contentIdentityHits = 0;
 const identity = (stat) => [
   stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs,
   stat.birthtimeNs, stat.nlink
@@ -490,6 +513,7 @@ function emit(revision, failure, kind, inputPath) {
       cacheMisses: Math.min(225_000, cacheMisses),
       directoryRechecksAvoided,
       directoryListingsReused,
+      contentIdentityHits,
       ...(inputClass && { inputClass })
     }
   }));
@@ -575,6 +599,7 @@ async function visit(file, root, hash, inputClass) {
     if (initial.isSocket()) return entry;
     if (!initial.isFile()) fail("unsupported_input", file);
     entry.regularFile = true;
+    entry.hardLinked = initial.nlink > 1n;
     return entry;
   } catch (error) {
     throw located(error, file);
@@ -619,13 +644,41 @@ function flatten(entry) {
   for (const child of entry.children ?? []) flatten(child);
 }
 
+// Paths remain distinct inputs even when pnpm or another installer hard-links
+// their bytes. Share only the digest of a fully verified inode identity.
+const linkedDigests = new Map();
+
+async function hashContents(handle, before, entry) {
+  cacheMisses++;
+  if (before.size > BigInt(maxBytes - bytesProcessed)) fail("byte_limit", entry.file);
+  const content = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(Math.min(Number(before.size) + 1, HASH_CHUNK_BYTES));
+  let length = 0;
+  for (;;) {
+    checkDeadline();
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+    if (bytesRead === 0) break;
+    bytesProcessed += bytesRead;
+    length += bytesRead;
+    if (bytesProcessed > maxBytes) fail("byte_limit", entry.file);
+    content.update(buffer.subarray(0, bytesRead));
+  }
+  if (BigInt(length) !== before.size ||
+      identity(await handle.stat({ bigint: true })) !== entry.signature)
+    fail("input_changed", entry.file);
+  return content.digest("hex");
+}
+
+function rememberLinkedDigest(entry, digest) {
+  if (entry.hardLinked && !linkedDigests.has(entry.signature))
+    linkedDigests.set(entry.signature, Promise.resolve(digest));
+}
+
 async function hashFile(entry) {
-  // The coverage pass already holds this file's full identity, and the
-  // private cache maps exactly that identity to its digest; the recheck pass
-  // still proves the identity held to the end.
   const cached = cachedFiles.get(entry.file);
   if (cached?.signature === entry.signature && cached.scopes.includes(readScope)) {
     entry.contentDigest = cached.digest;
+    rememberLinkedDigest(entry, cached.digest);
     cacheHits++;
     return;
   }
@@ -643,32 +696,24 @@ async function hashFile(entry) {
     const before = await handle.stat({ bigint: true });
     if (identity(before) !== entry.signature || !before.isFile()) fail("input_changed", entry.file);
     if (cached?.signature === entry.signature) {
-      // The same inode/content identity is reusable after this read
-      // boundary has independently admitted the file.
       entry.contentDigest = cached.digest;
+      rememberLinkedDigest(entry, cached.digest);
       cacheHits++;
       return;
     }
-    cacheMisses++;
-    if (before.size > BigInt(maxBytes - bytesProcessed)) fail("byte_limit", entry.file);
-    const content = createHash("sha256");
-    // One read per file up to 1 MiB, then 1 MiB chunks: every read is a
-    // thread-pool round trip, which dominates hashing under CPU contention.
-    const buffer = Buffer.allocUnsafe(Math.min(Number(before.size) + 1, HASH_CHUNK_BYTES));
-    let length = 0;
-    for (;;) {
-      checkDeadline();
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
-      if (bytesRead === 0) break;
-      bytesProcessed += bytesRead;
-      length += bytesRead;
-      if (bytesProcessed > maxBytes) fail("byte_limit", entry.file);
-      content.update(buffer.subarray(0, bytesRead));
+    // Only an independently opened alias with the exact same inode,
+    // generation and stat identity can reuse another path's content.
+    const existing = entry.hardLinked ? linkedDigests.get(entry.signature) : undefined;
+    if (existing) {
+      entry.contentDigest = await existing;
+      if (identity(await handle.stat({ bigint: true })) !== entry.signature) fail("input_changed", entry.file);
+      cacheHits++;
+      contentIdentityHits++;
+      return;
     }
-    if (BigInt(length) !== before.size ||
-        identity(await handle.stat({ bigint: true })) !== entry.signature)
-      fail("input_changed", entry.file);
-    entry.contentDigest = content.digest("hex");
+    const digest = hashContents(handle, before, entry);
+    if (entry.hardLinked) linkedDigests.set(entry.signature, digest);
+    entry.contentDigest = await digest;
   } catch (error) {
     throw located(error, entry.file);
   } finally {
