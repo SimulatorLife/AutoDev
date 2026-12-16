@@ -875,13 +875,51 @@ warm content hashing, cache mutation independence and installed dependency
 change detection. The native pnpm fixture verifies the checkout-local
 store and stale-dependency refusal with the private-cache environment.
 
-This is a source-level implementation of the cache-boundary part of the
-migration, not full incremental observation. The checkout's installed
-dependencies and all other readable workspace inputs still need conservative
-coverage. The installed catalogue must be operator-approved and deployed
-before live qualification; host-only Seatbelt tests, real large-checkout
-measurements, independently verified dependency generations, incremental
-source coverage and coverage-specific goal invalidation remain outstanding.
+**Follow-up and live qualification (2026-12-15):** Equivalent observations
+admitted before probe launch now share a single probe, keyed by trusted
+execution identity or workspace coverage and observation purpose. Late
+requests require a new observation; each subscriber cancels independently
+and the final cancelling subscriber waits for probe cleanup. No completed
+revision is reused. The second metadata pass still stats every directory,
+but skips a repeated listing when its full stat identity is unchanged;
+changed membership is re-enumerated and all excluded paths are checked
+again. The probe reports `directoryRechecksAvoided`. Goal completion
+requests observations only for the latest eligible passing run of each
+command and scope; historical failures and passes remain in the record.
+Regression fixtures cover cancellation, late admission, changed directory
+membership, excluded-output churn and superseded observations.
+
+Live installed Commands MCP measurements on the AutoDev checkout:
+
+| Metric | Before private-cache policy | After private-cache policy |
+| --- | ---: | ---: |
+| Coverage entries inspected | 225,000 (entry limit) | 100,332 (complete) |
+| Source | 17,409 | 17,409 |
+| Installed dependencies | 75,715 | 75,715 |
+| VCS | 7,208 | 7,208 |
+| Persistent cache | 124,668 | 0 |
+| Cold content bytes processed | 0 (failed before hashing) | 4,642,755,772 |
+| Cold/warm observation time | 4,841 ms (failed) | 14,884 / 3,951 ms |
+| Warm directory listings avoided | Not measured | 11,862 |
+
+Subsequent live scoped lint, format and full typecheck returned
+`inputFreshness: unchanged`. A concurrent VCS change during a different
+run correctly returned `changed`. The original persistent-cache entry-limit
+failure is resolved for these observed runs without raising limits. These
+measurements are not a universal performance budget: all readable workspace
+inputs, including installed dependencies, still receive conservative
+coverage. Independent validator review confirmed the source wiring but
+could not launch nested Seatbelt from its confined environment. Host-only
+security qualification, independently verified dependency generations,
+incremental command-specific source coverage, selective goal invalidation
+and full end-to-end goal completion qualification remain outstanding.
+The focused observer, scheduler and goal regression suite passed 97/97;
+full repository typecheck passed with unchanged inputs. The full non-host
+regression command reported a root-suite nonzero exit while continuing
+workspace suites (execution `b10f4ede78b14cfa9cceb4cf60c4c831`).
+The gateway returned `UNAVAILABLE` on rejoin and on a separate root-suite
+retry, so terminal results and specific failing tests could not be
+recovered. Full regression and build qualification are not signed off.
 Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle

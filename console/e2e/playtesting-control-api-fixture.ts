@@ -5882,7 +5882,10 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
     if (didHandleSyntheticPlaytestingMediaRead(response, url)) return;
     response.writeHead(404).end();
 });
-server.listen(PORT, "127.0.0.1");
+server.listen(PORT, "127.0.0.1", () => {
+    const address = server.address();
+    if (address && typeof address !== "string") process.send?.({ port: address.port });
+});
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => server.close(() => process.exit(0)));

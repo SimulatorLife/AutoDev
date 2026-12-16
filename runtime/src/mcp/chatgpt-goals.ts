@@ -1446,6 +1446,20 @@ function latestGoalChecks(checks: readonly ChatgptGoalObservedCheck[]): Map<stri
     return latest;
 }
 
+/**
+Only current passing runs with observed workspace inputs can back a goal's
+completion. Superseded runs must not trigger additional filesystem scans.
+*/
+export function goalChecksRequiringRevision(goal: Pick<ChatgptGoal, "observedChecks">): ChatgptGoalObservedCheck[] {
+    return latestGoalChecks(goal.observedChecks)
+        .values()
+        .filter(
+            (check) =>
+                check.source === "gateway_command" && check.outcome === "passed" && !isGoalCheckStale(check) && check.workspaceRevision !== undefined
+        )
+        .toArray();
+}
+
 function isGoalCheckStale(check: ChatgptGoalObservedCheck): boolean {
     return check.stale || check.startedAt === undefined;
 }

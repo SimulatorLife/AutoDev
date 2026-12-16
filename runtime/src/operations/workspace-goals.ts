@@ -37,6 +37,7 @@ import {
     computeGoalRemainingBudget,
     GOAL_CONTINUATION_PERMIT_LIMIT,
     GOAL_CONTINUE_TOOL,
+    goalChecksRequiringRevision,
     requestContinuationInputSchema,
     requestContinuationOutputSchema,
     summarizeGoalEvidence,
@@ -450,9 +451,7 @@ async function inspectGoalCompletion(
         };
     const observe = context.observeWorkspaceRevision;
     if (!observe) return { hasActiveWork: false };
-    const freshPasses = (goal?.observedChecks ?? []).filter(
-        (check) => check.source === "gateway_command" && check.outcome === "passed" && !check.stale && check.workspaceRevision !== undefined
-    );
+    const freshPasses = goal ? goalChecksRequiringRevision(goal) : [];
     if (freshPasses.length === 0) return { hasActiveWork: false, workspaceRevisions: {} };
 
     const exclusionSets = new Map<string, readonly ExcludedInput[]>(

@@ -11,6 +11,7 @@ import {
     COMMAND_INPUT_PROBE,
     commandInputObservation,
     commandInputRoots,
+    createRevisionObservationBatcher,
     observeCommandWorkspaceRevision,
     observeWithRaceRecovery,
     workspaceDigestFromCommandInputs,
@@ -47,13 +48,14 @@ function runProbe(
     roots: readonly string[],
     maxEntries = 1000,
     maxBytes = 100_000,
-    generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = []
+    generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = [],
+    probe = COMMAND_INPUT_PROBE
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
     const arguments_ = [
         "--input-type=module",
         "--eval",
-        COMMAND_INPUT_PROBE,
+        probe,
         String(maxEntries),
         String(maxBytes),
         "60000",
@@ -82,6 +84,68 @@ function runProbe(
         throw error;
     }
 }
+
+test("equivalent observations share only a pre-launch batch and cancel independently", async () => {
+    const batch = createRevisionObservationBatcher();
+    const first = new AbortController();
+    const started = Promise.withResolvers<AbortSignal>();
+    const result = Promise.withResolvers<WorkspaceRevisionObservation>();
+    const observe = (signal: AbortSignal) => {
+        started.resolve(signal);
+        return result.promise;
+    };
+    const cancelled = batch("same", "goal_validation", first.signal, observe);
+    const surviving = batch("same", "goal_validation", undefined, () => {
+        assert.fail("an equivalent pre-launch observation must share the original probe");
+    });
+    const sharedSignal = await started.promise;
+    first.abort();
+    assert.equal((await cancelled).failure, "observation_cancelled");
+    assert.equal(sharedSignal.aborted, false);
+
+    const late = await batch("same", "goal_validation", undefined, () => Promise.resolve({ revision: "b" }));
+    assert.equal(late.revision, "b", "a request arriving after launch must get its own observation");
+    result.resolve({ revision: "a" });
+    assert.equal((await surviving).revision, "a");
+    assert.equal(
+        (await batch("same", "goal_validation", undefined, () => Promise.resolve({ revision: "c" }))).revision,
+        "c",
+        "completed observations are never cached"
+    );
+});
+
+test("the last observation subscriber waits for cancellation cleanup, and abandoned batches never launch", async () => {
+    const batch = createRevisionObservationBatcher();
+    const abandoned = new AbortController();
+    let abandonedLaunches = 0;
+    const beforeLaunch = batch("abandoned", "goal_validation", abandoned.signal, () => {
+        abandonedLaunches++;
+        return Promise.resolve({ revision: "unexpected" });
+    });
+    abandoned.abort();
+    assert.equal((await beforeLaunch).failure, "observation_cancelled");
+    assert.equal(abandonedLaunches, 0);
+
+    const owner = new AbortController();
+    const started = Promise.withResolvers<AbortSignal>();
+    const cleaned = Promise.withResolvers<WorkspaceRevisionObservation>();
+    const running = batch("running", "goal_validation", owner.signal, (signal) => {
+        started.resolve(signal);
+        return cleaned.promise;
+    });
+    const sharedSignal = await started.promise;
+    owner.abort();
+    assert.equal(sharedSignal.aborted, true);
+    let isSettled = false;
+    void running.then((value) => {
+        isSettled = true;
+        return value;
+    });
+    await Promise.resolve();
+    assert.equal(isSettled, false, "the last subscriber must retain its guard until probe cleanup");
+    cleaned.resolve({ revision: null, failure: "observation_cancelled" });
+    assert.equal((await running).failure, "observation_cancelled");
+});
 
 test("workspace digest extraction preserves the workspace part of a combined revision", () => {
     const workspaceDigest = "a".repeat(64);
@@ -265,6 +329,35 @@ test("execution-private coverage does not spend the entry budget on a large pers
         assert.equal(warm.diagnostics.bytesProcessed, 0);
         writeFileSync(dependency, "module.exports = 2;");
         assert.notEqual(revision(privateRoots, entryBudget), before.revision);
+    } finally {
+        dispose();
+    }
+});
+
+test("unchanged directory membership avoids redundant listing without missing concurrent new inputs", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        mkdirSync(path.join(workspace, "source"));
+        writeFileSync(path.join(workspace, "source", "index.ts"), "export {};");
+        const baseline = runProbe([workspace]);
+        assert.equal(baseline.diagnostics.directoryRechecksAvoided, 2);
+        const inject = (relativePath: string) => {
+            // Insert a deterministic mutation after coverage and before recheck.
+            const marker = '  stage = "recheck";';
+            const instrumented = COMMAND_INPUT_PROBE.replace(
+                marker,
+                () => `  writeFileSync(path.join(workspaceRoot, ${JSON.stringify(relativePath)}), "new input");\n${marker}`
+            );
+            assert.notEqual(instrumented, COMMAND_INPUT_PROBE);
+            return instrumented;
+        };
+        assert.throws(() => runProbe([workspace], 1000, 100_000, [], inject("source/new.ts")), { stderr: "input_changed" });
+        rmSync(path.join(workspace, "source", "new.ts"));
+        const generated = [{ path: "source/generated.txt", kind: "file" as const }];
+        const withExclusion = runProbe([workspace], 1000, 100_000, generated);
+        const changedOutput = runProbe([workspace], 1000, 100_000, generated, inject("source/generated.txt"));
+        assert.equal(changedOutput.revision, withExclusion.revision);
+        assert.equal(changedOutput.diagnostics.directoryRechecksAvoided, 1);
     } finally {
         dispose();
     }
@@ -614,11 +707,11 @@ test(
             assert.equal(commandObservation.revision, null);
             assert.equal(commandObservation.failure, "byte_limit");
             assert.equal(commandObservation.diagnostics?.classification, "capacity_limit");
-            const results = await Promise.all([
-                observeCommandWorkspaceRevision(workspace, undefined, true),
-                observeCommandWorkspaceRevision(workspace, undefined, true),
-                observeCommandWorkspaceRevision(workspace, undefined, true)
-            ]);
+            // Distinct coverage sets cannot share a pre-launch observation.
+            // The absent excluded paths do not change the actual digest.
+            const observeDistinct = (name: string) =>
+                observeCommandWorkspaceRevision(workspace, undefined, true, [{ path: name, kind: "file" }]);
+            const results = await Promise.all([observeDistinct("a"), observeDistinct("b"), observeDistinct("c")]);
             assert.match(results[0].revision ?? "", /^[a-f0-9]{64}$/u);
             assert.equal(results[1].revision, results[0].revision);
             assert.equal(results[2].revision, null);

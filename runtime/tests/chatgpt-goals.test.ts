@@ -16,6 +16,7 @@ import {
     CONTINUATION_PROMPT_PREFIX,
     createChatgptGoalStore,
     goalBindingDigests,
+    goalChecksRequiringRevision,
     MAX_GOAL_COMMAND_LENGTH,
     parseChatgptGoalCommand,
     summarizeGoalEvidence,
@@ -2885,6 +2886,43 @@ test("completion is model-directed: asserted criteria complete docs-only goals, 
     ]);
     assert.equal(goal.progressPercent, 100);
     assert.equal(goal.stopReason?.code, "completed_verified");
+});
+
+test("completion observes only the latest eligible run of each check and scope", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-current-checks-"));
+    const store = createChatgptGoalStore(path.join(root.path, "goals"));
+    store.set(BINDING_A, setInput);
+    const created = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    const at = (offset: number) => new Date(created + offset).toISOString();
+    const revision = "a".repeat(64);
+    const record = (name: string, offset: number, outcome: "passed" | "failed", scope?: string) =>
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name,
+            ...(scope !== undefined && { scope }),
+            startedAt: at(offset),
+            observedAt: at(offset + 1),
+            outcome,
+            ...(outcome === "passed" && { workspaceRevision: revision }),
+            workspaceExclusions: [{ path: `output-${offset}`, kind: "directory" }]
+        });
+    record("test", 10, "passed", "paths=a.test.ts");
+    record("test", 20, "failed", "paths=a.test.ts");
+    record("test", 30, "passed", "paths=b.test.ts");
+    record("test", 40, "passed", "paths=b.test.ts");
+    record("lint", 50, "passed");
+    const goal = store.get(BINDING_A).goal!;
+    assert.deepEqual(
+        goalChecksRequiringRevision(goal).map(({ name, scope, workspaceExclusions }) => [name, scope, workspaceExclusions?.[0]?.path]),
+        [
+            ["test", "paths=b.test.ts", "output-40"],
+            ["lint", undefined, "output-50"]
+        ]
+    );
+    const evidence = summarizeGoalEvidence(goal);
+    assert.equal(evidence.outstanding.length, 1);
+    assert.equal(evidence.outstanding[0]?.scope, "paths=a.test.ts");
+    assert.equal(goal.observedChecks.length, 5);
 });
 
 test("completion waits for settled work and current evidence, then records the gateway's observations", () => {

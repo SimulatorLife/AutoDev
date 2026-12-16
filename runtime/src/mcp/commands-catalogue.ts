@@ -1027,6 +1027,7 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
         .max(16 * 1024 ** 3),
     cacheHits: z.number().int().nonnegative().max(225_000),
     cacheMisses: z.number().int().nonnegative().max(225_000),
+    directoryRechecksAvoided: z.number().int().nonnegative().max(225_000).optional(),
     /**
   Observation passes this measurement took. A pass that met a concurrent
   change is repeated a bounded number of times; the last pass decides.

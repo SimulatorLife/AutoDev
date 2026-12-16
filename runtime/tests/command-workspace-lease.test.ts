@@ -119,14 +119,29 @@ test("a lease never acquires or removes a lock in a replacement run directory", 
         const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
-        renameSync(run, retired);
+        // Windows can prevent renaming a directory containing an open file.
+        // In that case verify exclusivity while the descriptor is held, then
+        // replace the directory after releasing it. Hosts that permit the
+        // move must still record settlement on the original open inode.
+        let isMovedWhileHeld = false;
+        try {
+            renameSync(run, retired);
+            isMovedWhileHeld = true;
+        } catch (error) {
+            if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+            assert.equal(lease.tryAcquire(), null);
+            held.release();
+            renameSync(run, retired);
+        }
         mkdirSync(run, { mode: 0o700 });
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
         writeFileSync(lock, "replacement");
         assert.equal(lease.tryAcquire(), null);
-        assert.throws(() => held.release(), /guard could not be settled/u);
+        if (isMovedWhileHeld) {
+            assert.throws(() => held.release(), /guard could not be settled/u);
+            assert.match(readFileSync(path.join(retired, `command-${WORKSPACE_KEY}.lock`), "utf8"), /settled=1\n$/u);
+        }
         assert.equal(readFileSync(lock, "utf8"), "replacement");
-        assert.match(readFileSync(path.join(retired, `command-${WORKSPACE_KEY}.lock`), "utf8"), /settled=1\n$/u);
         rmSync(lock);
         assert.equal(lease.tryAcquire(), null);
         assert.equal(existsSync(lock), false);

@@ -7,6 +7,7 @@ executable. Results expose only redacted counters and a digest.
 import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
 
@@ -217,6 +218,7 @@ const entriesByInputClass = { source: 0, dependencies: 0, vcs: 0, cache: 0 };
 let bytesProcessed = 0;
 let cacheHits = 0;
 let cacheMisses = 0;
+let directoryRechecksAvoided = 0;
 const identity = (stat) => [
   stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs,
   stat.birthtimeNs, stat.nlink
@@ -425,6 +427,7 @@ function emit(revision, failure, kind, inputPath) {
       bytesProcessed: Math.min(16 * 1024 ** 3, bytesProcessed),
       cacheHits: Math.min(225_000, cacheHits),
       cacheMisses: Math.min(225_000, cacheMisses),
+      directoryRechecksAvoided,
       ...(inputClass && { inputClass })
     }
   }));
@@ -492,6 +495,10 @@ async function visit(file, root, hash, inputClass) {
         return entry;
       }
       entry.names = names;
+      // The semantic directory digest deliberately omits timestamps so
+      // excluded output churn does not invalidate checks. Keep the full
+      // stat separately to avoid rereading unchanged directory membership.
+      entry.membershipSignature = identity(initial);
       entry.children = await Promise.all(names.map((name) => {
         const childClass = inputClass !== "source" ? inputClass :
           name === "node_modules" ? "dependencies" :
@@ -594,6 +601,8 @@ async function recheck(entry) {
         } catch (error) {
           if (error instanceof ObservationFailure || !inaccessible(error)) throw error;
         }
+      } else if (identity(current) === entry.membershipSignature) {
+        directoryRechecksAvoided++;
       } else {
         const names = visibleNames(file, (await io(() => readdir(file))).sort(), entry.root);
         if (JSON.stringify(names) !== JSON.stringify(entry.names)) fail("input_changed", file);
@@ -736,6 +745,91 @@ export type WorkspaceRevisionObservation =
           readonly diagnostics?: CommandInputObservationDiagnostics;
       };
 
+interface RevisionObservationBatch {
+    readonly controller: AbortController;
+    readonly result: Promise<WorkspaceRevisionObservation>;
+    subscribers: number;
+}
+
+function observationFailure(
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    failure: "observation_cancelled" | "observation_failed"
+): WorkspaceRevisionObservation {
+    return { revision: null, failure, diagnostics: observationDiagnostics(purpose, "probe_start", "unknown") };
+}
+
+function subscribeToRevisionBatch(
+    batch: RevisionObservationBatch,
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    signal: AbortSignal | undefined
+): Promise<WorkspaceRevisionObservation> {
+    batch.subscribers++;
+    return new Promise((resolve) => {
+        let isSettled = false;
+        let isCancelled = false;
+        const finish = (result: WorkspaceRevisionObservation): void => {
+            if (isSettled) return;
+            isSettled = true;
+            signal?.removeEventListener("abort", cancel);
+            if (!isCancelled) batch.subscribers--;
+            resolve(isCancelled ? observationFailure(purpose, "observation_cancelled") : result);
+        };
+        const cancel = (): void => {
+            if (isSettled || isCancelled) return;
+            isCancelled = true;
+            batch.subscribers--;
+            if (batch.subscribers === 0) {
+                // The last subscriber owns cancellation settlement. Do not
+                // release its scheduler/observation guard while the probe
+                // is still running or its cleanup remains in progress.
+                batch.controller.abort();
+            } else {
+                finish(observationFailure(purpose, "observation_cancelled"));
+            }
+        };
+        signal?.addEventListener("abort", cancel, { once: true });
+        if (signal?.aborted) cancel();
+        void batch.result.then(finish);
+    });
+}
+
+/**
+Share equivalent independently admitted observations arriving before a
+probe launches. Close admission before any filesystem read: a later
+caller must never receive a revision whose observation began earlier than
+its request. Individual cancellation cannot abort another subscriber.
+No completed revisions are retained.
+*/
+export function createRevisionObservationBatcher() {
+    const pending = new Map<string, RevisionObservationBatch>();
+    return (
+        key: string,
+        purpose: CommandInputObservationDiagnostics["purpose"],
+        signal: AbortSignal | undefined,
+        observe: (signal: AbortSignal) => Promise<WorkspaceRevisionObservation>
+    ): Promise<WorkspaceRevisionObservation> => {
+        if (signal?.aborted) return Promise.resolve(observationFailure(purpose, "observation_cancelled"));
+        const batchKey = JSON.stringify([purpose, key]);
+        const existing = pending.get(batchKey);
+        if (existing && !existing.controller.signal.aborted) return subscribeToRevisionBatch(existing, purpose, signal);
+        const controller = new AbortController();
+        const completion = Promise.withResolvers<WorkspaceRevisionObservation>();
+        const batch: RevisionObservationBatch = { controller, result: completion.promise, subscribers: 0 };
+        pending.set(batchKey, batch);
+        const start = async (): Promise<WorkspaceRevisionObservation> => {
+            await nextEventLoopTurn();
+            if (pending.get(batchKey) === batch) pending.delete(batchKey);
+            return controller.signal.aborted ? observationFailure(purpose, "observation_cancelled") : observe(controller.signal);
+        };
+        void start()
+            .then(completion.resolve)
+            .catch(() => completion.resolve(observationFailure(purpose, "observation_failed")));
+        return subscribeToRevisionBatch(batch, purpose, signal);
+    };
+}
+
+const batchInputObservation = createRevisionObservationBatcher();
+
 export function observeCommandWorkspaceRevision(
     workspace: string,
     signal?: AbortSignal,
@@ -743,6 +837,19 @@ export function observeCommandWorkspaceRevision(
     excludedInputs: readonly ExcludedInput[] = []
 ): Promise<WorkspaceRevisionObservation> {
     const purpose = canUseGoalObservation ? "goal_validation" : "command_coalescing";
+    const key = JSON.stringify(["workspace", workspace, excludedInputs]);
+    return batchInputObservation(key, purpose, signal, (sharedSignal) =>
+        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, excludedInputs)
+    );
+}
+
+function observeWorkspaceRevision(
+    workspace: string,
+    signal: AbortSignal,
+    canUseGoalObservation: boolean,
+    purpose: CommandInputObservationDiagnostics["purpose"],
+    excludedInputs: readonly ExcludedInput[]
+): Promise<WorkspaceRevisionObservation> {
     return observeWithLimits(canUseGoalObservation, purpose, (allowance) =>
         observeWithRaceRecovery(allowance.timeoutMs, signal, async (timeoutMs) => {
             const limits = { ...allowance, timeoutMs };
@@ -978,9 +1085,16 @@ export function commandInputObservation(
                     lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "filesystem_race");
                     return null;
                 }
-                const observation = await observeWithLimits(canUseGoalObservation, purpose, (limits) =>
-                    observeWithRaceRecovery(limits.timeoutMs, signal, (timeoutMs) => observe({ ...limits, timeoutMs }, signal))
+                const observation = await batchInputObservation(JSON.stringify(["command", key]), purpose, signal, (sharedSignal) =>
+                    observeWithLimits(canUseGoalObservation, purpose, (limits) =>
+                        observeWithRaceRecovery(limits.timeoutMs, sharedSignal, (timeoutMs) => observe({ ...limits, timeoutMs }, sharedSignal))
+                    )
                 );
+                if (observation.revision !== null && effectiveKey() !== key) {
+                    lastFailure = "execution_identity_changed";
+                    lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "filesystem_race");
+                    return null;
+                }
                 lastFailure = observation.failure;
                 if (observation.diagnostics) lastDiagnostics = observation.diagnostics;
                 return observation.revision;
