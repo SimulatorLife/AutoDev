@@ -47,8 +47,8 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
-import type { DurableCommandTaskStore } from "./command-task-store.ts";
 import { defaultWorkspaceScriptSources, workspaceScriptCommands } from "./command-scripts.ts";
+import type { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
     type CommandCatalogue,
     type CommandDefinition,
@@ -57,10 +57,10 @@ import {
     type PostSettleStatus
 } from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
-import { startRegistryProxy } from "./commands-registry-proxy.ts";
 import { parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
-import { GITHUB_MCP_TOKEN_SECRET } from "./launcher.ts";
+import { startRegistryProxy } from "./commands-registry-proxy.ts";
 import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, effectiveScriptRunner } from "./commands-server.ts";
+import { GITHUB_MCP_TOKEN_SECRET } from "./launcher.ts";
 import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
 
 /**

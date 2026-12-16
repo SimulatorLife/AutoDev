@@ -417,3 +417,142 @@ test("lost cancellation acknowledgement recovers the original verified terminal 
     assert.throws(() => durable.upsert(intent()), /already has a durable recovery record/u);
     assert.equal(cancellations, 1);
 });
+
+test("a proven result that outlives its window leaves the submission bound, so a repeated key is not a new run", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-expired-binding-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const now = Date.now();
+    const settled: DurableHostedCommandEntry = {
+        key: "a".repeat(64),
+        requestDigest: "b".repeat(64),
+        owner: "external:fixture:session",
+        toolName: "test",
+        taskId: "native-task",
+        submissionId: randomUUID(),
+        createdAt: now - 60_000,
+        // The binding outlives the result it carried.
+        expiresAt: now + 3_600_000,
+        resultExpiresAt: now - 1_000,
+        status: "settled",
+        settledResult: {
+            content: [{ type: "text", text: "terminal result" }],
+            structuredContent: { commandId: "test", status: "succeeded", cleanupVerified: true }
+        }
+    };
+    index.upsert(settled);
+    const retained = index.read().get(settled.key);
+    assert.equal(retained?.status, "settled");
+    assert.equal(retained?.settledResult, undefined);
+    // The submission key still resolves to the original submission.
+    assert.equal(index.lookupSubmission(settled.key, settled.requestDigest!, settled.owner, settled.toolName)?.key, settled.key);
+    // A different request under the same key conflicts instead of running again.
+    assert.throws(() => index.lookupSubmission(settled.key, "c".repeat(64), settled.owner, settled.toolName), /different request/u);
+    // A deliberate new run still uses a new key.
+    assert.equal(index.lookupSubmission("d".repeat(64), settled.requestDigest!, settled.owner, settled.toolName), undefined);
+});
+
+test("an uncertain settlement survives its result window instead of expiring into permission to replay", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-uncertain-result-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const now = Date.now();
+    const uncertain: DurableHostedCommandEntry = {
+        key: "a".repeat(64),
+        requestDigest: "b".repeat(64),
+        owner: "external:fixture:session",
+        toolName: "test",
+        taskId: "native-task",
+        submissionId: randomUUID(),
+        createdAt: now - 60_000,
+        expiresAt: now + 3_600_000,
+        resultExpiresAt: now - 1_000,
+        status: "settled",
+        settledResult: {
+            content: [{ type: "text", text: "unknown outcome" }],
+            structuredContent: { status: "infrastructure_error" }
+        }
+    };
+    index.upsert(uncertain);
+    const retained = index.read().get(uncertain.key);
+    assert.deepEqual(retained?.settledResult, uncertain.settledResult);
+    assert.equal(index.lookupSubmission(uncertain.key, uncertain.requestDigest!, uncertain.owner, uncertain.toolName)?.key, uncertain.key);
+});
+
+test("an expired proven result is recovered from the native task store under the same submission", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-expired-recovery-"));
+    const file = path.join(root.path, "index.json");
+    const taskDirectory = path.join(root.path, "tasks");
+    const index = new HostedCommandIndex(file);
+    const owner = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    const now = Date.now();
+    const submissionId = randomUUID();
+    owner.prepareHostedSubmission(submissionId, "test");
+    owner.registerHostedSubmission("pool:1", submissionId);
+    const native = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+    const result = {
+        content: [{ type: "text", text: "only original execution" }],
+        structuredContent: {
+            commandId: "test",
+            status: "succeeded",
+            exitCode: 0,
+            durationMs: 1,
+            stdout: "original",
+            stderr: "",
+            outputTruncated: false,
+            cleanupVerified: true,
+            settledAt: new Date().toISOString()
+        }
+    };
+    await owner.storeTaskResult(native.taskId, "completed", result);
+    const settled: DurableHostedCommandEntry = {
+        key: "a".repeat(64),
+        requestDigest: "b".repeat(64),
+        owner: "external:fixture:session",
+        toolName: "test",
+        taskId: native.taskId,
+        submissionId,
+        createdAt: now - 60_000,
+        expiresAt: now + 3_600_000,
+        resultExpiresAt: now - 1_000,
+        status: "settled",
+        settledResult: result
+    };
+    index.upsert(settled);
+    assert.equal(index.read().get(settled.key)?.settledResult, undefined);
+    // The native store still holds the outcome: recovering it runs nothing.
+    const recovered = index.reconcileNative(index.read().get(settled.key)!, owner);
+    assert.equal(recovered.status, "settled");
+    assert.deepEqual(recovered.entry.settledResult, result);
+});
+
+test("retention capacity yields an expired result binding before an unresolved submission", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-capacity-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const now = Date.now();
+    const expired: DurableHostedCommandEntry = {
+        ...intent("a".repeat(64)),
+        requestDigest: "b".repeat(64),
+        taskId: "native-task",
+        status: "settled",
+        expiresAt: now + 3_600_000,
+        resultExpiresAt: now - 1_000,
+        settledResult: {
+            content: [{ type: "text", text: "terminal result" }],
+            structuredContent: { commandId: "test", status: "succeeded", cleanupVerified: true }
+        }
+    };
+    index.upsert(expired);
+    const unresolved = Array.from({ length: 63 }, (_, number) => intent(number.toString(16).padStart(64, "0")));
+    for (const entry of unresolved) index.upsert(entry);
+    assert.equal(index.read().size, 64);
+    // The index is full: the binding whose result already expired yields its
+    // place, and no unresolved submission is evicted.
+    index.upsert(intent("f".repeat(64)));
+    const retained = index.read();
+    assert.equal(retained.size, 64);
+    assert.equal(retained.has(expired.key), false);
+    assert.equal(retained.has("f".repeat(64)), true);
+    for (const entry of unresolved) assert.equal(retained.has(entry.key), true);
+});

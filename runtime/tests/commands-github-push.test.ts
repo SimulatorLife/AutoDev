@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { commandSandboxProfile, createGitHubPushGitInvocation, gitConfigurationEnvironment } from "../src/mcp/commands-execution.ts";
 import { parseCommandCatalogue, parseCommandCatalogueText, parseCommandInput } from "../src/mcp/commands-catalogue.ts";
 import {
+    commandSandboxProfile,
+    createGitHubPushGitInvocation,
+    gitConfigurationEnvironment as gitConfigEnvironment,
+    prepareCommand,
+    resolveTrustedExecutables
+} from "../src/mcp/commands-execution.ts";
+import {
+    type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
     isSafeGitBranchName,
-    parseGitHubRepositoryIdentity,
-    type GitHubRepositoryIdentity
-} from "../src/mcp/commands-github-push-policy.ts";
+    parseGitHubRepositoryIdentity} from "../src/mcp/commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "../src/mcp/commands-github-push-proxy.ts";
 
 const OWNER = "AutoDev";
@@ -54,16 +59,16 @@ function setupEnvironment(home: string): NodeJS.ProcessEnv {
     };
 }
 
-function runGitSync(cwd: string, args: readonly string[], environment: NodeJS.ProcessEnv): string {
-    const result = spawnSync("git", [...args], { cwd, env: environment, encoding: "utf8" });
+function runGitSync(cwd: string, arguments_: readonly string[], environment: NodeJS.ProcessEnv): string {
+    const result = spawnSync("git", [...arguments_], { cwd, env: environment, encoding: "utf8" });
     if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${result.stderr}`);
+    if (result.status !== 0) throw new Error(`git ${arguments_[0] ?? ""} failed: ${result.stderr}`);
     return result.stdout.trim();
 }
 
-function runGit(cwd: string, args: readonly string[], environment: NodeJS.ProcessEnv): Promise<ProcessResult> {
+function runGit(cwd: string, arguments_: readonly string[], environment: NodeJS.ProcessEnv): Promise<ProcessResult> {
     return new Promise((resolve, reject) => {
-        const child = spawn("git", [...args], { cwd, env: environment, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn("git", [...arguments_], { cwd, env: environment, stdio: ["ignore", "pipe", "pipe"] });
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -126,7 +131,7 @@ function parseCgiResponse(output: Buffer): { status: number; headers: Record<str
 
 async function startGitBackend(projectRoot: string, home: string): Promise<GitBackendFixture> {
     const requests: BackendRequest[] = [];
-    let rejectRequests = false;
+    let isRejectRequests = false;
     const server = createServer((request, response) => {
         void (async () => {
             requests.push({
@@ -134,7 +139,7 @@ async function startGitBackend(projectRoot: string, home: string): Promise<GitBa
                 path: request.url ?? "",
                 authorization: request.headers.authorization
             });
-            if (rejectRequests) {
+            if (isRejectRequests) {
                 request.resume();
                 response.writeHead(401, { "content-type": "text/plain", "content-length": "0" });
                 response.end();
@@ -196,7 +201,7 @@ async function startGitBackend(projectRoot: string, home: string): Promise<GitBa
         requests,
         server,
         setRejectRequests(reject) {
-            rejectRequests = reject;
+            isRejectRequests = reject;
         }
     };
 }
@@ -226,11 +231,11 @@ function upstreamFor(port: number) {
     };
 }
 
-function pushEnvironment(home: string, configuration: readonly (readonly [string, string])[]): NodeJS.ProcessEnv {
+function pushEnvironment(home: string, config: readonly (readonly [string, string])[]): NodeJS.ProcessEnv {
     return {
         ...setupEnvironment(home),
         GIT_TERMINAL_PROMPT: "0",
-        ...gitConfigurationEnvironment(configuration)
+        ...gitConfigEnvironment(config)
     };
 }
 
@@ -385,7 +390,7 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     ]);
     assert.equal(safeInvocation.arguments.at(-2), `http://127.0.0.1:43210/${OWNER}/${REPOSITORY}.git`);
     assert.equal(safeInvocation.arguments.at(-1), "refs/heads/main:refs/heads/main");
-    assert.ok(!safeInvocation.arguments.some((argument) => argument.includes(TOKEN)));
+    assert.ok(safeInvocation.arguments.every((argument) => !argument.includes(TOKEN)));
     assert.ok(safeInvocation.gitConfiguration.some(([key, value]) => key === "credential.helper" && value === ""));
     assert.ok(safeInvocation.gitConfiguration.some(([key, value]) => key === "http.proxy" && value === ""));
     assert.ok(safeInvocation.gitConfiguration.some(([key, value]) => key === "http.extraHeader" && value === ""));
@@ -433,21 +438,21 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
         await policyProxy.close();
     }
 
-    const multiRefProxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN }, upstreamFor(backend.port));
+    const multiReferenceProxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN }, upstreamFor(backend.port));
     try {
         const firstUpdate = pktLine(`${"1".repeat(40)} ${"2".repeat(40)} refs/heads/main\0report-status\n`);
         const secondUpdate = pktLine(`${"2".repeat(40)} ${"3".repeat(40)} refs/heads/other\n`);
-        const refusedMultipleRefs = await proxyRequest(
-            multiRefProxy.endpoint,
+        const refusedMultipleReferences = await proxyRequest(
+            multiReferenceProxy.endpoint,
             `/${OWNER}/${REPOSITORY}.git/git-receive-pack`,
             "POST",
-            multiRefProxy.clientAuthorization,
+            multiReferenceProxy.clientAuthorization,
             Buffer.concat([firstUpdate, secondUpdate, Buffer.from("0000", "ascii")])
         );
-        assert.equal(refusedMultipleRefs.status, 400);
+        assert.equal(refusedMultipleReferences.status, 400);
         assert.equal(backend.requests.length, upstreamCount);
     } finally {
-        await multiRefProxy.close();
+        await multiReferenceProxy.close();
     }
 
     writeFileSync(path.join(fixture.workspace, "denied.txt"), "not published\n");
@@ -487,6 +492,63 @@ function safeInvocationTransportNonce(invocation: ReturnType<typeof createGitHub
     const header = invocation.gitConfiguration.find(([key, value]) => key === "http.extraHeader" && value.startsWith("Authorization: Bearer "));
     return header?.[1].slice("Authorization: Bearer ".length) ?? "";
 }
+
+test("prepared GitHub pushes use the proxy port and never receive the broker secret", (context: TestContext) => {
+    if (process.platform !== "darwin") {
+        context.skip("Commands' real process preparation requires macOS Seatbelt.");
+        return;
+    }
+    const root = mkdtempSync(path.join(tmpdir(), "commands-github-prepare-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const workspace = path.join(root, "workspace");
+    const scratch = path.join(root, "scratch");
+    const cache = path.join(root, "cache");
+    for (const directory of [workspace, scratch, cache]) mkdirSync(directory, { mode: 0o700 });
+
+    const trusted = resolveTrustedExecutables(["git"]);
+    const git = trusted.executables.git;
+    assert.ok(git);
+    const catalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
+    const definition = catalogue.commands.git_push!;
+    const nonce = "A".repeat(43);
+    const transport = {
+        repository: REPOSITORY_IDENTITY,
+        endpoint: "http://127.0.0.1:43210",
+        remoteUrl: `http://127.0.0.1:43210/${OWNER}/${REPOSITORY}.git`,
+        clientAuthorization: `Bearer ${nonce}`
+    };
+    const prepared = prepareCommand(
+        {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: trusted.toolchainRoots,
+            executables: { git },
+            gitHubPushTransport: transport
+        },
+        definition,
+        ["push", "--", "main"],
+        scratch
+    );
+    const invocation = createGitHubPushGitInvocation(transport, ["push", "--", "main"]);
+
+    assert.deepEqual(prepared.args.slice(-invocation.arguments.length), invocation.arguments);
+    assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
+    assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
+    assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
+    assert.equal(prepared.env.AUTODEV_GITHUB_TOKEN, undefined);
+    assert.equal(prepared.env.GITHUB_PERSONAL_ACCESS_TOKEN, undefined);
+    assert.ok(!JSON.stringify(prepared.env).includes(TOKEN));
+    const configCount = Number(prepared.env.GIT_CONFIG_COUNT);
+    const config = Array.from({ length: configCount }, (_, index) => [
+        prepared.env[`GIT_CONFIG_KEY_${index}`],
+        prepared.env[`GIT_CONFIG_VALUE_${index}`]
+    ]);
+    assert.ok(config.some(([key, value]) => key === "http.extraHeader" && value === `Authorization: Bearer ${nonce}`));
+    assert.ok(config.some(([key, value]) => key === "credential.helper" && value === ""));
+    assert.ok(config.some(([key, value]) => key === "http.proxy" && value === ""));
+    assert.ok(prepared.args[1]?.includes(`localhost:${new URL(transport.endpoint).port}`));
+});
 
 test("GitHub push policy rejects unsupported remotes and malformed catalogue branches", async (context: TestContext) => {
     const root = mkdtempSync(path.join(tmpdir(), "commands-github-policy-"));

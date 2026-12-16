@@ -31,7 +31,6 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { z } from "zod";
 
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
-import { roleContract } from "../src/shared/execution-contract.ts";
 import { runWithDependencyState } from "../src/mcp/command-dependency-state.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
@@ -80,6 +79,7 @@ import {
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 import { findExecutable } from "../src/shared/executable-path.ts";
+import { roleContract } from "../src/shared/execution-contract.ts";
 import { pnpmHome } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 

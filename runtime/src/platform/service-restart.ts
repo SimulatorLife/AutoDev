@@ -2,6 +2,11 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, 
 import { homedir } from "node:os";
 import path from "node:path";
 
+import {
+    ControlApiUnavailableError,
+    readControlApiConfig,
+    verifyControlApiCompatibility
+} from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -18,11 +23,6 @@ import {
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
-import {
-    ControlApiUnavailableError,
-    readControlApiConfig,
-    verifyControlApiCompatibility
-} from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 
 import {
     isRuntimeSourceGenerationName,

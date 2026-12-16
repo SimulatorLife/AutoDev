@@ -44,8 +44,8 @@ import {
     type PostSettleStatus,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
-import { createGitHubPushGitInvocation, type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
-import { hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity, type GitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { type ApprovedCommandScope, createGitHubPushGitInvocation, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
+import { type GitHubRepositoryIdentity,hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
     recordCommandCleanupOutcome,
@@ -101,7 +101,9 @@ interface ActiveCommand {
 
 export interface GitHubPushAuthorization {
     readonly repository: GitHubRepositoryIdentity;
-    /** Resolve the operator-approved runtime secret inside the trusted broker. */
+    /**
+    Resolve the operator-approved runtime secret inside the trusted broker.
+    */
     readonly readToken: () => string | null;
 }
 
@@ -166,7 +168,7 @@ async function runAuthorizedGitHubPush(
     } catch {
         token = null;
     }
-    if (!token || token.trim() !== token || /[\u0000-\u001f\u007f]/u.test(token)) {
+    if (!token || token.trim() !== token || /[\u{0}-\u{1F}\u{7F}]/u.test(token)) {
         return failure("GitHub push authorization is unavailable for this workspace.");
     }
 

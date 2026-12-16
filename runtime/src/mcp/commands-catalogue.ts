@@ -529,7 +529,7 @@ const commandDefinitionSchema = z
         }
         if (definition.requiresGitHubPushTransport) {
             const branch = definition.parameters.branch;
-            const validPushDefinition =
+            const isValidPushDefinition =
                 definition.executable === "git" &&
                 definition.executionClass === "workspace_mutation" &&
                 definition.concurrency === "exclusive" &&
@@ -545,7 +545,7 @@ const commandDefinitionSchema = z
                 definition.args[0] === "push" &&
                 definition.args[1] === "--" &&
                 definition.args[2] === "{branch}";
-            if (!validPushDefinition) {
+            if (!isValidPushDefinition) {
                 context.addIssue({
                     code: "custom",
                     path: ["requiresGitHubPushTransport"],

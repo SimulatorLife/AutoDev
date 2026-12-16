@@ -146,6 +146,7 @@ import {
 } from "./gateway-observations.ts";
 import {
     type DurableHostedCommandEntry,
+    HOSTED_SUBMISSION_RETENTION_MS,
     HOSTED_TERMINAL_RETENTION_MS,
     HostedCommandIndex,
     type NativeHostedRecovery
@@ -1735,9 +1736,28 @@ class PooledBackendController {
                 );
             }
         }
-        if (recovered.status !== "settled" || !recovered.settledResult) {
+        if (recovered.status !== "settled") {
             return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
         }
+        if (!recovered.settledResult) {
+            // The original result outlived its own retention window. The
+            // native task store may still hold the outcome; recovering it
+            // executes nothing, and the submission stays bound to it.
+            const recoveredOutcome =
+                backend.hostedRecovery && recovered.submissionId
+                    ? index.reconcileNative(recovered, backend.hostedRecovery)
+                    : undefined;
+            if (recoveredOutcome?.status !== "settled" || !recoveredOutcome.entry.settledResult) {
+                return errorResponse(
+                    id,
+                    "The original submission's result expired and is no longer retained. The submission was not replayed; use a new submission key for a deliberate new run.",
+                    -32_603
+                );
+            }
+            recovered = recoveredOutcome.entry;
+        }
+        const settledResult = recovered.settledResult;
+        if (!settledResult) return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
         if (goalCommand?.isGoalWorkspaceRoot) {
             this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
         }
@@ -1751,7 +1771,7 @@ class PooledBackendController {
             }
         }
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
-        return hostedSettledResponse(id, recovered.settledResult, recovered.taskId, recovered.createdAt);
+        return hostedSettledResponse(id, settledResult, recovered.taskId, recovered.createdAt);
     }
 
     private prepareHostedCommand(
@@ -1773,7 +1793,8 @@ class PooledBackendController {
             taskId: "",
             submissionId,
             createdAt,
-            expiresAt: createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
+            expiresAt: createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS,
+            resultExpiresAt: createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
             status: "preparing",
             preparationOwner: { pid: process.pid, start: observeCurrentOwnerStart() },
             ...(goalCommand?.isGoalWorkspaceRoot &&
@@ -1849,7 +1870,8 @@ class PooledBackendController {
                 ...intent,
                 taskId,
                 createdAt: pin.createdAt,
-                expiresAt: pin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
+                expiresAt: pin.createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS,
+                resultExpiresAt: pin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
                 status: "working"
             });
             this.hostedCommandTasks.set(key, taskId);

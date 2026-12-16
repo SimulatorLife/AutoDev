@@ -1,7 +1,7 @@
 import { createConnection, type Socket } from "node:net";
 
-import { JSONRPCMessageSchema, type JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { type JSONRPCMessage,JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 export const COMMANDS_SERVICE_TRANSPORT_VERSION = 1;
@@ -86,15 +86,15 @@ Any protocol data sent before the readiness frame is refused.
 export function readCommandsServiceAuthenticationFrame(socket: Socket): Promise<CommandsServiceAuthenticationFrame> {
     return new Promise((resolve, reject) => {
         let pending = "";
-        let settled = false;
+        let isSettled = false;
         const cleanup = (): void => {
             socket.off("data", onData);
             socket.off("error", onError);
             socket.off("close", onClose);
         };
         const fail = (error: Error): void => {
-            if (settled) return;
-            settled = true;
+            if (isSettled) return;
+            isSettled = true;
             cleanup();
             socket.destroy();
             reject(error);
@@ -123,7 +123,7 @@ export function readCommandsServiceAuthenticationFrame(socket: Socket): Promise<
                 fail(new Error("Commands service authentication failed."));
                 return;
             }
-            settled = true;
+            isSettled = true;
             cleanup();
             socket.pause();
             resolve(parsed);

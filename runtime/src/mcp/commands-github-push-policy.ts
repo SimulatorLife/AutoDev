@@ -41,7 +41,7 @@ export function isSafeGitBranchName(value: string): boolean {
         value.includes("//") ||
         value.includes("..") ||
         value.includes("@{") ||
-        /[\u0000-\u0020\u007f~^:?*\[\]\\]/u.test(value)
+        /[\u{0}-\u{20}\u{7F}~^:?*\[\]\\]/u.test(value)
     ) {
         return false;
     }
@@ -76,10 +76,10 @@ export function hasCanonicalGitHubOrigin(workspace: string, identity: GitHubRepo
         const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
         descriptor = openSync(configPath, flags);
         const before = fstatSync(descriptor);
-        if (!before.isFile() || before.size <= 0 || before.size > MAX_GIT_CONFIG_BYTES) return false;
+        if (!before.isFile() || before.size === 0 || before.size > MAX_GIT_CONFIG_BYTES) return false;
         const text = readFileSync(descriptor).toString("utf8");
         const after = fstatSync(descriptor);
-        if (!sameFileIdentity(before, after) || text.includes("\u0000") || text.includes("\uFFFD") || text.includes("\\")) return false;
+        if (!sameFileIdentity(before, after) || text.includes("\0") || text.includes("\u{FFFD}") || text.includes("\\")) return false;
         const origin = readOriginUrl(text);
         if (origin === null) return false;
 

@@ -543,84 +543,89 @@ export function workspaceDimensionBuckets(
     ];
 }
 
-export function doesMatchProjectedAgent(agent: ProjectedAgent, dimension: string, key: string, extraFilter: Record<string, unknown> = {}): boolean {
-    if (extraFilter.workspace !== undefined) {
-        const wsTarget = extraFilter.workspace ?? UNATTRIBUTED_DIMENSION;
-        const wsAgent = agent.workspace ?? UNATTRIBUTED_DIMENSION;
-        if (wsAgent !== wsTarget) return false;
-    }
-    if (dimension === "role") {
-        const rKey = agent.role ?? UNATTRIBUTED_DIMENSION;
-        return rKey === key;
-    }
-    if (dimension === "origin") {
-        const oKey = agent.origin ?? UNATTRIBUTED_DIMENSION;
-        return oKey === key;
-    }
-    if (dimension === "provider") {
-        return Boolean(agent.provider) && agent.provider === key;
-    }
+/**
+Dimension key a live agent contributes to, or `undefined` when the agent
+carries no value for that dimension. An agent without a provider contributes
+to no provider bucket, and an agent without a provider or a model contributes
+to no model bucket; the remaining dimensions fall back to the unattributed
+key.
+*/
+function projectedAgentDimensionKey(agent: ProjectedAgent, dimension: string): string | undefined {
+    if (dimension === "role") return agent.role ?? UNATTRIBUTED_DIMENSION;
+    if (dimension === "origin") return agent.origin ?? UNATTRIBUTED_DIMENSION;
+    if (dimension === "provider") return agent.provider ? agent.provider : undefined;
     if (dimension === "model") {
-        if (!agent.provider || !agent.model) return false;
-        const mKey = agent.model.startsWith(`${agent.provider}/`) ? agent.model : `${agent.provider}/${agent.model}`;
-        return mKey === key;
+        if (!agent.provider || !agent.model) return undefined;
+        return agent.model.startsWith(`${agent.provider}/`) ? agent.model : `${agent.provider}/${agent.model}`;
     }
-    if (dimension === "workspace") {
-        const wKey = agent.workspace ?? UNATTRIBUTED_DIMENSION;
-        return wKey === key;
-    }
-    return false;
+    if (dimension === "workspace") return agent.workspace ?? UNATTRIBUTED_DIMENSION;
+    return undefined;
 }
 
-function populateUsageSnapshot(
-    result: Record<string, UsageBucket & { active: number; averageDurationMs: number }>,
+/**
+Live agents per dimension key, counted in one pass over the agents.
+
+Counting the keys once keeps the snapshot linear in the number of live agents;
+re-scanning the live-agent list for every bucket key made it quadratic.
+*/
+function liveAgentDimensionCounts(
+    agents: readonly ProjectedAgent[],
+    dimension: string,
+    extraFilter: Record<string, unknown> = {}
+): Map<string, number> {
+    const counts = new Map<string, number>();
+    const isWorkspaceScoped = extraFilter.workspace !== undefined;
+    const workspaceTarget = extraFilter.workspace ?? UNATTRIBUTED_DIMENSION;
+    for (const agent of agents) {
+        if (isWorkspaceScoped && (agent.workspace ?? UNATTRIBUTED_DIMENSION) !== workspaceTarget) continue;
+        const key = projectedAgentDimensionKey(agent, dimension);
+        if (key === undefined) continue;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+}
+
+/**
+Live agents grouped by workspace key, so every workspace bucket reads its own
+agents instead of re-scanning the whole live-agent list.
+*/
+function groupLiveAgentsByWorkspace(projection: LiveAgentsProjection): Map<string, ProjectedAgent[]> {
+    const groups = new Map<string, ProjectedAgent[]>();
+    for (const agent of projection.allLiveAgents) {
+        const key = agent.workspace ?? UNATTRIBUTED_DIMENSION;
+        const group = groups.get(key);
+        if (group) group.push(agent);
+        else groups.set(key, [agent]);
+    }
+    return groups;
+}
+
+function usageSnapshotFromCounts(
     collection: Record<string, UsageBucket> | undefined,
     dimension: string,
-    projection: LiveAgentsProjection,
-    extraFilter: Record<string, unknown>
-): void {
-    const buckets = Object.entries(collection ?? {});
-    for (const [key, bucket] of buckets) {
+    counts: Map<string, number>
+): Record<string, UsageBucket & { active: number; averageDurationMs: number }> {
+    const result: Record<string, UsageBucket & { active: number; averageDurationMs: number }> = {};
+    for (const [key, bucket] of Object.entries(collection ?? {})) {
         if (key === UNATTRIBUTED_DIMENSION && (dimension === "provider" || dimension === "model")) continue;
-        const active = projection.allLiveAgents.filter((agent) => doesMatchProjectedAgent(agent, dimension, key, extraFilter)).length;
         result[key] = {
             ...bucket,
-            active,
+            active: counts.get(key) ?? 0,
             averageDurationMs: bucket.successes + bucket.failures > 0 ? Math.round(bucket.durationMs / (bucket.successes + bucket.failures)) : 0
         };
     }
-}
-
-function liveSnapshotKeys(dimension: string, projection: LiveAgentsProjection, extraFilter: Record<string, unknown>): Set<string> {
-    const keys = new Set<string>();
-    if (dimension === "role") keys.add("orchestrator");
-    for (const agent of projection.allLiveAgents) {
-        if (extraFilter.workspace !== undefined && (agent.workspace ?? UNATTRIBUTED_DIMENSION) !== (extraFilter.workspace ?? UNATTRIBUTED_DIMENSION))
-            continue;
-        if (dimension === "role") keys.add(agent.role ?? UNATTRIBUTED_DIMENSION);
-        else if (dimension === "origin") keys.add(agent.origin ?? UNATTRIBUTED_DIMENSION);
-        else if (dimension === "provider" && agent.provider) keys.add(agent.provider);
-        else if (dimension === "model" && agent.provider && agent.model) {
-            keys.add(agent.model.startsWith(`${agent.provider}/`) ? agent.model : `${agent.provider}/${agent.model}`);
-        } else if (dimension === "workspace") keys.add(agent.workspace ?? UNATTRIBUTED_DIMENSION);
+    // The role dimension always reports the orchestrator, even when no
+    // orchestrator is live at the moment.
+    if (dimension === "role" && !Object.hasOwn(result, "orchestrator")) {
+        result.orchestrator = { ...emptyUsageBucket(), active: counts.get("orchestrator") ?? 0, averageDurationMs: 0 };
     }
-    return keys;
-}
-
-function addMissingLiveSnapshotKeys(
-    result: Record<string, UsageBucket & { active: number; averageDurationMs: number }>,
-    keys: Set<string>,
-    dimension: string,
-    projection: LiveAgentsProjection,
-    extraFilter: Record<string, unknown>
-): void {
-    for (const key of keys) {
+    // Live keys the telemetry collection does not know yet still belong in the
+    // snapshot.
+    for (const [key, active] of counts) {
         if (Object.hasOwn(result, key)) continue;
-        const active = projection.allLiveAgents.filter((agent) => doesMatchProjectedAgent(agent, dimension, key, extraFilter)).length;
-        if (active > 0 || (dimension === "role" && key === "orchestrator")) {
-            result[key] = { ...emptyUsageBucket(), active, averageDurationMs: 0 };
-        }
+        result[key] = { ...emptyUsageBucket(), active, averageDurationMs: 0 };
     }
+    return result;
 }
 
 export function usageSnapshot(
@@ -629,10 +634,11 @@ export function usageSnapshot(
     projection: LiveAgentsProjection,
     extraFilter: Record<string, unknown> = {}
 ): Record<string, UsageBucket & { active: number; averageDurationMs: number }> {
-    const result: Record<string, UsageBucket & { active: number; averageDurationMs: number }> = {};
-    populateUsageSnapshot(result, collection, dimension, projection, extraFilter);
-    addMissingLiveSnapshotKeys(result, liveSnapshotKeys(dimension, projection, extraFilter), dimension, projection, extraFilter);
-    return result;
+    return usageSnapshotFromCounts(
+        collection,
+        dimension,
+        liveAgentDimensionCounts(projection.allLiveAgents, dimension, extraFilter)
+    );
 }
 
 function withoutActive(bucket: UsageBucket): Omit<UsageBucket, "active"> {
@@ -1351,6 +1357,7 @@ export class UsageTracker {
             ...Object.keys(proj.byWorkspace).filter((k) => (proj.byWorkspace[k] ?? 0) > 0)
         ]);
 
+        const agentsByWorkspace = groupLiveAgentsByWorkspace(proj);
         const byWorkspace = Object.fromEntries(
             Array.from(workspaceKeys, (key) => {
                 const bucket: WorkspaceUsageBucket = this.usageTelemetry.byWorkspace[key] ?? {
@@ -1365,6 +1372,7 @@ export class UsageTracker {
                 };
                 const { skills, skillsCapable: _skillsCapable, ...publicBucket } = bucket;
                 const isSkillsCapable = bucket.skillsCapable === true;
+                const workspaceAgents = agentsByWorkspace.get(key) ?? [];
                 return [
                     key,
                     {
@@ -1373,15 +1381,13 @@ export class UsageTracker {
                         averageDurationMs:
                             bucket.successes + bucket.failures > 0 ? Math.round(bucket.durationMs / (bucket.successes + bucket.failures)) : 0,
                         skillUses: bucket.skillUses ?? 0,
-                        byRole: usageSnapshot(bucket.byRole, "role", proj, {
-                            workspace: key
-                        }),
-                        byModel: usageSnapshot(bucket.byModel, "model", proj, {
-                            workspace: key
-                        }),
-                        byProvider: usageSnapshot(bucket.byProvider, "provider", proj, {
-                            workspace: key
-                        }),
+                        byRole: usageSnapshotFromCounts(bucket.byRole, "role", liveAgentDimensionCounts(workspaceAgents, "role")),
+                        byModel: usageSnapshotFromCounts(bucket.byModel, "model", liveAgentDimensionCounts(workspaceAgents, "model")),
+                        byProvider: usageSnapshotFromCounts(
+                            bucket.byProvider,
+                            "provider",
+                            liveAgentDimensionCounts(workspaceAgents, "provider")
+                        ),
                         bySkill: isSkillsCapable ? formatWorkspaceSkills(skills) : null
                     }
                 ];

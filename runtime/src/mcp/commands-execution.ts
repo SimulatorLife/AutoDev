@@ -31,8 +31,8 @@ import {
     commandResultSchema,
     isPackageRegistryRequired
 } from "./commands-catalogue.ts";
+import { type GitHubPushTransport,isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
-import { isSafeGitBranchName, parseGitHubRepositoryIdentity, type GitHubPushTransport } from "./commands-github-push-policy.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 /**

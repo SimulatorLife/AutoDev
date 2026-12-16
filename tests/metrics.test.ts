@@ -78,6 +78,6 @@ test("metrics workflow publishes an issue dashboard and artifact", async () => {
     assert.match(await readFile(path.join(root, "runtime", "src", "telemetry", "github-metrics.ts"), "utf8"), /listWorkflowRuns/);
     assert.match(source, /issues\.update/);
     assert.match(source, /autodev-metrics-dashboard-v1/);
-    assert.match(source, /upload-artifact@v4/);
+    assert.match(source, /actions\/upload-artifact@v7/);
     assert.match(source, /metrics-snapshot\.json/);
 });

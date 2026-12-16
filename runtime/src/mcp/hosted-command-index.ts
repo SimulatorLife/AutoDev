@@ -19,7 +19,18 @@ import { commandResultSchema } from "./commands-catalogue.ts";
 
 type JsonRecord = Record<string, unknown>;
 
+/**
+How long a terminal result stays readable. The result is the command's
+outcome; the submission binding outlives it.
+*/
 export const HOSTED_TERMINAL_RETENTION_MS = 15 * 60_000;
+/**
+How long a submission stays bound to its canonical request. The binding is
+what makes a repeated submission key recoverable instead of a new run, so it
+is retained independently of the result it carried: an expired result must
+never become permission to execute the same submission again.
+*/
+export const HOSTED_SUBMISSION_RETENTION_MS = 24 * 60 * 60_000;
 const HOSTED_INDEX_MAX_ENTRIES = 64;
 const HOSTED_INDEX_MAX_BYTES = 128 * 1024 * 1024;
 
@@ -42,7 +53,16 @@ const hostedCommandEntrySchema = z
         taskId: z.string(),
         submissionId: z.string().uuid().optional(),
         createdAt: z.number(),
+        /**
+        When the submission binding expires. The binding, not the result,
+        is what keeps a repeated submission key from executing again.
+        */
         expiresAt: z.number(),
+        /**
+        When the terminal result stops being retained. A settled entry whose
+        result has expired keeps its binding and carries no outcome.
+        */
+        resultExpiresAt: z.number().optional(),
         status: z.enum(["preparing", "creating", "working", "settled", "cancelled"]),
         preparationOwner: z.strictObject({ pid: z.number().int().positive(), start: z.string().min(1).nullable() }).optional(),
         goalAdmission: hostedGoalAdmissionSchema.optional(),
@@ -56,7 +76,10 @@ const hostedCommandEntrySchema = z
         "Invalid hosted submission identity."
     )
     .refine((entry) => entry.status !== "preparing" || entry.preparationOwner !== undefined, "Missing preparation ownership.")
-    .refine((entry) => entry.status !== "settled" || entry.settledResult !== undefined, "Missing hosted settlement result.");
+    .refine(
+        (entry) => entry.status !== "settled" || entry.settledResult !== undefined || entry.resultExpiresAt !== undefined,
+        "Missing hosted settlement result."
+    );
 const hostedCommandEntriesSchema = z.array(hostedCommandEntrySchema).max(HOSTED_INDEX_MAX_ENTRIES);
 
 export type DurableHostedCommandEntry = Readonly<z.infer<typeof hostedCommandEntrySchema>>;
@@ -85,20 +108,47 @@ function isNoAdmissionResult(value: unknown): boolean {
     return parsed.success && parsed.data.structuredContent?.status === "startup_failure" && parsed.data.structuredContent.cleanupVerified === true;
 }
 
-function isRetained(entry: DurableHostedCommandEntry, now: number): boolean {
-    if (entry.status === "preparing" || entry.status === "creating" || entry.status === "working" || entry.expiresAt > now) return true;
-    // A missing or uncertain settlement must not become permission to
-    // replay the original submission merely because a retention timer ran.
+/**
+Whether a settled outcome could not be proven. An uncertain settlement is
+the fence that keeps an unknown execution from being replayed, so it never
+expires with a retention timer.
+*/
+function isUncertainSettlement(entry: DurableHostedCommandEntry): boolean {
+    if (entry.status !== "settled" || entry.settledResult === undefined) return false;
     const envelope = CallToolResultSchema.safeParse(entry.settledResult);
     const result = commandResultSchema.safeParse(envelope.success ? envelope.data.structuredContent : undefined);
     return (
-        entry.status === "settled" &&
-        (!result.success ||
-            result.data.commandId !== entry.toolName ||
-            result.data.cleanupVerified !== true ||
-            result.data.status === "running" ||
-            result.data.status === "infrastructure_error")
+        !result.success ||
+        result.data.commandId !== entry.toolName ||
+        result.data.cleanupVerified !== true ||
+        result.data.status === "running" ||
+        result.data.status === "infrastructure_error"
     );
+}
+
+/**
+Drop a proven terminal result whose own retention window has passed. The
+submission binding stays, so a repeated submission key still resolves to
+the original submission instead of becoming a new execution.
+*/
+function pruneExpiredResult(entry: DurableHostedCommandEntry, now: number): DurableHostedCommandEntry {
+    if (entry.status !== "settled" || entry.settledResult === undefined || entry.resultExpiresAt === undefined) return entry;
+    if (now < entry.resultExpiresAt) return entry;
+    // An uncertain outcome is not a result that may expire; it is the
+    // evidence that an unknown execution must not be replayed.
+    if (isUncertainSettlement(entry)) return entry;
+    const { settledResult: _expired, ...binding } = entry;
+    return binding;
+}
+
+function isRetained(entry: DurableHostedCommandEntry, now: number): boolean {
+    if (entry.status === "preparing" || entry.status === "creating" || entry.status === "working" || entry.expiresAt > now) return true;
+    // A result that expired with its own window leaves no outcome to keep.
+    // The binding it belonged to expired with it, so the submission is free.
+    if (entry.settledResult === undefined) return false;
+    // A missing or uncertain settlement must not become permission to
+    // replay the original submission merely because a retention timer ran.
+    return isUncertainSettlement(entry);
 }
 
 export class HostedCommandIndex {
@@ -114,7 +164,21 @@ export class HostedCommandIndex {
         const live = entries
             .values()
             .filter((entry) => isRetained(entry, now))
+            .map((entry) => pruneExpiredResult(entry, now))
             .toArray();
+        if (live.length > HOSTED_INDEX_MAX_ENTRIES) {
+            // A binding whose result already expired carries no recoverable
+            // outcome, while a live or uncertain record must not be lost.
+            // The oldest such binding yields its place first; the rest of
+            // the index still holds every outcome that can be recovered.
+            const evictable = live
+                .filter((entry) => entry.status === "settled" && entry.settledResult === undefined)
+                .sort((left, right) => left.createdAt - right.createdAt);
+            for (const entry of evictable) {
+                if (live.length <= HOSTED_INDEX_MAX_ENTRIES) break;
+                live.splice(live.indexOf(entry), 1);
+            }
+        }
         if (live.length > HOSTED_INDEX_MAX_ENTRIES) throw new Error("Hosted command recovery retention capacity reached.");
         const content = JSON.stringify(hostedCommandEntriesSchema.parse(live));
         if (Buffer.byteLength(content, "utf8") > HOSTED_INDEX_MAX_BYTES) throw new Error("Hosted command recovery index capacity reached.");
@@ -258,7 +322,8 @@ export class HostedCommandIndex {
             ...entry,
             taskId: submissionId.replaceAll("-", ""),
             status: "settled",
-            expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
+            expiresAt: Date.now() + HOSTED_SUBMISSION_RETENTION_MS,
+            resultExpiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
             settledResult: result
         };
         this.mutate((entries) => {
@@ -283,6 +348,13 @@ export class HostedCommandIndex {
         if (!entry || !isSameSubmission(entry, expected)) return { status: "unavailable" };
         if (entry.status === "preparing") return this.reconcilePreparation(entry, recovery);
         if (entry.status === "settled") {
+            // A settled entry whose result outlived its window keeps its
+            // binding. The native store may still hold the outcome; recover
+            // it under the same submission instead of running anything again.
+            if (!entry.settledResult) {
+                const recovered = this.recoverExpiredResult(entry, recovery);
+                if (recovered) return { status: "settled", entry: recovered };
+            }
             this.acknowledgeSettlement(entry, recovery);
             return { status: "settled", entry };
         }
@@ -314,6 +386,23 @@ export class HostedCommandIndex {
         return { status: "settled", entry: settled };
     }
 
+    /**
+    Recover a terminal outcome the index no longer retains from the native
+    task store, under the same submission identity. Nothing is executed.
+    */
+    private recoverExpiredResult(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): DurableHostedCommandEntry | undefined {
+        if (!entry.submissionId) return undefined;
+        const native = recovery.recoverHostedTask(entry.submissionId, entry.toolName);
+        if (!native?.result || native.notAdmitted || native.admissionPending) return undefined;
+        const nativeResult = CallToolResultSchema.safeParse(native.result);
+        if (!nativeResult.success) return undefined;
+        try {
+            return this.settle(entry, nativeResult.data);
+        } catch {
+            return undefined;
+        }
+    }
+
     settle(expected: DurableHostedCommandEntry, settledResult: JsonRecord): DurableHostedCommandEntry {
         let settled: DurableHostedCommandEntry | undefined;
         this.mutate((entries) => {
@@ -322,6 +411,18 @@ export class HostedCommandIndex {
                 throw new Error("Hosted settlement identity changed.");
             }
             if (current.status === "settled") {
+                if (current.settledResult === undefined) {
+                    // The retained result expired. A recovered native outcome
+                    // restores it under the same submission identity.
+                    settled = {
+                        ...current,
+                        settledResult,
+                        expiresAt: Date.now() + HOSTED_SUBMISSION_RETENTION_MS,
+                        resultExpiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS
+                    };
+                    entries.set(current.key, settled);
+                    return true;
+                }
                 if (!isDeepStrictEqual(current.settledResult, settledResult)) throw new Error("Hosted settlement result changed.");
                 settled = current;
                 return false;
@@ -330,7 +431,8 @@ export class HostedCommandIndex {
             settled = {
                 ...current,
                 status: "settled",
-                expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
+                expiresAt: Date.now() + HOSTED_SUBMISSION_RETENTION_MS,
+                resultExpiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
                 settledResult
             };
             entries.set(current.key, settled);

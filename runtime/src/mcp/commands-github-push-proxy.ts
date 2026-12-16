@@ -1,10 +1,10 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createServer, type ClientRequest, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { type ClientRequest, createServer, type IncomingMessage, type Server,type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { isSafeGitBranchName, type GitHubPushTransport, type GitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { type GitHubPushTransport, type GitHubRepositoryIdentity,isSafeGitBranchName } from "./commands-github-push-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
 const MAX_RECEIVE_PACK_BYTES = 512 * 1024 * 1024;
@@ -63,7 +63,7 @@ function requestGitHub(options: UpstreamRequestOptions, callback: (response: Inc
 }
 
 function validCredential(token: string): boolean {
-    return token.length > 0 && token.length <= 8192 && token.trim() === token && !/[\u0000-\u001f\u007f]/u.test(token);
+    return token.length > 0 && token.length <= 8192 && token.trim() === token && !/[\u{0}-\u{1F}\u{7F}]/u.test(token);
 }
 
 function safeAuthorization(request: IncomingMessage, expected: string): boolean {
@@ -207,8 +207,7 @@ function validateUpdatePacket(packet: Buffer, expectedBranch: string): void {
             if (capability.startsWith("report-status")) hasStatus = true;
             continue;
         }
-        if (/^agent=git\/[A-Za-z0-9._+-]{1,64}$/u.test(capability)) continue;
-        if (/^object-format=(?:sha1|sha256)$/u.test(capability)) continue;
+        if (/^agent=git\/[A-Za-z0-9._+-]{1,64}$/u.test(capability) || /^object-format=(?:sha1|sha256)$/u.test(capability)) continue;
         throw new Error("GitHub push requested an unsupported receive-pack capability.");
     }
     if (!hasStatus) throw new Error("GitHub push requires a receive status.");
@@ -269,7 +268,7 @@ export async function startGitHubPushProxy(
     const upstreamRequests = new Set<ClientRequest>();
     const originAuthorization = "Basic " + Buffer.from("x-access-token:" + token, "utf8").toString("base64");
     let activeRequests = 0;
-    let receivePackUsed = false;
+    let isReceivePackUsed = false;
     let closing: Promise<void> | undefined;
 
     const server: Server = createServer((request, response) => {
@@ -318,15 +317,15 @@ export async function startGitHubPushProxy(
                     return;
                 }
 
-                if (receivePackUsed) {
+                if (isReceivePackUsed) {
                     responseError(response, 409);
                     request.resume();
                     return;
                 }
-                receivePackUsed = true;
+                isReceivePackUsed = true;
                 const length = contentLength(request);
                 const transferEncoding = request.headers["transfer-encoding"];
-                const requestType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                const requestType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
                 if (
                     length === -1 ||
                     (length !== null && length > MAX_RECEIVE_PACK_BYTES) ||

@@ -1,27 +1,18 @@
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, realpathSync, unlinkSync, type Stats } from "node:fs";
+import { chmodSync, lstatSync, realpathSync, type Stats,unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
 import { type Task } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { CommandScheduler } from "./command-scheduler.ts";
-import { DurableCommandTaskStore } from "./command-task-store.ts";
-import {
-    type CommandsServerOptions,
-    resolveCommandsScope,
-    startCommandsServer,
-    type ResolvedCommandsScope
-} from "./commands-main.ts";
-import {
-    CommandsServiceServerTransport,
-    readCommandsServiceAuthenticationFrame,
-    sendCommandsServiceReady
-} from "./commands-service-transport.ts";
 import { assertPrivateDirectory } from "../shared/private-service-files.ts";
 import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
+import { CommandScheduler } from "./command-scheduler.ts";
+import { DurableCommandTaskStore } from "./command-task-store.ts";
+import { type CommandsServerOptions, resolveCommandsScope, type ResolvedCommandsScope,startCommandsServer } from "./commands-main.ts";
+import { CommandsServiceServerTransport, readCommandsServiceAuthenticationFrame, sendCommandsServiceReady } from "./commands-service-transport.ts";
 
 const COMMANDS_SERVICE_TOKEN_VERSION = "autodev-commands-service-v1";
 const COMMANDS_SERVICE_AUDIENCE = "autodev-runtime-commands";
@@ -38,7 +29,10 @@ const commandsServiceGrantSchema = z
         role: z.string().regex(/^[a-z0-9-]{1,64}$/u),
         workspace: z.string().min(1).max(4096).refine(path.isAbsolute),
         workspaceId: z.string().min(1).max(256).nullable(),
-        commandProfile: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u).nullable(),
+        commandProfile: z
+            .string()
+            .regex(/^[A-Za-z0-9._-]{1,128}$/u)
+            .nullable(),
         catalogueRevision: z.string().regex(/^[a-f0-9]{64}$/u),
         sessionId: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/u),
         generation: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u),
@@ -161,23 +155,18 @@ export function resolveCommandsServiceScope(
     environment: NodeJS.ProcessEnv = process.env,
     home?: string
 ): ResolvedCommandsScope {
-    const args = ["--role", grant.role, "--workspace", grant.workspace];
-    if (grant.workspaceId !== null) args.push("--workspace-id", grant.workspaceId);
-    if (grant.commandProfile !== null) args.push("--command-profile", grant.commandProfile);
+    const arguments_ = ["--role", grant.role, "--workspace", grant.workspace];
+    if (grant.workspaceId !== null) arguments_.push("--workspace-id", grant.workspaceId);
+    if (grant.commandProfile !== null) arguments_.push("--command-profile", grant.commandProfile);
     const scopedEnvironment = { ...environment };
-    for (const variable of [
-        "AUTODEV_MCP_ROLE",
-        "AUTODEV_MCP_WORKSPACE_ID",
-        "AUTODEV_MCP_WORKSPACE",
-        "AUTODEV_MCP_COMMAND_PROFILE"
-    ]) {
+    for (const variable of ["AUTODEV_MCP_ROLE", "AUTODEV_MCP_WORKSPACE_ID", "AUTODEV_MCP_WORKSPACE", "AUTODEV_MCP_COMMAND_PROFILE"]) {
         delete scopedEnvironment[variable];
     }
     const options: CommandsServerOptions = {
         moduleDirectory,
         env: scopedEnvironment,
         ...(home && { home }),
-        args
+        args: arguments_
     };
     return resolveCommandsScope(options);
 }
@@ -203,15 +192,7 @@ function assertScopeMatchesGrant(grant: CommandsServiceGrant, scope: ResolvedCom
 function serviceSessionIdentity(grant: CommandsServiceGrant, scope: ResolvedCommandsScope): string {
     return createHash("sha256")
         .update(
-            JSON.stringify([
-                grant.sessionId,
-                scope.role,
-                scope.workspace,
-                scope.workspaceId,
-                scope.commandProfile,
-                scope.digest,
-                scope.taskDirectory
-            ])
+            JSON.stringify([grant.sessionId, scope.role, scope.workspace, scope.workspaceId, scope.commandProfile, scope.digest, scope.taskDirectory])
         )
         .digest("hex");
 }
@@ -237,7 +218,7 @@ function createSessionState(serviceSessionId: string, taskDirectory: string): Se
     const taskStore = new DurableCommandTaskStore({
         directory: taskDirectory,
         authorize() {
-            if (![...state.grants].some((grant) => grant.isCurrent())) {
+            if ([...state.grants].every((grant) => !grant.isCurrent())) {
                 throw new Error("Command execution grant is unavailable or revoked.");
             }
         },
@@ -279,10 +260,12 @@ function registerTaskCancellation(state: SessionState, taskId: string, cancel: (
     }
     state.cancellations.set(taskId, cancel);
     return () => {
-        if (state.cancellations.get(taskId) === cancel) {
-            state.cancellations.delete(taskId);
-            closeDisconnectedOwners(state);
+        if (state.cancellations.get(taskId) !== cancel) {
+            return;
         }
+
+        state.cancellations.delete(taskId);
+        closeDisconnectedOwners(state);
     };
 }
 
@@ -298,12 +281,7 @@ function validateSocketPath(socketPath: string): boolean {
     return false;
 }
 
-async function listen(
-    server: Server,
-    socketPath: string,
-    namedPipe: boolean,
-    onSocketBound: (identity: Stats | undefined) => void
-): Promise<void> {
+async function listen(server: Server, socketPath: string, namedPipe: boolean, onSocketBound: (identity: Stats | undefined) => void): Promise<void> {
     if (!namedPipe) {
         const socketDirectory = path.dirname(socketPath);
         assertPrivateDirectory(socketDirectory);
@@ -319,7 +297,9 @@ async function listen(
         const onListening = (): void => {
             server.off("error", onError);
             try {
-                if (!namedPipe) {
+                if (namedPipe) {
+                    onSocketBound(undefined);
+                } else {
                     const identity = lstatSync(socketPath);
                     if (!identity.isSocket() || (process.getuid && identity.uid !== process.getuid())) {
                         throw new Error("Commands service socket is not privately owned.");
@@ -335,8 +315,6 @@ async function listen(
                     ) {
                         throw new Error("Commands service socket changed while it was secured.");
                     }
-                } else {
-                    onSocketBound(undefined);
                 }
                 resolve();
             } catch (error) {
@@ -365,7 +343,7 @@ store; the gateway never launches a second command runner.
 */
 export async function startRuntimeCommandsService(options: RuntimeCommandsServiceOptions): Promise<RuntimeCommandsService> {
     assertSecret(options.secret);
-    const namedPipe = validateSocketPath(options.socketPath);
+    const isNamedPipe = validateSocketPath(options.socketPath);
     const scheduler = options.scheduler ?? new CommandScheduler();
     const sockets = new Set<Socket>();
     const sessions = new Map<string, SessionState>();
@@ -418,11 +396,7 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                 claims,
                 scope: resolved,
                 active: true,
-                isCurrent: () =>
-                    lease!.active &&
-                    Date.now() < claims.expiresAt &&
-                    isGrantCurrent(options, claims) &&
-                    scopeIsAuthorized(resolved)
+                isCurrent: () => lease!.active && Date.now() < claims.expiresAt && isGrantCurrent(options, claims) && scopeIsAuthorized(resolved)
             };
             state.grants.add(lease);
             activeSessionSockets.set(serviceSessionId, socket);
@@ -444,10 +418,12 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             let monitor: NodeJS.Timeout;
             const notify = (task: Task): void => {
                 if (!lease!.isCurrent()) return;
-                void activeServer.server.server.server.notification({
-                    method: "notifications/tasks/status",
-                    params: task
-                }).catch(() => {});
+                void activeServer.server.server.server
+                    .notification({
+                        method: "notifications/tasks/status",
+                        params: task
+                    })
+                    .catch(() => {});
             };
             owner = {
                 socket,
@@ -506,14 +482,14 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
     }
 
     try {
-        await listen(server, options.socketPath, namedPipe, (identity) => {
+        await listen(server, options.socketPath, isNamedPipe, (identity) => {
             socketIdentity = identity;
         });
     } catch (error) {
         if (server.listening) {
             await new Promise<void>((resolve) => server.close(() => resolve()));
         }
-        removeOwnedSocket(options.socketPath, namedPipe, socketIdentity);
+        removeOwnedSocket(options.socketPath, isNamedPipe, socketIdentity);
         throw error;
     }
 
@@ -538,10 +514,10 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                       })
                     : Promise.resolve();
                 for (const socket of sockets) socket.destroy();
-                const outcomes = await Promise.allSettled([...owners].map((owner) => owner.close()));
+                const outcomes = await Promise.allSettled(Array.from(owners, (owner) => owner.close()));
                 const schedulerOutcome = await Promise.allSettled([scheduler.close()]);
                 await listenerClosed;
-                removeOwnedSocket(options.socketPath, namedPipe, socketIdentity);
+                removeOwnedSocket(options.socketPath, isNamedPipe, socketIdentity);
                 const failure = [...outcomes, ...schedulerOutcome].find((outcome) => outcome.status === "rejected");
                 if (failure?.status === "rejected") throw failure.reason;
             })();

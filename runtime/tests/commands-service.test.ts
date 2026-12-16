@@ -9,16 +9,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { CallToolResultSchema, CancelTaskResultSchema, CreateTaskResultSchema, ListTasksResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
-import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
+import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
+import type { ResolvedCommandsScope } from "../src/mcp/commands-main.ts";
 import {
+    type CommandsServiceGrantInput,
     issueCommandsServiceGrantToken,
     startRuntimeCommandsService,
-    verifyCommandsServiceGrantToken,
-    type CommandsServiceGrantInput
-} from "../src/mcp/commands-service.ts";
+    verifyCommandsServiceGrantToken} from "../src/mcp/commands-service.ts";
 import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
-import type { ResolvedCommandsScope } from "../src/mcp/commands-main.ts";
 
 const secret = "a".repeat(64);
 const digest = "b".repeat(64);
@@ -148,20 +147,13 @@ test("authenticated Runtime Commands service reuses its scheduler and session ta
     await assert.rejects(revoked.client.connect(revoked.transport));
     await revoked.transport.close();
 
-    const expiredToken = issueCommandsServiceGrantToken(
-        secret,
-        grant(scope, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 5000),
-        0
-    );
+    const expiredToken = issueCommandsServiceGrantToken(secret, grant(scope, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 5000), 0);
     assert.equal(verifyCommandsServiceGrantToken(secret, expiredToken, 5000), null);
     assert.equal(scopeResolutions, 0);
 
     const first = clientFor(socketPath, token);
     await first.client.connect(first.transport);
-    const created = await first.client.request(
-        { method: "tools/call", params: { name: "test", arguments: {}, task: {} } },
-        CreateTaskResultSchema
-    );
+    const created = await first.client.request({ method: "tools/call", params: { name: "test", arguments: {}, task: {} } }, CreateTaskResultSchema);
     assert.ok(created.task.taskId);
     const executionSignal = await entered.promise;
     assert.equal(submissions, 1);
@@ -187,17 +179,11 @@ test("authenticated Runtime Commands service reuses its scheduler and session ta
     assert.deepEqual(foreignTasks.tasks, []);
     await foreign.client.close();
 
-    const cancelled = await reconnected.client.request(
-        { method: "tasks/cancel", params: { taskId: created.task.taskId } },
-        CancelTaskResultSchema
-    );
+    const cancelled = await reconnected.client.request({ method: "tasks/cancel", params: { taskId: created.task.taskId } }, CancelTaskResultSchema);
     assert.equal(cancelled.status, "cancelled");
     assert.equal(service.snapshot().activeTasks, 0);
     assert.equal(executionSignal.aborted, true);
-    const result = await reconnected.client.request(
-        { method: "tasks/result", params: { taskId: created.task.taskId } },
-        CallToolResultSchema
-    );
+    const result = await reconnected.client.request({ method: "tasks/result", params: { taskId: created.task.taskId } }, CallToolResultSchema);
     assert.equal((result.structuredContent as { status?: string }).status, "cancelled");
     assert.equal(submissions, 1);
 
