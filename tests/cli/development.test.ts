@@ -19,7 +19,6 @@ import {
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
-import { readControlApiConfig, verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import {
     type DevelopmentBackendDependencies,
     type DevelopmentCommandOptions,
@@ -36,6 +35,7 @@ import {
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
+import { readControlApiConfig, verifyControlApiCompatibility } from "../../runtime/src/shared/control-api-preflight.ts";
 import { createScriptedAcpManager } from "../../runtime/tests/support/xacpx-ipc.ts";
 
 interface RecordedCommand {

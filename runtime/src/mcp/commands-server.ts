@@ -28,6 +28,7 @@ import { roleContract } from "../shared/execution-contract.ts";
 import { runWithDependencyState } from "./command-dependency-state.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
+import { commandResultContent } from "./command-result-content.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
 import { isSameScriptDefinition, RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
@@ -40,13 +41,18 @@ import {
     commandResultSchema,
     isWorkspaceChangePossible,
     MAX_COMMAND_INPUT_ELEMENTS,
-    requiresGoalInputObservation,
     parseCommandCatalogue,
     type PostSettleStatus,
+    requiresGoalInputObservation,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, createGitHubPushGitInvocation, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
-import { type GitHubRepositoryIdentity, hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import {
+    type GitHubRepositoryIdentity,
+    hasAsciiControlCharacter,
+    hasCanonicalGitHubOrigin,
+    parseGitHubRepositoryIdentity
+} from "./commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
     recordCommandCleanupOutcome,
@@ -169,7 +175,7 @@ async function runAuthorizedGitHubPush(
     } catch {
         token = null;
     }
-    if (!token || token.trim() !== token || /[\u{0}-\u{1F}\u{7F}]/u.test(token)) {
+    if (!token || token.trim() !== token || hasAsciiControlCharacter(token)) {
         return failure("GitHub push authorization is unavailable for this workspace.");
     }
 
@@ -364,12 +370,7 @@ error.
 function resultPayload(result: CommandResult) {
     return {
         isError: result.status !== "succeeded",
-        content: [
-            {
-                type: "text" as const,
-                text: JSON.stringify(result)
-            }
-        ],
+        content: commandResultContent(result),
         structuredContent: result
     };
 }
@@ -530,16 +531,11 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             if (definition.requiresGitHubPushTransport) {
                 const authorization = grant.gitHubPushAuthorization;
                 const canonical = parseGitHubRepositoryIdentity(grant.workspaceId);
-                if (
-                    grant.role !== "orchestrator" ||
-                    !authorization ||
-                    !canonical ||
-                    authorization.repository.owner !== canonical.owner ||
-                    authorization.repository.repository !== canonical.repository ||
-                    !authorization.readToken()
-                ) {
-                    return false;
-                }
+                if (!authorization || !canonical || grant.role !== "orchestrator") return false;
+                const isRepositoryMatching =
+                    authorization.repository.owner === canonical.owner && authorization.repository.repository === canonical.repository;
+                const canReadToken = isRepositoryMatching && Boolean(authorization.readToken());
+                if (!canReadToken) return false;
                 const transport = {
                     repository: authorization.repository,
                     endpoint: "http://127.0.0.1:1",
@@ -794,6 +790,19 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         execution.done = (async () => {
                             let isCleanupVerified = false;
                             let lastUpdateAt = 0;
+                            let lastReportedProgress = -1;
+                            const notifyProgress = (progress: number, message: string): void => {
+                                const progressToken = extra._meta?.progressToken;
+                                if (progressToken === undefined) return;
+                                const nextProgress = Math.max(lastReportedProgress + 1, progress);
+                                lastReportedProgress = nextProgress;
+                                void extra
+                                    .sendNotification({
+                                        method: "notifications/progress",
+                                        params: { progressToken, progress: nextProgress, message }
+                                    })
+                                    .catch(() => {});
+                            };
                             try {
                                 const result = await operation.definition.run(
                                     {
@@ -812,20 +821,16 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                             lastUpdateAt = now;
                                             const message = formatLiveProgressMessage(progress);
                                             void extra.taskStore.updateTaskStatus(task.taskId, "working", message).catch(() => {});
+                                            const executePhase = COMMAND_PROGRESS.execute;
+                                            if (!executePhase) return;
+                                            const elapsedProgress = Math.floor(progress.elapsedMs / 1000) + 1;
+                                            notifyProgress(Math.max(executePhase.progress, elapsedProgress), message);
                                         },
                                         observeScheduling: (event, _elapsedMs) => {
                                             const phase = COMMAND_PROGRESS[event];
                                             if (!phase || execution.controller.signal.aborted || !isAuthorized()) return;
                                             void extra.taskStore.updateTaskStatus(task.taskId, "working", phase.message).catch(() => {});
-                                            const progressToken = extra._meta?.progressToken;
-                                            if (progressToken !== undefined) {
-                                                void extra
-                                                    .sendNotification({
-                                                        method: "notifications/progress",
-                                                        params: { progressToken, ...phase }
-                                                    })
-                                                    .catch(() => {});
-                                            }
+                                            notifyProgress(phase.progress, phase.message);
                                         }
                                     }
                                 );

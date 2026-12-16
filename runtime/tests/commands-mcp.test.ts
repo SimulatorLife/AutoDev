@@ -42,10 +42,10 @@ import {
     commandInputSchema,
     type CommandResult,
     defaultCommandArguments,
-    requiresGoalInputObservation,
     parseCommandCatalogue,
     parseCommandCatalogueText,
     parseCommandInput,
+    requiresGoalInputObservation,
     resolveProfileCommands
 } from "../src/mcp/commands-catalogue.ts";
 import {
@@ -670,12 +670,11 @@ test(
                 signal: cancellation.signal
             });
             const rejected = assert.rejects(submission);
-            const executionSignal = await Promise.race([
-                entered.promise,
-                submission.then(() => {
-                    throw new Error("The injected creation acknowledgement was unexpectedly delivered.");
-                })
-            ]);
+            const acknowledgementFailure = (async () => {
+                await submission;
+                throw new Error("The injected creation acknowledgement was unexpectedly delivered.");
+            })();
+            const executionSignal = await Promise.race([entered.promise, acknowledgementFailure]);
             cancellation.abort();
             await rejected;
             const { tasks } = await client.request({ method: "tasks/list", params: {} }, ListTasksResultSchema);
@@ -886,6 +885,99 @@ function taskDirectoryFixture(): string {
 The augmented call's answer: the task it created.
 */
 const createdTask = z.object({ task: z.object({ taskId: z.string() }).passthrough() }).passthrough();
+
+test(
+    "[host] a long-running command sends progress notifications and a terminal result with content",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+        timeout: 20_000
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-progress-"));
+        const scope = scopeFixture(root);
+        const taskDirectory = taskDirectoryFixture();
+        const progressValues: number[] = [];
+        const firstOutcome = Promise.withResolvers<{ readonly kind: "progress"; readonly message: string } | { readonly kind: "terminal" }>();
+        const terminalStatus = Promise.withResolvers<void>();
+        const taskStore = new DurableCommandTaskStore({
+            directory: taskDirectory,
+            authorize: () => {},
+            onStatusChange: (task) => {
+                if (!["completed", "failed", "cancelled"].includes(task.status)) return;
+                terminalStatus.resolve();
+                firstOutcome.resolve({ kind: "terminal" });
+            }
+        });
+        const operation: CommandDefinition = {
+            ...fixture,
+            executable: "sh",
+            args: ["-c", "printf installing; sleep 4"],
+            timeoutMs: 12_000,
+            parameters: {}
+        };
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({ version: 1, commands: { typecheck: operation } }),
+            scope,
+            taskDirectory,
+            taskStore,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => inertLease()
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "command-progress-test", version: "1.0.0" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const augmented = await client.request(
+                {
+                    method: "tools/call",
+                    params: { name: "typecheck", arguments: {}, task: { ttl: 30_000 } }
+                },
+                createdTask,
+                {
+                    maxTotalTimeout: 15_000,
+                    onprogress: ({ message, progress }) => {
+                        progressValues.push(progress);
+                        if (message?.includes("installing")) firstOutcome.resolve({ kind: "progress", message });
+                    }
+                }
+            );
+            const taskId = augmented.task.taskId;
+            const observedOutcome = await firstOutcome.promise;
+            assert.ok(observedOutcome.kind === "progress", JSON.stringify(observedOutcome));
+            assert.match(observedOutcome.message, /Latest output:/u);
+            assert.match(observedOutcome.message, /installing/u);
+            await terminalStatus.promise;
+            assert.ok(progressValues.length > 1, JSON.stringify(progressValues));
+            assert.ok(
+                progressValues.every((value, index) => index === 0 || value > (progressValues[index - 1] ?? -1)),
+                JSON.stringify(progressValues)
+            );
+
+            const task = await client.experimental.tasks.getTask(taskId);
+            assert.ok(task);
+            const result = await client.experimental.tasks.getTaskResult(taskId, CallToolResultSchema);
+            const commandResult = result.structuredContent as CommandResult;
+            assert.equal(task.status, "completed");
+            assert.equal(commandResult.status, "succeeded");
+            assert.match(commandResult.stdout, /installing/u);
+            assert.equal(result.isError, false);
+            assert.equal(result.content.length, 1);
+            const [content] = result.content;
+            assert.ok(content?.type === "text");
+            const contentResult = JSON.parse(content.text) as CommandResult;
+            assert.equal(contentResult.status, commandResult.status);
+            assert.equal(contentResult.exitCode, commandResult.exitCode);
+        } finally {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
+        }
+    }
+);
 
 /**
 Wait for a file the confined command creates, so a test can act on a command

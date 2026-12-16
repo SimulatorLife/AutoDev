@@ -329,6 +329,38 @@ function overlappingGeneratedOutputIndex(paths: readonly string[]): number | nul
     return null;
 }
 
+interface FixedGitHubPushDefinition {
+    readonly executable: string;
+    readonly args: readonly CommandArgumentTemplate[];
+    readonly executionClass: (typeof commandExecutionClasses)[number];
+    readonly concurrency: "exclusive" | "read_only";
+    readonly coalescing?: "verified_inputs" | undefined;
+    readonly requiresPackageRegistry?: boolean | undefined;
+    readonly allowsLocalListening?: boolean | undefined;
+    readonly parameters: Readonly<Record<string, CommandParameter>>;
+}
+
+function isFixedGitHubPushDefinition(definition: FixedGitHubPushDefinition): boolean {
+    const branch = definition.parameters.branch;
+    return (
+        definition.executable === "git" &&
+        definition.executionClass === "workspace_mutation" &&
+        definition.concurrency === "exclusive" &&
+        definition.coalescing === undefined &&
+        definition.requiresPackageRegistry !== true &&
+        definition.allowsLocalListening !== true &&
+        Object.keys(definition.parameters).length === 1 &&
+        branch?.type === "string" &&
+        branch.optional !== true &&
+        branch.minLength >= 1 &&
+        branch.maxLength <= 128 &&
+        definition.args.length === 3 &&
+        definition.args[0] === "push" &&
+        definition.args[1] === "--" &&
+        definition.args[2] === "{branch}"
+    );
+}
+
 const commandDefinitionSchema = z
     .strictObject({
         description: z.string().trim().min(1).max(500),
@@ -413,31 +445,12 @@ const commandDefinitionSchema = z
     })
     .superRefine((definition, context) => {
         const isHostInstall = definition.executionClass === "host_install";
-        if (definition.requiresGitHubPushTransport) {
-            const branch = definition.parameters.branch;
-            const isFixedPush =
-                definition.executable === "git" &&
-                definition.executionClass === "workspace_mutation" &&
-                definition.concurrency === "exclusive" &&
-                definition.coalescing === undefined &&
-                definition.requiresPackageRegistry !== true &&
-                definition.allowsLocalListening !== true &&
-                Object.keys(definition.parameters).length === 1 &&
-                branch?.type === "string" &&
-                branch.optional !== true &&
-                branch.minLength >= 1 &&
-                branch.maxLength <= 128 &&
-                definition.args.length === 3 &&
-                definition.args[0] === "push" &&
-                definition.args[1] === "--" &&
-                definition.args[2] === "{branch}";
-            if (!isFixedPush) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["requiresGitHubPushTransport"],
-                    message: "The GitHub transport is limited to one exclusive push with one required branch parameter"
-                });
-            }
+        if (definition.requiresGitHubPushTransport && !isFixedGitHubPushDefinition(definition)) {
+            context.addIssue({
+                code: "custom",
+                path: ["requiresGitHubPushTransport"],
+                message: "The GitHub transport is limited to one exclusive push with one required branch parameter"
+            });
         }
         if (isHostInstall !== (definition.hostWriteRoots !== undefined)) {
             context.addIssue({
@@ -491,6 +504,8 @@ const commandDefinitionSchema = z
                 message: "Only non-Git validation and workspace mutation commands may serve explicitly approved local IPC"
             });
         }
+    })
+    .superRefine((definition, context) => {
         const generatedPaths = definition.generatedOutputs?.map(({ path }) => path) ?? [];
         const overlappingIndex = overlappingGeneratedOutputIndex([...generatedPaths, ...(definition.isolatedPaths ?? [])]);
         if (overlappingIndex !== null) {
@@ -564,31 +579,30 @@ const commandDefinitionSchema = z
                 message: "Only validation commands may use execution-private caches"
             });
         }
-        if (definition.requiresGitHubPushTransport) {
-            const branch = definition.parameters.branch;
-            const isValidPushDefinition =
-                definition.executable === "git" &&
-                definition.executionClass === "workspace_mutation" &&
-                definition.concurrency === "exclusive" &&
-                definition.coalescing === undefined &&
-                definition.requiresPackageRegistry !== true &&
-                definition.allowsLocalListening !== true &&
-                Object.keys(definition.parameters).length === 1 &&
-                branch?.type === "string" &&
-                branch.optional !== true &&
-                branch.minLength === 1 &&
-                branch.maxLength <= 128 &&
-                definition.args.length === 3 &&
-                definition.args[0] === "push" &&
-                definition.args[1] === "--" &&
-                definition.args[2] === "{branch}";
-            if (!isValidPushDefinition) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["requiresGitHubPushTransport"],
-                    message: "The GitHub push transport requires one explicit branch and an exclusive fixed git operation"
-                });
-            }
+        if (!definition.requiresGitHubPushTransport) return;
+        const branch = definition.parameters.branch;
+        const isValidPushDefinition =
+            definition.executable === "git" &&
+            definition.executionClass === "workspace_mutation" &&
+            definition.concurrency === "exclusive" &&
+            definition.coalescing === undefined &&
+            definition.requiresPackageRegistry !== true &&
+            definition.allowsLocalListening !== true &&
+            Object.keys(definition.parameters).length === 1 &&
+            branch?.type === "string" &&
+            branch.optional !== true &&
+            branch.minLength === 1 &&
+            branch.maxLength <= 128 &&
+            definition.args.length === 3 &&
+            definition.args[0] === "push" &&
+            definition.args[1] === "--" &&
+            definition.args[2] === "{branch}";
+        if (!isValidPushDefinition) {
+            context.addIssue({
+                code: "custom",
+                path: ["requiresGitHubPushTransport"],
+                message: "The GitHub push transport requires one explicit branch and an exclusive fixed git operation"
+            });
         }
     });
 
@@ -1058,7 +1072,7 @@ export function commandInputSchema(definition: CommandDefinition) {
                 message: "A parameter must match its approved pattern"
             });
         }
-        if (definition.requiresGitHubPushTransport && name === "branch") {
+        if (name === "branch" && definition.requiresGitHubPushTransport) {
             field = field.refine(isSafeGitBranchName, {
                 message: "The branch must be a valid single Git branch name"
             });
@@ -1318,19 +1332,19 @@ export function commandInputProofKey(coverage: CommandInputCoverage, revision: s
     return sha256Hex(JSON.stringify([commandInputCoverageKey(coverage), revision]));
 }
 
-export function unchangedCommandInputProofKey(result: CommandResult, cleanupVerified: boolean): string | undefined {
-    return cleanupVerified && result.inputFreshness === "unchanged" && result.inputCoverage && result.inputRevision
+export function unchangedCommandInputProofKey(result: CommandResult, isCleanupVerified: boolean): string | undefined {
+    return isCleanupVerified && result.inputFreshness === "unchanged" && result.inputCoverage && result.inputRevision
         ? commandInputProofKey(result.inputCoverage, result.inputRevision)
         : undefined;
 }
 
-export function isWorkspaceChangePossible(result: CommandResult, isReadOnly: boolean, cleanupVerified = true): boolean {
+export function isWorkspaceChangePossible(result: CommandResult, isReadOnly: boolean, isCleanupVerified = true): boolean {
     if (isReadOnly) return false;
-    if (!cleanupVerified) return true;
+    if (!isCleanupVerified) return true;
     if (result.status === "startup_failure") return false;
     const coverage = result.inputCoverage;
     return (
-        unchangedCommandInputProofKey(result, cleanupVerified) === undefined ||
+        unchangedCommandInputProofKey(result, isCleanupVerified) === undefined ||
         coverage?.roots.length !== 1 ||
         coverage.roots[0] !== "." ||
         coverage.excluded.length > 0

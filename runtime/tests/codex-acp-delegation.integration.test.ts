@@ -77,27 +77,41 @@ function completedTurn(id: string, items: readonly Record<string, unknown>[] = [
     ];
 }
 
-test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and calls the gateway client", { timeout: 120_000 }, async (t) => {
-    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-codex-acp-"));
-    const home = realpathSync(root.path);
-    const codexHome = path.join(home, ".codex");
-    const workspace = path.join(home, "workspace");
-    mkdirSync(workspace);
-    ensureLocalAdmission(codexHome);
-    const admission = readLocalAdmission(codexHome);
-    assert.ok(admission);
-    const delegationArguments = { targetAgent: "explorer", task: "Return the fixture result.", workingDirectory: workspace };
-    const observedCalls: Array<{ server: string; args: unknown; grant: unknown }> = [];
-    let isOmitDocumentationServer = false;
+type ScenarioName = "native-v1" | "native-v2" | "managed" | "docs" | "missing-docs";
+type ObservedGatewayCall = { server: string; args: unknown; grant: unknown };
 
-    // The fixture replaces the gateway service. AutoDev's production gateway client,
-    // authentication header and signed role grant still travel over loopback.
-    const gateway = createServer(async (request, response) => {
-        const docsServer = Object.keys(DOC_TOOLS).find((name) => request.url === `/local/docs-researcher/${name}/mcp`);
-        const serverName = request.url === GATEWAY_PATH ? "xacpx" : docsServer;
+interface ScenarioDefinition {
+    readonly name: ScenarioName;
+    readonly record: string;
+    readonly isDocumentation: boolean;
+    readonly isManaged: boolean;
+    readonly isMissingDocumentation: boolean;
+    readonly role: "docs-researcher" | "orchestrator";
+    readonly calls: Array<Record<string, unknown>>;
+}
+
+interface DelegationFixture {
+    readonly home: string;
+    readonly codexHome: string;
+    readonly workspace: string;
+    readonly admission: NonNullable<ReturnType<typeof readLocalAdmission>>;
+    readonly delegationArguments: { targetAgent: string; task: string; workingDirectory: string };
+    readonly observedCalls: ObservedGatewayCall[];
+    readonly signal: AbortSignal;
+    readonly setDocumentationServerOmitted: (isOmitted: boolean) => void;
+}
+
+function createGatewayServer(
+    admission: NonNullable<ReturnType<typeof readLocalAdmission>>,
+    observedCalls: ObservedGatewayCall[],
+    isDocumentationServerOmitted: () => boolean
+) {
+    return createServer(async (request, response) => {
+        const documentationServer = Object.keys(DOC_TOOLS).find((name) => request.url === "/local/docs-researcher/" + name + "/mcp");
+        const serverName = request.url === GATEWAY_PATH ? "xacpx" : documentationServer;
         if (
             !serverName ||
-            (isOmitDocumentationServer && serverName === "googleDeveloperKnowledge") ||
+            (serverName === "googleDeveloperKnowledge" && isDocumentationServerOmitted()) ||
             request.headers.authorization !== "Bearer " + admission.key
         ) {
             response.writeHead(404).end();
@@ -114,7 +128,7 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
                 args: arguments_,
                 grant: typeof token === "string" ? verifySessionGrant(admission.secret, token) : null
             });
-            return { content: [{ type: "text", text: serverName === "xacpx" ? "delegation fixture" : `documentation fixture: ${serverName}` }] };
+            return { content: [{ type: "text", text: serverName === "xacpx" ? "delegation fixture" : "documentation fixture: " + serverName }] };
         });
         const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
         response.on("close", () => void server.close());
@@ -125,203 +139,248 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
             response.destroy();
         }
     });
-    gateway.listen(0, LOCAL_HOST);
-    await once(gateway, "listening");
-    await using _gatewayLifetime = gateway;
-    const gatewayAddress = gateway.address();
-    assert.ok(gatewayAddress && typeof gatewayAddress !== "string");
-    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: gatewayAddress.port }), { mode: 0o600 });
+}
 
-    for (const scenario of ["native-v1", "native-v2", "managed", "docs", "missing-docs"] as const) {
-        const record = path.join(home, scenario + ".jsonl");
-        const isDocs = scenario === "docs" || scenario === "missing-docs";
-        const isManaged = isDocs || scenario === "managed";
-        const role = isDocs ? "docs-researcher" : "orchestrator";
-        isOmitDocumentationServer = scenario === "missing-docs";
-        const delegationCall =
-            scenario === "managed"
-                ? {
-                      id: "fc_delegation_probe",
-                      type: "function_call",
-                      call_id: CALL_ID,
-                      namespace: TOOL_NAMESPACE,
-                      name: TOOL_NAME,
-                      arguments: JSON.stringify(delegationArguments)
-                  }
-                : undefined;
-        const calls = isDocs
-            ? DOC_SERVERS.map((name, index) => ({
-                  id: "fc_docs_" + index,
+function createScenarioDefinition(
+    name: ScenarioName,
+    home: string,
+    delegationArguments: DelegationFixture["delegationArguments"]
+): ScenarioDefinition {
+    const isDocumentation = name === "docs" || name === "missing-docs";
+    const isManaged = isDocumentation || name === "managed";
+    const delegationCall =
+        name === "managed"
+            ? {
+                  id: "fc_delegation_probe",
                   type: "function_call",
-                  call_id: "call_docs_" + index,
-                  namespace: "mcp__" + name,
-                  name: DOC_TOOLS[name as keyof typeof DOC_TOOLS],
-                  arguments: JSON.stringify({ query: "fixture documentation" })
-              }))
-            : delegationCall
-              ? [delegationCall]
-              : [];
-        await using recorder = await startRecorder({
-            record,
-            turns: [completedTurn("resp_probe_1", calls), completedTurn("resp_probe_2")]
-        });
-        const address = recorder.address();
-        assert.ok(address && typeof address !== "string");
-        writeFileSync(
-            path.join(codexHome, "config.toml"),
-            [
-                'model_provider = "capture"',
-                "analytics.enabled = false",
-                "",
-                "[agents]",
-                "enabled = true",
-                "",
-                "[features]",
-                "multi_agent_v2 = " + (scenario !== "native-v1"),
-                "",
-                "[model_providers.capture]",
-                'name = "capture"',
-                'base_url = "http://127.0.0.1:' + address.port + '/v1"',
-                'wire_api = "responses"',
-                "requires_openai_auth = false",
-                "request_max_retries = 0",
-                "stream_max_retries = 0",
-                // Standalone configuration can contain an existing disabled
-                // registration. The managed session must replace it with its
-                // own signed grant rather than deduplicate by server name.
-                ...(isManaged
-                    ? [
-                          ...[...(isDocs ? DOC_SERVERS : ["xacpx"]), "ungranted-custom"].flatMap((name) => [
-                              "",
-                              `[mcp_servers.${name}]`,
-                              `command = ${JSON.stringify(process.execPath)}`,
-                              'args = ["--version"]',
-                              "enabled = " + (name === "ungranted-custom")
-                          ])
-                      ]
-                    : [])
-            ].join("\n")
-        );
+                  call_id: CALL_ID,
+                  namespace: TOOL_NAMESPACE,
+                  name: TOOL_NAME,
+                  arguments: JSON.stringify(delegationArguments)
+              }
+            : undefined;
+    const calls = isDocumentation
+        ? DOC_SERVERS.map((server, index) => ({
+              id: "fc_docs_" + index,
+              type: "function_call",
+              call_id: "call_docs_" + index,
+              namespace: "mcp__" + server,
+              name: DOC_TOOLS[server as keyof typeof DOC_TOOLS],
+              arguments: JSON.stringify({ query: "fixture documentation" })
+          }))
+        : delegationCall
+          ? [delegationCall]
+          : [];
+    return {
+        name,
+        record: path.join(home, name + ".jsonl"),
+        isDocumentation,
+        isManaged,
+        isMissingDocumentation: name === "missing-docs",
+        role: isDocumentation ? "docs-researcher" : "orchestrator",
+        calls
+    };
+}
 
-        const spec = buildAcpProviderLaunchSpec({
-            provider: "codex",
-            role,
-            model: MODEL,
-            cwd: workspace,
-            systemPrompt: ROOT_PROMPT,
-            sessionId: "probe-" + scenario,
-            env: { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH }
-        });
-        const registrations = isDocs ? [...spec.acpMcpServers] : spec.acpMcpServers.filter(({ name }) => name === "xacpx");
-        assert.ok(registrations.length > 0);
-        // Controls vary only native delegation; retain the managed MCP startup policy.
-        const config = JSON.parse(spec.env.CODEX_CONFIG!) as Record<string, unknown>;
-        if (!isManaged) {
-            delete config.agents;
-            delete config.features;
-        }
-        const environment = { ...spec.env, CODEX_CONFIG: JSON.stringify(config) };
-        const child = spawn(spec.program, [...spec.programArgs, ...spec.args], {
-            cwd: workspace,
-            env: {
-                ...environment,
-                CODEX_API_KEY: "fixture-key",
-                DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: "api-key" }),
-                // Use the ACP permission callback for the fixture tool instead of needing a model-backed guardian response.
-                INITIAL_AGENT_MODE: "workspace-write"
-            },
-            stdio: ["pipe", "pipe", "pipe"]
-        });
-        let stderr = "";
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-            stderr = (stderr + chunk).slice(-2000);
-        });
-        const client = createAcpRoleClient(role, "autodev-codex-delegation-test").connect(
-            ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>)
-        );
-        const requestOptions = { cancellationSignal: t.signal, stopWaitingOnCancel: true };
-        try {
-            await client.agent.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION }, requestOptions);
-            if (isOmitDocumentationServer) {
-                await assert.rejects(
-                    client.agent.request(AGENT_METHODS.session_new, { cwd: workspace, mcpServers: registrations }, requestOptions),
-                    (error: unknown) =>
-                        error instanceof RequestError &&
-                        (error.data as { autodevFailureClass?: string } | undefined)?.autodevFailureClass === "tool_channel_unavailable"
-                );
-                const captured = readFileSync(record, "utf8").trim();
-                const requests = captured ? captured.split("\n").map((line) => JSON.parse(line) as CapturedRequest) : [];
-                assert.equal(
-                    requests.some((entry) => entry.url === "/v1/responses"),
-                    false,
-                    "no model request after missing required MCP"
-                );
-                continue;
-            }
-            const { sessionId } = await client.agent.request(
-                AGENT_METHODS.session_new,
-                { cwd: workspace, mcpServers: registrations },
-                requestOptions
-            );
-            const result = await client.agent.request(
-                AGENT_METHODS.session_prompt,
-                { sessionId, prompt: [{ type: "text", text: ROOT_PROMPT }] },
-                requestOptions
-            );
-            assert.equal(result.stopReason, "end_turn");
-        } catch (error) {
-            throw new Error(scenario + " failed: " + stderr, { cause: error });
-        } finally {
-            if (child.exitCode === null && child.signalCode === null) {
-                const exit = once(child, "close");
-                child.stdin.end();
-                const stop = setTimeout(() => child.kill(), 2000);
-                try {
-                    await exit;
-                } finally {
-                    clearTimeout(stop);
-                }
-            }
-        }
+function writeScenarioConfig(codexHome: string, definition: ScenarioDefinition, recorderPort: number): void {
+    const registeredServers = definition.isDocumentation ? DOC_SERVERS : ["xacpx"];
+    writeFileSync(
+        path.join(codexHome, "config.toml"),
+        [
+            'model_provider = "capture"',
+            "analytics.enabled = false",
+            "",
+            "[agents]",
+            "enabled = true",
+            "",
+            "[features]",
+            "multi_agent_v2 = " + (definition.name !== "native-v1"),
+            "",
+            "[model_providers.capture]",
+            'name = "capture"',
+            'base_url = "http://127.0.0.1:' + recorderPort + '/v1"',
+            'wire_api = "responses"',
+            "requires_openai_auth = false",
+            "request_max_retries = 0",
+            "stream_max_retries = 0",
+            // Standalone configuration can contain an existing disabled
+            // registration. The managed session must replace it with its
+            // own signed grant rather than deduplicate by server name.
+            ...(definition.isManaged
+                ? [
+                      ...[...registeredServers, "ungranted-custom"].flatMap((name) => [
+                          "",
+                          "[mcp_servers." + name + "]",
+                          "command = " + JSON.stringify(process.execPath),
+                          'args = ["--version"]',
+                          "enabled = " + (name === "ungranted-custom")
+                      ])
+                  ]
+                : [])
+        ].join("\n"),
+        { mode: 0o600 }
+    );
+}
 
-        const requests = readFileSync(record, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line) as CapturedRequest);
-        const responses = requests.filter((entry) => entry.url === "/v1/responses");
-        const [request] = responses;
-        assert.ok(request, "the adapter must make a Responses request");
-        const tools = toolCatalogue(request);
-        const names = toolNames(tools);
-        if (isDocs) {
-            for (const [server, tool] of Object.entries(DOC_TOOLS)) {
-                assert.ok(
-                    tools.find(({ name }) => name === "mcp__" + server)?.tools?.some(({ name }) => name === tool),
-                    `${scenario}: missing mcp__${server}.${tool}; ` +
-                        `model-facing inventories by request: ${JSON.stringify(responses.map((entry) => describeToolCatalogue(toolCatalogue(entry))))}; ` +
-                        `observed gateway call servers: ${JSON.stringify(observedCalls.map((call) => call.server))}`
-                );
-            }
-            for (const server of ["commands", "lsp", "xacpx", "ungranted-custom"]) {
-                assert.equal(names.includes("mcp__" + server), false, server);
-            }
-            continue;
+function readRecordedRequests(record: string): CapturedRequest[] {
+    const captured = readFileSync(record, "utf8").trim();
+    return captured ? captured.split("\n").map((line) => JSON.parse(line) as CapturedRequest) : [];
+}
+
+async function runScenarioSession(
+    definition: ScenarioDefinition,
+    fixture: DelegationFixture,
+    registrations: ReturnType<typeof buildAcpProviderLaunchSpec>["acpMcpServers"],
+    program: string,
+    arguments_: readonly string[],
+    environment: NodeJS.ProcessEnv
+): Promise<string> {
+    const child = spawn(program, arguments_, {
+        cwd: fixture.workspace,
+        env: environment,
+        stdio: ["pipe", "pipe", "pipe"]
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-2000);
+    });
+    const client = createAcpRoleClient(definition.role, "autodev-codex-delegation-test").connect(
+        ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>)
+    );
+    const requestOptions = { cancellationSignal: fixture.signal, stopWaitingOnCancel: true };
+    try {
+        await client.agent.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION }, requestOptions);
+        if (definition.isMissingDocumentation) {
+            await assert.rejects(
+                client.agent.request(AGENT_METHODS.session_new, { cwd: fixture.workspace, mcpServers: registrations }, requestOptions),
+                (error: unknown) =>
+                    error instanceof RequestError &&
+                    (error.data as { autodevFailureClass?: string } | undefined)?.autodevFailureClass === "tool_channel_unavailable"
+            );
+            const requests = readRecordedRequests(definition.record);
+            assert.equal(
+                requests.some((entry) => entry.url === "/v1/responses"),
+                false,
+                "no model request after missing required MCP"
+            );
+            return stderr;
         }
-        assert.equal(names.includes("mcp__ungranted-custom"), false);
-        const xacpxNamespace = tools.find(({ name }) => name === TOOL_NAMESPACE);
-        assert.ok(
-            xacpxNamespace?.tools?.some(({ name }) => name === TOOL_NAME),
-            `${scenario}: missing XACPX tool; advertised names: ${JSON.stringify(names)}; adapter stderr: ${stderr}`
+        const session = await client.agent.request(AGENT_METHODS.session_new, { cwd: fixture.workspace, mcpServers: registrations }, requestOptions);
+        assert.ok(session && typeof session === "object" && "sessionId" in session);
+        const sessionId = session.sessionId;
+        assert.ok(typeof sessionId === "string");
+        const result = await client.agent.request(
+            AGENT_METHODS.session_prompt,
+            { sessionId, prompt: [{ type: "text", text: ROOT_PROMPT }] },
+            requestOptions
         );
-        assert.equal(names.includes("multi_agent_v1"), scenario === "native-v1", JSON.stringify(names));
-        assert.equal(names.includes("collaboration"), scenario === "native-v2", JSON.stringify(names));
-        assert.equal(names.includes("spawn_agent"), !isManaged, JSON.stringify(names));
-        if (!isManaged) continue;
-        const toolResult = responses
-            .flatMap(({ body }) => body.input ?? [])
-            .find(({ type, call_id }) => type === "function_call_output" && call_id === CALL_ID);
-        assert.match(JSON.stringify(toolResult?.output ?? null), /delegation fixture/u);
+        assert.ok(result && typeof result === "object" && "stopReason" in result);
+        assert.equal(result.stopReason, "end_turn");
+    } catch (error) {
+        throw new Error(definition.name + " failed: " + stderr, { cause: error });
+    } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+            const exit = once(child, "close");
+            child.stdin.end();
+            const stop = setTimeout(() => child.kill(), 2000);
+            try {
+                await exit;
+            } finally {
+                clearTimeout(stop);
+            }
+        }
     }
+    return stderr;
+}
+
+function assertScenarioRequests(
+    definition: ScenarioDefinition,
+    responses: CapturedRequest[],
+    stderr: string,
+    observedCalls: ObservedGatewayCall[]
+): void {
+    const [request] = responses;
+    assert.ok(request, "the adapter must make a Responses request");
+    const tools = toolCatalogue(request);
+    const names = toolNames(tools);
+    if (definition.isDocumentation) {
+        for (const [server, tool] of Object.entries(DOC_TOOLS)) {
+            assert.ok(
+                tools.find(({ name }) => name === "mcp__" + server)?.tools?.some(({ name }) => name === tool),
+                definition.name +
+                    ": missing mcp__" +
+                    server +
+                    "." +
+                    tool +
+                    "; model-facing inventories by request: " +
+                    JSON.stringify(responses.map((entry) => describeToolCatalogue(toolCatalogue(entry)))) +
+                    "; observed gateway call servers: " +
+                    JSON.stringify(observedCalls.map((call) => call.server))
+            );
+        }
+        for (const server of ["commands", "lsp", "xacpx", "ungranted-custom"]) {
+            assert.equal(names.includes("mcp__" + server), false, server);
+        }
+        return;
+    }
+    assert.equal(names.includes("mcp__ungranted-custom"), false);
+    const xacpxNamespace = tools.find(({ name }) => name === TOOL_NAMESPACE);
+    assert.ok(
+        xacpxNamespace?.tools?.some(({ name }) => name === TOOL_NAME),
+        definition.name + ": missing XACPX tool; advertised names: " + JSON.stringify(names) + "; adapter stderr: " + stderr
+    );
+    assert.equal(names.includes("multi_agent_v1"), definition.name === "native-v1", JSON.stringify(names));
+    assert.equal(names.includes("collaboration"), definition.name === "native-v2", JSON.stringify(names));
+    assert.equal(names.includes("spawn_agent"), !definition.isManaged, JSON.stringify(names));
+    if (!definition.isManaged) return;
+    const toolResult = responses
+        .flatMap(({ body }) => body.input ?? [])
+        .find(({ type, call_id }) => type === "function_call_output" && call_id === CALL_ID);
+    assert.match(JSON.stringify(toolResult?.output ?? null), /delegation fixture/u);
+}
+
+async function runScenario(name: ScenarioName, fixture: DelegationFixture): Promise<void> {
+    const definition = createScenarioDefinition(name, fixture.home, fixture.delegationArguments);
+    fixture.setDocumentationServerOmitted(definition.isMissingDocumentation);
+    await using recorder = await startRecorder({
+        record: definition.record,
+        turns: [completedTurn("resp_probe_1", definition.calls), completedTurn("resp_probe_2")]
+    });
+    const address = recorder.address();
+    assert.ok(address && typeof address !== "string");
+    writeScenarioConfig(fixture.codexHome, definition, address.port);
+
+    const spec = buildAcpProviderLaunchSpec({
+        provider: "codex",
+        role: definition.role,
+        model: MODEL,
+        cwd: fixture.workspace,
+        systemPrompt: ROOT_PROMPT,
+        sessionId: "probe-" + name,
+        env: { HOME: fixture.home, CODEX_HOME: fixture.codexHome, PATH: process.env.PATH }
+    });
+    const registrations = definition.isDocumentation
+        ? [...spec.acpMcpServers]
+        : spec.acpMcpServers.filter(({ name: serverName }) => serverName === "xacpx");
+    assert.ok(registrations.length > 0);
+    // Controls vary only native delegation; retain the managed MCP startup policy.
+    const config = JSON.parse(spec.env.CODEX_CONFIG!) as Record<string, unknown>;
+    if (!definition.isManaged) {
+        delete config.agents;
+        delete config.features;
+    }
+    const environment = { ...spec.env, CODEX_CONFIG: JSON.stringify(config) };
+    const stderr = await runScenarioSession(definition, fixture, registrations, spec.program, [...spec.programArgs, ...spec.args], environment);
+    if (definition.isMissingDocumentation) return;
+    const responses = readRecordedRequests(definition.record).filter((entry) => entry.url === "/v1/responses");
+    assertScenarioRequests(definition, responses, stderr, fixture.observedCalls);
+}
+
+function assertObservedGatewayCalls(
+    observedCalls: ObservedGatewayCall[],
+    delegationArguments: DelegationFixture["delegationArguments"],
+    workspace: string
+): void {
     assert.equal(observedCalls.length, 1 + DOC_SERVERS.length);
     assert.partialDeepStrictEqual(
         observedCalls.find(({ server }) => server === "xacpx"),
@@ -339,4 +398,42 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
             }
         );
     }
+}
+
+test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and calls the gateway client", { timeout: 120_000 }, async (t) => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-codex-acp-"));
+    const home = realpathSync(root.path);
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(home, "workspace");
+    mkdirSync(workspace);
+    ensureLocalAdmission(codexHome);
+    const admission = readLocalAdmission(codexHome);
+    assert.ok(admission);
+    const delegationArguments = { targetAgent: "explorer", task: "Return the fixture result.", workingDirectory: workspace };
+    const observedCalls: ObservedGatewayCall[] = [];
+    let isDocumentationServerOmitted = false;
+    const gateway = createGatewayServer(admission, observedCalls, () => isDocumentationServerOmitted);
+    gateway.listen(0, LOCAL_HOST);
+    await once(gateway, "listening");
+    await using _gatewayLifetime = gateway;
+    const gatewayAddress = gateway.address();
+    assert.ok(gatewayAddress && typeof gatewayAddress !== "string");
+    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: gatewayAddress.port }), { mode: 0o600 });
+
+    const fixture: DelegationFixture = {
+        home,
+        codexHome,
+        workspace,
+        admission,
+        delegationArguments,
+        observedCalls,
+        signal: t.signal,
+        setDocumentationServerOmitted: (isOmitted) => {
+            isDocumentationServerOmitted = isOmitted;
+        }
+    };
+    for (const scenario of ["native-v1", "native-v2", "managed", "docs", "missing-docs"] as const) {
+        await runScenario(scenario, fixture);
+    }
+    assertObservedGatewayCalls(observedCalls, delegationArguments, workspace);
 });

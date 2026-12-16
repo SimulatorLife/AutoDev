@@ -205,7 +205,7 @@ function isGrantCurrent(options: RuntimeCommandsServiceOptions, grant: CommandsS
     }
 }
 
-function scopeIsAuthorized(scope: ResolvedCommandsScope): boolean {
+function isScopeAuthorized(scope: ResolvedCommandsScope): boolean {
     try {
         return scope.isAuthorized() === true;
     } catch {
@@ -213,8 +213,44 @@ function scopeIsAuthorized(scope: ResolvedCommandsScope): boolean {
     }
 }
 
+interface AuthorizedServiceConnection {
+    readonly claims: CommandsServiceGrant;
+    readonly resolved: ResolvedCommandsScope;
+    readonly serviceSessionId: string;
+}
+
+async function resolveAuthorizedServiceConnection(
+    socket: Socket,
+    options: RuntimeCommandsServiceOptions,
+    isClosing: () => boolean,
+    owners: ReadonlySet<SessionOwner>,
+    activeSessionSockets: ReadonlyMap<string, Socket>
+): Promise<AuthorizedServiceConnection> {
+    const authentication = await readCommandsServiceAuthenticationFrame(socket);
+    if (isClosing()) throw new Error("Commands service is shutting down.");
+    const claims = verifyCommandsServiceGrantToken(options.secret, authentication.token);
+    if (!claims || !isGrantCurrent(options, claims)) throw new Error("Commands service authentication failed.");
+    if (owners.size >= MAX_RETAINED_FRONTENDS) throw new Error("Commands service frontend capacity reached.");
+
+    const resolved = options.resolveScope(claims);
+    assertScopeMatchesGrant(claims, resolved);
+    if (!isScopeAuthorized(resolved)) throw new Error("Commands service grant is unavailable or revoked.");
+
+    const serviceSessionId = serviceSessionIdentity(claims, resolved);
+    if (activeSessionSockets.has(serviceSessionId)) {
+        throw new Error("Commands service session is already connected.");
+    }
+    return { claims, resolved, serviceSessionId };
+}
+
+function countActiveTasks(sessions: ReadonlyMap<string, SessionState>): number {
+    let activeTasks = 0;
+    for (const state of sessions.values()) activeTasks += state.cancellations.size;
+    return activeTasks;
+}
+
 function createSessionState(serviceSessionId: string, taskDirectory: string): SessionState {
-    let state!: SessionState;
+    const state = {} as SessionState;
     const taskStore = new DurableCommandTaskStore({
         directory: taskDirectory,
         authorize() {
@@ -231,14 +267,14 @@ function createSessionState(serviceSessionId: string, taskDirectory: string): Se
             state.notify?.(task);
         }
     });
-    state = {
+    Object.assign(state, {
         serviceSessionId,
-        grants: new Set(),
-        cancellations: new Map(),
-        owners: new Set(),
+        grants: new Set<GrantLease>(),
+        cancellations: new Map<string, () => Promise<void>>(),
+        owners: new Set<SessionOwner>(),
         taskStore,
         notify: undefined
-    };
+    });
     return state;
 }
 
@@ -269,20 +305,20 @@ function registerTaskCancellation(state: SessionState, taskId: string, cancel: (
     };
 }
 
-function validateSocketPath(socketPath: string): boolean {
-    const namedPipe = isWindowsNamedPipePath(socketPath);
+function isValidSocketPath(socketPath: string): boolean {
+    const isNamedPipe = isWindowsNamedPipePath(socketPath);
     if (process.platform === "win32") {
-        if (!namedPipe) throw new Error("Commands service requires a Windows named-pipe endpoint.");
+        if (!isNamedPipe) throw new Error("Commands service requires a Windows named-pipe endpoint.");
         return true;
     }
-    if (namedPipe || !path.isAbsolute(socketPath) || Buffer.byteLength(socketPath, "utf8") > 96) {
+    if (isNamedPipe || !path.isAbsolute(socketPath) || Buffer.byteLength(socketPath, "utf8") > 96) {
         throw new Error("Commands service requires a short absolute local socket path.");
     }
     return false;
 }
 
-async function listen(server: Server, socketPath: string, namedPipe: boolean, onSocketBound: (identity: Stats | undefined) => void): Promise<void> {
-    if (!namedPipe) {
+async function listen(server: Server, socketPath: string, isNamedPipe: boolean, onSocketBound: (identity: Stats | undefined) => void): Promise<void> {
+    if (!isNamedPipe) {
         const socketDirectory = path.dirname(socketPath);
         assertPrivateDirectory(socketDirectory);
         if (lstatSync(socketPath, { throwIfNoEntry: false })) {
@@ -297,7 +333,7 @@ async function listen(server: Server, socketPath: string, namedPipe: boolean, on
         const onListening = (): void => {
             server.off("error", onError);
             try {
-                if (namedPipe) {
+                if (isNamedPipe) {
                     onSocketBound(undefined);
                 } else {
                     const identity = lstatSync(socketPath);
@@ -323,13 +359,13 @@ async function listen(server: Server, socketPath: string, namedPipe: boolean, on
         };
         server.once("error", onError);
         server.once("listening", onListening);
-        if (namedPipe) server.listen(socketPath);
+        if (isNamedPipe) server.listen(socketPath);
         else server.listen({ path: socketPath, readableAll: false, writableAll: false });
     });
 }
 
-function removeOwnedSocket(socketPath: string, namedPipe: boolean, identity: Stats | undefined): void {
-    if (namedPipe || !identity) return;
+function removeOwnedSocket(socketPath: string, isNamedPipe: boolean, identity: Stats | undefined): void {
+    if (isNamedPipe || !identity) return;
     const current = lstatSync(socketPath, { throwIfNoEntry: false });
     if (current?.isSocket() && current.dev === identity.dev && current.ino === identity.ino) {
         unlinkSync(socketPath);
@@ -343,7 +379,7 @@ store; the gateway never launches a second command runner.
 */
 export async function startRuntimeCommandsService(options: RuntimeCommandsServiceOptions): Promise<RuntimeCommandsService> {
     assertSecret(options.secret);
-    const isNamedPipe = validateSocketPath(options.socketPath);
+    const isNamedPipe = isValidSocketPath(options.socketPath);
     const scheduler = options.scheduler ?? new CommandScheduler();
     const sockets = new Set<Socket>();
     const sessions = new Map<string, SessionState>();
@@ -363,121 +399,140 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         void accept(socket).catch(() => socket.destroy());
     });
 
-    async function accept(socket: Socket): Promise<void> {
-        let state: SessionState | undefined;
-        let lease: GrantLease | undefined;
-        let serviceSessionId: string | undefined;
-        let owner: SessionOwner | undefined;
-        let running: Awaited<ReturnType<typeof startCommandsServer>> | undefined;
-        try {
-            const authentication = await readCommandsServiceAuthenticationFrame(socket);
-            if (isClosing) throw new Error("Commands service is shutting down.");
-            const claims = verifyCommandsServiceGrantToken(options.secret, authentication.token);
-            if (!claims || !isGrantCurrent(options, claims)) throw new Error("Commands service authentication failed.");
-            if (owners.size >= MAX_RETAINED_FRONTENDS) throw new Error("Commands service frontend capacity reached.");
+    interface ConnectionProgress {
+        state?: SessionState;
+        lease?: GrantLease;
+        serviceSessionId?: string;
+        owner?: SessionOwner;
+        running?: Awaited<ReturnType<typeof startCommandsServer>>;
+    }
 
-            const resolved = options.resolveScope(claims);
-            assertScopeMatchesGrant(claims, resolved);
-            if (!scopeIsAuthorized(resolved)) throw new Error("Commands service grant is unavailable or revoked.");
+    async function startConnection(socket: Socket, progress: ConnectionProgress): Promise<void> {
+        const { claims, resolved, serviceSessionId } = await resolveAuthorizedServiceConnection(
+            socket,
+            options,
+            () => isClosing,
+            owners,
+            activeSessionSockets
+        );
+        progress.serviceSessionId = serviceSessionId;
 
-            serviceSessionId = serviceSessionIdentity(claims, resolved);
-            if (activeSessionSockets.has(serviceSessionId)) {
-                throw new Error("Commands service session is already connected.");
-            }
+        let state = sessions.get(serviceSessionId);
+        if (!state) {
+            if (sessions.size >= MAX_RETAINED_SESSIONS) throw new Error("Commands service session capacity reached.");
+            state = createSessionState(serviceSessionId, resolved.taskDirectory);
+            sessions.set(serviceSessionId, state);
+        }
+        progress.state = state;
 
-            state = sessions.get(serviceSessionId);
-            if (!state) {
-                if (sessions.size >= MAX_RETAINED_SESSIONS) throw new Error("Commands service session capacity reached.");
-                state = createSessionState(serviceSessionId, resolved.taskDirectory);
-                sessions.set(serviceSessionId, state);
-            }
+        const lease: GrantLease = {
+            claims,
+            scope: resolved,
+            active: true,
+            isCurrent: () => lease.active && Date.now() < claims.expiresAt && isGrantCurrent(options, claims) && isScopeAuthorized(resolved)
+        };
+        progress.lease = lease;
+        state.grants.add(lease);
+        activeSessionSockets.set(serviceSessionId, socket);
 
-            lease = {
-                claims,
-                scope: resolved,
-                active: true,
-                isCurrent: () => lease!.active && Date.now() < claims.expiresAt && isGrantCurrent(options, claims) && scopeIsAuthorized(resolved)
-            };
-            state.grants.add(lease);
-            activeSessionSockets.set(serviceSessionId, socket);
+        const authorizedScope: ResolvedCommandsScope = {
+            ...resolved,
+            isAuthorized: () => lease.isCurrent()
+        };
+        const transport = new CommandsServiceServerTransport(socket, serviceSessionId, () => lease.isCurrent());
+        progress.running = await startCommandsServer(authorizedScope, transport, {
+            scheduler,
+            taskStore: state.taskStore,
+            registerTaskCancellation: (taskId, cancel) => registerTaskCancellation(state, taskId, cancel)
+        });
+        if (isClosing) throw new Error("Commands service is shutting down.");
+    }
 
-            const authorizedScope: ResolvedCommandsScope = {
-                ...resolved,
-                isAuthorized: () => lease!.isCurrent()
-            };
-            const transport = new CommandsServiceServerTransport(socket, serviceSessionId, () => lease!.isCurrent());
-            running = await startCommandsServer(authorizedScope, transport, {
-                scheduler,
-                taskStore: state.taskStore,
-                registerTaskCancellation: (taskId, cancel) => registerTaskCancellation(state!, taskId, cancel)
-            });
-            if (isClosing) throw new Error("Commands service is shutting down.");
-            const activeServer = running;
-
-            let ownerClosePromise: Promise<void> | undefined;
-            let monitor: NodeJS.Timeout;
-            const notify = (task: Task): void => {
-                if (!lease!.isCurrent()) return;
-                void activeServer.server.server.server
-                    .notification({
-                        method: "notifications/tasks/status",
-                        params: task
-                    })
-                    .catch(() => {});
-            };
-            owner = {
-                socket,
-                state,
-                lease,
-                detached: false,
-                close() {
-                    ownerClosePromise ??= (async () => {
-                        clearInterval(monitor);
-                        lease!.active = false;
-                        state!.grants.delete(lease!);
-                        if (activeSessionSockets.get(serviceSessionId!) === socket) activeSessionSockets.delete(serviceSessionId!);
-                        if (state!.notify === notify) state!.notify = undefined;
-                        try {
-                            await activeServer.close();
-                        } finally {
-                            state!.owners.delete(owner!);
-                            owners.delete(owner!);
-                        }
-                    })();
-                    return ownerClosePromise;
-                }
-            };
-            state.owners.add(owner);
-            owners.add(owner);
-            state.notify = notify;
-            monitor = setInterval(() => {
-                if (!lease!.isCurrent()) void owner!.close();
-            }, GRANT_RECHECK_INTERVAL_MS);
-            monitor.unref?.();
-
-            socket.once("close", () => {
-                if (activeSessionSockets.get(serviceSessionId!) === socket) activeSessionSockets.delete(serviceSessionId!);
-                if (state!.notify === notify) state!.notify = undefined;
-                owner!.detached = true;
-                closeDisconnectedOwners(state!);
-            });
-            await sendCommandsServiceReady(socket);
-        } catch {
-            if (owner) {
-                await owner.close().catch(() => {});
-            } else if (running) {
-                await running.close().catch(() => {});
-                if (lease && state) {
+    function attachSessionOwner(socket: Socket, progress: ConnectionProgress): void {
+        const state = progress.state!;
+        const lease = progress.lease!;
+        const serviceSessionId = progress.serviceSessionId!;
+        const activeServer = progress.running!;
+        let ownerClosePromise: Promise<void> | undefined;
+        const notify = (task: Task): void => {
+            if (!lease.isCurrent()) return;
+            void activeServer.server.server.server
+                .notification({
+                    method: "notifications/tasks/status",
+                    params: task
+                })
+                .catch(() => {});
+        };
+        const owner: SessionOwner = {
+            socket,
+            state,
+            lease,
+            detached: false,
+            close() {
+                ownerClosePromise ??= (async () => {
+                    clearInterval(monitor);
                     lease.active = false;
                     state.grants.delete(lease);
-                    if (serviceSessionId && activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
-                }
-            } else if (lease && state) {
-                lease.active = false;
-                state.grants.delete(lease);
-                if (serviceSessionId && activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+                    if (activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+                    if (state.notify === notify) state.notify = undefined;
+                    try {
+                        await activeServer.close();
+                    } finally {
+                        state.owners.delete(owner);
+                        owners.delete(owner);
+                    }
+                })();
+                return ownerClosePromise;
             }
-            socket.destroy();
+        };
+        progress.owner = owner;
+        state.owners.add(owner);
+        owners.add(owner);
+        state.notify = notify;
+        const monitor = setInterval(() => {
+            if (!lease.isCurrent()) void owner.close();
+        }, GRANT_RECHECK_INTERVAL_MS);
+        monitor.unref?.();
+
+        socket.once("close", () => {
+            if (activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+            if (state.notify === notify) state.notify = undefined;
+            owner.detached = true;
+            closeDisconnectedOwners(state);
+        });
+    }
+
+    async function cleanupFailedConnection(socket: Socket, progress: ConnectionProgress): Promise<void> {
+        if (progress.owner) {
+            try {
+                await progress.owner.close();
+            } catch {
+                // Connection teardown continues even if task shutdown fails.
+            }
+        } else if (progress.running) {
+            try {
+                await progress.running.close();
+            } catch {
+                // The socket and grant still need to be released.
+            }
+        }
+        if (!progress.owner && progress.lease && progress.state) {
+            progress.lease.active = false;
+            progress.state.grants.delete(progress.lease);
+            const serviceSessionId = progress.serviceSessionId;
+            if (serviceSessionId && activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+        }
+        socket.destroy();
+    }
+
+    async function accept(socket: Socket): Promise<void> {
+        const progress: ConnectionProgress = {};
+        try {
+            await startConnection(socket, progress);
+            attachSessionOwner(socket, progress);
+            await sendCommandsServiceReady(socket);
+        } catch {
+            await cleanupFailedConnection(socket, progress);
         }
     }
 
@@ -487,7 +542,11 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         });
     } catch (error) {
         if (server.listening) {
-            await new Promise<void>((resolve) => server.close(() => resolve()));
+            await new Promise<void>((resolve) => {
+                server.close(() => {
+                    resolve();
+                });
+            });
         }
         removeOwnedSocket(options.socketPath, isNamedPipe, socketIdentity);
         throw error;
@@ -501,7 +560,7 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                 activeConnections: activeSessionSockets.size,
                 retainedSessions: sessions.size,
                 retainedFrontends: owners.size,
-                activeTasks: [...sessions.values()].reduce((count, state) => count + state.cancellations.size, 0),
+                activeTasks: countActiveTasks(sessions),
                 scheduler: scheduler.snapshot()
             };
         },

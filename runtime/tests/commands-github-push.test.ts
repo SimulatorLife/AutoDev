@@ -11,7 +11,7 @@ import { parseCommandCatalogue, parseCommandCatalogueText, parseCommandInput } f
 import {
     commandSandboxProfile,
     createGitHubPushGitInvocation,
-    gitConfigEnvironment as gitConfigEnvironment,
+    gitConfigEnvironment,
     prepareCommand,
     resolveTrustedExecutables
 } from "../src/mcp/commands-execution.ts";
@@ -45,7 +45,7 @@ interface GitBackendFixture {
     readonly port: number;
     readonly requests: BackendRequest[];
     readonly server: Server;
-    setRejectRequests(reject: boolean): void;
+    setRejectRequests(isRejecting: boolean): void;
 }
 
 function setupEnvironment(home: string): NodeJS.ProcessEnv {
@@ -72,8 +72,12 @@ function runGit(cwd: string, arguments_: readonly string[], environment: NodeJS.
         const child = spawn("git", [...arguments_], { cwd, env: environment, stdio: ["ignore", "pipe", "pipe"] });
         let stdout = "";
         let stderr = "";
-        child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+            stdout += chunk;
+        });
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+            stderr += chunk;
+        });
         child.once("error", reject);
         child.once("close", (status) => resolve({ status, stdout, stderr }));
     });
@@ -122,7 +126,7 @@ function parseCgiResponse(output: Buffer): { status: number; headers: Record<str
         const name = line.slice(0, colon).trim().toLowerCase();
         const value = line.slice(colon + 1).trim();
         if (name === "status") {
-            status = Number.parseInt(value.slice(0, 3), 10);
+            status = Number(value.slice(0, 3));
         } else {
             headers[name] = value;
         }
@@ -201,8 +205,8 @@ async function startGitBackend(projectRoot: string, home: string): Promise<GitBa
         port,
         requests,
         server,
-        setRejectRequests(reject) {
-            isRejectRequests = reject;
+        setRejectRequests(isRejecting) {
+            isRejectRequests = isRejecting;
         }
     };
 }
@@ -240,14 +244,14 @@ function pushEnvironment(home: string, config: readonly (readonly [string, strin
     };
 }
 
-async function runScopedPush(workspace: string, home: string, backend: GitBackendFixture, token = TOKEN): Promise<ProcessResult> {
-    const proxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token }, upstreamFor(backend.port));
+async function runScopedPush(workspace: string, home: string, backend: GitBackendFixture): Promise<ProcessResult> {
+    const proxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN }, upstreamFor(backend.port));
     try {
         const invocation = createGitHubPushGitInvocation(proxy, ["push", "--", "main"]);
         const environment = pushEnvironment(home, [["core.fsmonitor", "false"], ...invocation.gitConfiguration]);
         assert.equal(environment.AUTODEV_GITHUB_TOKEN, undefined);
         assert.equal(environment.GITHUB_PERSONAL_ACCESS_TOKEN, undefined);
-        assert.ok(!invocation.arguments.includes(token));
+        assert.ok(!invocation.arguments.includes(TOKEN));
         return await runGit(workspace, invocation.arguments, environment);
     } finally {
         await proxy.close();
@@ -279,13 +283,23 @@ async function proxyRequest(
             },
             (response: IncomingMessage) => {
                 const chunks: Buffer[] = [];
-                response.on("data", (chunk: Buffer | string) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+                response.on("data", (chunk: Buffer | string) => {
+                    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                });
                 response.once("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks) }));
             }
         );
         request.once("error", reject);
         request.end(body);
     });
+}
+
+async function resolveOrNull<T>(promise: Promise<T>): Promise<T | null> {
+    try {
+        return await promise;
+    } catch {
+        return null;
+    }
 }
 
 function pktLine(payload: string): Buffer {
@@ -350,7 +364,7 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     assert.equal(parseGitHubRepositoryIdentity("owner/repository/extra"), null);
     assert.equal(hasCanonicalGitHubOrigin(fixture.workspace, REPOSITORY_IDENTITY), true);
     assert.equal(isSafeGitBranchName("release/2026.12"), true);
-    for (const branch of ["--all", "main:other", "bad..name", "bad//name", ".hidden", "branch.lock", "main~1", "main\\nnext"]) {
+    for (const branch of ["--all", "main:other", "bad..name", "bad//name", ".hidden", "branch.lock", "main~1", String.raw`main\nnext`]) {
         assert.equal(isSafeGitBranchName(branch), false, branch);
     }
 
@@ -369,7 +383,7 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     assert.ok(backend.requests.every(({ authorization }) => authorization === "Basic " + Buffer.from(`x-access-token:${TOKEN}`).toString("base64")));
     assert.equal(readFileSync(path.join(fixture.workspace, ".git", "config"), "utf8").includes(TOKEN), false);
     assert.equal(readFileSync(path.join(fixture.workspace, ".git", "config"), "utf8").includes("workspace-config"), true);
-    assert.equal(requireMarkerMissing(fixture.hookMarker), true);
+    assert.equal(isMarkerMissing(fixture.hookMarker), true);
 
     const safeInvocation = createGitHubPushGitInvocation(
         {
@@ -465,8 +479,8 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     backend.setRejectRequests(true);
     const deniedPush = await runScopedPush(fixture.workspace, root, backend);
     assert.notEqual(deniedPush.status, 0);
-    assert.equal(requireMarkerMissing(fixture.credentialMarker), true);
-    assert.equal(requireMarkerMissing(fixture.askpassMarker), true);
+    assert.equal(isMarkerMissing(fixture.credentialMarker), true);
+    assert.equal(isMarkerMissing(fixture.askpassMarker), true);
     backend.setRejectRequests(false);
 
     const peer = path.join(root, "peer");
@@ -488,7 +502,7 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     assert.equal(runGitSync(fixture.bare, ["rev-parse", "refs/heads/main"], fixture.environment), remoteBeforeRejectedPush);
 });
 
-function requireMarkerMissing(marker: string): boolean {
+function isMarkerMissing(marker: string): boolean {
     return !existsSync(marker);
 }
 
@@ -497,62 +511,62 @@ function safeInvocationTransportNonce(invocation: ReturnType<typeof createGitHub
     return header?.[1].slice("Authorization: Bearer ".length) ?? "";
 }
 
-test("prepared GitHub pushes use the proxy port and never receive the broker secret", (context: TestContext) => {
-    if (process.platform !== "darwin") {
-        context.skip("Commands' real process preparation requires macOS Seatbelt.");
-        return;
+test(
+    "prepared GitHub pushes use the proxy port and never receive the broker secret",
+    { skip: process.platform !== "darwin" },
+    (context: TestContext) => {
+        const root = mkdtempSync(path.join(tmpdir(), "commands-github-prepare-"));
+        context.after(() => rmSync(root, { recursive: true, force: true }));
+        const workspace = path.join(root, "workspace");
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        for (const directory of [workspace, scratch, cache]) mkdirSync(directory, { mode: 0o700 });
+
+        const trusted = resolveTrustedExecutables(["git"]);
+        const git = trusted.executables.git;
+        assert.ok(git);
+        const catalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
+        const definition = catalogue.commands.git_push!;
+        const nonce = "A".repeat(43);
+        const transport = {
+            repository: REPOSITORY_IDENTITY,
+            endpoint: "http://127.0.0.1:43210",
+            remoteUrl: `http://127.0.0.1:43210/${OWNER}/${REPOSITORY}.git`,
+            clientAuthorization: `Bearer ${nonce}`
+        };
+        const prepared = prepareCommand(
+            {
+                workspace,
+                scratch,
+                cache,
+                toolchainRoots: trusted.toolchainRoots,
+                executables: { git },
+                gitHubPushTransport: transport
+            },
+            definition,
+            ["push", "--", "main"],
+            scratch
+        );
+        const invocation = createGitHubPushGitInvocation(transport, ["push", "--", "main"]);
+
+        assert.deepEqual(prepared.args.slice(-invocation.arguments.length), invocation.arguments);
+        assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
+        assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
+        assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
+        assert.equal(prepared.env.AUTODEV_GITHUB_TOKEN, undefined);
+        assert.equal(prepared.env.GITHUB_PERSONAL_ACCESS_TOKEN, undefined);
+        assert.ok(!JSON.stringify(prepared.env).includes(TOKEN));
+        const configCount = Number(prepared.env.GIT_CONFIG_COUNT);
+        const config = Array.from({ length: configCount }, (_, index) => [
+            prepared.env[`GIT_CONFIG_KEY_${index}`],
+            prepared.env[`GIT_CONFIG_VALUE_${index}`]
+        ]);
+        assert.ok(config.some(([key, value]) => key === "http.extraHeader" && value === `Authorization: Bearer ${nonce}`));
+        assert.ok(config.some(([key, value]) => key === "credential.helper" && value === ""));
+        assert.ok(config.some(([key, value]) => key === "http.proxy" && value === ""));
+        assert.ok(prepared.args[1]?.includes(`localhost:${new URL(transport.endpoint).port}`));
     }
-    const root = mkdtempSync(path.join(tmpdir(), "commands-github-prepare-"));
-    context.after(() => rmSync(root, { recursive: true, force: true }));
-    const workspace = path.join(root, "workspace");
-    const scratch = path.join(root, "scratch");
-    const cache = path.join(root, "cache");
-    for (const directory of [workspace, scratch, cache]) mkdirSync(directory, { mode: 0o700 });
-
-    const trusted = resolveTrustedExecutables(["git"]);
-    const git = trusted.executables.git;
-    assert.ok(git);
-    const catalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
-    const definition = catalogue.commands.git_push!;
-    const nonce = "A".repeat(43);
-    const transport = {
-        repository: REPOSITORY_IDENTITY,
-        endpoint: "http://127.0.0.1:43210",
-        remoteUrl: `http://127.0.0.1:43210/${OWNER}/${REPOSITORY}.git`,
-        clientAuthorization: `Bearer ${nonce}`
-    };
-    const prepared = prepareCommand(
-        {
-            workspace,
-            scratch,
-            cache,
-            toolchainRoots: trusted.toolchainRoots,
-            executables: { git },
-            gitHubPushTransport: transport
-        },
-        definition,
-        ["push", "--", "main"],
-        scratch
-    );
-    const invocation = createGitHubPushGitInvocation(transport, ["push", "--", "main"]);
-
-    assert.deepEqual(prepared.args.slice(-invocation.arguments.length), invocation.arguments);
-    assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
-    assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
-    assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
-    assert.equal(prepared.env.AUTODEV_GITHUB_TOKEN, undefined);
-    assert.equal(prepared.env.GITHUB_PERSONAL_ACCESS_TOKEN, undefined);
-    assert.ok(!JSON.stringify(prepared.env).includes(TOKEN));
-    const configCount = Number(prepared.env.GIT_CONFIG_COUNT);
-    const config = Array.from({ length: configCount }, (_, index) => [
-        prepared.env[`GIT_CONFIG_KEY_${index}`],
-        prepared.env[`GIT_CONFIG_VALUE_${index}`]
-    ]);
-    assert.ok(config.some(([key, value]) => key === "http.extraHeader" && value === `Authorization: Bearer ${nonce}`));
-    assert.ok(config.some(([key, value]) => key === "credential.helper" && value === ""));
-    assert.ok(config.some(([key, value]) => key === "http.proxy" && value === ""));
-    assert.ok(prepared.args[1]?.includes(`localhost:${new URL(transport.endpoint).port}`));
-});
+);
 
 test("GitHub push policy rejects unsupported remotes and malformed catalogue branches", async (context: TestContext) => {
     const root = mkdtempSync(path.join(tmpdir(), "commands-github-policy-"));
@@ -576,14 +590,12 @@ test("GitHub push policy rejects unsupported remotes and malformed catalogue bra
 
 test("cancelling a scoped GitHub proxy aborts its upstream request", async (context: TestContext) => {
     const root = mkdtempSync(path.join(tmpdir(), "commands-github-cancel-"));
-    let notifyUpstream!: () => void;
-    let notifyUpstreamClosed!: () => void;
-    const upstreamStarted = new Promise<void>((resolve) => (notifyUpstream = resolve));
-    const upstreamClosed = new Promise<void>((resolve) => (notifyUpstreamClosed = resolve));
+    const upstreamStarted = Promise.withResolvers<void>();
+    const upstreamClosed = Promise.withResolvers<void>();
     const backend = createServer((request, _response) => {
         request.resume();
-        request.socket.once("close", notifyUpstreamClosed);
-        notifyUpstream();
+        request.socket.once("close", upstreamClosed.resolve);
+        upstreamStarted.resolve();
     });
     const port = await listen(backend);
     context.after(async () => {
@@ -596,12 +608,9 @@ test("cancelling a scoped GitHub proxy aborts its upstream request", async (cont
         { repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN, signal: controller.signal },
         upstreamFor(port)
     );
-    const pending = proxyRequest(
-        proxy.endpoint,
-        `/${OWNER}/${REPOSITORY}.git/info/refs?service=git-receive-pack`,
-        "GET",
-        proxy.clientAuthorization
-    ).catch(() => null);
+    const pending = resolveOrNull(
+        proxyRequest(proxy.endpoint, `/${OWNER}/${REPOSITORY}.git/info/refs?service=git-receive-pack`, "GET", proxy.clientAuthorization)
+    );
     await upstreamStarted;
     controller.abort();
     await proxy.close();

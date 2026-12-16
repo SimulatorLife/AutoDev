@@ -303,15 +303,18 @@ async function verifyEvaluationsRoute(request: ControlApiProbe): Promise<void> {
     }
 }
 
-async function verifyWithDeadline(
-    config: ControlApiCompatibilityConfig,
-    fetchImpl: typeof fetch,
-    timeoutMs: number,
-    deadline: number,
-    retryDelayMs: number,
-    sleepImpl: (ms: number) => Promise<void>,
-    lastFailure?: ControlApiUnavailableError
-): Promise<void> {
+interface ControlApiDeadline {
+    readonly config: ControlApiCompatibilityConfig;
+    readonly fetchImpl: typeof fetch;
+    readonly timeoutMs: number;
+    readonly deadline: number;
+    readonly retryDelayMs: number;
+    readonly sleepImpl: (ms: number) => Promise<void>;
+    readonly lastFailure?: ControlApiUnavailableError;
+}
+
+async function verifyWithDeadline(options: ControlApiDeadline): Promise<void> {
+    const { config, fetchImpl, timeoutMs, deadline, retryDelayMs, sleepImpl, lastFailure } = options;
     const remainingMs = deadline - Date.now();
     // The deadline bounds how long the Console waits for the Control API, not
     // how long a probe may take. A probe that cannot be given a usable budget
@@ -334,7 +337,7 @@ async function verifyWithDeadline(
         }
         const retryDelay = Math.min(retryDelayMs, Math.max(1, deadline - Date.now()));
         await sleepImpl(retryDelay);
-        await verifyWithDeadline(config, fetchImpl, timeoutMs, deadline, retryDelayMs, sleepImpl, error);
+        await verifyWithDeadline({ ...options, lastFailure: error });
     }
 }
 
@@ -356,5 +359,5 @@ export async function verifyControlApiCompatibility(
             new Promise<void>((resolve) => {
                 setTimeout(resolve, ms);
             }));
-    await verifyWithDeadline(config, fetchImpl ?? fetch, timeoutMs, Date.now() + timeoutMs, retryDelayMs, sleepImpl);
+    await verifyWithDeadline({ config, fetchImpl: fetchImpl ?? fetch, timeoutMs, deadline: Date.now() + timeoutMs, retryDelayMs, sleepImpl });
 }

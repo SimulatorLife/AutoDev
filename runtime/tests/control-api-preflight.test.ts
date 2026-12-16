@@ -14,7 +14,7 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { readControlApiConfig, verifyControlApiCompatibility } from "../src/cli/control-api-preflight.ts";
+import { readControlApiConfig, verifyControlApiCompatibility } from "../src/shared/control-api-preflight.ts";
 
 const config = {
     baseUrl: "http://control-api.test",

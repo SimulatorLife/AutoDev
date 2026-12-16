@@ -35,6 +35,7 @@ import { type GitHubPushTransport, isSafeGitBranchName, parseGitHubRepositoryIde
 import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
+const BEARER_AUTHORIZATION_PATTERN = /^Bearer [A-Za-z0-9_-]{40,}$/u;
 /**
 Upper bound for detached supervisor startup and cleanup response.
 */
@@ -649,7 +650,7 @@ export function createGitHubPushGitInvocation(
 ): GitHubPushGitInvocation {
     const branch =
         requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
-    if (!branch || !isSafeGitBranchName(branch) || !transport) throw new Error("GitHub push transport is unavailable.");
+    if (!transport || !branch || !isSafeGitBranchName(branch)) throw new Error("GitHub push transport is unavailable.");
 
     const identity = parseGitHubRepositoryIdentity(transport.repository.owner + "/" + transport.repository.repository);
     let endpoint: URL;
@@ -670,7 +671,7 @@ export function createGitHubPushGitInvocation(
         endpoint.hash ||
         endpoint.origin !== transport.endpoint ||
         transport.remoteUrl !== endpoint.origin + "/" + identity.owner + "/" + identity.repository + ".git" ||
-        !/^Bearer [A-Za-z0-9_-]{40,}$/u.test(transport.clientAuthorization)
+        !BEARER_AUTHORIZATION_PATTERN.test(transport.clientAuthorization)
     ) {
         throw new Error("GitHub push transport is unavailable.");
     }
@@ -708,6 +709,38 @@ export function createGitHubPushGitInvocation(
     };
 }
 
+function runtimeNodeDirectories(roots: readonly string[]): string[] {
+    const nodeDirectory = path.dirname(realpathSync(process.execPath));
+    return roots.some((root) => isPathWithin(root, nodeDirectory)) ? [nodeDirectory] : [];
+}
+
+function hasInvalidCommandScopeRoots(scope: {
+    readonly workspace: string;
+    readonly scratchRoot: string;
+    readonly scratch: string;
+    readonly persistentCache: string;
+    readonly toolchainRoots: readonly string[];
+}): boolean {
+    const { workspace, scratchRoot, scratch, persistentCache, toolchainRoots } = scope;
+    return (
+        workspace === path.parse(workspace).root ||
+        scratchRoot === path.parse(scratchRoot).root ||
+        persistentCache === path.parse(persistentCache).root ||
+        !isPathWithin(scratchRoot, scratch) ||
+        arePathsOverlapping(workspace, scratchRoot) ||
+        arePathsOverlapping(workspace, persistentCache) ||
+        arePathsOverlapping(scratchRoot, persistentCache) ||
+        toolchainRoots.length === 0 ||
+        toolchainRoots.some(
+            (root) =>
+                root === path.parse(root).root ||
+                arePathsOverlapping(root, workspace) ||
+                arePathsOverlapping(root, scratchRoot) ||
+                arePathsOverlapping(root, persistentCache)
+        )
+    );
+}
+
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
@@ -726,23 +759,7 @@ export function prepareCommand(
     for (const root of [scratchRoot, scratch, persistentCache]) {
         assertPrivateCommandRoot(root);
     }
-    if (
-        workspace === path.parse(workspace).root ||
-        scratchRoot === path.parse(scratchRoot).root ||
-        persistentCache === path.parse(persistentCache).root ||
-        !isPathWithin(scratchRoot, scratch) ||
-        arePathsOverlapping(workspace, scratchRoot) ||
-        arePathsOverlapping(workspace, persistentCache) ||
-        arePathsOverlapping(scratchRoot, persistentCache) ||
-        roots.length === 0 ||
-        roots.some(
-            (root) =>
-                root === path.parse(root).root ||
-                arePathsOverlapping(root, workspace) ||
-                arePathsOverlapping(root, scratchRoot) ||
-                arePathsOverlapping(root, persistentCache)
-        )
-    ) {
+    if (hasInvalidCommandScopeRoots({ workspace, scratchRoot, scratch, persistentCache, toolchainRoots: roots })) {
         throw new Error("Command scope overlaps a protected toolchain or scratch root.");
     }
     const { directory: cache, ...cacheBoundary } = commandCacheBoundary(definition, scratch, persistentCache);
@@ -779,8 +796,7 @@ export function prepareCommand(
     // pnpm and other installed scripts may use /usr/bin/env node. Include
     // the running Runtime's Node directory when it is already admitted,
     // before workspace shims. Do not broaden the profile to discover Node.
-    const nodeDirectory = path.dirname(realpathSync(process.execPath));
-    const runtimeNode = roots.some((root) => isPathWithin(root, nodeDirectory)) ? [nodeDirectory] : [];
+    const runtimeNode = runtimeNodeDirectories(roots);
     const environment: Record<string, string> = {
         PATH: [
             ...new Set([

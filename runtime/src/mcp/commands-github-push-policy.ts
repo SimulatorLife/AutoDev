@@ -13,10 +13,48 @@ export interface GitHubPushTransport {
     readonly clientAuthorization: string;
 }
 
-const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u;
-const REPOSITORY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
-const BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u;
 const MAX_GIT_CONFIG_BYTES = 128 * 1024;
+const GIT_CONFIG_VALUE_TERMINATOR_PATTERN = /[\s#;]/u;
+const NUL_CHARACTER = String.fromCharCode(0);
+const UNICODE_REPLACEMENT_CHARACTER = "\u{FFFD}";
+
+function isAsciiLetter(character: string): boolean {
+    const code = character.charCodeAt(0);
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isAsciiDigit(character: string): boolean {
+    const code = character.charCodeAt(0);
+    return code >= 48 && code <= 57;
+}
+
+function isAsciiAlphaNumeric(character: string): boolean {
+    return isAsciiLetter(character) || isAsciiDigit(character);
+}
+
+export function hasAsciiControlCharacter(value: string): boolean {
+    for (const character of value) {
+        const code = character.codePointAt(0) ?? 0;
+        if (code === 0x7f || code < 0x20) return true;
+    }
+    return false;
+}
+
+function isValidOwner(owner: string): boolean {
+    if (owner.length === 0 || owner.length > 39 || !isAsciiAlphaNumeric(owner[0]!) || !isAsciiAlphaNumeric(owner.at(-1)!)) return false;
+    for (const character of owner) {
+        if (character !== "-" && !isAsciiAlphaNumeric(character)) return false;
+    }
+    return true;
+}
+
+function isValidRepository(repository: string): boolean {
+    if (repository.length === 0 || repository.length > 100 || !isAsciiAlphaNumeric(repository[0]!)) return false;
+    for (const character of repository) {
+        if (character !== "." && character !== "_" && character !== "-" && !isAsciiAlphaNumeric(character)) return false;
+    }
+    return !repository.endsWith(".");
+}
 
 export function parseGitHubRepositoryIdentity(workspaceId: string | null | undefined): GitHubRepositoryIdentity | null {
     if (!workspaceId || workspaceId.length > 140) return null;
@@ -24,7 +62,7 @@ export function parseGitHubRepositoryIdentity(workspaceId: string | null | undef
     if (separator <= 0 || separator !== workspaceId.lastIndexOf("/")) return null;
     const owner = workspaceId.slice(0, separator);
     const repository = workspaceId.slice(separator + 1);
-    if (!OWNER_PATTERN.test(owner) || !REPOSITORY_PATTERN.test(repository) || repository.endsWith(".")) return null;
+    if (!isValidOwner(owner) || !isValidRepository(repository)) return null;
     return { owner, repository };
 }
 
@@ -34,29 +72,133 @@ This intentionally accepts a conservative ASCII subset of Git's ref grammar.
 */
 export function isSafeGitBranchName(value: string): boolean {
     if (
-        !BRANCH_PATTERN.test(value) ||
         value === "@" ||
+        value.length === 0 ||
+        value.length > 128 ||
         value.startsWith("/") ||
         value.endsWith("/") ||
         value.includes("//") ||
         value.includes("..") ||
-        value.includes("@{") ||
-        /[\u{0}-\u{20}\u{7F}~^:?*\[\]\\]/u.test(value)
+        value.includes("@{")
     ) {
         return false;
+    }
+    for (const character of value) {
+        if (character !== "." && character !== "_" && character !== "-" && character !== "/" && !isAsciiAlphaNumeric(character)) {
+            return false;
+        }
     }
     return value.split("/").every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(".lock"));
 }
 
-function sameFileIdentity(before: ReturnType<typeof fstatSync>, after: ReturnType<typeof fstatSync>): boolean {
+function hasSameFileIdentity(before: ReturnType<typeof fstatSync>, after: ReturnType<typeof fstatSync>): boolean {
     return before.dev === after.dev && before.ino === after.ino && before.size === after.size && before.mtimeMs === after.mtimeMs;
 }
 
+function isWhitespace(character: string): boolean {
+    return character.trim().length === 0;
+}
+
 function parseSimpleGitConfigValue(value: string): string | null {
-    const quoted = /^"([^"\\]*)"(?:\s*[#;].*)?$/u.exec(value);
-    if (quoted) return quoted[1] ?? "";
-    const plain = /^([^#;\s]+)(?:\s+[#;].*)?$/u.exec(value);
-    return plain?.[1] ?? null;
+    if (value.startsWith('"')) {
+        const closingQuote = value.indexOf('"', 1);
+        if (closingQuote === -1) return null;
+        const remainder = value.slice(closingQuote + 1).trimStart();
+        if (remainder.length > 0 && remainder[0] !== "#" && remainder[0] !== ";") return null;
+        return value.slice(1, closingQuote);
+    }
+
+    const separatorIndex = value.search(GIT_CONFIG_VALUE_TERMINATOR_PATTERN);
+    const tokenEnd = separatorIndex === -1 ? value.length : separatorIndex;
+    const token = value.slice(0, tokenEnd);
+    if (token.length === 0) return null;
+    const remainder = value.slice(tokenEnd);
+    if (remainder.length === 0) return token;
+    if (!isWhitespace(remainder[0]!)) return null;
+    const comment = remainder.trimStart();
+    return comment.startsWith("#") || comment.startsWith(";") ? token : null;
+}
+
+interface GitConfigSection {
+    readonly section: string;
+    readonly subsection: string;
+}
+
+function isSectionNameCharacter(character: string): boolean {
+    return isAsciiAlphaNumeric(character) || character === "." || character === "-";
+}
+
+function parseGitConfigSectionHeader(line: string): GitConfigSection | null {
+    const closingBracket = line.indexOf("]");
+    if (closingBracket === -1 || !line.startsWith("[")) return null;
+    const trailing = line.slice(closingBracket + 1).trimStart();
+    if (trailing.length > 0 && trailing[0] !== "#" && trailing[0] !== ";") return null;
+
+    const contents = line.slice(1, closingBracket);
+    let sectionEnd = 0;
+    while (sectionEnd < contents.length && !isWhitespace(contents[sectionEnd]!)) sectionEnd += 1;
+    const section = contents.slice(0, sectionEnd);
+    if (section.length === 0 || !isAsciiLetter(section[0]!)) return null;
+    for (const character of section) {
+        if (!isSectionNameCharacter(character)) return null;
+    }
+
+    const subsectionText = contents.slice(sectionEnd).trim();
+    if (subsectionText.length === 0) return { section: section.toLowerCase(), subsection: "" };
+    if (!subsectionText.startsWith('"') || !subsectionText.endsWith('"')) return null;
+    const subsection = subsectionText.slice(1, -1);
+    if (subsection.includes('"')) return null;
+    return { section: section.toLowerCase(), subsection };
+}
+
+interface GitConfigAssignment {
+    readonly key: string;
+    readonly value: string;
+}
+
+function parseGitConfigAssignment(line: string): GitConfigAssignment | null {
+    const equals = line.indexOf("=");
+    const key = (equals === -1 ? line : line.slice(0, equals)).trimEnd();
+    if (key.length === 0 || !isAsciiLetter(key[0]!)) return null;
+    for (const character of key) {
+        if (character !== "-" && !isAsciiAlphaNumeric(character)) return null;
+    }
+    return { key: key.toLowerCase(), value: equals === -1 ? "" : line.slice(equals + 1).trimStart() };
+}
+
+interface GitConfigState {
+    section: string;
+    subsection: string;
+    remoteSections: number;
+    originSections: number;
+    originUrl: string | null;
+    readonly seenOriginKeys: Set<string>;
+}
+
+function isGitConfigSectionSelected(state: GitConfigState, next: GitConfigSection): boolean {
+    state.section = next.section;
+    state.subsection = next.subsection;
+    if (next.section === "include" || next.section === "includeif") return false;
+    if (next.section !== "remote") return true;
+    state.remoteSections += 1;
+    if (next.subsection !== "origin") return false;
+    state.originSections += 1;
+    return state.originSections === 1;
+}
+
+function isGitConfigAssignmentAccepted(state: GitConfigState, assignment: GitConfigAssignment): boolean {
+    const { key, value } = assignment;
+    if (state.section === "url" && (key === "insteadof" || key === "pushinsteadof")) return false;
+    if (state.section !== "remote" || state.subsection !== "origin") return true;
+    if (state.seenOriginKeys.has(key)) return false;
+    state.seenOriginKeys.add(key);
+
+    if (key === "url") {
+        state.originUrl = parseSimpleGitConfigValue(value);
+        return state.originUrl !== null;
+    }
+    if (key === "fetch") return parseSimpleGitConfigValue(value) !== null;
+    return false;
 }
 
 /**
@@ -79,7 +221,14 @@ export function hasCanonicalGitHubOrigin(workspace: string, identity: GitHubRepo
         if (!before.isFile() || before.size === 0 || before.size > MAX_GIT_CONFIG_BYTES) return false;
         const text = readFileSync(descriptor).toString("utf8");
         const after = fstatSync(descriptor);
-        if (!sameFileIdentity(before, after) || text.includes("\0") || text.includes("\u{FFFD}") || text.includes("\\")) return false;
+        if (
+            !hasSameFileIdentity(before, after) ||
+            text.includes(NUL_CHARACTER) ||
+            text.includes(UNICODE_REPLACEMENT_CHARACTER) ||
+            text.includes("\\")
+        ) {
+            return false;
+        }
         const origin = readOriginUrl(text);
         if (origin === null) return false;
 
@@ -93,52 +242,29 @@ export function hasCanonicalGitHubOrigin(workspace: string, identity: GitHubRepo
 }
 
 function readOriginUrl(text: string): string | null {
-    let section = "";
-    let subsection = "";
-    let remoteSections = 0;
-    let originSections = 0;
-    let originUrl: string | null = null;
-    const seenOriginKeys = new Set<string>();
+    const state: GitConfigState = {
+        section: "",
+        subsection: "",
+        remoteSections: 0,
+        originSections: 0,
+        originUrl: null,
+        seenOriginKeys: new Set()
+    };
 
-    for (const rawLine of text.split(/\r?\n/u)) {
+    for (const rawLine of text.split("\n")) {
         const line = rawLine.trim();
-        if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+        if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
 
         if (line.startsWith("[")) {
-            const header = /^\[([A-Za-z][A-Za-z0-9.-]*)(?:\s+"((?:[^"\\]|\\.)*)")?\]\s*(?:[#;].*)?$/u.exec(line);
-            if (!header) return null;
-            section = (header[1] ?? "").toLowerCase();
-            subsection = header[2] ?? "";
-            if (section === "include" || section === "includeif") return null;
-            if (section === "remote") {
-                remoteSections += 1;
-                if (subsection !== "origin") return null;
-                originSections += 1;
-                if (originSections > 1) return null;
-            }
+            const section = parseGitConfigSectionHeader(line);
+            if (section === null || !isGitConfigSectionSelected(state, section)) return null;
             continue;
         }
 
-        if (!section) return null;
-        const assignment = /^([A-Za-z][A-Za-z0-9-]*)(?:\s*=\s*(.*))?$/u.exec(line);
-        if (!assignment) return null;
-        const key = (assignment[1] ?? "").toLowerCase();
-        const value = assignment[2] ?? "";
-
-        if (section === "url" && (key === "insteadof" || key === "pushinsteadof")) return null;
-        if (section !== "remote" || subsection !== "origin") continue;
-        if (seenOriginKeys.has(key)) return null;
-        seenOriginKeys.add(key);
-
-        if (key === "url") {
-            originUrl = parseSimpleGitConfigValue(value);
-            if (originUrl === null) return null;
-        } else if (key === "fetch") {
-            if (parseSimpleGitConfigValue(value) === null) return null;
-        } else {
-            return null;
-        }
+        if (state.section.length === 0) return null;
+        const assignment = parseGitConfigAssignment(line);
+        if (assignment === null || !isGitConfigAssignmentAccepted(state, assignment)) return null;
     }
 
-    return remoteSections === 1 && originSections === 1 ? originUrl : null;
+    return state.remoteSections === 1 && state.originSections === 1 ? state.originUrl : null;
 }

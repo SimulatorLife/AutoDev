@@ -57,6 +57,7 @@ so that every path of a function states the value it returns.
 const NO_REVISION_CACHE = undefined;
 const NO_COVERAGE_DIGEST = undefined;
 const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entry_limit", "byte_limit", "observation_timeout"]);
+const GIT_EXCLUDES_FILE_PATTERN = /^\s*excludesFile\s*=/imu;
 
 function isPrivateDirectory(directory: string): boolean {
     const stat = statSync(directory);
@@ -973,8 +974,7 @@ interface RevisionObservationBatch {
 
 function absoluteCoverageRoots(workspace: string, coverage: CommandInputCoverage): string[] | undefined {
     const roots = Array.from(new Set(coverage.roots), (relative) => (relative === "." ? workspace : path.resolve(workspace, relative)));
-    if (roots.some((root) => root !== workspace && !root.startsWith(workspace + path.sep))) return undefined;
-    return roots.sort(compareStrings);
+    return roots.some((root) => root !== workspace && !root.startsWith(workspace + path.sep)) ? undefined : roots.sort(compareStrings);
 }
 
 function observationFailure(
@@ -982,6 +982,14 @@ function observationFailure(
     failure: "observation_cancelled" | "observation_failed"
 ): WorkspaceRevisionObservation {
     return { revision: null, failure, diagnostics: observationDiagnostics(purpose, "probe_start", "unknown") };
+}
+
+function unavailableObservation(failure: CommandInputObservationFailure, diagnostics: CommandInputObservationDiagnostics): CommandInputObservation {
+    return {
+        revision: () => Promise.resolve(null),
+        failure: () => failure,
+        diagnostics: () => diagnostics
+    };
 }
 
 function subscribeToRevisionBatch(
@@ -1263,7 +1271,7 @@ function hasUncoveredGitExcludeConfig(workspace: string): boolean {
             const identity = (stat: typeof before) =>
                 [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs, stat.nlink].map(String).join(":");
             if (identity(before) !== identity(after)) return true;
-            return /^\s*excludesFile\s*=/imu.test(config);
+            return GIT_EXCLUDES_FILE_PATTERN.test(config);
         } finally {
             closeSync(descriptor);
         }
@@ -1367,15 +1375,8 @@ export function commandInputObservation(
     const excludedInputs = excludedInputsOf(definition, selectedPaths);
     const coverage = commandInputCoverage(definition, selectedPaths, toolchainPaths(scope));
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
-    let lastFailure: CommandInputObservationFailure | undefined;
-    let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
-    const unavailable: CommandInputObservation = {
-        revision: () => Promise.resolve(null),
-        failure: () => "execution_identity_unavailable",
-        diagnostics: () => lastDiagnostics
-    };
-    const effectiveKey = (): string | undefined => {
-        if (commandId === "duplicates" && hasUncoveredGitExcludeConfig(scope.workspace)) return undefined;
+    const effectiveKey = (): string => {
+        if (commandId === "duplicates" && hasUncoveredGitExcludeConfig(scope.workspace)) return "";
         const prepared = prepareCommand(scope, definition, argv, scope.scratch);
         return createHash("sha256")
             .update(
@@ -1399,28 +1400,33 @@ export function commandInputObservation(
             )
             .digest("hex");
     };
-    let key: string;
-    let roots: string[];
-    let node: string;
-    try {
-        const initialKey = effectiveKey();
-        if (!initialKey) {
-            lastDiagnostics = observationDiagnostics(purpose, "coverage", "filesystem_race");
+    const initial = (() => {
+        try {
+            const key = effectiveKey();
+            return key
+                ? { key, roots: commandInputRoots(scope, definition), node: realpathSync(process.execPath) }
+                : {
+                      failure: "unsupported_input" as const,
+                      diagnostics: observationDiagnostics(purpose, "coverage", "filesystem_race")
+                  };
+        } catch {
             return {
-                ...unavailable,
-                failure: () => "unsupported_input",
-                diagnostics: () => lastDiagnostics
+                failure: "execution_identity_unavailable" as const,
+                diagnostics: observationDiagnostics(purpose, "execution_identity", "unknown")
             };
         }
-        key = initialKey;
-        roots = commandInputRoots(scope, definition);
-        node = realpathSync(process.execPath);
-    } catch {
-        return unavailable;
+    })();
+    if ("failure" in initial) {
+        return unavailableObservation(initial.failure, initial.diagnostics ?? observationDiagnostics(purpose, "execution_identity", "unknown"));
     }
+    const { key, roots, node } = initial;
     const cache = revisionCache(realpathSync(scope.workspace));
     const scanRoots = coverage ? absoluteCoverageRoots(realpathSync(scope.workspace), coverage) : roots;
-    if (!scanRoots) return unavailable;
+    if (!scanRoots) {
+        return unavailableObservation("unsupported_input", observationDiagnostics(purpose, "coverage", "filesystem_race"));
+    }
+    let lastFailure: CommandInputObservationFailure | undefined;
+    let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
     const probeScope: ApprovedCommandScope = {
         ...scope,
         ...(cache && { inputRevisionCacheRoot: cache.directory }),
@@ -1526,7 +1532,7 @@ export function commandInputObservation(
                     )
                 );
                 const finalKey = effectiveKey();
-                if (observation.revision !== null && finalKey !== key) {
+                if (finalKey !== key && observation.revision !== null) {
                     lastFailure = finalKey ? "execution_identity_changed" : "unsupported_input";
                     lastDiagnostics = observationDiagnostics(purpose, finalKey ? "execution_identity" : "coverage", "filesystem_race");
                     return null;

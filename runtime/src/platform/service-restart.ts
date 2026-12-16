@@ -2,11 +2,6 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, 
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {
-    ControlApiUnavailableError,
-    readControlApiConfig,
-    verifyControlApiCompatibility
-} from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -24,6 +19,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
+import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompatibility } from "../shared/control-api-preflight.ts";
 import {
     isRuntimeSourceGenerationName,
     readVerifiedRuntimeRelease,
@@ -51,6 +47,7 @@ const JOB_PID_PATTERN = /^\tpid = (\d+)$/mu;
 const JOB_LAST_EXIT_PATTERN = /^\tlast exit code = (\d+)/mu;
 const JOB_STDERR_PATTERN = /^\tstderr path = (.+)$/mu;
 const LINE_SPLIT_PATTERN = /\r?\n/u;
+const CONTROL_API_UNAVAILABLE_REASON_PATTERN = /^The configured AutoDev Control API could not be reached \((.+)\)\./u;
 /**
 `lsof -Fn` prefixes each field's value with its field name.
 */
@@ -364,7 +361,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
                 return { kind: "ready" };
             } catch (error) {
                 if (error instanceof ControlApiUnavailableError) {
-                    const reason = /^The configured AutoDev Control API could not be reached \((.+)\)\./u.exec(error.message)?.[1] ?? error.message;
+                    const reason = CONTROL_API_UNAVAILABLE_REASON_PATTERN.exec(error.message)?.[1] ?? error.message;
                     return { kind: "unavailable", reason };
                 }
                 return { kind: "incompatible", reason: errorMessage(error) };

@@ -4,7 +4,12 @@ import { request as httpsRequest } from "node:https";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { type GitHubPushTransport, type GitHubRepositoryIdentity, isSafeGitBranchName } from "./commands-github-push-policy.ts";
+import {
+    type GitHubPushTransport,
+    type GitHubRepositoryIdentity,
+    hasAsciiControlCharacter,
+    isSafeGitBranchName
+} from "./commands-github-push-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
 const MAX_RECEIVE_PACK_BYTES = 512 * 1024 * 1024;
@@ -14,6 +19,13 @@ const UPSTREAM_TIMEOUT_MS = 240_000;
 const RECEIVE_PACK_REQUEST_TYPE = "application/x-git-receive-pack-request";
 const RECEIVE_PACK_RESULT_TYPE = "application/x-git-receive-pack-result";
 const RECEIVE_PACK_ADVERTISEMENT_TYPE = "application/x-git-receive-pack-advertisement";
+const CONTENT_LENGTH_PATTERN = /^[0-9]{1,12}$/u;
+const PACKET_LENGTH_PATTERN = /^[0-9a-fA-F]{4}$/u;
+const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu;
+const TRAILING_NEWLINE_PATTERN = /\n$/u;
+const AGENT_CAPABILITY_PATTERN = /^agent=git\/[A-Za-z0-9._+-]{1,64}$/u;
+const OBJECT_FORMAT_CAPABILITY_PATTERN = /^object-format=(?:sha1|sha256)$/u;
+const RESPONSE_HEADER_NEWLINE_PATTERN = /[\r\n]/u;
 
 export interface GitHubPushProxyOptions {
     readonly repository: GitHubRepositoryIdentity;
@@ -62,11 +74,11 @@ function requestGitHub(options: UpstreamRequestOptions, callback: (response: Inc
     );
 }
 
-function validCredential(token: string): boolean {
-    return token.length > 0 && token.length <= 8192 && token.trim() === token && !/[\u{0}-\u{1F}\u{7F}]/u.test(token);
+function isValidCredential(token: string): boolean {
+    return token.length > 0 && token.length <= 8192 && token.trim() === token && !hasAsciiControlCharacter(token);
 }
 
-function safeAuthorization(request: IncomingMessage, expected: string): boolean {
+function isSafeAuthorization(request: IncomingMessage, expected: string): boolean {
     const values: string[] = [];
     for (let index = 0; index < request.rawHeaders.length; index += 2) {
         if (request.rawHeaders[index]?.toLowerCase() === "authorization") {
@@ -129,7 +141,7 @@ function requestKind(request: IncomingMessage, repository: GitHubRepositoryIdent
 function contentLength(request: IncomingMessage): number | null {
     const value = request.headers["content-length"];
     if (value === undefined) return null;
-    if (typeof value !== "string" || !/^[0-9]{1,12}$/u.test(value)) return -1;
+    if (typeof value !== "string" || !CONTENT_LENGTH_PATTERN.test(value)) return -1;
     const parsed = Number(value);
     return Number.isSafeInteger(parsed) ? parsed : -1;
 }
@@ -140,29 +152,38 @@ interface ReceivePackPrefix {
     readonly iterator: AsyncIterator<Buffer | string>;
 }
 
+function iterableFromAsyncIterator<T>(iterator: AsyncIterator<T>): AsyncIterable<T> {
+    return {
+        [Symbol.asyncIterator]: () => ({
+            next: () => iterator.next(),
+            return: () => Promise.resolve({ done: true, value: undefined as T })
+        })
+    };
+}
+
 async function readReceivePackPrefix(request: IncomingMessage, expectedBranch: string): Promise<ReceivePackPrefix> {
     const iterator = request[Symbol.asyncIterator]();
     let buffered = Buffer.alloc(0);
-    let cursor = 0;
 
     const ensure = async (end: number): Promise<void> => {
-        while (buffered.length < end) {
-            const next = await iterator.next();
-            if (next.done) throw new Error("Incomplete receive-pack command.");
-            const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+        if (buffered.length >= end) return;
+        for await (const next of iterableFromAsyncIterator(iterator)) {
+            const chunk = Buffer.isBuffer(next) ? next : Buffer.from(next);
             buffered = Buffer.concat([buffered, chunk]);
             if (buffered.length > MAX_COMMAND_SECTION_BYTES + 64 * 1024) throw new Error("Receive-pack command is too large.");
+            if (buffered.length >= end) return;
         }
+        throw new Error("Incomplete receive-pack command.");
     };
 
     await ensure(4);
     const sizeText = buffered.subarray(0, 4).toString("ascii");
-    if (!/^[0-9a-fA-F]{4}$/u.test(sizeText)) throw new Error("Invalid receive-pack packet.");
+    if (!PACKET_LENGTH_PATTERN.test(sizeText)) throw new Error("Invalid receive-pack packet.");
     const packetLength = Number.parseInt(sizeText, 16);
     if (packetLength < 5 || packetLength > MAX_COMMAND_SECTION_BYTES) throw new Error("Invalid receive-pack packet length.");
     await ensure(packetLength);
     const packet = buffered.subarray(4, packetLength);
-    cursor = packetLength;
+    let cursor = packetLength;
 
     await ensure(cursor + 4);
     if (buffered.subarray(cursor, cursor + 4).toString("ascii") !== "0000") {
@@ -187,17 +208,17 @@ function validateUpdatePacket(packet: Buffer, expectedBranch: string): void {
     if (!oldObject || !newObject || reference !== "refs/heads/" + expectedBranch) {
         throw new Error("GitHub push target does not match its authorized branch.");
     }
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(oldObject) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(newObject)) {
+    if (!OBJECT_ID_PATTERN.test(oldObject) || !OBJECT_ID_PATTERN.test(newObject)) {
         throw new Error("Invalid receive-pack object id.");
     }
-    if (oldObject.length !== newObject.length || newObject === "0".repeat(newObject.length) || oldObject === newObject) {
+    if (oldObject === newObject || oldObject.length !== newObject.length || newObject === "0".repeat(newObject.length)) {
         throw new Error("GitHub push may not delete or repeat a ref.");
     }
 
     const capabilities = packet
         .subarray(nul + 1)
         .toString("ascii")
-        .replace(/\n$/u, "")
+        .replace(TRAILING_NEWLINE_PATTERN, "")
         .split(" ")
         .filter(Boolean);
     const accepted = new Set(["report-status", "report-status-v2", "side-band-64k", "quiet", "ofs-delta", "no-thin"]);
@@ -207,7 +228,7 @@ function validateUpdatePacket(packet: Buffer, expectedBranch: string): void {
             if (capability.startsWith("report-status")) hasStatus = true;
             continue;
         }
-        if (/^agent=git\/[A-Za-z0-9._+-]{1,64}$/u.test(capability) || /^object-format=(?:sha1|sha256)$/u.test(capability)) continue;
+        if (AGENT_CAPABILITY_PATTERN.test(capability) || OBJECT_FORMAT_CAPABILITY_PATTERN.test(capability)) continue;
         throw new Error("GitHub push requested an unsupported receive-pack capability.");
     }
     if (!hasStatus) throw new Error("GitHub push requires a receive status.");
@@ -218,10 +239,8 @@ async function* boundedBody(prefix: ReceivePackPrefix): AsyncGenerator<Buffer> {
     if (total > MAX_RECEIVE_PACK_BYTES) throw new PushPayloadTooLargeError();
     yield prefix.prefix;
     if (prefix.bodyInFirstChunk.length > 0) yield prefix.bodyInFirstChunk;
-    for (;;) {
-        const next = await prefix.iterator.next();
-        if (next.done) return;
-        const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+    for await (const next of iterableFromAsyncIterator(prefix.iterator)) {
+        const chunk = Buffer.isBuffer(next) ? next : Buffer.from(next);
         total += chunk.length;
         if (total > MAX_RECEIVE_PACK_BYTES) throw new PushPayloadTooLargeError();
         yield chunk;
@@ -246,9 +265,155 @@ function allowedResponseHeaders(response: IncomingMessage): Record<string, strin
     const headers: Record<string, string> = {};
     for (const name of ["content-type", "content-length", "cache-control", "pragma", "expires"]) {
         const value = response.headers[name];
-        if (typeof value === "string" && !/[\r\n]/u.test(value)) headers[name] = value;
+        if (typeof value === "string" && !RESPONSE_HEADER_NEWLINE_PATTERN.test(value)) headers[name] = value;
     }
     return headers;
+}
+
+interface GitHubPushRelayContext {
+    readonly repository: GitHubRepositoryIdentity;
+    readonly clientAuthorization: string;
+    readonly originAuthorization: string;
+    readonly controllers: Set<AbortController>;
+    readonly upstreamRequests: Set<ClientRequest>;
+    readonly upstreamRequest: UpstreamRequestFactory;
+}
+
+interface GitHubPushProxyRequestState {
+    closing: Promise<void> | undefined;
+    activeRequests: number;
+    isReceivePackUsed: boolean;
+}
+
+interface GitHubPushProxyRequestContext extends GitHubPushRelayContext {
+    readonly branch: string;
+    readonly signal?: AbortSignal;
+    readonly state: GitHubPushProxyRequestState;
+}
+
+async function relayAdvertisement(request: IncomingMessage, response: ServerResponse, context: GitHubPushRelayContext): Promise<void> {
+    if ((contentLength(request) ?? 0) !== 0 || request.headers["transfer-encoding"] !== undefined) {
+        rejectRequest(request, response, 400);
+        return;
+    }
+    const { repository, originAuthorization, controllers, upstreamRequests, upstreamRequest } = context;
+    await relayUpstream(request, response, {
+        method: "GET",
+        path: repositoryPath(repository) + "/info/refs?service=git-receive-pack",
+        headers: {
+            authorization: originAuthorization,
+            accept: RECEIVE_PACK_ADVERTISEMENT_TYPE + ", */*",
+            "user-agent": "AutoDev-Commands/1.0"
+        },
+        controller: new AbortController(),
+        controllers,
+        upstreamRequests,
+        upstreamRequest
+    });
+}
+
+function receivePackRejectionStatus(request: IncomingMessage, length: number | null): number | null {
+    const transferEncoding = request.headers["transfer-encoding"];
+    const contentType = request.headers["content-type"];
+    const mediaTypeSeparator = contentType?.indexOf(";") ?? -1;
+    const requestType =
+        contentType === undefined
+            ? undefined
+            : (mediaTypeSeparator === -1 ? contentType : contentType.slice(0, mediaTypeSeparator)).trim().toLowerCase();
+    const isInvalid =
+        requestType !== RECEIVE_PACK_REQUEST_TYPE ||
+        length === -1 ||
+        (length !== null && length > MAX_RECEIVE_PACK_BYTES) ||
+        (length === null && transferEncoding === undefined) ||
+        (length !== null && transferEncoding !== undefined) ||
+        (transferEncoding !== undefined && transferEncoding !== "chunked");
+    if (!isInvalid) return null;
+    return length !== null && length > MAX_RECEIVE_PACK_BYTES ? 413 : 400;
+}
+
+async function relayReceivePack(
+    request: IncomingMessage,
+    response: ServerResponse,
+    branch: string,
+    length: number | null,
+    context: GitHubPushRelayContext
+): Promise<void> {
+    let prefix: ReceivePackPrefix;
+    try {
+        prefix = await readReceivePackPrefix(request, branch);
+    } catch {
+        rejectRequest(request, response, 400);
+        return;
+    }
+    const { repository, originAuthorization, controllers, upstreamRequests, upstreamRequest } = context;
+    const headers: Record<string, string> = {
+        authorization: originAuthorization,
+        accept: RECEIVE_PACK_RESULT_TYPE,
+        "content-type": RECEIVE_PACK_REQUEST_TYPE,
+        "user-agent": "AutoDev-Commands/1.0"
+    };
+    if (length !== null) headers["content-length"] = String(length);
+    try {
+        await relayUpstream(request, response, {
+            method: "POST",
+            path: repositoryPath(repository) + "/git-receive-pack",
+            headers,
+            body: boundedBody(prefix),
+            controller: new AbortController(),
+            controllers,
+            upstreamRequests,
+            upstreamRequest
+        });
+    } catch (error) {
+        responseError(response, error instanceof PushPayloadTooLargeError ? 413 : 502);
+    }
+}
+
+async function handleProxyRequest(request: IncomingMessage, response: ServerResponse, context: GitHubPushProxyRequestContext): Promise<void> {
+    const { repository, branch, signal, state } = context;
+    if (state.closing || signal?.aborted) {
+        responseError(response, 503);
+        request.resume();
+        return;
+    }
+    if (!isSafeAuthorization(request, context.clientAuthorization)) {
+        responseError(response, 401);
+        request.resume();
+        return;
+    }
+    const kind = requestKind(request, repository);
+    if (!kind) {
+        responseError(response, 404);
+        request.resume();
+        return;
+    }
+    if (state.activeRequests >= MAX_ACTIVE_REQUESTS) {
+        responseError(response, 503);
+        request.resume();
+        return;
+    }
+    state.activeRequests += 1;
+    try {
+        if (kind === "advertisement") {
+            await relayAdvertisement(request, response, context);
+            return;
+        }
+        if (state.isReceivePackUsed) {
+            responseError(response, 409);
+            request.resume();
+            return;
+        }
+        state.isReceivePackUsed = true;
+        const length = contentLength(request);
+        const rejectionStatus = receivePackRejectionStatus(request, length);
+        if (rejectionStatus !== null) {
+            rejectRequest(request, response, rejectionStatus);
+            return;
+        }
+        await relayReceivePack(request, response, branch, length, context);
+    } finally {
+        state.activeRequests -= 1;
+    }
 }
 
 export async function startGitHubPushProxy(
@@ -257,7 +422,7 @@ export async function startGitHubPushProxy(
 ): Promise<GitHubPushProxy> {
     const { repository, branch, signal } = options;
     const token = options.token;
-    if (!repository || !isSafeGitBranchName(branch) || !validCredential(token)) {
+    if (!repository || !isSafeGitBranchName(branch) || !isValidCredential(token)) {
         throw new Error("GitHub push authorization is unavailable.");
     }
     if (signal?.aborted) throw new Error("GitHub push was cancelled before transport startup.");
@@ -267,113 +432,25 @@ export async function startGitHubPushProxy(
     const controllers = new Set<AbortController>();
     const upstreamRequests = new Set<ClientRequest>();
     const originAuthorization = "Basic " + Buffer.from("x-access-token:" + token, "utf8").toString("base64");
-    let activeRequests = 0;
-    let isReceivePackUsed = false;
-    let closing: Promise<void> | undefined;
+    const state: GitHubPushProxyRequestState = {
+        closing: undefined,
+        activeRequests: 0,
+        isReceivePackUsed: false
+    };
+    const requestContext: GitHubPushProxyRequestContext = {
+        repository,
+        branch,
+        ...(signal && { signal }),
+        clientAuthorization,
+        originAuthorization,
+        controllers,
+        upstreamRequests,
+        upstreamRequest,
+        state
+    };
 
     const server: Server = createServer((request, response) => {
-        void (async () => {
-            if (closing || signal?.aborted) {
-                responseError(response, 503);
-                request.resume();
-                return;
-            }
-            if (!safeAuthorization(request, clientAuthorization)) {
-                responseError(response, 401);
-                request.resume();
-                return;
-            }
-            const kind = requestKind(request, repository);
-            if (!kind) {
-                responseError(response, 404);
-                request.resume();
-                return;
-            }
-            if (activeRequests >= MAX_ACTIVE_REQUESTS) {
-                responseError(response, 503);
-                request.resume();
-                return;
-            }
-            activeRequests += 1;
-            try {
-                if (kind === "advertisement") {
-                    if ((contentLength(request) ?? 0) !== 0 || request.headers["transfer-encoding"] !== undefined) {
-                        rejectRequest(request, response, 400);
-                        return;
-                    }
-                    await relayUpstream(request, response, {
-                        method: "GET",
-                        path: repositoryPath(repository) + "/info/refs?service=git-receive-pack",
-                        headers: {
-                            authorization: originAuthorization,
-                            accept: RECEIVE_PACK_ADVERTISEMENT_TYPE + ", */*",
-                            "user-agent": "AutoDev-Commands/1.0"
-                        },
-                        controller: new AbortController(),
-                        controllers,
-                        upstreamRequests,
-                        upstreamRequest
-                    });
-                    return;
-                }
-
-                if (isReceivePackUsed) {
-                    responseError(response, 409);
-                    request.resume();
-                    return;
-                }
-                isReceivePackUsed = true;
-                const length = contentLength(request);
-                const transferEncoding = request.headers["transfer-encoding"];
-                const requestType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-                if (
-                    length === -1 ||
-                    (length !== null && length > MAX_RECEIVE_PACK_BYTES) ||
-                    (length === null && transferEncoding === undefined) ||
-                    (length !== null && transferEncoding !== undefined) ||
-                    (transferEncoding !== undefined && transferEncoding !== "chunked") ||
-                    requestType !== RECEIVE_PACK_REQUEST_TYPE
-                ) {
-                    rejectRequest(request, response, length !== null && length > MAX_RECEIVE_PACK_BYTES ? 413 : 400);
-                    return;
-                }
-
-                let prefix: ReceivePackPrefix;
-                try {
-                    prefix = await readReceivePackPrefix(request, branch);
-                } catch {
-                    rejectRequest(request, response, 400);
-                    return;
-                }
-                const headers: Record<string, string> = {
-                    authorization: originAuthorization,
-                    accept: RECEIVE_PACK_RESULT_TYPE,
-                    "content-type": RECEIVE_PACK_REQUEST_TYPE,
-                    "user-agent": "AutoDev-Commands/1.0"
-                };
-                if (length !== null) headers["content-length"] = String(length);
-                try {
-                    await relayUpstream(request, response, {
-                        method: "POST",
-                        path: repositoryPath(repository) + "/git-receive-pack",
-                        headers,
-                        body: boundedBody(prefix),
-                        controller: new AbortController(),
-                        controllers,
-                        upstreamRequests,
-                        upstreamRequest
-                    });
-                } catch (error) {
-                    if (error instanceof PushPayloadTooLargeError) {
-                        responseError(response, 413);
-                    } else {
-                        responseError(response, 502);
-                    }
-                }
-            } finally {
-                activeRequests -= 1;
-            }
-        })().catch(() => responseError(response, 502));
+        void handleProxyRequest(request, response, requestContext).catch(() => responseError(response, 502));
     });
 
     server.maxConnections = MAX_ACTIVE_REQUESTS;
@@ -393,21 +470,31 @@ export async function startGitHubPushProxy(
     const address = server.address();
     if (!address || typeof address === "string" || address.port <= 0 || signal?.aborted) {
         server.closeAllConnections();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await new Promise<void>((resolve) => {
+            server.close(() => {
+                resolve();
+            });
+        });
         throw new Error("GitHub push transport could not start.");
     }
 
     const endpoint = "http://127.0.0.1:" + address.port;
     const remoteUrl = endpoint + repositoryPath(repository);
     const close = (): Promise<void> => {
-        closing ??= (async () => {
+        state.closing ??= (async () => {
             signal?.removeEventListener("abort", abortAll);
             for (const controller of controllers) controller.abort();
             for (const request of upstreamRequests) request.destroy();
             server.closeAllConnections();
-            if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+            if (server.listening) {
+                await new Promise<void>((resolve) => {
+                    server.close(() => {
+                        resolve();
+                    });
+                });
+            }
         })();
-        return closing;
+        return state.closing;
     };
     const abortAll = (): void => {
         void close();
@@ -448,12 +535,10 @@ async function relayUpstream(
     clientResponse.once("close", abortResponse);
 
     let upstream: ClientRequest | undefined;
-    let resolveResponse!: (response: IncomingMessage) => void;
-    let rejectResponse!: (error: Error) => void;
-    const upstreamResponse = new Promise<IncomingMessage>((resolve, reject) => {
-        resolveResponse = resolve;
-        rejectResponse = reject;
-    });
+    const responseResolvers = Promise.withResolvers<IncomingMessage>();
+    const upstreamResponse = responseResolvers.promise;
+    const resolveResponse = responseResolvers.resolve;
+    const rejectResponse = responseResolvers.reject;
     void upstreamResponse.catch(() => {});
 
     try {

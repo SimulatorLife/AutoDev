@@ -12,7 +12,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { execa } from "execa";
 
-import { readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
+import { readControlApiConfig, verifyControlApiCompatibility } from "../shared/control-api-preflight.ts";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
