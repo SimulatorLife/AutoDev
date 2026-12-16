@@ -189,25 +189,16 @@ function assertResetResult(result: unknown): void {
     const value = objectWithKeys(result, ["episodeId", "revision", "rngProvenance"], GAME_METHOD.reset);
     nonEmptyString(value.episodeId, "game.reset.episodeId");
     nonNegativeInteger(value.revision, "game.reset.revision");
-    assertRngProvenance(value.rngProvenance, "game.reset.rngProvenance");
+    assertRngState(value.rngProvenance, "game.reset.rngProvenance", "initialStateHash");
 }
 
-function assertRngProvenance(value: unknown, field: string): void {
-    const rng = objectWithKeys(value, ["algorithm", "version", "initialStateHash", "reproducible"], field);
+function assertRngState(value: unknown, field: string, hashField: "initialStateHash" | "stateHash"): void {
+    const rng = objectWithKeys(value, ["algorithm", "version", hashField, "reproducible"], field);
     nonEmptyString(rng.algorithm, field + ".algorithm");
     nonEmptyString(rng.version, field + ".version");
-    if (rng.initialStateHash !== null && (typeof rng.initialStateHash !== "string" || !SHA256_PATTERN.test(rng.initialStateHash))) {
-        throw new TypeError(field + ".initialStateHash must be SHA-256 or null.");
-    }
-    if (typeof rng.reproducible !== "boolean") throw new TypeError(field + ".reproducible must be a boolean.");
-}
-
-function assertRngCheckpoint(value: unknown, field: string): void {
-    const rng = objectWithKeys(value, ["algorithm", "version", "stateHash", "reproducible"], field);
-    nonEmptyString(rng.algorithm, field + ".algorithm");
-    nonEmptyString(rng.version, field + ".version");
-    if (rng.stateHash !== null && (typeof rng.stateHash !== "string" || !SHA256_PATTERN.test(rng.stateHash))) {
-        throw new TypeError(field + ".stateHash must be SHA-256 or null.");
+    const hash = rng[hashField];
+    if (hash !== null && (typeof hash !== "string" || !SHA256_PATTERN.test(hash))) {
+        throw new TypeError(field + "." + hashField + " must be SHA-256 or null.");
     }
     if (typeof rng.reproducible !== "boolean") throw new TypeError(field + ".reproducible must be a boolean.");
 }
@@ -361,7 +352,7 @@ function assertSnapshotResult(parameters: Readonly<Record<string, unknown>>, res
     if (typeof value.stateHash !== "string" || !SHA256_PATTERN.test(value.stateHash)) {
         throw new TypeError("game.snapshot stateHash must be SHA-256.");
     }
-    assertRngCheckpoint(value.rngCheckpoint, "game.snapshot.rngCheckpoint");
+    assertRngState(value.rngCheckpoint, "game.snapshot.rngCheckpoint", "stateHash");
     if (parameters.includeArtifact === true) {
         assertArtifactReference(value.snapshot, "game.snapshot.snapshot");
         if (
@@ -405,7 +396,7 @@ function assertReplayResult(result: unknown): void {
     if (value.stateHash !== null && (typeof value.stateHash !== "string" || !SHA256_PATTERN.test(value.stateHash))) {
         throw new TypeError("game.replay stateHash must be SHA-256 or null.");
     }
-    assertRngCheckpoint(value.rngCheckpoint, "game.replay.rngCheckpoint");
+    assertRngState(value.rngCheckpoint, "game.replay.rngCheckpoint", "stateHash");
     if (value.replayStatus === "verified" && (value.transitionHash === null || value.stateHash === null || value.firstDivergentStep !== null)) {
         throw new TypeError("A verified game.replay requires matching transition and state hashes.");
     }
@@ -419,7 +410,7 @@ function assertForkResult(result: unknown): void {
     if (typeof value.initialStateHash !== "string" || !SHA256_PATTERN.test(value.initialStateHash)) {
         throw new TypeError("game.fork initialStateHash must be SHA-256.");
     }
-    assertRngCheckpoint(value.rngCheckpoint, "game.fork.rngCheckpoint");
+    assertRngState(value.rngCheckpoint, "game.fork.rngCheckpoint", "stateHash");
 }
 
 function assertCaptureEventsResult(parameters: Readonly<Record<string, unknown>>, result: unknown): void {

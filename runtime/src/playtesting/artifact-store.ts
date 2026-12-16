@@ -940,6 +940,38 @@ export class PlaytestArtifactStore {
     }
 
     /**
+  Authorize and verify the backing file for a blob or window reference.
+  */
+    private readAuthorizedArtifactBytes(
+        reference: PlaytestArtifactReference,
+        kind: "blob" | "window"
+    ): { readonly metadata: PlaytestArtifactMetadata; readonly bytes: Uint8Array } {
+        const auth = this.authorize(reference);
+        if (!auth.metadata) {
+            throw new PlaytestArtifactNotAuthorizedError(reference.artifactId, this.workspaceId);
+        }
+        if (auth.metadata.kind !== kind) {
+            throw new PlaytestArtifactFormatError("Reference does not point at a " + kind + " artifact.");
+        }
+        if (this.now() >= auth.metadata.expiresAt) {
+            throw new PlaytestArtifactExpiredError(auth.metadata.artifactId, auth.metadata.expiresAt);
+        }
+        const artifactFile =
+            kind === "blob"
+                ? blobPath(this.root, this.workspaceId, auth.metadata.sha256)
+                : windowPath(this.root, this.workspaceId, auth.metadata.artifactId);
+        if (!this.fileSystem.existsSync(artifactFile)) {
+            throw new PlaytestArtifactMissingError(auth.metadata.artifactId);
+        }
+        const lstat = this.fileSystem.lstatSync(artifactFile);
+        if (lstat.isSymbolicLink()) {
+            const artifactName = kind === "blob" ? "Artifact" : "Window";
+            throw new PlaytestArtifactConfigError(artifactName + " file " + artifactFile + " must not be a symbolic link.");
+        }
+        return { metadata: auth.metadata, bytes: this.readVerifiedBytes(artifactFile, auth.metadata) };
+    }
+
+    /**
   Remove every reference whose expiresAt is at or before now, along
   with their underlying blobs / windows when no other reference still
   points at the same content hash. Returns a structured summary so
@@ -1361,42 +1393,18 @@ export class PlaytestArtifactStore {
         return "present";
     }
 
-    /**
-  Read a blob artifact and verify its content hash. Throws when the
-  reference is not authorized for the bound workspace, when the
-  artifact has expired, or when the on-disk bytes do not match the
-  declared SHA-256.
-  */
     readArtifact(reference: PlaytestArtifactReference): {
         readonly bytes: Uint8Array;
         readonly reference: PlaytestArtifactReference;
         readonly createdAt: number;
         readonly expiresAt: number;
     } {
-        const auth = this.authorize(reference);
-        if (!auth.metadata) {
-            throw new PlaytestArtifactNotAuthorizedError(reference.artifactId, this.workspaceId);
-        }
-        if (auth.metadata.kind !== "blob") {
-            throw new PlaytestArtifactFormatError("Reference does not point at a blob artifact.");
-        }
-        if (this.now() >= auth.metadata.expiresAt) {
-            throw new PlaytestArtifactExpiredError(auth.metadata.artifactId, auth.metadata.expiresAt);
-        }
-        const blobFile = blobPath(this.root, this.workspaceId, auth.metadata.sha256);
-        if (!this.fileSystem.existsSync(blobFile)) {
-            throw new PlaytestArtifactMissingError(auth.metadata.artifactId);
-        }
-        const lstat = this.fileSystem.lstatSync(blobFile);
-        if (lstat.isSymbolicLink()) {
-            throw new PlaytestArtifactConfigError(`Artifact file ${blobFile} must not be a symbolic link.`);
-        }
-        const bytes = this.readVerifiedBytes(blobFile, auth.metadata);
+        const { metadata, bytes } = this.readAuthorizedArtifactBytes(reference, "blob");
         return {
             bytes,
             reference,
-            createdAt: auth.metadata.createdAt,
-            expiresAt: auth.metadata.expiresAt
+            createdAt: metadata.createdAt,
+            expiresAt: metadata.expiresAt
         };
     }
 
@@ -1405,29 +1413,11 @@ export class PlaytestArtifactStore {
   Same authorization / expiry / integrity guarantees as readArtifact.
   */
     readWindow(reference: PlaytestArtifactReference): PlaytestArtifactWindowReadResult {
-        const auth = this.authorize(reference);
-        if (!auth.metadata) {
-            throw new PlaytestArtifactNotAuthorizedError(reference.artifactId, this.workspaceId);
-        }
-        if (auth.metadata.kind !== "window") {
-            throw new PlaytestArtifactFormatError("Reference does not point at a window artifact.");
-        }
-        if (this.now() >= auth.metadata.expiresAt) {
-            throw new PlaytestArtifactExpiredError(auth.metadata.artifactId, auth.metadata.expiresAt);
-        }
-        const windowFile = windowPath(this.root, this.workspaceId, auth.metadata.artifactId);
-        if (!this.fileSystem.existsSync(windowFile)) {
-            throw new PlaytestArtifactMissingError(auth.metadata.artifactId);
-        }
-        const lstat = this.fileSystem.lstatSync(windowFile);
-        if (lstat.isSymbolicLink()) {
-            throw new PlaytestArtifactConfigError(`Window file ${windowFile} must not be a symbolic link.`);
-        }
-        const bytes = this.readVerifiedBytes(windowFile, auth.metadata);
+        const { metadata, bytes } = this.readAuthorizedArtifactBytes(reference, "window");
         return {
             reference,
             bytes,
-            lineCount: auth.metadata.lineCount
+            lineCount: metadata.lineCount
         };
     }
 
