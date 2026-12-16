@@ -278,6 +278,9 @@ test("the catalogue is strict, and a parameter is only ever a whole argument", (
             coalescing: "verified_inputs"
         },
         { ...fixture, executable: "git", coalescing: "verified_inputs" },
+        { ...fixture, executionClass: "workspace_mutation", cacheScope: "execution" },
+        { ...fixture, executionClass: "dependency_install", cacheScope: "execution" },
+        { ...fixture, cacheScope: "unknown" },
         { ...fixture, coalescing: "verified_inputs", generatedOutputs: [{ path: "../outside", kind: "directory" }] },
         { ...fixture, generatedOutputs: [{ path: "console/.next", kind: "directory" }] },
         {
@@ -1634,6 +1637,12 @@ test(
             assert.equal(prepared.env.TMPDIR, scratch);
             assert.equal(prepared.env.XDG_CACHE_HOME, path.join(cache, "xdg"));
             assert.equal(prepared.env.XDG_DATA_HOME, path.join(cache, "xdg-data"));
+            const isolated = prepareIdentity(scope, { ...fixture, cacheScope: "execution" });
+            assert.equal(isolated.env.XDG_CACHE_HOME, path.join(scratch, "xdg"));
+            assert.equal(isolated.env.XDG_DATA_HOME, path.join(scratch, "xdg-data"));
+            assert.equal(isolated.env.XDG_RUNTIME_DIR, scratch);
+            assert.ok(isolated.args[1]?.includes(`(deny file-read-data file-write* (subpath ${JSON.stringify(cache)}))`));
+            assert.equal(isolated.env.pnpm_config_verify_deps_before_run, "error");
             assert.equal(prepared.env.pnpm_config_verify_deps_before_run, "error");
             assert.equal(prepared.env.pnpm_config_store_dir, undefined);
             assert.equal(prepared.env.npm_config_store_dir, undefined);
@@ -2442,6 +2451,7 @@ test("the installed catalogue separates universal git commands from reusable too
     for (const id of ["typecheck", "test", "lint", "format_check", "knip", "duplicates"]) {
         assert.equal(effectiveAutodev[id]!.executionClass, "validation", id);
         assert.equal(effectiveAutodev[id]!.coalescing, "verified_inputs", id);
+        assert.equal(effectiveAutodev[id]!.cacheScope, "execution", id);
     }
     for (const id of ["lint_fix", "format_fix", "build", "git_add", "git_unstage", "git_commit"]) {
         assert.equal(effectiveAutodev[id]!.executionClass, "workspace_mutation", id);
@@ -2604,7 +2614,12 @@ async function exercisePnpmStoreMigration(t: TestContext, isHostSandbox: boolean
     assert.equal(host.status, 0, host.stdout + host.stderr);
     assert.ok(readFileSync(modules, "utf8").includes(path.join(workspace, ".pnpm-store")));
 
-    const validation = { ...install, executionClass: "validation", args: ["run", "verify"] } satisfies CommandDefinition;
+    const validation = {
+        ...install,
+        executionClass: "validation",
+        cacheScope: "execution",
+        args: ["run", "verify"]
+    } satisfies CommandDefinition;
     const checked = await run(validation, validation.args);
     assert.equal(checked.status, "succeeded", checked.stdout + checked.stderr);
     assert.match(checked.stdout, /script-ran/u);

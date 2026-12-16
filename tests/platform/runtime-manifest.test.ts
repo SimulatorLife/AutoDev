@@ -509,8 +509,10 @@ test("MCP implementations are Runtime-owned and installed at canonical paths", (
     assert.doesNotMatch(mcpExports, /src\/mcp/);
 });
 
-test("router events and live feed are Runtime-owned behind workspace subpaths", () => {
+test("router modules are Runtime-owned behind their workspace subpaths", () => {
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
+    // One row per router module: the workspace subpath it is exported under,
+    // the Runtime source it now lives in, and the legacy path it replaced.
     const migrations = [
         {
             name: "events",
@@ -523,15 +525,45 @@ test("router events and live feed are Runtime-owned behind workspace subpaths", 
             exportTarget: "./src/router/live-feed.ts",
             runtimePath: "runtime/src/router/live-feed.ts",
             legacyPath: "src/router/live-feed.ts"
+        },
+        {
+            name: "routing",
+            exportTarget: "./src/router/routing.ts",
+            runtimePath: "runtime/src/router/routing.ts",
+            legacyPath: "src/router/routing.ts"
+        },
+        {
+            name: "persistence",
+            exportTarget: "./src/router/persistence/index.ts",
+            runtimePath: "runtime/src/router/persistence/index.ts",
+            legacyPath: "src/router/persistence.ts"
+        },
+        {
+            name: "auth",
+            exportTarget: "./src/router/auth.ts",
+            runtimePath: "runtime/src/router/auth.ts",
+            legacyPath: "src/router/auth.ts"
+        },
+        {
+            name: "status",
+            exportTarget: "./src/router/status.ts",
+            runtimePath: "runtime/src/router/status.ts",
+            legacyPath: "src/router/status.ts"
+        },
+        {
+            name: "concurrency",
+            exportTarget: "./src/router/concurrency/index.ts",
+            runtimePath: "runtime/src/router/concurrency/index.ts",
+            legacyPath: "src/router/concurrency.ts"
         }
     ];
     const modules = installedModules as readonly string[];
     for (const migration of migrations) {
-        assert.equal(runtimePackage.exports[`./router/${migration.name}`], migration.exportTarget);
-        assert.equal(existsSync(join(repositoryRoot, migration.runtimePath)), true);
-        assert.equal(existsSync(join(repositoryRoot, migration.legacyPath)), false);
-        assert.equal(modules.includes(migration.runtimePath), true);
-        assert.equal(modules.includes(migration.legacyPath), false);
+        assert.equal(runtimePackage.exports[`./router/${migration.name}`], migration.exportTarget, migration.name);
+        assert.equal(existsSync(join(repositoryRoot, migration.runtimePath)), true, migration.runtimePath);
+        assert.equal(existsSync(join(repositoryRoot, migration.legacyPath)), false, migration.legacyPath);
+        assert.equal(modules.includes(migration.runtimePath), true, migration.runtimePath);
+        assert.equal(modules.includes(migration.legacyPath), false, migration.legacyPath);
     }
 });
 
@@ -576,61 +608,6 @@ test("Control API implementation is Runtime-owned outside the model router", () 
     for (const name of ["control-api.ts", "control-api-body.ts", "memory-control-api.ts"])
         assert.equal(existsSync(join(repositoryRoot, `src/router/${name}`)), false);
     assert.equal("./router/control-api" in runtimePackage.exports, false, "the control transport must not remain a model-router subpath");
-});
-
-test("router routing policy is Runtime-owned behind its workspace subpath", () => {
-    const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
-    const runtimePath = "runtime/src/router/routing.ts";
-    const legacyPath = "src/router/routing.ts";
-    assert.equal(runtimePackage.exports["./router/routing"], "./src/router/routing.ts");
-    assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
-    assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
-    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
-});
-
-test("router persistence is Runtime-owned behind its workspace subpath", () => {
-    const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
-    const runtimePath = "runtime/src/router/persistence/index.ts";
-    const legacyPath = "src/router/persistence.ts";
-    assert.equal(runtimePackage.exports["./router/persistence"], "./src/router/persistence/index.ts");
-    assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
-    assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
-    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
-});
-
-test("router authorization is Runtime-owned behind its workspace subpath", () => {
-    const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
-    const runtimePath = "runtime/src/router/auth.ts";
-    const legacyPath = "src/router/auth.ts";
-    assert.equal(runtimePackage.exports["./router/auth"], "./src/router/auth.ts");
-    assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
-    assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
-    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
-});
-
-test("router status projection is Runtime-owned behind its workspace subpath", () => {
-    const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
-    const runtimePath = "runtime/src/router/status.ts";
-    const legacyPath = "src/router/status.ts";
-    assert.equal(runtimePackage.exports["./router/status"], "./src/router/status.ts");
-    assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
-    assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
-    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
-});
-
-test("router concurrency policy is Runtime-owned behind its workspace subpath", () => {
-    const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
-    const runtimePath = "runtime/src/router/concurrency/index.ts";
-    const legacyPath = "src/router/concurrency.ts";
-    assert.equal(runtimePackage.exports["./router/concurrency"], "./src/router/concurrency/index.ts");
-    assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
-    assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
-    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
 });
 
 test("dead MCP process-registry module is removed", () => {

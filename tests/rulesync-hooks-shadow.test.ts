@@ -120,19 +120,7 @@ function groupedCommands(events: JsonObject): string[] {
 function generate(target: string, outputRoot: string): void {
     const result = runRulesync(
         repositoryRoot,
-        [
-            "generate",
-            "--input-roots",
-            sourceRoot,
-            "--targets",
-            target,
-            "--features",
-            "hooks",
-            "--output-roots",
-            outputRoot,
-            "--delete",
-            "--silent"
-        ],
+        ["generate", "--input-roots", sourceRoot, "--targets", target, "--features", "hooks", "--output-roots", outputRoot, "--delete", "--silent"],
         { timeout: 60_000 }
     );
     assert.equal(result.status, 0, `Rulesync ${target} hook generation failed:\nSTDOUT=${result.stdout}\nSTDERR=${result.stderr}`);

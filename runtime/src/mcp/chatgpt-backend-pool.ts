@@ -245,11 +245,14 @@ function hostedCommandMeta({ status, taskId, createdAt }: HostedCommandRun, { el
 }
 
 /**
-Bind a goal command observation to the one run it observes: the native task
-and the time the backend started it, which every later observation shares.
+Associate the native task identity with the gateway's admitted attempt.
+The gateway owns the observation clock: a child process's wall clock can
+differ, so its task creation timestamp must not move the evidence boundary
+past the actual gateway admission or receipt. Recovery supplies the original
+durably recorded admission time.
 */
-function observeRun(observation: GoalCommandObservation, taskId: string, createdAt: number): GoalCommandObservation {
-    return { ...observation, attempt: { ...observation.attempt, executionId: taskId, startedAt: new Date(createdAt).toISOString() } };
+function observeRun(observation: GoalCommandObservation, taskId: string): GoalCommandObservation {
+    return { ...observation, attempt: { ...observation.attempt, executionId: taskId } };
 }
 
 /**
@@ -1180,7 +1183,7 @@ class PooledBackendController {
             backend: pending.backend,
             owner: pending.taskOwner,
             invocation: pending.taskInvocation,
-            ...(pending.goalCommand && { goalCommand: observeRun(pending.goalCommand, task.taskId, createdAt) }),
+            ...(pending.goalCommand && { goalCommand: observeRun(pending.goalCommand, task.taskId) }),
             ttl,
             createdAt,
             status: task.status,
@@ -3168,8 +3171,7 @@ tasks its caller created.
                         attempt: { expectedGoalId: goalId, startedAt: new Date(recovered.createdAt).toISOString() },
                         isGoalWorkspaceRoot: true
                     },
-                    recovered.taskId,
-                    recovered.createdAt
+                    recovered.taskId
                 ),
                 isRecord(result.structuredContent) ? result.structuredContent : null,
                 result.isError === true

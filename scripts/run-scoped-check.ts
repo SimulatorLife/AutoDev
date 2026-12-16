@@ -25,7 +25,7 @@ defense: the runner refuses anything that is not a safe path inside the
 repository or an option it declares.
 */
 import { spawnSync } from "node:child_process";
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 const REPO_ROOT = realpathSync(path.resolve(import.meta.dirname, ".."));
@@ -148,9 +148,31 @@ function parseArguments(raw: readonly string[]): Selection {
 }
 
 function run(command: string, arguments_: readonly string[], cwd = REPO_ROOT): number {
-    const child = spawnSync(command, arguments_, { cwd, stdio: "inherit", shell: false });
+    const child = spawnSync(command, arguments_, {
+        cwd,
+        stdio: "inherit",
+        shell: false,
+        // The tools below are shell shims that resolve `node` from PATH, so the
+        // directory of the Node binary running this runner goes first.
+        env: { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}` }
+    });
     if (child.error) throw child.error;
     return child.status ?? 1;
+}
+
+/**
+The tool this repository pins.
+
+A check runs the version the repository declares rather than whichever copy
+the caller's PATH happens to carry, and it runs whether the runner was
+started by the package manager or directly. The package manager only puts
+`node_modules/.bin` on PATH for the scripts it starts, so a runner started
+by hand would otherwise run a globally installed copy of the tool -- or find
+no copy at all and fail with ENOENT.
+*/
+function repositoryTool(name: string): string {
+    const local = path.join(REPO_ROOT, "node_modules", ".bin", name);
+    return existsSync(local) ? local : name;
 }
 
 /**
@@ -278,17 +300,17 @@ function main(): number {
         case "lint":
         case "lint:fix": {
             const isScoped = selection.workspaces.length > 0 || selection.paths.length > 0;
-            return run("eslint", [...TOOL_FLAGS[selection.check], ...(isScoped ? ["--no-warn-ignored"] : []), "--", ...lintTargets(selection)]);
+            return run(repositoryTool("eslint"), [...TOOL_FLAGS[selection.check], ...(isScoped ? ["--no-warn-ignored"] : []), "--", ...lintTargets(selection)]);
         }
         case "format":
         case "format:check": {
-            return run("prettier", [...TOOL_FLAGS[selection.check], "--", ...formatTargets(selection)]);
+            return run(repositoryTool("prettier"), [...TOOL_FLAGS[selection.check], "--", ...formatTargets(selection)]);
         }
         case "knip": {
-            return run("knip", [...selection.flags, ...selection.workspaces.flatMap((workspace) => ["--workspace", workspace])]);
+            return run(repositoryTool("knip"), [...selection.flags, ...selection.workspaces.flatMap((workspace) => ["--workspace", workspace])]);
         }
         default: {
-            return run("jscpd", [...selection.flags, ...(selection.paths.length > 0 ? ["--", ...selection.paths] : [])]);
+            return run(repositoryTool("jscpd"), [...selection.flags, ...(selection.paths.length > 0 ? ["--", ...selection.paths] : [])]);
         }
     }
 }

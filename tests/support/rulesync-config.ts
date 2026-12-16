@@ -79,7 +79,7 @@ dependency-verification state into its own result. That state is not what
 these suites are about, so the tool is invoked directly and the checkout's
 package manager stays out of the result.
 */
-export function rulesyncEntryScript(repositoryRoot: string): string {
+function rulesyncEntryScript(repositoryRoot: string): string {
     const script = path.join(repositoryRoot, "node_modules", "rulesync", "dist", "cli", "index.js");
     if (!existsSync(script)) {
         throw new Error(`missing-rulesync ${script}; run pnpm install --frozen-lockfile`);

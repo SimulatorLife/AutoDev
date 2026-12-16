@@ -364,6 +364,10 @@ export function commandSandboxProfile(
         readonly pnpmDependencyInstall?: boolean;
         readonly observationCacheRoot?: string;
         /**
+    The persistent cache is inaccessible to an execution-private validation.
+    */
+        readonly excludedCacheRoot?: string;
+        /**
     Workspace-relative paths the command may neither read nor write.
     */
         readonly isolatedPaths?: readonly string[];
@@ -461,6 +465,7 @@ export function commandSandboxProfile(
             [scratch, cache, ...(observationCacheRoot ? [observationCacheRoot] : []), ...hostExempt].map(subtree).join(" ") +
             "))))",
         "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`,
+        ...(options.excludedCacheRoot ? ["(deny file-read-data file-write* " + subtree(options.excludedCacheRoot) + ")"] : []),
         // Declared isolation: incidental activity there is provably not an
         // input, because the command cannot see it at all.
         // Protected host files stay unwritable inside every approved root.
@@ -606,6 +611,19 @@ function resolveHostInstall(
     };
 }
 
+/**
+An execution-private cache belongs to the same fresh, confined directory
+as HOME/TMPDIR. Explicitly deny the persistent root even if another read
+allowance would otherwise cover it.
+*/
+function commandCacheBoundary(
+    definition: Pick<CommandDefinition, "cacheScope">,
+    scratch: string,
+    persistentCache: string
+): { readonly directory: string; readonly excludedCacheRoot?: string } {
+    return definition.cacheScope === "execution" ? { directory: scratch, excludedCacheRoot: persistentCache } : { directory: persistentCache };
+}
+
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
@@ -619,30 +637,31 @@ export function prepareCommand(
     const workspace = directory(scope.workspace);
     const scratchRoot = directory(scope.scratch);
     const scratch = directory(executionScratch);
-    const cache = directory(scope.cache);
+    const persistentCache = directory(scope.cache);
     const roots = scope.toolchainRoots.map(directory);
-    for (const root of [scratchRoot, scratch, cache]) {
+    for (const root of [scratchRoot, scratch, persistentCache]) {
         assertPrivateCommandRoot(root);
     }
     if (
         workspace === path.parse(workspace).root ||
         scratchRoot === path.parse(scratchRoot).root ||
-        cache === path.parse(cache).root ||
+        persistentCache === path.parse(persistentCache).root ||
         !isPathWithin(scratchRoot, scratch) ||
         arePathsOverlapping(workspace, scratchRoot) ||
-        arePathsOverlapping(workspace, cache) ||
-        arePathsOverlapping(scratchRoot, cache) ||
+        arePathsOverlapping(workspace, persistentCache) ||
+        arePathsOverlapping(scratchRoot, persistentCache) ||
         roots.length === 0 ||
         roots.some(
             (root) =>
                 root === path.parse(root).root ||
                 arePathsOverlapping(root, workspace) ||
                 arePathsOverlapping(root, scratchRoot) ||
-                arePathsOverlapping(root, cache)
+                arePathsOverlapping(root, persistentCache)
         )
     ) {
         throw new Error("Command scope overlaps a protected toolchain or scratch root.");
     }
+    const { directory: cache, ...cacheBoundary } = commandCacheBoundary(definition, scratch, persistentCache);
     const configured = Object.hasOwn(scope.executables, definition.executable) ? scope.executables[definition.executable] : undefined;
     if (!configured || !path.isAbsolute(configured)) {
         throw new Error("Command executable has not been approved.");
@@ -743,6 +762,7 @@ export function prepareCommand(
                 ...(registryPort !== null && { registryPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
                 pnpmDependencyInstall: isPnpmDependencyInstall,
+                ...cacheBoundary,
                 ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),
                 ...(definition.allowsLocalListening && { allowsLocalListening: true }),
                 ...(hostInstall && { hostRoots: hostInstall.roots, protectedHostPaths: scope.protectedHostPaths ?? [] }),

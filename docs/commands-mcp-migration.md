@@ -782,8 +782,11 @@ hash of argv alone is insufficient. Exclude generated outputs only after
 proving they cannot be inputs to that command. The approved `generatedOutputs`
 list names exact outputs produced by that validation command; the observer
 checks each output path and kind and rechecks parent directory membership.
-`typecheck` declares only `console/.next` and `console/next-env.d.ts`; scratch,
-cache, and all other workspace inputs remain covered. Prefer a verified
+The approved profile owns the command-specific output and isolation declarations;
+the observer must not infer exclusions solely from directory names or ignore
+rules. Fresh execution-private scratch and independently proven non-semantic
+caches are not inputs; persistent caches that can affect execution remain
+covered. Prefer a verified
 immutable input snapshot where compatible; for live-workspace execution,
 establish start and completion evidence and track modifications throughout
 the run.
@@ -795,6 +798,91 @@ claim a successful process exit proves the latest source revision. Queue a
 fresh run for a newer request; label earlier results with their observed
 input freshness. Do not add caller-controlled fingerprints or general
 content-addressed result caching.
+
+#### Scalable input observation — pending
+
+The [canonical scalable freshness contract](autodev-console-target-state.md#scalable-command-input-freshness)
+supersedes whole-workspace observation as the routine strategy, without
+weakening input equivalence, authorization or confinement.
+
+**Observed regression (2026-12-15):** Scoped Commands MCP tests and lint of
+`tests/rulesync-commands.test.ts` completed successfully but returned
+`inputFreshness: unverified`, `inputObservationFailure: entry_limit`.
+The probe reported `stage: coverage`, `classification: capacity_limit`,
+225,000 entries, zero bytes processed, and `inputClass: cache` (a formatting
+attempt also reported `dependencies`). The current
+`runtime/src/mcp/command-input-revision.ts` traverses the physical workspace
+and persistent command cache regardless of selectors, subject to 150,000
+entries / 1 GiB / 10 s normally and 225,000 entries / 16 GiB / 45 s for
+eligible goal validation. Coverage precedes hashing, so warm file-hash
+caching does not avoid the expensive traversal or its entry cap. The exact
+dominant subtrees and their semantic relevance still require measurement.
+This is a scalability defect, not a reason to relax correctness or just
+raise the hardcoded budgets.
+
+Implementation and qualification order:
+
+1. Profile cold/warm observation separately from actual command time and
+   attribute coverage, hashing and recheck cost to bounded input classes
+   (source, dependencies, caches, VCS, generated outputs). Reproduce the
+   installed failure and record baseline counts, wall time, CPU and memory.
+2. Extend the existing approved profile/catalogue and selector resolver
+   with conservative relevant-input coverage. Account for imports,
+   transitive project dependencies/dependents as required by the operation,
+   test discovery, shared configuration and dynamic reads. Enforce any
+   claimed read exclusion or prove non-interference; unknown coverage
+   stays conservative. Centralize scratch/cache/generated-output policy.
+3. Refactor the existing trusted revision owner into reusable incremental
+   source and independently verified dependency/toolchain observations.
+   Reconcile external changes and lost events, verify actual dependency
+   artifacts and resolution, invalidate on installs/repair, and retain
+   bounded reconciliation after restart. Share equivalent in-flight
+   observations safely; do not add a second revision authority or cache
+   completed command results.
+4. Update scheduler and goal observation consumers to compare the same
+   coverage-specific revision, retain unaffected checks, and report
+   successful execution independently of proof failure. Retain all
+   authorization, cleanup, revocation and uncertain-mutation safeguards.
+   Persistent capacity failure must have actionable diagnostics and no
+   futile retry loop.
+5. Add deterministic correctness and performance regressions: large
+   unrelated dependency/cache trees, cold/warm/repeated scoped checks,
+   concurrent callers, relevant and irrelevant edits, dirty/untracked and
+   ignored inputs, config and lockfile changes, installed dependency
+   tampering, symlink replacement, lost events, external edits and
+   change-and-restore races, interrupted installs, restart and uncertainty.
+   Confirm no false join or false fresh pass and no unnecessary invalidation
+   of independently covered unaffected checks. Qualify whole-workspace and
+   consumer-profile checks as well as scoped checks; establish measured
+   latency/resource budgets and verify the deployed AutoDev checkout
+   (including a tree exceeding 225,000 entries) through actual Commands MCP
+   and goal completion. Record before/after measurements and outstanding
+   platform limitations.
+
+**Source progress (2026-12-15):** The approved AutoDev profile now declares
+`cacheScope: "execution"` for its verified-input typecheck, test, lint,
+format check, Knip and duplication checks. Their XDG cache/data/runtime
+paths use the execution's existing fresh scratch boundary; the persistent
+Commands cache is explicitly denied to reads and writes by Seatbelt.
+Dependency installation and unqualified consumer profiles retain their
+persistent cache semantics. The observer uses the same declaration and
+does not traverse the persistent cache for these validations. The probe
+also reports bounded `entriesByInputClass` counts for source, installed
+dependencies, VCS and persistent cache, including on capacity failure.
+A deterministic entry-limit fixture proves shared coverage fails at eight
+entries while execution-private coverage succeeds at four, with unchanged
+warm content hashing, cache mutation independence and installed dependency
+change detection. The native pnpm fixture verifies the checkout-local
+store and stale-dependency refusal with the private-cache environment.
+
+This is a source-level implementation of the cache-boundary part of the
+migration, not full incremental observation. The checkout's installed
+dependencies and all other readable workspace inputs still need conservative
+coverage. The installed catalogue must be operator-approved and deployed
+before live qualification; host-only Seatbelt tests, real large-checkout
+measurements, independently verified dependency generations, incremental
+source coverage and coverage-specific goal invalidation remain outstanding.
+Track these in [TODO](TODO.md).
 
 #### Execution and subscriber lifecycle
 

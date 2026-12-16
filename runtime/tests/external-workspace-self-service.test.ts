@@ -2511,7 +2511,10 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                 cleanupVerified: true
             })
         );
+        const clockFixture = path.join(f.projectA, "future-task-clock");
+        writeFileSync(clockFixture, "");
         const { task: nativeCheck } = await startNativeCheck();
+        unlinkSync(clockFixture);
         const pendingGoal = await getGoal();
         assert.equal(pendingGoal.observedChecks.length, failedGoal.observedChecks.length + 1);
         assert.partialDeepStrictEqual(pendingGoal.observedChecks.at(-1), {
@@ -3051,7 +3054,9 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     const result = { content: [], structuredContent: JSON.parse(fs.readFileSync(resultPath, "utf8")) };
     if (req.params.task) {
       const taskId = "command-" + String(commandTasks.size + 1);
-      const now = new Date().toISOString();
+      // The child and gateway can disagree about wall-clock time. A native
+      // receipt must not erase a check admitted by the gateway.
+      const now = new Date(Date.now() + (fs.existsSync("future-task-clock") ? 1000 : 0)).toISOString();
       const task = { taskId, status: "working", createdAt: now, lastUpdatedAt: now, ttl: 30000 };
       commandTasks.set(taskId, { task, result });
       send(req.id, { task });

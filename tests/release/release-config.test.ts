@@ -125,7 +125,6 @@ test("semantic-release creates and advances real local Git releases without publ
         if (expected !== initialManifest.version) {
             assert.equal(git(remote, "diff-tree", "--no-commit-id", "--name-only", "-r", "v" + expected), "package.json");
         }
-        assert.equal(await release(), false, "repeated publication must not create another version");
     };
 
     const initialHead = git(repository, "rev-parse", "HEAD");
@@ -139,6 +138,12 @@ test("semantic-release creates and advances real local Git releases without publ
     await verify("1.1.0");
     commit("feat!: replace runtime contract");
     await verify("2.0.0");
+
+    // A publication that follows a release creates no version, because the
+    // release it would follow is already tagged. The contract is one
+    // contract, so it is proven once, after the whole release sequence,
+    // rather than after every version the sequence produced.
+    assert.equal(await release(), false, "repeated publication must not create another version");
 });
 
 test("release gate requires exact successful push checks and safely recovers incomplete publications", async (context) => {

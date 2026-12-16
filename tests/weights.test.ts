@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { type ControlApiGithubRepositorySchedule } from "@simulatorlife/autodev-core";
 import {
     GITHUB_SCHEDULER_POLICY_SOURCE,
     GithubWorkflowRepository,
@@ -188,78 +189,69 @@ async function writeSchedulerFixture(root: string, workspaces: readonly FixtureW
     );
 }
 
-function scheduleSummary(entries: readonly { workspaceId: string; eligibility: string; relativeWeightShare: number | null }[]): string[] {
-    return entries.map((entry) => entry.workspaceId + ":" + entry.eligibility + ":" + entry.relativeWeightShare).sort(compareText);
-}
-
-test("a workspace's scheduler share follows its configured weight", async () => {
+/**
+The scheduler's view of a fixture: one policy read, one map from workspace to
+its schedule.
+*/
+async function readFixtureSchedules(workspaces: readonly FixtureWorkspace[]): Promise<Map<string, ControlApiGithubRepositorySchedule>> {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-weights-"));
     try {
-        await writeSchedulerFixture(root, FIXTURE_WORKSPACES);
+        await writeSchedulerFixture(root, workspaces);
         const policy = readSchedulerPolicy(root);
         assert.equal(policy.status, "valid", policy.message ?? "the fixture policy must be valid");
-        const schedules = new Map(policy.repositories.map((entry) => [entry.workspaceId, entry]));
-
-        // 0.003 and 0.001 are three slots and one slot of the scheduler's
-        // thousand-slot scale, so the heavy workspace takes three quarters of
-        // every shared tick and the light one takes the remaining quarter.
-        assert.equal(schedules.get("acme-org/app")?.eligibility, "eligible");
-        assert.equal(schedules.get("acme-org/app")?.weight, 0.003);
-        assert.equal(schedules.get("acme-org/app")?.relativeWeightShare, 0.75);
-        assert.equal(schedules.get("acme-org/app")?.derivedExpectedRunsPerDay, 72);
-        assert.equal(schedules.get("alice/app")?.eligibility, "eligible");
-        assert.equal(schedules.get("alice/app")?.weight, 0.001);
-        assert.equal(schedules.get("alice/app")?.relativeWeightShare, 0.25);
-        assert.equal(schedules.get("alice/app")?.derivedExpectedRunsPerDay, 24);
-
-        // Only an eligible workspace is scheduled, and only it carries the
-        // shared weighted tick.
-        assert.deepEqual(
-            schedules.get("acme-org/app")?.applicableSchedules.map((entry) => entry.workflowId),
-            ["_scheduler.yml"]
-        );
-        assert.equal(schedules.get("acme-org/app")?.applicableSchedules[0]?.mode, "shared_weighted_tick");
-        assert.deepEqual(schedules.get("blocked/app")?.applicableSchedules, []);
+        return new Map(policy.repositories.map((entry) => [entry.workspaceId, entry]));
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+}
+
+function scheduleSummary(schedules: ReadonlyMap<string, ControlApiGithubRepositorySchedule>): string[] {
+    return Array.from(schedules, ([workspaceId, entry]) => workspaceId + ":" + entry.eligibility + ":" + entry.relativeWeightShare).sort(compareText);
+}
+
+test("a workspace's scheduler share follows its configured weight", async () => {
+    const schedules = await readFixtureSchedules(FIXTURE_WORKSPACES);
+
+    // 0.003 and 0.001 are three slots and one slot of the scheduler's
+    // thousand-slot scale, so the heavy workspace takes three quarters of
+    // every shared tick and the light one takes the remaining quarter.
+    assert.equal(schedules.get("acme-org/app")?.eligibility, "eligible");
+    assert.equal(schedules.get("acme-org/app")?.weight, 0.003);
+    assert.equal(schedules.get("acme-org/app")?.relativeWeightShare, 0.75);
+    assert.equal(schedules.get("acme-org/app")?.derivedExpectedRunsPerDay, 72);
+    assert.equal(schedules.get("alice/app")?.eligibility, "eligible");
+    assert.equal(schedules.get("alice/app")?.weight, 0.001);
+    assert.equal(schedules.get("alice/app")?.relativeWeightShare, 0.25);
+    assert.equal(schedules.get("alice/app")?.derivedExpectedRunsPerDay, 24);
+
+    // Only an eligible workspace is scheduled, and only it carries the
+    // shared weighted tick.
+    assert.deepEqual(
+        schedules.get("acme-org/app")?.applicableSchedules.map((entry) => entry.workflowId),
+        ["_scheduler.yml"]
+    );
+    assert.equal(schedules.get("acme-org/app")?.applicableSchedules[0]?.mode, "shared_weighted_tick");
+    assert.deepEqual(schedules.get("blocked/app")?.applicableSchedules, []);
 });
 
 test("a workspace the scheduler cannot run reports why instead of a share", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "autodev-weights-"));
-    try {
-        await writeSchedulerFixture(root, FIXTURE_WORKSPACES);
-        const policy = readSchedulerPolicy(root);
-        assert.equal(policy.status, "valid", policy.message ?? "the fixture policy must be valid");
-        const schedules = new Map(policy.repositories.map((entry) => [entry.workspaceId, entry]));
+    const schedules = await readFixtureSchedules(FIXTURE_WORKSPACES);
 
-        assert.equal(schedules.get("blocked/app")?.eligibility, "disabled_workspace");
-        assert.equal(schedules.get("blocked/app")?.weightStatus, "configured");
-        assert.equal(schedules.get("zero/app")?.eligibility, "disabled_zero_weight");
-        assert.equal(schedules.get("zero/app")?.weightStatus, "zero_weight");
-        assert.equal(schedules.get("unlisted/app")?.eligibility, "missing_policy");
-        assert.equal(schedules.get("unlisted/app")?.weightStatus, "missing_policy");
-        assert.equal(schedules.get("local/notes")?.eligibility, "local_only");
-        for (const workspaceId of ["blocked/app", "zero/app", "unlisted/app", "local/notes"]) {
-            assert.equal(schedules.get(workspaceId)?.relativeWeightShare, null, workspaceId);
-            assert.equal(schedules.get(workspaceId)?.derivedExpectedRunsPerDay, null, workspaceId);
-        }
-    } finally {
-        await rm(root, { recursive: true, force: true });
+    assert.equal(schedules.get("blocked/app")?.eligibility, "disabled_workspace");
+    assert.equal(schedules.get("blocked/app")?.weightStatus, "configured");
+    assert.equal(schedules.get("zero/app")?.eligibility, "disabled_zero_weight");
+    assert.equal(schedules.get("zero/app")?.weightStatus, "zero_weight");
+    assert.equal(schedules.get("unlisted/app")?.eligibility, "missing_policy");
+    assert.equal(schedules.get("unlisted/app")?.weightStatus, "missing_policy");
+    assert.equal(schedules.get("local/notes")?.eligibility, "local_only");
+    for (const workspaceId of ["blocked/app", "zero/app", "unlisted/app", "local/notes"]) {
+        assert.equal(schedules.get(workspaceId)?.relativeWeightShare, null, workspaceId);
+        assert.equal(schedules.get(workspaceId)?.derivedExpectedRunsPerDay, null, workspaceId);
     }
 });
 
 test("the scheduler's weighted outcome does not depend on the order the catalog lists workspaces in", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "autodev-weights-"));
-    try {
-        await writeSchedulerFixture(root, FIXTURE_WORKSPACES);
-        const listed = readSchedulerPolicy(root);
-        await writeSchedulerFixture(root, [...FIXTURE_WORKSPACES].reverse());
-        const reversed = readSchedulerPolicy(root);
-        assert.equal(listed.status, "valid", listed.message ?? "the fixture policy must be valid");
-        assert.equal(reversed.status, "valid", reversed.message ?? "the fixture policy must be valid");
-        assert.deepEqual(scheduleSummary(reversed.repositories), scheduleSummary(listed.repositories));
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
+    const listed = await readFixtureSchedules(FIXTURE_WORKSPACES);
+    const reversed = await readFixtureSchedules([...FIXTURE_WORKSPACES].reverse());
+    assert.deepEqual(scheduleSummary(reversed), scheduleSummary(listed));
 });

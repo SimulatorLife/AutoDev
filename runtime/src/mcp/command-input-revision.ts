@@ -213,6 +213,7 @@ const observed = [];
 const cachedFiles = new Map();
 let stage = "coverage";
 let entriesInspected = 0;
+const entriesByInputClass = { source: 0, dependencies: 0, vcs: 0, cache: 0 };
 let bytesProcessed = 0;
 let cacheHits = 0;
 let cacheMisses = 0;
@@ -420,6 +421,7 @@ function emit(revision, failure, kind, inputPath) {
       classification: kind,
       elapsedMs: Math.min(45_000, Math.max(0, Math.round(performance.now() - startedAt))),
       entriesInspected: Math.min(225_000, entriesInspected),
+      entriesByInputClass,
       bytesProcessed: Math.min(16 * 1024 ** 3, bytesProcessed),
       cacheHits: Math.min(225_000, cacheHits),
       cacheMisses: Math.min(225_000, cacheMisses),
@@ -465,10 +467,11 @@ async function visitLink(entry) {
     entry.deniedLinkIdentity = deniedExternalFile(resolved);
 }
 
-async function visit(file, root, hash) {
+async function visit(file, root, hash, inputClass) {
   if (entriesInspected >= maxEntries) fail("entry_limit", file);
   checkDeadline();
   entriesInspected++;
+  entriesByInputClass[inputClass]++;
   try {
     const initial = await io(() => lstat(file, { bigint: true }));
     const directory = initial.isDirectory();
@@ -489,7 +492,12 @@ async function visit(file, root, hash) {
         return entry;
       }
       entry.names = names;
-      entry.children = await Promise.all(names.map((name) => visit(path.join(file, name), root, hash)));
+      entry.children = await Promise.all(names.map((name) => {
+        const childClass = inputClass !== "source" ? inputClass :
+          name === "node_modules" ? "dependencies" :
+          file === workspaceRoot && name === ".git" ? "vcs" : "source";
+        return visit(path.join(file, name), root, hash, childClass);
+      }));
       return entry;
     }
     if (initial.isSocket()) return entry;
@@ -604,7 +612,7 @@ try {
     if (realpathSync(root) !== root) fail("input_changed", root);
     const hash = createHash("sha256");
     hashes.push(hash);
-    flatten(await visit(root, root, hash));
+    flatten(await visit(root, root, hash, root === workspaceRoot ? "source" : "cache"));
   }
   stage = "hash";
   await Promise.all(observed.filter((entry) => entry.regularFile).map(hashFile));
@@ -828,6 +836,18 @@ function executionFileIdentity(file: string): readonly string[] {
     return [physical, stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs].map(String);
 }
 
+/**
+The physical roots whose contents can be carried into an approved execution.
+Its private scratch is initially empty; a persistent cache is a real input
+unless the command uses an independently confined execution-private cache.
+*/
+export function commandInputRoots(
+    scope: Pick<ApprovedCommandScope, "workspace" | "cache">,
+    definition: Pick<CommandDefinition, "cacheScope">
+): string[] {
+    return [scope.workspace, ...(definition.cacheScope === "execution" ? [] : [scope.cache])].map((root) => realpathSync(root));
+}
+
 export function commandInputObservation(
     catalogueRevision: string,
     commandId: string,
@@ -876,9 +896,7 @@ export function commandInputObservation(
     let node: string;
     try {
         key = effectiveKey();
-        // Each execution's scratch is fresh and private to it, so the scratch
-        // root holds no input a command can read; the cache persists and does.
-        roots = [scope.workspace, scope.cache].map((root) => realpathSync(root));
+        roots = commandInputRoots(scope, definition);
         node = realpathSync(process.execPath);
     } catch {
         return unavailable;
@@ -894,7 +912,7 @@ export function commandInputObservation(
     };
     // What any command of this scope can read: each execution's scratch is a
     // fresh private directory, so no part of the scratch root is readable.
-    const readRoots = JSON.stringify(commandSandboxReadRoots(scope.workspace, "/dev/null", scope.cache, scope.toolchainRoots));
+    const readRoots = JSON.stringify(commandSandboxReadRoots(scope.workspace, "/dev/null", roots[1] ?? "/dev/null", scope.toolchainRoots));
     const observe = async (
         { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
         signal: AbortSignal
@@ -928,7 +946,9 @@ export function commandInputObservation(
             parameters: {},
             timeoutMs,
             executionClass: "validation",
-            concurrency: "read_only"
+            concurrency: "read_only",
+            ...(definition.cacheScope && { cacheScope: definition.cacheScope }),
+            ...(definition.isolatedPaths && { isolatedPaths: definition.isolatedPaths })
         };
         const result = await runApprovedCommand("input_revision", probeDefinition, probeArgv, probeScope, signal);
         if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");

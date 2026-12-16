@@ -45,17 +45,7 @@ function commandFeatureOwners(): string[] {
 function generateGlobal(outputHome: string): void {
     const result = runRulesync(
         repositoryRoot,
-        [
-            "generate",
-            "--global",
-            "--input-roots",
-            join(repositoryRoot, ".rulesync"),
-            "--targets",
-            "codexcli",
-            "--features",
-            "commands",
-            "--silent"
-        ],
+        ["generate", "--global", "--input-roots", join(repositoryRoot, ".rulesync"), "--targets", "codexcli", "--features", "commands", "--silent"],
         {
             env: { ...process.env, HOME: outputHome },
             timeout: 60_000

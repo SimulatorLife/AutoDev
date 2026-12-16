@@ -10,6 +10,7 @@ import test from "node:test";
 import {
     COMMAND_INPUT_PROBE,
     commandInputObservation,
+    commandInputRoots,
     observeCommandWorkspaceRevision,
     observeWithRaceRecovery,
     workspaceDigestFromCommandInputs,
@@ -154,6 +155,120 @@ test(
         }
     }
 );
+
+test(
+    "[host] execution-private cache excludes oversized persistent inputs without granting access",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 30_000 },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        const cachedFile = path.join(cache, "oversized");
+        const node = realpathSync(process.execPath);
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [path.dirname(node)],
+            executables: { node }
+        };
+        const definition: CommandDefinition = {
+            description: "Validate with a private cache",
+            executable: "node",
+            args: [
+                "--eval",
+                [
+                    'const fs = require("node:fs");',
+                    'const path = require("node:path");',
+                    "const persistent = process.argv[1];",
+                    'for (const mode of ["r", "r+"]) {',
+                    '  try { fs.closeSync(fs.openSync(persistent, mode)); process.exit(9); } catch (error) { if (!["EPERM", "EACCES"].includes(error.code)) throw error; }',
+                    "}",
+                    "if (process.env.XDG_RUNTIME_DIR !== process.env.HOME) process.exit(8);",
+                    "fs.mkdirSync(process.env.XDG_CACHE_HOME, { recursive: true });",
+                    'fs.writeFileSync(path.join(process.env.XDG_CACHE_HOME, "new"), "private");'
+                ].join("\n"),
+                cachedFile
+            ],
+            parameters: {},
+            timeoutMs: 3000,
+            executionClass: "validation",
+            concurrency: "exclusive",
+            coalescing: "verified_inputs",
+            cacheScope: "execution"
+        };
+        try {
+            const source = path.join(workspace, "source.ts");
+            writeFileSync(source, "export const value = 1;");
+            writeFileSync(cachedFile, "");
+            truncateSync(cachedFile, 1024 ** 3 + 1);
+            const observe = (command: CommandDefinition) =>
+                commandInputObservation("catalogue", "validate", command, defaultArguments(command), scope);
+            const shared = observe({ ...definition, cacheScope: undefined });
+            assert.ok(shared);
+            assert.equal(await shared.revision(AbortSignal.timeout(10_000)), null);
+            assert.equal(shared.failure?.(), "byte_limit");
+
+            const privateCache = observe(definition);
+            assert.ok(privateCache);
+            const before = await privateCache.revision(AbortSignal.timeout(10_000));
+            assert.ok(before, JSON.stringify(privateCache.diagnostics?.()));
+            assert.equal(privateCache.diagnostics?.()?.entriesInspected, 2);
+            const result = await runApprovedCommand("validate", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
+            assert.equal(result.status, "succeeded", result.stderr);
+            assert.equal(readFileSync(source, "utf8"), "export const value = 1;");
+            truncateSync(cachedFile, 1024 ** 3 + 2);
+            assert.equal(await privateCache.revision(AbortSignal.timeout(10_000)), before);
+            assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, workspaceDigestFromRevision(before));
+            writeFileSync(source, "export const value = 2;");
+            assert.notEqual(await privateCache.revision(AbortSignal.timeout(10_000)), before);
+        } finally {
+            dispose();
+        }
+    }
+);
+
+test("execution-private coverage does not spend the entry budget on a large persistent cache", () => {
+    const { root, workspace, dispose } = fixture();
+    const cache = path.join(root, "cache");
+    try {
+        mkdirSync(cache);
+        mkdirSync(path.join(workspace, "node_modules"));
+        const dependency = path.join(workspace, "node_modules", "dependency.js");
+        writeFileSync(dependency, "module.exports = 1;");
+        writeFileSync(path.join(workspace, "source.ts"), "export {};");
+        for (let index = 0; index < 32; index++) {
+            writeFileSync(path.join(cache, `file-${index}`), "irrelevant cache entry");
+        }
+        const scope = { workspace, cache };
+        const sharedRoots = commandInputRoots(scope, {});
+        const privateRoots = commandInputRoots(scope, { cacheScope: "execution" });
+        const entryBudget = 8;
+        assert.throws(
+            () => revision(sharedRoots, entryBudget),
+            (error: unknown) => {
+                const failed = error as { stderr: string; stdout: string };
+                assert.equal(failed.stderr, "entry_limit");
+                const result = JSON.parse(failed.stdout) as { diagnostics: { entriesByInputClass: unknown } };
+                assert.deepEqual(result.diagnostics.entriesByInputClass, { source: 2, dependencies: 2, vcs: 0, cache: 4 });
+                return true;
+            }
+        );
+        const before = runProbe(privateRoots, entryBudget);
+        assert.equal(before.diagnostics.entriesInspected, 4);
+        assert.deepEqual(before.diagnostics.entriesByInputClass, { source: 2, dependencies: 2, vcs: 0, cache: 0 });
+        writeFileSync(path.join(cache, "new"), "another cache entry");
+        const warm = runProbe(privateRoots, entryBudget);
+        assert.equal(warm.revision, before.revision);
+        assert.equal(warm.diagnostics.bytesProcessed, 0);
+        writeFileSync(dependency, "module.exports = 2;");
+        assert.notEqual(revision(privateRoots, entryBudget), before.revision);
+    } finally {
+        dispose();
+    }
+});
 
 test("input observation hashes content and includes dirty and untracked files", () => {
     const { workspace, dispose } = fixture();

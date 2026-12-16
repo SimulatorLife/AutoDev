@@ -58,14 +58,10 @@ function declared(target: string): Record<string, McpServer> {
     return servers;
 }
 function generateMcpProjection(arguments_: readonly string[], home?: string): RunResult {
-    return runRulesync(
-        repositoryRoot,
-        ["generate", "--input-roots", sourceRoot, "--features", "mcp", ...arguments_, "--silent"],
-        {
-            timeout: 60_000,
-            env: home === undefined ? process.env : { ...process.env, HOME: home }
-        }
-    );
+    return runRulesync(repositoryRoot, ["generate", "--input-roots", sourceRoot, "--features", "mcp", ...arguments_, "--silent"], {
+        timeout: 60_000,
+        env: home === undefined ? process.env : { ...process.env, HOME: home }
+    });
 }
 function generateUserLevel(home: string, ...extra: string[]): RunResult {
     return generateMcpProjection(["--global", "--targets", Object.keys(userLevelFiles).join(","), ...extra], home);

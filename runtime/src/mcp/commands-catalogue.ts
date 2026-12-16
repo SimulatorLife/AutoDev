@@ -303,6 +303,11 @@ const commandDefinitionSchema = z
     */
         coalescing: z.literal("verified_inputs").optional(),
         /**
+    A qualified validation can use an initially empty execution-private cache.
+    The persistent workspace cache is then outside its read/write boundary.
+    */
+        cacheScope: z.literal("execution").optional(),
+        /**
     Approved generated files or directories that are not inputs to ordinary
     validation. The observer checks each path and kind; explicit selections
     inside a generated output make that output an input for the call.
@@ -463,6 +468,15 @@ const commandDefinitionSchema = z
             });
         }
         for (const issue of argumentTemplateIssues(definition)) context.addIssue({ code: "custom", ...issue });
+    })
+    .superRefine((definition, context) => {
+        if (definition.cacheScope && definition.executionClass !== "validation") {
+            context.addIssue({
+                code: "custom",
+                path: ["cacheScope"],
+                message: "Only validation commands may use execution-private caches"
+            });
+        }
     });
 
 type TemplateIssue = { path: Array<string | number>; message: string };
@@ -995,6 +1009,17 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
     ]),
     elapsedMs: z.number().int().nonnegative().max(45_000),
     entriesInspected: z.number().int().nonnegative().max(225_000),
+    /**
+  Count inspected entries by input class, without exposing paths.
+  */
+    entriesByInputClass: z
+        .strictObject({
+            source: z.number().int().nonnegative().max(225_000),
+            dependencies: z.number().int().nonnegative().max(225_000),
+            vcs: z.number().int().nonnegative().max(225_000),
+            cache: z.number().int().nonnegative().max(225_000)
+        })
+        .optional(),
     bytesProcessed: z
         .number()
         .int()

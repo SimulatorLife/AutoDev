@@ -423,6 +423,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
+                "cacheScope": "execution",
                 "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
                     {
@@ -511,6 +512,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
+                "cacheScope": "execution",
                 "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "requiresPackageRegistry": true,
                 "allowsLocalListening": true,
@@ -574,6 +576,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
+                "cacheScope": "execution",
                 "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
                     {
@@ -677,6 +680,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
+                "cacheScope": "execution",
                 "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
                     {
@@ -793,6 +797,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
+                "cacheScope": "execution",
                 "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
                     {
@@ -844,6 +849,7 @@
                 "executionClass": "validation",
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
+                "cacheScope": "execution",
                 "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
                 "generatedOutputs": [
                     {
