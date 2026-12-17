@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -385,9 +385,10 @@ export function runMcp(
     repositoryRoot: string,
     environment: NodeJS.ProcessEnv = process.env,
     serverArguments: readonly string[] = []
-): number | Promise<number> {
-    const workspace = resolveMcpWorkspace(environment);
-    if (name === MCP_SERVER_XACPX) {
+): Promise<number> {
+    return Promise.try(() => {
+        const workspace = resolveMcpWorkspace(environment);
+        if (name !== MCP_SERVER_XACPX) return runMcpCommand(name, repositoryRoot, workspace, environment, serverArguments);
         return withXacpxLaunchEnvironment(
             workspace,
             {
@@ -397,8 +398,7 @@ export function runMcp(
             declaredDelegatedRoleNames(),
             (launchEnvironment) => runMcpCommand(name, repositoryRoot, workspace, launchEnvironment, serverArguments)
         );
-    }
-    return runMcpCommand(name, repositoryRoot, workspace, environment, serverArguments);
+    });
 }
 
 function runMcpCommand(
@@ -407,7 +407,7 @@ function runMcpCommand(
     workspace: string,
     environment: NodeJS.ProcessEnv,
     serverArguments: readonly string[]
-): number | Promise<number> {
+): Promise<number> {
     const command = resolveMcpCommand(name, environment);
     if (!isExecutable(command.binary)) throw new Error(`AutoDev MCP binary is missing or not executable: ${command.binary}`);
     const serverEnvironment = name === MCP_SERVER_GITHUB ? githubMcpEnvironment(environment) : environment;
@@ -443,35 +443,48 @@ function runMcpCommand(
         env: childEnvironment,
         stdio: "inherit" as const
     };
-    if (name === MCP_SERVER_XACPX) {
-        // Keep the launcher alive to dispose its private config after the
-        // vendor process exits. Forward termination even when only the launcher
-        // (rather than its entire process group) receives the signal.
-        return new Promise<number>((resolve, reject) => {
-            const child = spawn(command.binary, arguments_, options);
-            const terminate = () => child.kill("SIGTERM");
-            const interrupt = () => child.kill("SIGINT");
-            const detach = () => {
-                process.off("SIGTERM", terminate);
-                process.off("SIGINT", interrupt);
-            };
-            process.on("SIGTERM", terminate);
-            process.on("SIGINT", interrupt);
-            child.once("error", (error) => {
-                detach();
-                reject(error);
-            });
-            child.once("close", (code) => {
-                detach();
-                resolve(code ?? 1);
-            });
+    return runOwnedServer(command.binary, arguments_, options);
+}
+
+/**
+Signals the launcher passes on to the server it runs. An MCP client stops a
+stdio server by signalling the process it started -- the MCP SDK sends SIGTERM
+two seconds after closing stdin -- and that process is this launcher, not the
+server.
+*/
+const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+
+/**
+Run an MCP server as a direct child for the client's whole session, on the
+inherited stdio, and resolve with its exit status.
+
+The launcher stays alive and owns the child: every forwarded signal it
+receives goes to the server, which then stops the processes it owns (for
+lsp-mcp-server, its language servers). A launcher that blocked in `spawnSync`
+instead died on the signal and left the server running under PID 1. Staying
+alive until the child closes also lets XACPX dispose its private launch
+configuration after the server exits.
+*/
+function runOwnedServer(binary: string, arguments_: readonly string[], options: SpawnOptions): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
+        const child = spawn(binary, arguments_, options);
+        const forwarders = FORWARDED_SIGNALS.map((signal) => {
+            const forward = () => child.kill(signal);
+            process.on(signal, forward);
+            return () => process.off(signal, forward);
         });
-    }
-    // The MCP server runs for the client's whole session on the inherited
-    // stdio, so it stays a direct child rather than a short-lived command.
-    const result = spawnSync(command.binary, arguments_, options);
-    if (result.error) throw result.error;
-    return result.status ?? 1;
+        const detach = () => {
+            for (const remove of forwarders) remove();
+        };
+        child.once("error", (error) => {
+            detach();
+            reject(error);
+        });
+        child.once("close", (code) => {
+            detach();
+            resolve(code ?? 1);
+        });
+    });
 }
 
 /**

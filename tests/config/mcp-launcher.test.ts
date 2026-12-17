@@ -283,7 +283,7 @@ test("MCP launcher rejects unknown tools", () => {
     assert.throws(() => resolveMcpCommand("unknown"), /unsupported AutoDev MCP/);
 });
 
-test("runMcp auto-initializes cocoindex-code if .cocoindex_code is absent", () => {
+test("runMcp auto-initializes cocoindex-code if .cocoindex_code is absent", async () => {
     const temporaryDirectory = createIsolatedTemporaryDirectory("autodev-mcp-launcher-");
     const previousCwd = process.cwd();
     try {
@@ -294,7 +294,7 @@ test("runMcp auto-initializes cocoindex-code if .cocoindex_code is absent", () =
         process.chdir(temporaryDirectory);
         assert.equal(existsSync(join(temporaryDirectory, ".cocoindex_code")), false);
 
-        const status = runMcp("cocoindex-code", temporaryDirectory, {
+        const status = await runMcp("cocoindex-code", temporaryDirectory, {
             ...process.env,
             AUTODEV_COCOINDEX_BIN: mockBin
         });
@@ -386,7 +386,7 @@ test("resolveCocoindexInitRoot initializes where ccc init would, and never the h
     }
 });
 
-test("runMcp initializes a repository under a home that holds ccc's user settings", () => {
+test("runMcp initializes a repository under a home that holds ccc's user settings", async () => {
     // ~/.cocoindex_code is ccc's user-level directory. Taking it for a project
     // skipped initialization for every workspace under the home directory, and
     // `ccc mcp` then exited with "Not in an initialized project directory".
@@ -405,7 +405,7 @@ test("runMcp initializes a repository under a home that holds ccc's user setting
         chmodSync(mockBin, 0o755);
 
         process.chdir(workspace);
-        const status = runMcp("cocoindex-code", home, {
+        const status = await runMcp("cocoindex-code", home, {
             ...process.env,
             HOME: home,
             AUTODEV_COCOINDEX_BIN: mockBin
@@ -416,8 +416,8 @@ test("runMcp initializes a repository under a home that holds ccc's user setting
         assert.equal(readFileSync(seenCwd, "utf8").trim(), workspace);
 
         process.chdir(home);
-        assert.throws(
-            () =>
+        await assert.rejects(
+            async () =>
                 runMcp("cocoindex-code", home, {
                     ...process.env,
                     HOME: home,
@@ -432,7 +432,7 @@ test("runMcp initializes a repository under a home that holds ccc's user setting
     }
 });
 
-test("runMcp serves cocoindex-code from the declared workspace, not the caller's directory", () => {
+test("runMcp serves cocoindex-code from the declared workspace, not the caller's directory", async () => {
     // The desktop runtime starts MCP servers from its own process directory, so
     // inheriting cwd left `ccc mcp` with no project and it exited with
     // "Not in an initialized project directory".
@@ -448,7 +448,7 @@ test("runMcp serves cocoindex-code from the declared workspace, not the caller's
         chmodSync(mockBin, 0o755);
 
         process.chdir(elsewhere);
-        const status = runMcp("cocoindex-code", root, {
+        const status = await runMcp("cocoindex-code", root, {
             ...process.env,
             AUTODEV_COCOINDEX_BIN: mockBin,
             AUTODEV_MCP_WORKSPACE: workspace
@@ -466,7 +466,7 @@ test("runMcp serves cocoindex-code from the declared workspace, not the caller's
     }
 });
 
-test("runMcp refuses a workspace it cannot initialize instead of serving the wrong project", () => {
+test("runMcp refuses a workspace it cannot initialize instead of serving the wrong project", async () => {
     const root = createIsolatedTemporaryDirectory("autodev-mcp-uninitializable-");
     const previousCwd = process.cwd();
     try {
@@ -477,8 +477,8 @@ test("runMcp refuses a workspace it cannot initialize instead of serving the wro
         chmodSync(mockBin, 0o755);
 
         process.chdir(root);
-        assert.throws(
-            () =>
+        await assert.rejects(
+            async () =>
                 runMcp("cocoindex-code", root, {
                     ...process.env,
                     AUTODEV_COCOINDEX_BIN: mockBin,
@@ -570,6 +570,7 @@ test("terminating the launcher stops the server it launched and the processes th
     try {
         const workspace = join(root, "workspace");
         mkdirSync(join(workspace, ".cocoindex_code"), { recursive: true });
+        writeFileSync(join(workspace, ".cocoindex_code", "settings.yml"), "");
         const pidFile = join(root, "pids");
         const server = join(root, "server");
         writeFileSync(
@@ -705,11 +706,11 @@ test("GitHub gateway discovery and backend launch resolve Keychain credentials o
     assert.equal(githubMcpEnvironment(environment, dependencies).GITHUB_PERSONAL_ACCESS_TOKEN, "keychain-token");
 });
 
-test("runMcp starts the GitHub MCP server with the granted toolsets and the runtime token", () => {
+test("runMcp starts the GitHub MCP server with the granted toolsets and the runtime token", async () => {
     const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-run-");
     try {
         const { binary, seen } = fakeGitHubMcpServer(directory);
-        const status = runMcp("github", directory, {
+        const status = await runMcp("github", directory, {
             HOME: directory,
             PATH: "/usr/bin:/bin",
             AUTODEV_MCP_WORKSPACE: directory,
