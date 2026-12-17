@@ -360,8 +360,8 @@ test("a repeated link names the row it belongs to", () => {
         React.createElement(ToolsView, {
             tools: [
                 {
-                    id: "analyze_code_relationships",
-                    name: "analyze_code_relationships",
+                    id: "find_callers",
+                    name: "find_callers",
                     description: "Analyze code relationships",
                     source: "mcp",
                     exposedRoles: ["smart"]
@@ -374,7 +374,7 @@ test("a repeated link names the row it belongs to", () => {
             filters: { source: "", role: "" }
         } as unknown as React.ComponentProps<typeof ToolsView>)
     );
-    assert.match(tools, /aria-label="Filter tools exposed to smart for analyze_code_relationships"/u);
+    assert.match(tools, /aria-label="Filter tools exposed to smart for find_callers"/u);
 });
 
 /**

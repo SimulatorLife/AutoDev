@@ -67,7 +67,7 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "commands"
       ],
       "skills": [
@@ -103,24 +103,25 @@
           "delete_directory",
           "delete_file"
         ],
-        "codegraphcontext": [
-          "list_indexed_repositories",
-          "find_code",
-          "analyze_code_relationships",
-          "get_repository_stats"
+        "code-graph": [
+          "graph_status",
+          "find_symbols",
+          "find_callers",
+          "find_callees",
+          "file_dependencies"
         ]
       },
       "mcpApprovalMode": {
         "filesystem": "approve",
         "commands": "approve",
         "cocoindex-code": "approve",
-        "codegraphcontext": "approve"
+        "code-graph": "approve"
       },
       "mcpEnvVars": {
         "cocoindex-code": [
           "HOME"
         ],
-        "codegraphcontext": [
+        "code-graph": [
           "HOME"
         ]
       }
@@ -154,7 +155,7 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "context7"
       ],
       "skills": [
@@ -162,23 +163,24 @@
         "lsp-mcp-server"
       ],
       "mcpTools": {
-        "codegraphcontext": [
-          "list_indexed_repositories",
-          "find_code",
-          "analyze_code_relationships",
-          "get_repository_stats"
+        "code-graph": [
+          "graph_status",
+          "find_symbols",
+          "find_callers",
+          "find_callees",
+          "file_dependencies"
         ]
       },
       "mcpApprovalMode": {
         "filesystem": "approve",
         "cocoindex-code": "approve",
-        "codegraphcontext": "approve"
+        "code-graph": "approve"
       },
       "mcpEnvVars": {
         "cocoindex-code": [
           "HOME"
         ],
-        "codegraphcontext": [
+        "code-graph": [
           "HOME"
         ]
       },
@@ -208,7 +210,7 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "xacpx",
         "autodev",
         "commands"
@@ -220,11 +222,12 @@
         "autodev-router-mcp"
       ],
       "mcpTools": {
-        "codegraphcontext": [
-          "list_indexed_repositories",
-          "find_code",
-          "analyze_code_relationships",
-          "get_repository_stats"
+        "code-graph": [
+          "graph_status",
+          "find_symbols",
+          "find_callers",
+          "find_callees",
+          "file_dependencies"
         ],
         "autodev": [
           "list-model-providers",
@@ -261,7 +264,7 @@
       },
       "mcpApprovalMode": {
         "filesystem": "approve",
-        "codegraphcontext": "approve",
+        "code-graph": "approve",
         "xacpx": "approve",
         "autodev": "approve",
         "commands": "approve"
@@ -270,7 +273,7 @@
         "cocoindex-code": [
           "HOME"
         ],
-        "codegraphcontext": [
+        "code-graph": [
           "HOME"
         ]
       }
@@ -401,7 +404,7 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "playwright",
         "openaiDeveloperDocs",
         "googleDeveloperKnowledge",
@@ -445,11 +448,12 @@
           "delete_directory",
           "delete_file"
         ],
-        "codegraphcontext": [
-          "list_indexed_repositories",
-          "find_code",
-          "analyze_code_relationships",
-          "get_repository_stats"
+        "code-graph": [
+          "graph_status",
+          "find_symbols",
+          "find_callers",
+          "find_callees",
+          "file_dependencies"
         ]
       },
       "mcpApprovalMode": {
@@ -457,13 +461,13 @@
         "playwright": "approve",
         "commands": "approve",
         "cocoindex-code": "approve",
-        "codegraphcontext": "approve"
+        "code-graph": "approve"
       },
       "mcpEnvVars": {
         "cocoindex-code": [
           "HOME"
         ],
-        "codegraphcontext": [
+        "code-graph": [
           "HOME"
         ]
       },
@@ -480,7 +484,7 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "commands"
       ],
       "skills": [
@@ -508,24 +512,25 @@
           "knip",
           "duplicates"
         ],
-        "codegraphcontext": [
-          "list_indexed_repositories",
-          "find_code",
-          "analyze_code_relationships",
-          "get_repository_stats"
+        "code-graph": [
+          "graph_status",
+          "find_symbols",
+          "find_callers",
+          "find_callees",
+          "file_dependencies"
         ]
       },
       "mcpApprovalMode": {
         "filesystem": "approve",
         "commands": "approve",
         "cocoindex-code": "approve",
-        "codegraphcontext": "approve"
+        "code-graph": "approve"
       },
       "mcpEnvVars": {
         "cocoindex-code": [
           "HOME"
         ],
-        "codegraphcontext": [
+        "code-graph": [
           "HOME"
         ]
       },
@@ -542,7 +547,7 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "commands"
       ],
       "skills": [
@@ -601,24 +606,25 @@
           "delete_directory",
           "delete_file"
         ],
-        "codegraphcontext": [
-          "list_indexed_repositories",
-          "find_code",
-          "analyze_code_relationships",
-          "get_repository_stats"
+        "code-graph": [
+          "graph_status",
+          "find_symbols",
+          "find_callers",
+          "find_callees",
+          "file_dependencies"
         ]
       },
       "mcpApprovalMode": {
         "filesystem": "approve",
         "commands": "approve",
         "cocoindex-code": "approve",
-        "codegraphcontext": "approve"
+        "code-graph": "approve"
       },
       "mcpEnvVars": {
         "cocoindex-code": [
           "HOME"
         ],
-        "codegraphcontext": [
+        "code-graph": [
           "HOME"
         ]
       },

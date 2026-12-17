@@ -16,7 +16,7 @@ import {
     resolveMcpWorkspace,
     runMcp
 } from "@simulatorlife/autodev-runtime/mcp";
-import { MCP_SERVER_CODEGRAPHCONTEXT } from "@simulatorlife/autodev-runtime/shared/tool-names";
+import { MCP_SERVER_CODE_GRAPH } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const mcpLauncherHook = join(repositoryRoot, "scripts", "run-autodev-mcp.sh");
@@ -86,16 +86,10 @@ test("MCP launcher runs Node servers from the Runtime's own dependency tree with
         }),
         { binary: "/custom/ccc", args: ["mcp"], pathPrepend: [] }
     );
-    assert.deepEqual(
-        resolveMcpCommand(MCP_SERVER_CODEGRAPHCONTEXT, {
-            AUTODEV_CODEGRAPHCONTEXT_BIN: "/custom/codegraphcontext"
-        }),
-        {
-            binary: "/custom/codegraphcontext",
-            args: ["mcp", "start"],
-            pathPrepend: []
-        }
-    );
+    const codeGraph = resolveMcpCommand(MCP_SERVER_CODE_GRAPH, {});
+    assert.equal(codeGraph.binary, process.execPath);
+    assert.deepEqual(codeGraph.args, [join(import.meta.dirname, "..", "..", "runtime", "src", "mcp", "code-graph-main.ts")]);
+    assert.deepEqual(codeGraph.pathPrepend, [dirname(process.execPath)]);
 });
 
 test("Runtime-owned MCP servers run beside the launcher, whatever root the caller names", () => {
@@ -232,32 +226,19 @@ test("the MCP launcher hook runs a Playtesting run's server itself, never throug
     }
 });
 
-test("MCP launcher fails clearly when codegraphcontext is missing", () => {
-    assert.throws(
-        () =>
-            resolveMcpCommand(MCP_SERVER_CODEGRAPHCONTEXT, {
-                PATH: "",
-                HOME: "/nonexistent"
-            }),
-        /AutoDev CodeGraphContext MCP binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN/
-    );
-});
-
 test("the launcher resolves installed tools from the home the server runs with", () => {
     // Observed 2026-10-31: the Antigravity bridge runs its CLI under a temporary
-    // HOME, so the launcher looked for `ccc` and `codegraphcontext` in a home
-    // that holds neither and reported both as missing -- "AutoDev MCP binary is
+    // HOME, so the launcher looked for `ccc` in a home that does not hold it and
+    // reported it as missing -- "AutoDev MCP binary is
     // missing or not executable: /var/folders/.../user/.local/bin/ccc" -- while
-    // both were installed in the user's own home.
+    // it was installed in the user's own home.
     const root = createIsolatedTemporaryDirectory("autodev-mcp-tool-home-");
     try {
         const toolHome = join(root, "user");
         const bin = join(toolHome, ".local", "bin");
         mkdirSync(bin, { recursive: true });
-        for (const name of ["ccc", "codegraphcontext"]) {
-            writeFileSync(join(bin, name), "#!/usr/bin/env bash\nexit 0\n");
-            chmodSync(join(bin, name), 0o755);
-        }
+        writeFileSync(join(bin, "ccc"), "#!/usr/bin/env bash\nexit 0\n");
+        chmodSync(join(bin, "ccc"), 0o755);
         const environment = {
             HOME: toolHome,
             PATH: "/usr/bin:/bin"
@@ -265,11 +246,6 @@ test("the launcher resolves installed tools from the home the server runs with",
         assert.deepEqual(resolveMcpCommand("cocoindex-code", environment), {
             binary: join(bin, "ccc"),
             args: ["mcp"],
-            pathPrepend: []
-        });
-        assert.deepEqual(resolveMcpCommand(MCP_SERVER_CODEGRAPHCONTEXT, environment), {
-            binary: join(bin, "codegraphcontext"),
-            args: ["mcp", "start"],
             pathPrepend: []
         });
     } finally {

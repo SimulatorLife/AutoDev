@@ -8,8 +8,7 @@ stored records, so the answer belongs to the workspace-wide owner. The
 `ChatgptTunnelStatus` contract is the secret-free shape the ChatGPT tunnel
 reports, while `ChatgptTunnelMutation` defines the operator request it handles.
 
-The platform layer reads both. The CodeGraph worker narrows the state file
-it parses, the MiniMax Code profile narrows the canonical hooks and
+The platform layer reads both. The MiniMax Code profile narrows the canonical hooks and
 permissions it projects, the gateway task-listing check narrows the
 structured result it receives, and the tunnel reports its own status in
 Core's contract.

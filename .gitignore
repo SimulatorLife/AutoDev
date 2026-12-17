@@ -95,5 +95,3 @@ playwright-report/
 # Runtime compiler output and TypeScript incremental build caches
 /runtime/dist/
 *.tsbuildinfo
-
-!.cgcignore

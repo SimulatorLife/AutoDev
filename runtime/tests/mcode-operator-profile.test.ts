@@ -326,10 +326,10 @@ test("reconciliation retires only AutoDev's former contributions", () => {
 test("conflicting non-gateway operator MCP entries are reported and left untouched", () => {
     withFixture((fixture) => {
         seedOperatorProfile(fixture);
-        const directCgc = {
+        const directCodeGraph = {
             type: "stdio",
             enabled: true,
-            command: "codegraphcontext",
+            command: "code-graph",
             args: ["mcp", "start"]
         };
         writeFileSync(
@@ -337,16 +337,16 @@ test("conflicting non-gateway operator MCP entries are reported and left untouch
             `${JSON.stringify({
                 mcpServers: {
                     "operator-custom": OPERATOR_CUSTOM_MCP,
-                    codegraphcontext: directCgc
+                    "code-graph": directCodeGraph
                 }
             })}\n`
         );
 
         const result = enroll(fixture);
         assert.equal(result.conflicts.length, 1);
-        assert.match(result.conflicts[0] ?? "", /codegraphcontext/u);
+        assert.match(result.conflicts[0] ?? "", /code-graph/u);
         const mcpServers = readJson(path.join(fixture.operatorProfile, "mcp.json")).mcpServers as Record<string, unknown>;
-        assert.deepEqual(mcpServers.codegraphcontext, directCgc);
+        assert.deepEqual(mcpServers["code-graph"], directCodeGraph);
         assert.deepEqual(mcpServers["operator-custom"], OPERATOR_CUSTOM_MCP);
         assert.ok(Object.hasOwn(mcpServers, "xacpx"), "non-conflicting canonical gateway servers are still enrolled");
     });

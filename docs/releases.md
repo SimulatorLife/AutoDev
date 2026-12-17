@@ -6,7 +6,7 @@ AutoDev uses semantic-release to create a GitHub release from Conventional Commi
 
 The release workflow runs after **Gates** (which includes Console browser acceptance when Console or workspace sources change) completes successfully for a push to `main`. It also runs daily and can be dispatched manually on `main` to retry a missed release. All triggers use the same gate: **Gates** must have a successful push run for the source commit on `main` (or its validated parent in the interrupted-release case below). Immediately before publishing, the job fetches `main` again and skips publication if it advanced. The Actions job summary records gate decisions.
 
-The macOS Gates lane installs the pinned host test prerequisites (uv, Chromium, and CodeGraphContext) independently of earlier validation outcomes. A prerequisite failure fails the gate; host integration is not run against a partially provisioned runner.
+The macOS Gates lane installs the pinned host test prerequisites (uv and Chromium) independently of earlier validation outcomes. A prerequisite failure fails the gate; host integration is not run against a partially provisioned runner.
 
 Pull request and manual runs of the upstream validation workflow do not qualify a commit for release. Release jobs are serialized so overlapping triggers for the same commit cannot create competing releases. The release commit uses GitHub's workflow token, so it does not start another workflow run. Continuous pushes can still delay publication until the current head has passed **Gates**.
 

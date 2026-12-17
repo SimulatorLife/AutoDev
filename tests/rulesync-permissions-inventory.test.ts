@@ -88,14 +88,10 @@ test("Antigravity static permissions live in .rulesync/permissions.jsonc and dyn
     assert.deepEqual(sharedPermission.mcp__exa, { "*": "allow" });
     assert.deepEqual(sharedPermission.mcp__playwright, { "*": "deny" });
     assert.deepEqual(sharedPermission.mcp__playtest, { "*": "deny" });
-    for (const tool of ["list_indexed_repositories", "find_code", "analyze_code_relationships", "get_repository_stats"]) {
-        assert.deepEqual(sharedPermission[`mcp__codegraphcontext__${tool}`], {
-            "*": "allow"
-        });
+    for (const tool of ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]) {
+        assert.deepEqual(sharedPermission[`mcp__code-graph__${tool}`], { "*": "allow" });
     }
-    assert.equal(Object.hasOwn(sharedPermission, "mcp__codegraphcontext"), false);
-    assert.equal(Object.hasOwn(sharedPermission, "mcp__codegraphcontext__add_code_to_graph"), false);
-    assert.equal(Object.hasOwn(sharedPermission, "mcp__codegraphcontext__check_job_status"), false);
+    assert.equal(Object.hasOwn(sharedPermission, "mcp__code-graph"), false);
     assert.deepEqual(asObject(sharedPermission.bash)["ccc *"], "deny");
     // The read roots are shared by every target; Antigravity only overrides the
     // machine-local write behaviour.

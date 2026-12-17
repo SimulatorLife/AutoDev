@@ -52,7 +52,7 @@ function roleFiles(): Record<string, string> {
         "docs-researcher": subagent("docs-researcher", "  readOnly: true\n  webResearch: {}\n  mcp:\n    exa: {}\n"),
         explorer: subagent(
             "explorer",
-            "  readOnly: true\n  skills: [lsp-mcp-server, ccc]\n  reasoning:\n    summary: none\n  mcp:\n    codegraphcontext:\n      approval: approve\n      tools: [find_code]\n      envVars: [HOME]\n    filesystem:\n      approval: approve\n"
+            "  readOnly: true\n  skills: [lsp-mcp-server, ccc]\n  reasoning:\n    summary: none\n  mcp:\n    code-graph:\n      approval: approve\n      tools: [find_symbols]\n      envVars: [HOME]\n    filesystem:\n      approval: approve\n"
         ),
         default: subagent("default", "  mcp: {}\n")
     };
@@ -103,10 +103,10 @@ test("a role's kind and capability flags are projected from its subagent declara
 
 test("MCP grants are flattened into the contract's per-server maps in canonical order", () => {
     const explorer = render(fixture(roleFiles())).roles.explorer;
-    assert.deepEqual(explorer?.mcp, ["filesystem", "codegraphcontext"]);
-    assert.deepEqual(explorer?.mcpTools, { codegraphcontext: ["find_code"] });
-    assert.deepEqual(explorer?.mcpApprovalMode, { codegraphcontext: "approve", filesystem: "approve" });
-    assert.deepEqual(explorer?.mcpEnvVars, { codegraphcontext: ["HOME"] });
+    assert.deepEqual(explorer?.mcp, ["filesystem", "code-graph"]);
+    assert.deepEqual(explorer?.mcpTools, { "code-graph": ["find_symbols"] });
+    assert.deepEqual(explorer?.mcpApprovalMode, { "code-graph": "approve", filesystem: "approve" });
+    assert.deepEqual(explorer?.mcpEnvVars, { "code-graph": ["HOME"] });
     assert.deepEqual(explorer?.skills, ["ccc", "lsp-mcp-server"]);
     assert.deepEqual(explorer?.reasoning, { summary: "none" });
 });

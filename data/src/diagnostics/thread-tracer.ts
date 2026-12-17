@@ -131,7 +131,7 @@ Codebase-context MCP servers, as the target state names them.
 */
 const CONTEXT_SERVERS: Readonly<Record<string, keyof SessionInvestigation["context"]>> = {
     "cocoindex-code": "ccc",
-    codegraphcontext: "cgc",
+    "code-graph": "graph",
     lsp: "lsp"
 };
 /**
@@ -538,7 +538,7 @@ function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulato
             repeatedReads: 0,
             searches: 0,
             repeatedSearches: 0,
-            context: { ccc: 0, cgc: 0, lsp: 0 }
+            context: { ccc: 0, graph: 0, lsp: 0 }
         },
         tokenState: {
             observed: false,

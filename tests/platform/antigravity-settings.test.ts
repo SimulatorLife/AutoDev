@@ -54,8 +54,8 @@ test("permission update projects .rulesync/permissions.jsonc, preserves user gra
                         "mcp(playwright/*)",
                         "mcp(playtest)",
                         "mcp(playtest/*)",
-                        "mcp(codegraphcontext/*)",
-                        "mcp(codegraphcontext/delete_repository)"
+                        "mcp(code-graph/*)",
+                        "mcp(code-graph/delete_repository)"
                     ]
                 },
                 other: true
@@ -94,8 +94,8 @@ test("permission update projects .rulesync/permissions.jsonc, preserves user gra
             []
         );
         assert.deepEqual(
-            config.permissions.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort(COLLATOR.compare),
-            baseline.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort(COLLATOR.compare)
+            config.permissions.allow.filter((entry) => entry.startsWith("mcp(code-graph/")).sort(COLLATOR.compare),
+            baseline.allow.filter((entry) => entry.startsWith("mcp(code-graph/")).sort(COLLATOR.compare)
         );
         assert.equal(config.permissions.allow.filter((entry) => entry === `read_file(${directory})`).length, 1);
         for (const denial of baseline.deny) {

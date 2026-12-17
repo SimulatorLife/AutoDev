@@ -430,10 +430,7 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
         throw new Error("XACPX coordinator checkpoint contains invalid record ownership.");
     const messageIds = new Set<string>();
     for (const message of parsed.messages ?? []) {
-        if (
-            !isSameXacpxCoordinatorSession(message.coordinatorSession, session) ||
-            messageIds.has(message.messageId)
-        )
+        if (!isSameXacpxCoordinatorSession(message.coordinatorSession, session) || messageIds.has(message.messageId))
             throw new Error("XACPX coordinator checkpoint contains invalid peer message ownership.");
         messageIds.add(message.messageId);
     }

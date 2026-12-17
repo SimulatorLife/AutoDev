@@ -45,11 +45,11 @@
         "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" cocoindex-code"
       ]
     },
-    "codegraphcontext": {
+    "code-graph": {
       "command": "bash",
       "args": [
         "-lc",
-        "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" codegraphcontext"
+        "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" code-graph"
       ]
     },
     "xacpx": {
@@ -170,11 +170,11 @@
         ],
         "default_tools_approval_mode": "approve"
       },
-      "codegraphcontext": {
+      "code-graph": {
         "command": "bash",
         "args": [
           "-lc",
-          "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" codegraphcontext"
+          "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" code-graph"
         ],
         "default_tools_approval_mode": "approve"
       },

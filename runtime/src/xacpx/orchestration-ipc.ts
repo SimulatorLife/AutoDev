@@ -2206,11 +2206,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     ambiguous delivery, and an admission the coordinator could not observe
     stays recoverable through the message's own identity and record.
     */
-    function handleAgentSend(
-        method: string,
-        parameters: Record<string, unknown>,
-        coordinatorSession: string | null
-    ): XacpxAgentMessageReceipt {
+    function handleAgentSend(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): XacpxAgentMessageReceipt {
         const content = nonEmptyString(parameters.message) ?? nonEmptyString(parameters.content);
         if (!coordinatorSession || !content) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession and message are required");
@@ -2244,10 +2240,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const capabilities = agentCapabilities(target);
         const requestedMode = parseAgentMessageRequestedMode(parameters.mode);
         if (!requestedMode) {
-            throw new OrchestrationRpcError(
-                "ORCHESTRATION_INVALID_REQUEST",
-                `Unsupported peer message mode '${String(parameters.mode)}'.`
-            );
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `Unsupported peer message mode '${String(parameters.mode)}'.`);
         }
         const completion = parseAgentMessageCompletion(parameters.completion);
         if (!completion) {
@@ -2260,21 +2253,13 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             throw new OrchestrationRpcError("TARGET_NOT_STEERABLE", "The target does not support same-turn steering.");
         }
         if (requestedMode === "interrupt" && !capabilities.interrupt) {
-            throw new OrchestrationRpcError(
-                "TARGET_NOT_INTERRUPTIBLE",
-                "The target does not support explicit interrupt delivery."
-            );
+            throw new OrchestrationRpcError("TARGET_NOT_INTERRUPTIBLE", "The target does not support explicit interrupt delivery.");
         }
         if (completion !== "none" && !capabilities.completion) {
-            throw new OrchestrationRpcError(
-                "COMPLETION_NOT_SUPPORTED",
-                `Completion mode '${completion}' is not supported by the target.`
-            );
+            throw new OrchestrationRpcError("COMPLETION_NOT_SUPPORTED", `Completion mode '${completion}' is not supported by the target.`);
         }
 
-        const targetIsBusy =
-            workerOperations.has(target.sessionId) ||
-            manager.describeSessionActivity(target.sessionId).state === "running";
+        const targetIsBusy = workerOperations.has(target.sessionId) || manager.describeSessionActivity(target.sessionId).state === "running";
         // An interrupt reserves the message as the target's next turn while a
         // turn is running to interrupt. An idle target needs no cancellation,
         // so the message is queued like any other.

@@ -107,8 +107,7 @@ const workspaceDiscoveryOutputSchema = z
     .readonly();
 
 const repositoryBootstrapOptionsSchema = z.strictObject({
-    check: z.boolean().default(false),
-    cgcMode: z.enum(["global", "per_repo"]).optional()
+    check: z.boolean().default(false)
 });
 
 const contractRenderOptionsSchema = z.strictObject({
@@ -307,7 +306,6 @@ export function createRepositoryCli(isMcpVisible = false) {
         run: ({ args, options, error }) => {
             const result = runRepositoryBootstrap({
                 check: options.check,
-                ...(options.cgcMode !== undefined && { cgcMode: options.cgcMode }),
                 ...(args.repoRoot !== undefined && { repoRoot: args.repoRoot })
             });
             if (result.exitCode !== 0) {

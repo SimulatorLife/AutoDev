@@ -57,6 +57,7 @@
                 "src/hooks/*.ts!",
                 // Spawned by path: MCP launcher, gateway service, Claude Code telemetry.
                 "src/playtesting/mcp-main.ts!",
+                "src/mcp/code-graph-main.ts!",
                 "src/mcp/chatgpt-supergateway-probe.ts!",
                 "src/telemetry/otel-headers-helper.ts!",
                 // Launchd entry of the unfinished zero-downtime Router generation

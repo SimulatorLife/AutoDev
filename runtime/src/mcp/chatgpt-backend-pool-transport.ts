@@ -21,6 +21,8 @@ import { describeMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "./ba
 import { classifyXacpxStartupFailure } from "./chatgpt-backend-pool-offline-xacpx.ts";
 import { requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
+import { CODE_GRAPH_TOOLS, type CodeGraphTool } from "./code-graph-protocol.ts";
+import type { CodeGraphService } from "./code-graph-service.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { RUN_SCRIPT_COMMAND_ID } from "./command-scripts.ts";
@@ -363,6 +365,24 @@ export async function connectCommandsInMemoryBackend(
         },
         running.server.hostedRecovery
     );
+}
+
+/**
+Serve a role's `code-graph` backend in memory from the gateway's one shared
+code-graph service, offering only the tools the role is granted. The
+workspace is the backend's admitted working directory.
+*/
+export async function connectCodeGraphInMemoryBackend(
+    host: Pick<ConnectPooledTransportHost, "assignTransportCallbacks" | "handleBackendMessage" | "handleBackendExit">,
+    workspace: string,
+    service: CodeGraphService,
+    allowed: ReadonlySet<string>
+): Promise<PooledLiveBackend> {
+    const { startCodeGraphServer } = await import("./code-graph-server.ts");
+    const tools = CODE_GRAPH_TOOLS.filter((tool): tool is CodeGraphTool => allowed.has(tool));
+    const [client, server] = InMemoryTransport.createLinkedPair();
+    const running = await startCodeGraphServer(workspace, service, server, tools);
+    return connectSdkTransportBackend(host, client, () => running.close(), "Code graph transport closed");
 }
 
 /**

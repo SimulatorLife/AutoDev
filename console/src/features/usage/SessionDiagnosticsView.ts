@@ -2085,8 +2085,8 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
             DetailValue,
             { label: "Context MCP calls" },
             thread.investigation.observed
-                ? `ccc ${count(thread.investigation.context.ccc)} · cgc ${count(
-                      thread.investigation.context.cgc
+                ? `ccc ${count(thread.investigation.context.ccc)} · graph ${count(
+                      thread.investigation.context.graph
                   )} · lsp ${count(thread.investigation.context.lsp)}`
                 : NOT_OBSERVED_VALUE
         )

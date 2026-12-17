@@ -10833,7 +10833,7 @@ export interface operations {
                                     repeatedSearches: number;
                                     context: {
                                         ccc: number;
-                                        cgc: number;
+                                        graph: number;
                                         lsp: number;
                                     };
                                 };
@@ -31573,10 +31573,6 @@ export interface operations {
                     @default false
                     */
                     check?: boolean;
-                    /**
-                    @enum {string}
-                    */
-                    cgcMode?: "global" | "per_repo";
                 };
             };
         };
@@ -31674,10 +31670,6 @@ export interface operations {
                     @default false
                     */
                     check?: boolean;
-                    /**
-                    @enum {string}
-                    */
-                    cgcMode?: "global" | "per_repo";
                 };
             };
         };

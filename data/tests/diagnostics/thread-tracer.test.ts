@@ -82,7 +82,7 @@ test("the investigation counts stop at the first file change", () => {
                 }),
                 rolloutLine("2026-09-18T21:20:02.000Z", "event_msg", {
                     type: "item_completed",
-                    item: { type: "McpToolCall", server: "codegraphcontext" }
+                    item: { type: "McpToolCall", server: "code-graph" }
                 }),
                 rolloutLine("2026-09-18T21:20:03.000Z", "event_msg", {
                     type: "item_completed",
@@ -102,7 +102,7 @@ test("the investigation counts stop at the first file change", () => {
         assert.equal(investigation.filesRead, 1);
         assert.equal(investigation.repeatedReads, 1);
         assert.equal(investigation.searches, 1);
-        assert.equal(investigation.context.cgc, 1);
+        assert.equal(investigation.context.graph, 1);
     } finally {
         cleanup();
     }

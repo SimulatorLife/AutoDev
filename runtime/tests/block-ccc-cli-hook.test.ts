@@ -77,7 +77,7 @@ test("isCccInvocation allows a search whose pattern mentions ccc", () => {
     // that read the `|` inside a quoted pattern as a pipe between commands, so
     // the `ccc` alternative in the pattern became a command of its own.
     const allowed = [
-        "rg -n -i 'CodeGraphContext|CocoIndex|ccc|LSP MCP|lsp-mcp|claude.json' .rulesync",
+        "rg -n -i 'code-graph|CocoIndex|ccc|LSP MCP|lsp-mcp|claude.json' .rulesync",
         'cat AGENTS.md; cat /Users/henrykirk/.agents/skills/ccc/SKILL.md; rg -n "CodeGraph|CocoIndex|cocoindex|ccc|lsp|claude" .',
         "find .rulesync -maxdepth 3 -type f | head -50; rg -n 'lsp|ccc|codegraph|CocoIndex' .rulesync",
         "grep -rln 'findCocoindexProjectRoot|resolveMcpWorkspace|runMcp' runtime core console",

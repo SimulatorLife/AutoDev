@@ -19,6 +19,7 @@ import {
 import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import type { externalMcpBackend } from "../mcp/chatgpt-filesystem-sandbox.ts";
 import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
+import { CodeGraphService } from "../mcp/code-graph-service.ts";
 import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { createGatewayAdmission } from "../mcp/gateway-admission.ts";
 import { publishedGatewayCallObservations } from "../mcp/gateway-observations.ts";
@@ -29,7 +30,6 @@ import { privateRead } from "../shared/private-service-files.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
-import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { gatewayReplacementStatusFile, serveGatewayReplacementDrain } from "./mcp-gateway-replacement.ts";
 import {
@@ -101,6 +101,9 @@ export async function runMcpGatewayDaemon(
             file: gatewayReplacementStatusFile(paths.codexHome),
             scheduler: commandsScheduler
         });
+        // One structural code-graph engine for every role and client the
+        // gateway serves, so each workspace is indexed once.
+        const codeGraph = new CodeGraphService({ environment: gatewayEnvironment });
         let closing: Promise<void> | undefined;
         const closePool = (): Promise<void> => {
             closing ??= (async () => {
@@ -108,6 +111,7 @@ export async function runMcpGatewayDaemon(
                 ledger.close();
                 replacement.close();
                 await Promise.allSettled([commandsScheduler.close(), backendPool?.close()]);
+                await codeGraph.close();
             })();
             return closing;
         };
@@ -115,8 +119,7 @@ export async function runMcpGatewayDaemon(
             backendPool = await startChatgptBackendPool(poolConfig, {
                 gatewayEnv: gatewayEnvironment,
                 commandsScheduler,
-                ensureCodeGraphWorkspace: createAdmittedCodeGraphEnsurer(gatewayEnvironment),
-                acquireCodeGraphReadLease: (workspace, signal) => acquireCodeGraphReadLease(workspace, gatewayEnvironment, signal),
+                codeGraph,
                 ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
                 secretEnv: daemonEnvironment,
                 observations: ledger.observations,

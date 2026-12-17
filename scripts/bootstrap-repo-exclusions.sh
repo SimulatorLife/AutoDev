@@ -4,8 +4,7 @@
 #
 # Principles:
 # 1. Configures once at the user/global level wherever possible (e.g.
-#    ~/.gitignore_global, ~/.config/repomix/repomix.config.json,
-#    ~/.codegraphcontext/.env, ~/.codegraphcontext/.cgcignore).
+#    ~/.gitignore_global, ~/.config/repomix/repomix.config.json).
 # 2. Avoids modifying tracked repository files by default. Never edits the
 #    tracked .gitignore.
 # 3. Uses .git/info/exclude for genuinely repository-specific exclusions
@@ -14,31 +13,23 @@
 #    outputs are not written here: `rulesync gitignore` owns them, and it
 #    writes them to .git/info/exclude because Antigravity refuses to read
 #    skills from a gitignored .agents/skills/.
-# 4. Inspects active CodeGraphContext (CGC) and Repomix configuration:
-#    - If CGC active mode is per-repo (e.g. local .codegraphcontext directory,
-#      CGC_MODE=per_repo, or workspace mapping), manages repo-local .cgcignore,
-#      merges safely without overwriting user rules, and keeps it untracked in
-#      .git/info/exclude.
-#    - If Repomix local config disables useGitignore, manages repo-local
-#      .repomixignore, merges safely without overwriting, and keeps it untracked
-#      in .git/info/exclude.
+# 4. Inspects active Repomix configuration: if a repo-local config disables
+#    useGitignore, manages repo-local .repomixignore, merges safely without
+#    overwriting user rules, and keeps it untracked in .git/info/exclude.
 # 5. Idempotent: rerunning without repo changes leaves all files byte-identical.
 set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: bootstrap-repo-exclusions.sh [--check] [--cgc-mode <global|per_repo>] [<repo-root>]
+Usage: bootstrap-repo-exclusions.sh [--check] [<repo-root>]
 
   --check                 Report what would change without modifying files.
                           Exits 1 if changes are needed, 0 if already up to date.
-  --cgc-mode <mode>       Explicitly specify CGC tool mode (global or per_repo).
-                          Defaults to detecting from active CGC config/repo layout.
   <repo-root>             Git repository to bootstrap. Defaults to current directory.
 USAGE
 }
 
 check_only=0
-cgc_mode_override=""
 repo_arg=""
 
 while [[ $# -gt 0 ]]; do
@@ -46,14 +37,6 @@ while [[ $# -gt 0 ]]; do
     --check)
       check_only=1
       shift
-      ;;
-    --cgc-mode)
-      if [[ $# -lt 2 ]]; then
-        echo "bootstrap-repo-exclusions: --cgc-mode requires an argument (global or per_repo)" >&2
-        exit 2
-      fi
-      cgc_mode_override="$2"
-      shift 2
       ;;
     -h | --help)
       usage
@@ -131,83 +114,7 @@ is_tracked_in_git() {
   git -C "$repo_root" ls-files --error-unmatch "$rel_path" >/dev/null 2>&1
 }
 
-# --- 2. Inspect active CGC configuration and mode ---
-# CGC operates in 'global' mode by default. If per-repo mode is configured
-# or a child context (.codegraphcontext directory) exists in the repo, a
-# local .cgcignore may be required.
-cgc_mode="global"
-if [[ -n "$cgc_mode_override" ]]; then
-  cgc_mode="$cgc_mode_override"
-elif [[ -n "${CGC_MODE:-}" ]]; then
-  cgc_mode="$CGC_MODE"
-elif [[ -d "$repo_root/.codegraphcontext" ]]; then
-  cgc_mode="per_repo"
-elif [[ -f "${HOME}/.codegraphcontext/config.yaml" ]]; then
-  if grep -q "mode:[[:space:]]*per_repo" "${HOME}/.codegraphcontext/config.yaml" 2>/dev/null; then
-    cgc_mode="per_repo"
-  elif grep -q "$repo_root" "${HOME}/.codegraphcontext/config.yaml" 2>/dev/null; then
-    cgc_mode="per_repo"
-  fi
-fi
-
-# Standard patterns for CGC if repo-local .cgcignore is required
-cgc_required_patterns=(
-  "repomix-output.*"
-  ".repomix-output.*"
-  "repomix-output-*/"
-  ".repomix/"
-  ".repomixignore"
-  "CGC_REPORT.md"
-  "CGC_REPORT*.md"
-  "cgc_report.md"
-  "cgc_report*.md"
-  ".codegraphcontext/"
-  ".cgc/"
-  ".cgc_cache/"
-  ".cgc-cache/"
-  ".cgc-state/"
-  ".cgc-state-*/"
-  ".cgcignore"
-  ".cocoindex_code/"
-  ".lsp/"
-  ".lsp-cache/"
-  ".ccls-cache/"
-  ".clangd/"
-  ".agent-cache/"
-  ".agents/cache/"
-  ".claude/cache/"
-  ".playwright-mcp/"
-  ".playwright/"
-  "node_modules/"
-  "venv/"
-  ".venv/"
-  "__pycache__/"
-  ".pytest_cache/"
-  ".mypy_cache/"
-  ".ruff_cache/"
-  ".tox/"
-  ".nox/"
-  ".coverage"
-  "coverage/"
-  "dist/"
-  "build/"
-  "target/"
-  "out/"
-  "obj/"
-  "*.tsbuildinfo"
-  "*.png"
-  "*.jpg"
-  "*.jpeg"
-  "*.gif"
-  "*.svg"
-  "*.mp4"
-  "*.mp3"
-  "*.zip"
-  "*.tar"
-  "*.gz"
-)
-
-# --- 3. Inspect active Repomix configuration ---
+# --- 2. Inspect active Repomix configuration ---
 repomix_config_file=""
 repomix_disables_gitignore=0
 for cand in "repomix.config.json" "repomix.config.jsonc" "repomix.config.json5" "repomix.config.ts" "repomix.config.js" "repomix.config.mjs" "repomix.config.cjs"; do
@@ -221,22 +128,11 @@ for cand in "repomix.config.json" "repomix.config.jsonc" "repomix.config.json5" 
 done
 
 repomix_required_patterns=(
-  "**/.codegraphcontext/**"
-  "**/.cgc/**"
-  "**/.cgc_cache/**"
-  "**/.cgc-cache/**"
-  "**/.cgc-state/**"
-  "**/.cgc-state-*/**"
-  "**/.cgcignore"
   "**/.repomix/**"
   "**/repomix-output.*"
   "**/.repomix-output.*"
   "**/repomix-output-*/**"
   "**/.repomixignore"
-  "**/CGC_REPORT.md"
-  "**/CGC_REPORT*.md"
-  "**/cgc_report.md"
-  "**/cgc_report*.md"
   "**/.cocoindex_code/**"
   "**/.lsp/**"
   "**/.lsp-cache/**"
@@ -309,33 +205,17 @@ merge_ignore_patterns() {
   echo "bootstrap-repo-exclusions: merged ${#missing[@]} patterns into $target_file"
 }
 
-# --- 4. Reconcile repo-local .cgcignore if required by active tool mode ---
-if [[ "$cgc_mode" == "per_repo" ]]; then
-  cgcignore_file="$repo_root/.cgcignore"
-  marker="# AutoDev repo-bootstrap (active per-repo tool mode exclusions)"
-  merge_ignore_patterns "$cgcignore_file" "$marker" "${cgc_required_patterns[@]}"
-fi
-
-# --- 5. Reconcile repo-local .repomixignore if required by active tool mode ---
+# --- 3. Reconcile repo-local .repomixignore if required by active tool mode ---
 if [[ "$repomix_disables_gitignore" -eq 1 ]]; then
   repomixignore_file="$repo_root/.repomixignore"
   marker="# AutoDev repo-bootstrap (Repomix useGitignore:false exclusions)"
   merge_ignore_patterns "$repomixignore_file" "$marker" "${repomix_required_patterns[@]}"
 fi
 
-# --- 6. Determine required untracked entries for .git/info/exclude ---
+# --- 4. Determine required untracked entries for .git/info/exclude ---
 declare -a candidate_entries=()
 
-# Repository-specific toolchain needs:
-if [[ -d "$repo_root/.codegraphcontext" ]]; then
-  candidate_entries+=("/.codegraphcontext/")
-fi
-
-# If repo-local tool ignore files exist and are untracked by git, keep them untracked:
-if [[ -f "$repo_root/.cgcignore" ]] && ! is_tracked_in_git ".cgcignore"; then
-  candidate_entries+=(".cgcignore")
-fi
-
+# If a repo-local tool ignore file exists and are untracked by git, keep them untracked:
 if [[ -f "$repo_root/.repomixignore" ]] && ! is_tracked_in_git ".repomixignore"; then
   candidate_entries+=(".repomixignore")
 fi
@@ -344,9 +224,6 @@ fi
 if [[ "$global_excludes_effective" -eq 0 ]]; then
   candidate_entries+=(
     ".claude/settings.local.json"
-    ".cgc/"
-    ".codegraphcontext/"
-    ".cgcignore"
     ".cocoindex_code/"
     ".lsp/"
     ".agent-cache/"
@@ -355,14 +232,10 @@ if [[ "$global_excludes_effective" -eq 0 ]]; then
     "repomix-output.*"
     ".repomix/"
     ".repomixignore"
-    "CGC_REPORT.md"
-    "CGC_REPORT*.md"
-    "cgc_report.md"
-    "cgc_report*.md"
   )
 fi
 
-# --- 7. Reconcile .git/info/exclude: only genuinely missing entries ---
+# --- 5. Reconcile .git/info/exclude: only genuinely missing entries ---
 declare -a missing_entries=()
 exclude_content=""
 if [[ -f "$exclude_path" ]]; then

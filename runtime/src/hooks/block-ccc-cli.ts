@@ -23,8 +23,8 @@ The shell's own separators, as the characters that end one command.
 A separator only ends a command where the shell would read one: inside a
 quoted string, a heredoc body or a command substitution it is text. The
 split used to ignore that, so an `rg` pattern like
-`'CodeGraph|CocoIndex|ccc|LSP MCP'` was read as three commands -- `rg
--n -i 'CodeGraph`, `CocoIndex` and `ccc` -- and the third was blocked as a
+`'code-graph|CocoIndex|ccc|LSP MCP'` was read as three commands -- `rg
+-n -i 'code-graph`, `CocoIndex` and `ccc` -- and the third was blocked as a
 `ccc` invocation. A search for the word `ccc` was the one search the policy
 forbade.
 */

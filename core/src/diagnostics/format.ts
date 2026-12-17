@@ -263,7 +263,7 @@ function renderInvestigation(thread: SessionThreadTrace): string {
         `searches=${investigation.searches}`,
         `repeated-searches=${investigation.repeatedSearches}`,
         `ccc=${context.ccc}`,
-        `cgc=${context.cgc}`,
+        `graph=${context.graph}`,
         `lsp=${context.lsp}`
     ].join(" ");
 }

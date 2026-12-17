@@ -282,20 +282,6 @@ export function findCodexAppMcpServer(
 }
 
 /**
-The CodeGraphContext CLI: `AUTODEV_CODEGRAPHCONTEXT_BIN` as given, else the
-pipx executable under `PIPX_BIN_DIR` or `~/.local/bin`. Ambient PATH is not
-used, so a system Python install is selected only through an explicit override.
-*/
-export function resolveCodeGraphContextBinary(environment: NodeJS.ProcessEnv = process.env): string | null {
-    const configured = environment.AUTODEV_CODEGRAPHCONTEXT_BIN;
-    if (configured) return configured;
-    const home = environment.HOME?.trim() || homedir();
-    const binDirectory = environment.PIPX_BIN_DIR?.trim() || path.join(home, ".local", "bin");
-    const installed = path.join(binDirectory, "codegraphcontext");
-    return isExecutable(installed) ? installed : null;
-}
-
-/**
 The official GitHub MCP server (`github-mcp-server`): `AUTODEV_GITHUB_MCP_BIN`
 as given, else the first executable on PATH, else Homebrew's `bin`.
 

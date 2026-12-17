@@ -7,7 +7,6 @@ const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname
 
 export interface RepositoryBootstrapInput {
     readonly check: boolean;
-    readonly cgcMode?: "global" | "per_repo";
     readonly repoRoot?: string;
 }
 
@@ -18,7 +17,6 @@ export function runRepositoryBootstrap(input: RepositoryBootstrapInput): { reado
     const script = path.join(repositoryRoot, "scripts", "bootstrap-repo-exclusions.sh");
     const arguments_: string[] = [];
     if (input.check) arguments_.push("--check");
-    if (input.cgcMode !== undefined) arguments_.push("--cgc-mode", input.cgcMode);
     if (input.repoRoot !== undefined) arguments_.push(input.repoRoot);
     const result = runCommandSync(script, arguments_, { stdio: "inherit" });
     return {

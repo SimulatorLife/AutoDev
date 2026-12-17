@@ -29,7 +29,7 @@ The writable mirror of a published type.
 export type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export type MutableInvestigation = Omit<Mutable<SessionInvestigation>, "context"> & {
-    context: { ccc: number; cgc: number; lsp: number };
+    context: { ccc: number; graph: number; lsp: number };
 };
 export type MutableTurn = Mutable<SessionThreadTurn>;
 export type MutableGap = Mutable<SessionThreadGap>;

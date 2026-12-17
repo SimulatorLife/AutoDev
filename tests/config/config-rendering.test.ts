@@ -220,9 +220,9 @@ test("the root config enables exactly the servers the orchestrator subagent gran
                 "[mcp_servers.lsp]",
                 'command = "bash"',
                 'args = ["-lc", "lsp"]',
-                "[mcp_servers.codegraphcontext]",
+                "[mcp_servers.code-graph]",
                 'command = "bash"',
-                'args = ["-lc", "cgc"]',
+                'args = ["-lc", "graph"]',
                 'default_tools_approval_mode = "prompt"',
                 "[mcp_servers.playwright]",
                 'command = "bash"',
@@ -241,9 +241,9 @@ test("the root config enables exactly the servers the orchestrator subagent gran
                 "  kind: orchestrator",
                 "  mcp:",
                 "    lsp: {}",
-                "    codegraphcontext:",
+                "    code-graph:",
                 "      approval: approve",
-                "      tools: [list_indexed_repositories, find_code]",
+                "      tools: [graph_status, find_symbols]",
                 "    codex_app:",
                 "      tools: [request_user_input]",
                 "---",
@@ -254,18 +254,18 @@ test("the root config enables exactly the servers the orchestrator subagent gran
         );
         const result = compose(loadPortable(portable, mcp, role), {
             mcp_servers: {
-                codegraphcontext: { command: "stale" },
+                "code-graph": { command: "stale" },
                 custom: { command: "custom" }
             }
         });
         assert.deepEqual(result.mcp_servers, {
             lsp: { command: "bash", args: ["-lc", "lsp"], enabled: true },
-            codegraphcontext: {
+            "code-graph": {
                 command: "bash",
-                args: ["-lc", "cgc"],
+                args: ["-lc", "graph"],
                 default_tools_approval_mode: "approve",
                 enabled: true,
-                enabled_tools: ["list_indexed_repositories", "find_code"]
+                enabled_tools: ["graph_status", "find_symbols"]
             },
             playwright: { command: "bash", args: ["-lc", "pw"], enabled: false },
             custom: { command: "custom" }
@@ -477,12 +477,12 @@ test("orchestrator MCP contract is provider-agnostic and omits Codex-only plugin
     assert.ok(orchestrator, "orchestrator role must be declared");
     assert.deepEqual(
         orchestrator.mcp,
-        ["filesystem", "lsp", "cocoindex-code", "codegraphcontext", "xacpx", "autodev", "commands"],
+        ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands"],
         "orchestrator MCPs must be provider-agnostic and include xacpx in deterministic order"
     );
     assert.equal("allowProviderHop" in orchestrator, false);
     assert.deepEqual(orchestrator.mcpTools, {
-        codegraphcontext: ["list_indexed_repositories", "find_code", "analyze_code_relationships", "get_repository_stats"],
+        "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"],
         autodev: ["list-model-providers", "update-provider-routing"],
         // The Commands grant is the role source's own list, in its order; the
         // contract must carry it unchanged rather than a copy maintained here.
@@ -518,7 +518,7 @@ test("context7 is enabled on docs-researcher and explorer only", () => {
     }
 
     // Per-role MCP ordering must respect MCP_ORDER (filesystem=0, lsp=1,
-    // cocoindex-code=2, codegraphcontext=3, playwright=4, openaiDeveloperDocs=5,
+    // cocoindex-code=2, code-graph=3, playwright=4, openaiDeveloperDocs=5,
     // context7=6, googleDeveloperKnowledge=7, codex_app=8): within each role's
     // mcp list, known servers appear in ascending MCP_ORDER index; unknown keys
     // sort lexicographically after them. This protects against accidental
@@ -527,7 +527,7 @@ test("context7 is enabled on docs-researcher and explorer only", () => {
         filesystem: 0,
         lsp: 1,
         "cocoindex-code": 2,
-        codegraphcontext: 3,
+        "code-graph": 3,
         playwright: 4,
         openaiDeveloperDocs: 5,
         context7: 6,
@@ -589,29 +589,25 @@ test("exa is enabled on the documentation roles only and native web_search is di
     }
 });
 
-test("codegraphcontext is enabled on code-capable roles with scoped four-tool allowlist and disabled on non-code roles", () => {
+test("code-graph is enabled on code-capable roles with its five-tool allowlist and disabled on non-code roles", () => {
     const contract = JSON.parse(readFileSync("config/execution-contract.json", "utf8")) as {
         roles: Record<string, { mcp?: string[]; mcpTools?: Record<string, string[]> }>;
     };
-    const expectedTools = ["list_indexed_repositories", "find_code", "analyze_code_relationships", "get_repository_stats"];
+    const expectedTools = ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"];
     const codeRoles = ["default", "explorer", "smart", "validator", "worker", "orchestrator"];
     for (const roleName of codeRoles) {
         const roleConfig = contract.roles[roleName];
         assert.ok(roleConfig, `${roleName} role must be declared`);
-        assert.ok((roleConfig.mcp ?? []).includes("codegraphcontext"), `${roleName} must enable codegraphcontext`);
-        assert.deepEqual(
-            roleConfig.mcpTools?.codegraphcontext,
-            expectedTools,
-            `${roleName} must have exactly the scoped four tools for codegraphcontext`
-        );
+        assert.ok((roleConfig.mcp ?? []).includes("code-graph"), `${roleName} must enable code-graph`);
+        assert.deepEqual(roleConfig.mcpTools?.["code-graph"], expectedTools, `${roleName} must have exactly the five code-graph tools`);
     }
 
     const nonCodeRoles = ["docs-researcher", "browser-tester"];
     for (const roleName of nonCodeRoles) {
         const roleConfig = contract.roles[roleName];
         assert.ok(roleConfig, `${roleName} role must be declared`);
-        assert.ok(!(roleConfig.mcp ?? []).includes("codegraphcontext"), `${roleName} must not enable codegraphcontext`);
-        assert.ok(!(roleConfig.mcpTools ?? {}).codegraphcontext, `${roleName} must not list codegraphcontext in mcpTools`);
+        assert.ok(!(roleConfig.mcp ?? []).includes("code-graph"), `${roleName} must not enable code-graph`);
+        assert.ok(!(roleConfig.mcpTools ?? {})["code-graph"], `${roleName} must not list code-graph in mcpTools`);
     }
 });
 
@@ -637,7 +633,7 @@ test("lsp is scoped to precision tools on normal implementation roles and unrest
         "lsp_code_actions",
         "lsp_format_document"
     ];
-    // CCC owns discovery and CGC owns call/import relationships; normal
+    // CCC owns discovery and code-graph owns call/import relationships; normal
     // implementation roles must not see the LSP tools that compete with them.
     const demotedTools = ["lsp_workspace_symbols", "lsp_call_hierarchy", "lsp_file_imports", "lsp_related_files"];
     for (const roleName of ["default", "worker"]) {

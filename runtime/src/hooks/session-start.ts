@@ -4,7 +4,6 @@ import path from "node:path";
 
 import {
     createDefaultRouterEnsureDependencies,
-    ensureCodeGraph,
     resolveRouterEnsureOptions,
     type RouterEnsureDependencies,
     type RouterEnsureOptions,
@@ -34,18 +33,13 @@ export function runRepositoryBootstrapSync(cwd = process.cwd()): number {
 export interface SessionStartRunner {
     runRouterEnsure(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<RouterEnsureResult>;
     runRepoBootstrap?(cwd: string): Promise<number>;
-    ensureCodeGraph?(cwd: string): Promise<void>;
     observeNativeSession?(input: string): Promise<void>;
 }
 
 export const defaultSessionStartRunner: SessionStartRunner = {
     runRouterEnsure,
     observeNativeSession: (input) => reportNativeSession(input, "start"),
-    runRepoBootstrap: (cwd: string) => Promise.resolve(runRepositoryBootstrapSync(cwd)),
-    ensureCodeGraph: (cwd: string) => {
-        ensureCodeGraph(cwd);
-        return Promise.resolve();
-    }
+    runRepoBootstrap: (cwd: string) => Promise.resolve(runRepositoryBootstrapSync(cwd))
 };
 
 export function createSessionStart(runner: SessionStartRunner = defaultSessionStartRunner): (input?: Buffer | string) => Promise<number> {
@@ -62,15 +56,6 @@ export function createSessionStart(runner: SessionStartRunner = defaultSessionSt
         }
         if (result.exitCode === 0 && runner.runRepoBootstrap) {
             await runner.runRepoBootstrap(process.cwd());
-        }
-        // The graph refresh runs detached; failing to start it must not fail the
-        // session, which then sees the repository as not yet indexed.
-        if (result.exitCode === 0 && runner.ensureCodeGraph) {
-            try {
-                await runner.ensureCodeGraph(process.cwd());
-            } catch (error) {
-                process.stderr.write(`code-graph-ensure: ${error instanceof Error ? error.message : error}\n`);
-            }
         }
         return result.exitCode;
     };

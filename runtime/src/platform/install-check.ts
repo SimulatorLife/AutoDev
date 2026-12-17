@@ -49,9 +49,11 @@ import {
     OBSOLETE_HOOKS,
     OBSOLETE_LAUNCH,
     OBSOLETE_PATHS,
+    REPOMIX_CUSTOM_PATTERNS,
     runtimeModules,
     runtimeSourceTree,
-    staleUserSkillLinks
+    staleUserSkillLinks,
+    UNIVERSAL_GIT_EXCLUDES
 } from "./install-materializer.ts";
 import {
     checkRequiredKeychainSecrets,
@@ -625,10 +627,9 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
         if (isLstatSafe(globalExcludes)) {
             const content = readFileSync(globalExcludes, "utf8");
             const lines = new Set(content.split(LINE_SPLIT_PATTERN));
-            const required = [".codegraphcontext/", ".repomix/", "repomix-output.*", "CGC_REPORT.md", ".cocoindex_code/", ".agent-cache/"];
             check(
                 "global git excludes file",
-                required.every((p) => lines.has(p)),
+                UNIVERSAL_GIT_EXCLUDES.every((p) => lines.has(p)),
                 failures
             );
         } else {
@@ -646,28 +647,13 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
             const ok =
                 parsed?.ignore?.useGitignore === true &&
                 Array.isArray(parsed?.ignore?.customPatterns) &&
-                parsed.ignore.customPatterns.includes("**/.codegraphcontext/**") &&
-                parsed.ignore.customPatterns.includes("**/CGC_REPORT.md");
+                REPOMIX_CUSTOM_PATTERNS.every((pattern) => parsed.ignore.customPatterns.includes(pattern));
             check("global Repomix configuration", ok, failures);
         } else {
             check("global Repomix configuration", false, failures);
         }
     } catch {
         check("global Repomix configuration", false, failures);
-    }
-
-    try {
-        const codeGraphContextDirectory = path.join(paths.home, ".codegraphcontext");
-        const cgcEnvironment = path.join(codeGraphContextDirectory, ".env");
-        const cgcIgnore = path.join(codeGraphContextDirectory, ".cgcignore");
-        const environmentOk = isLstatSafe(cgcEnvironment) && readFileSync(cgcEnvironment, "utf8").includes("repomix");
-        const ignoreOk =
-            isLstatSafe(cgcIgnore) &&
-            readFileSync(cgcIgnore, "utf8").includes("repomix-output.*") &&
-            readFileSync(cgcIgnore, "utf8").includes("CGC_REPORT.md");
-        check("global CodeGraphContext configuration", environmentOk && ignoreOk, failures);
-    } catch {
-        check("global CodeGraphContext configuration", false, failures);
     }
 
     try {

@@ -24,7 +24,7 @@ import { compareStrings } from "../shared/sorting.ts";
 import {
     MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,
-    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_CONTEXT7,
     MCP_SERVER_EXA,
@@ -123,7 +123,7 @@ type ApprovedMcpInventoryDiagnosticCode =
 type ToolInventoryDiagnosticDetail = "missing-only" | "unexpected-only" | "duplicate-only" | "mixed";
 type SafeToolInventoryNamespace =
     | "autodev"
-    | "codegraphcontext"
+    | "code-graph"
     | "cocoindex-code"
     | "commands"
     | "context7"
@@ -142,7 +142,7 @@ type SafeToolInventoryNamespace =
 
 const SAFE_TOOL_INVENTORY_NAMESPACE_LABELS: Record<string, SafeToolInventoryNamespace> = {
     [MCP_SERVER_AUTODEV.replaceAll("-", "_")]: "autodev",
-    [MCP_SERVER_CODEGRAPHCONTEXT.replaceAll("-", "_")]: "codegraphcontext",
+    [MCP_SERVER_CODE_GRAPH.replaceAll("-", "_")]: "code-graph",
     [MCP_SERVER_COCOINDEX.replaceAll("-", "_")]: "cocoindex-code",
     [MCP_SERVER_COMMANDS.replaceAll("-", "_")]: "commands",
     [MCP_SERVER_CONTEXT7.replaceAll("-", "_")]: "context7",

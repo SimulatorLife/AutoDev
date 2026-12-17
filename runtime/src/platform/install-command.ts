@@ -19,7 +19,6 @@ import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import {
     installAntigravity,
     installCocoIndex,
-    installCodeGraphContext,
     installGitHubMcpServer,
     installPlaywrightChromium,
     installPythonLanguageServer,
@@ -181,7 +180,6 @@ export async function runInstallCommand(options: InstallCommandOptions, override
             const dependencyOptions = resolveDependencyOptions(process.env);
             if (
                 installCocoIndex(dependencyOptions) !== 0 ||
-                installCodeGraphContext(dependencyOptions) !== 0 ||
                 installPythonLanguageServer(dependencyOptions) !== 0 ||
                 installAntigravity(dependencyOptions, undefined, {
                     ...process.env,

@@ -817,7 +817,7 @@ test("role-aware sandbox admits canonical AutoDev local MCP backends and enforce
     assert.equal(xacpxBackend.command, "/usr/bin/sandbox-exec");
     assert.match(xacpxBackend.args[1]!, /\(allow network\* \(remote unix-socket\)\)/);
 
-    for (const canonical of ["filesystem", "codegraphcontext", "playwright", "github"]) {
+    for (const canonical of ["filesystem", "code-graph", "playwright", "github"]) {
         const backend = externalMcpBackend(canonical, repository, repository, process.execPath);
         assert.ok(backend.command.length > 0);
     }
@@ -1461,7 +1461,7 @@ function serviceFixture(root: string) {
             filesystem: { command: "/fixture/filesystem", args: [] },
             lsp: { command: "/fixture/lsp", args: [] },
             "cocoindex-code": { command: "/fixture/ccc", args: [] },
-            codegraphcontext: { command: "/fixture/cgc", args: [] },
+            "code-graph": { command: "/fixture/code-graph", args: [] },
             xacpx: { command: "/fixture/xacpx", args: [] },
             commands: { command: "/fixture/commands", args: [] },
             playwright: { command: "/fixture/playwright", args: [] },
@@ -1638,7 +1638,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.ok(!plist.includes(path.join(directory, "stderr.log")));
         assert.ok(plist.includes(path.join(repository, "runtime", "src", "cli", "mcp-gateway-service.ts")));
         assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/u);
-        assert.deepEqual(Object.keys(first.grants).sort(compareStrings), ["cocoindex-code", "codegraphcontext", "filesystem", "lsp", "xacpx"]);
+        assert.deepEqual(Object.keys(first.grants).sort(compareStrings), ["cocoindex-code", "code-graph", "filesystem", "lsp", "xacpx"]);
         assert.ok(first.grants.filesystem!.includes("write_file"));
         assert.ok(first.grants.xacpx!.includes("delegate_request"));
         assert.match(first.policyFile, /\.rulesync\/permissions\.jsonc$/u);

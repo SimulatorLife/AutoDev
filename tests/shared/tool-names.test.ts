@@ -19,7 +19,7 @@ import {
     isDisabledNativeWebTool,
     MCP_NAMESPACE,
     MCP_SERVER_COCOINDEX,
-    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_CODEX_APP,
     MCP_SERVER_CONTEXT7,
     MCP_SERVER_EXA,
@@ -55,7 +55,7 @@ test("MCP server names are pinned", () => {
     assert.equal(MCP_NAMESPACE, "mcp");
     assert.equal(MCP_SERVER_LSP, "lsp");
     assert.equal(MCP_SERVER_COCOINDEX, "cocoindex-code");
-    assert.equal(MCP_SERVER_CODEGRAPHCONTEXT, "codegraphcontext");
+    assert.equal(MCP_SERVER_CODE_GRAPH, "code-graph");
     assert.equal(MCP_SERVER_PLAYWRIGHT, "playwright");
     assert.equal(MCP_SERVER_PLAYTEST, "playtest");
     assert.equal(MCP_SERVER_OPENAI_DEVELOPER_DOCS, "openaiDeveloperDocs");

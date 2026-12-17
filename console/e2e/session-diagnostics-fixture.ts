@@ -139,7 +139,7 @@ export function sessionDiagnosticsReport(): Record<string, unknown> {
                     repeatedReads: 0,
                     searches: 0,
                     repeatedSearches: 0,
-                    context: { ccc: 0, cgc: 0, lsp: 0 }
+                    context: { ccc: 0, graph: 0, lsp: 0 }
                 }
             },
             {
@@ -187,7 +187,7 @@ export function sessionDiagnosticsReport(): Record<string, unknown> {
                     repeatedReads: 1,
                     searches: 1,
                     repeatedSearches: 0,
-                    context: { ccc: 0, cgc: 1, lsp: 0 }
+                    context: { ccc: 0, graph: 1, lsp: 0 }
                 },
                 efficiency: {
                     tokens: {

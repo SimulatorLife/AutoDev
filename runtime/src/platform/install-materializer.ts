@@ -29,12 +29,7 @@ import { writeExecutionContractToFile } from "@simulatorlife/autodev-runtime/con
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import {
-    findAgyBinary,
-    findCopilotBinary,
-    resolveCodeGraphContextBinary,
-    resolveCommandOnPath
-} from "@simulatorlife/autodev-runtime/shared/executables";
+import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -43,8 +38,6 @@ import { compareStrings } from "../shared/sorting.ts";
 import { runCommandSync } from "../shared/subprocess.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
 import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
-import { patchManagedCodeGraphDiscovery } from "./code-graph-discovery-patch.ts";
-import { resolveCodeGraphContextInstallation } from "./code-graph-package.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
 import {
     applyClaudeCodeTelemetryIfInstalled,
@@ -303,20 +296,8 @@ export function materializeRuleSyncSkillProjections(repositoryRoot: string): voi
     generateRepositoryRulesync(repositoryRoot, { check: true });
 }
 
-const PER_REPO_MODE_PATTERN = /mode:\s*per_repo/u;
 const LINE_SPLIT_PATTERN = /\r?\n/u;
 const MD_EXTENSION_PATTERN = /\.md$/u;
-const IGNORE_DIRS_LINE_PATTERN = /^\s*IGNORE_DIRS\s*=/iu;
-
-function extractIgnoreDirectories(line: string): string[] {
-    const eqIndex = line.indexOf("=");
-    if (eqIndex === -1) return [];
-    let value = line.slice(eqIndex + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
-    }
-    return value ? value.split(",") : [];
-}
 
 const REPOMIX_CONFIG_CANDIDATES = [
     "repomix.config.json",
@@ -329,26 +310,7 @@ const REPOMIX_CONFIG_CANDIDATES = [
 ] as const;
 
 function doesRepositoryNeedBootstrapExclusionsRun(options: MaterializeOptions): boolean {
-    if (process.env.CGC_MODE === "per_repo") {
-        return true;
-    }
-    for (const relative of [".codegraphcontext", ".cgcignore", ".repomixignore", ...REPOMIX_CONFIG_CANDIDATES]) {
-        if (doesFileExist(path.join(options.repositoryRoot, relative))) {
-            return true;
-        }
-    }
-    const cgcConfigPath = path.join(options.home, ".codegraphcontext", "config.yaml");
-    if (doesFileExist(cgcConfigPath)) {
-        try {
-            const content = readFileSync(cgcConfigPath, "utf8");
-            if (PER_REPO_MODE_PATTERN.test(content) || content.includes(options.repositoryRoot)) {
-                return true;
-            }
-        } catch {
-            return true;
-        }
-    }
-    return false;
+    return [".repomixignore", ...REPOMIX_CONFIG_CANDIDATES].some((relative) => doesFileExist(path.join(options.repositoryRoot, relative)));
 }
 
 function ensureBootstrapScript(options: MaterializeOptions): void {
@@ -365,26 +327,13 @@ function ensureBootstrapScript(options: MaterializeOptions): void {
     runCommandSync(target, [options.repositoryRoot], { stdio: "ignore" });
 }
 
-const CGC_IGNORE_FILE = ".cgcignore";
-
 export const UNIVERSAL_GIT_EXCLUDES = [
-    ".codegraphcontext/",
-    ".cgc/",
-    ".cgc_cache/",
-    ".cgc-cache/",
-    ".cgc-state/",
-    ".cgc-state-*/",
-    CGC_IGNORE_FILE,
     ".repograph/",
     ".repomix/",
     "repomix-output.*",
     "repomix-output-*/",
     ".repomix-output.*",
     ".repomixignore",
-    "CGC_REPORT.md",
-    "CGC_REPORT*.md",
-    "cgc_report.md",
-    "cgc_report*.md",
     ".cocoindex_code/",
     ".lsp/",
     ".lsp-cache/",
@@ -401,68 +350,12 @@ export const UNIVERSAL_GIT_EXCLUDES = [
     ".nyc_output/"
 ] as const;
 
-export const CGC_IGNORE_DIRS =
-    "node_modules,dist,build,target,out,coverage,.venv,venv,env,.git,.idea,.vscode,.codegraphcontext,.cgc,.cgc_cache,.cgc-cache,.cgc-state,.repograph,.repomix,.cocoindex_code,.lsp,.lsp-cache,.ccls-cache,.clangd,.agent-cache,.playwright-mcp,.playwright,.ruff_cache,.tox,.nox,.turbo,.svelte-kit,.cache,.tmp,.nyc_output";
-
-export const CGC_GLOBAL_PATTERNS = [
-    ".codegraphcontext/",
-    ".cgc/",
-    ".cgc_cache/",
-    ".cgc-cache/",
-    ".cgc-state/",
-    ".cgc-state-*/",
-    CGC_IGNORE_FILE,
-    ".repograph/",
-    "repomix-output.*",
-    ".repomix-output.*",
-    "repomix-output-*/",
-    ".repomix/",
-    ".repomixignore",
-    "CGC_REPORT.md",
-    "CGC_REPORT*.md",
-    "cgc_report.md",
-    "cgc_report*.md",
-    ".cocoindex_code/",
-    ".lsp/",
-    ".lsp-cache/",
-    ".ccls-cache/",
-    ".clangd/",
-    ".agent-cache/",
-    ".agents/cache/",
-    ".claude/cache/",
-    ".playwright-mcp/",
-    ".playwright/",
-    "mcp_debug.log",
-    "*.launchd.*.log",
-    "*.tsbuildinfo",
-    ".nyc_output/",
-    ".ruff_cache/",
-    ".tox/",
-    ".nox/",
-    ".turbo/",
-    ".svelte-kit/",
-    ".cache/",
-    ".tmp/",
-    ".coverage"
-] as const;
-
 export const REPOMIX_CUSTOM_PATTERNS = [
-    "**/.codegraphcontext/**",
-    "**/.cgc/**",
-    "**/.cgc_cache/**",
-    "**/.cgc-cache/**",
-    "**/.cgc-state/**",
-    "**/.cgc-state-*/**",
-    "**/.cgcignore",
     "**/.repomix/**",
     "**/repomix-output.*",
     "**/.repomix-output.*",
     "**/repomix-output-*/**",
     "**/.repomixignore",
-    "**/CGC_REPORT.md",
-    "**/CGC_REPORT*.md",
-    "**/cgc_report.md",
-    "**/cgc_report*.md",
     "**/.cocoindex_code/**",
     "**/.lsp/**",
     "**/.lsp-cache/**",
@@ -507,7 +400,7 @@ function ensureGlobalGitExcludes(options: MaterializeOptions): void {
     const missing = UNIVERSAL_GIT_EXCLUDES.filter((p) => !existingLines.has(p));
     if (missing.length === 0) return;
     const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-    const header = "# AutoDev universal exclusions (CodeGraphContext, Repomix, and caches)\n";
+    const header = "# AutoDev universal exclusions (Repomix and caches)\n";
     atomicWriteSync(excludesFile, `${existing}${prefix}${header}${missing.join("\n")}\n`);
 }
 
@@ -546,258 +439,6 @@ function ensureGlobalRepomixConfig(options: MaterializeOptions): void {
     if (nextRaw !== existingRaw) {
         atomicWriteSync(configFile, nextRaw);
     }
-}
-
-const CGC_GLOBAL_HELPERS_PATCH = `
-
-def find_global_cgcignore() -> Optional[Path]:
-    """Check for global .cgcignore in ~/.codegraphcontext/.cgcignore."""
-    global_path = Path.home() / ".codegraphcontext" / ".cgcignore"
-    if global_path.exists():
-        return global_path
-    return None
-
-
-def find_git_exclude(project_root: Path) -> Optional[Path]:
-    """Find .git/info/exclude in the repository."""
-    exclude_path = project_root / ".git" / "info" / "exclude"
-    if exclude_path.exists():
-        return exclude_path
-    return None
-
-
-def find_global_gitignore() -> Optional[Path]:
-    """Find global gitignore configured in git core.excludesFile."""
-    try:
-        import subprocess
-        result = subprocess.run(
-            ["git", "config", "--global", "--get", "core.excludesFile"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            p = Path(result.stdout.strip()).expanduser()
-            if p.exists():
-                return p
-    except Exception:
-        pass
-    default_global = Path.home() / ".gitignore_global"
-    if default_global.exists():
-        return default_global
-    return None
-`;
-
-function replaceExactBlock(content: string, search: string, replacement: string): string {
-    const index = content.indexOf(search);
-    if (index === -1) return content;
-    return `${content.slice(0, index)}${replacement}${content.slice(index + search.length)}`;
-}
-
-function updateTextFile(filePath: string, transform: (content: string) => string): void {
-    if (!doesFileExist(filePath)) return;
-    const original = readFileSync(filePath, "utf8");
-    const updated = transform(original);
-    if (updated !== original) atomicWriteSync(filePath, updated);
-}
-
-function insertAfterDefaultIgnorePatterns(content: string, addition: string): string {
-    const index = content.indexOf("DEFAULT_IGNORE_PATTERNS = [");
-    if (index === -1) return content;
-    const insertPos = content.indexOf("\n", index) + 1;
-    return `${content.slice(0, insertPos)}${addition}${content.slice(insertPos)}`;
-}
-
-function patchCodeGraphContextConstants(codeGraphContextDirectory: string): void {
-    updateTextFile(path.join(codeGraphContextDirectory, "tools", "indexing", "constants.py"), (original) => {
-        let content = original;
-        if (!content.includes("repomix-output.*")) {
-            content = insertAfterDefaultIgnorePatterns(
-                content,
-                '\n    # Repomix outputs\n    "repomix-output.*",\n    ".repomix-output.*",\n    "repomix-output-*/",\n    ".repomix/",\n'
-            );
-        }
-        if (!content.includes("CGC_REPORT.md")) {
-            content = insertAfterDefaultIgnorePatterns(
-                content,
-                '\n    # CGC Report artifacts\n    "CGC_REPORT.md",\n    "CGC_REPORT*.md",\n    "cgc_report.md",\n    "cgc_report*.md",\n'
-            );
-        }
-        return content;
-    });
-}
-
-function patchCodeGraphContextIgnore(codeGraphContextDirectory: string): void {
-    updateTextFile(path.join(codeGraphContextDirectory, "core", "cgcignore.py"), (cgcCode) => {
-        if (cgcCode.includes("find_global_cgcignore")) return cgcCode;
-        const buildPos = cgcCode.indexOf("def build_ignore_spec(");
-        if (buildPos === -1) return cgcCode;
-        return `${cgcCode.slice(0, buildPos)}${CGC_GLOBAL_HELPERS_PATCH}\n${cgcCode.slice(buildPos)}`;
-    });
-}
-
-const FALKOR_WORKER_UPSTREAM_TARGET =
-    '        except Exception as e:\n            logger.error(\n                f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "';
-
-const FALKOR_WORKER_PRIOR_PATCH = [
-    "        except Exception as e:",
-    "            try:",
-    "                from redis import Redis",
-    '                Redis(host="127.0.0.1", port=port, password=os.getenv("FALKORDB_PASSWORD") or None).shutdown(save=True)',
-    "                time.sleep(0.3)",
-    "            except Exception:",
-    "                pass",
-    '            if is_port_in_use("127.0.0.1", port):',
-    "                logger.error(",
-    '                    f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "'
-].join("\n");
-
-const FALKOR_WORKER_PATCH = [
-    "        except Exception as e:",
-    "            from redis import Redis",
-    '            for pw in dict.fromkeys((os.getenv("FALKORDB_PASSWORD") or None, None)):',
-    "                try:",
-    '                    Redis(host="127.0.0.1", port=port, password=pw).shutdown(save=True)',
-    "                    time.sleep(0.3)",
-    "                    break",
-    "                except Exception:",
-    "                    pass",
-    '            if is_port_in_use("127.0.0.1", port):',
-    "                logger.error(",
-    '                    f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "'
-].join("\n");
-
-const FALKOR_WORKER_TRAILING_UPSTREAM = '                f"Underlying error: {e}"\n            )\n            sys.exit(1)';
-const FALKOR_WORKER_TRAILING_INDENTED = '                    f"Underlying error: {e}"\n                )\n                sys.exit(1)';
-
-// FalkorDB Lite's range index loses lookups for integer 0 after an RDB
-// save/reload. Indexing `occurrence_index` (0 for every non-colliding
-// symbol) therefore breaks subsequent `MATCH (n:<Label> {...,
-// occurrence_index: row.occurrence_index})` linking passes, leaving files
-// with zero `(File)-[:CONTAINS]->(Function|Class|...)` and zero
-// `Parameter` edges. Keep `(name, path, line_number)` indexed and drop any
-// persisted `occurrence_index` range index on FalkorDB.
-const FALKOR_SCHEMA_UPSTREAM_TARGET = [
-    "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
-    "                    ddl.run(",
-    '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
-    '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number, {_var}.occurrence_index)"',
-    "                    )"
-].join("\n");
-
-const FALKOR_SCHEMA_PATCH = [
-    "                try:",
-    "                    _falkor_indexed = {",
-    '                        row.get("label"): set(row.get("properties") or [])',
-    '                        for row in session.run("CALL db.indexes()").data()',
-    "                    }",
-    "                except Exception:",
-    "                    _falkor_indexed = {}",
-    "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
-    '                    if "occurrence_index" in _falkor_indexed.get(_label, ()):',
-    "                        ddl.run(",
-    '                            f"DROP INDEX FOR ({_var}:{_label}) "',
-    '                            f"ON ({_var}.occurrence_index)"',
-    "                        )",
-    "                    ddl.run(",
-    '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
-    '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number)"',
-    "                    )"
-].join("\n");
-
-function patchFalkorWorkerSource(original: string): string {
-    if (original.includes(FALKOR_WORKER_PRIOR_PATCH)) {
-        return replaceExactBlock(original, FALKOR_WORKER_PRIOR_PATCH, FALKOR_WORKER_PATCH);
-    }
-    if (!original.includes(FALKOR_WORKER_UPSTREAM_TARGET) || original.includes("for pw in dict.fromkeys(")) {
-        return original;
-    }
-    const patched = replaceExactBlock(original, FALKOR_WORKER_UPSTREAM_TARGET, FALKOR_WORKER_PATCH);
-    return replaceExactBlock(patched, FALKOR_WORKER_TRAILING_UPSTREAM, FALKOR_WORKER_TRAILING_INDENTED);
-}
-
-function patchFalkorSchemaSource(original: string): string {
-    if (!original.includes(FALKOR_SCHEMA_UPSTREAM_TARGET) || original.includes("DROP INDEX FOR ({_var}:{_label})")) {
-        return original;
-    }
-    return replaceExactBlock(original, FALKOR_SCHEMA_UPSTREAM_TARGET, FALKOR_SCHEMA_PATCH);
-}
-
-export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: string): void {
-    updateTextFile(path.join(codeGraphContextDirectory, "core", "database_falkordb.py"), (original) =>
-        replaceExactBlock(original, "atexit.register(self.shutdown)", "atexit.register(self.close_driver)")
-    );
-    updateTextFile(path.join(codeGraphContextDirectory, "core", "falkor_worker.py"), patchFalkorWorkerSource);
-    updateTextFile(path.join(codeGraphContextDirectory, "tools", "indexing", "schema.py"), patchFalkorSchemaSource);
-}
-
-export { patchManagedCodeGraphDiscovery } from "./code-graph-discovery-patch.ts";
-
-function ensureCodeGraphContextPackagePatches(home: string): void {
-    const environment = { ...process.env, HOME: home };
-    const binary = resolveCodeGraphContextBinary(environment);
-    if (!binary) return;
-
-    const installation = resolveCodeGraphContextInstallation(binary);
-    if (!installation) {
-        throw new Error(`Could not locate the Python package for active CodeGraphContext executable (${binary}).`);
-    }
-
-    const { packageDirectory } = installation;
-    try {
-        patchCodeGraphContextConstants(packageDirectory);
-        patchCodeGraphContextIgnore(packageDirectory);
-        patchCodeGraphContextFalkorDatabase(packageDirectory);
-        patchManagedCodeGraphDiscovery(packageDirectory);
-    } catch (error) {
-        // An incompatible managed package must be actionable rather than
-        // quietly advertising a graph that cannot establish readiness.
-        writeErrorLine(`CodeGraphContext package integration failed (${packageDirectory}): ${errorMessage(error)}`);
-        throw error;
-    }
-}
-
-function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
-    const codeGraphContextDirectory = path.join(options.home, ".codegraphcontext");
-    mkdirSync(codeGraphContextDirectory, { recursive: true });
-    const environmentFile = path.join(codeGraphContextDirectory, ".env");
-    const existingEnvironment = doesFileExist(environmentFile) ? readFileSync(environmentFile, "utf8") : "";
-    const environmentLines = existingEnvironment.split(LINE_SPLIT_PATTERN);
-    let isFound = false;
-    const requiredDirectories = CGC_IGNORE_DIRS.split(",");
-    const updatedLines = environmentLines.map((line) => {
-        if (IGNORE_DIRS_LINE_PATTERN.test(line)) {
-            isFound = true;
-            const existingDirectories = extractIgnoreDirectories(line);
-            const set = new Set(existingDirectories.map((d) => d.trim()).filter(Boolean));
-            for (const d of requiredDirectories) set.add(d.trim());
-            return `IGNORE_DIRS="${Array.from(set).join(",")}"`;
-        }
-        return line;
-    });
-    if (!isFound) {
-        if (updatedLines.length > 0 && updatedLines.at(-1) !== "") {
-            updatedLines.push("");
-        }
-        updatedLines.push(`IGNORE_DIRS="${CGC_IGNORE_DIRS}"`);
-    }
-    const lastLine = updatedLines.at(-1);
-    const nextEnvironment = `${updatedLines.join("\n")}${lastLine === "" ? "" : "\n"}`;
-    if (nextEnvironment !== existingEnvironment) {
-        atomicWriteSync(environmentFile, nextEnvironment);
-    }
-
-    const cgcIgnore = path.join(codeGraphContextDirectory, ".cgcignore");
-    const existingIgnore = doesFileExist(cgcIgnore) ? readFileSync(cgcIgnore, "utf8") : "";
-    const ignoreLines = new Set(existingIgnore.split(LINE_SPLIT_PATTERN));
-    const missing = CGC_GLOBAL_PATTERNS.filter((p) => !ignoreLines.has(p));
-    if (missing.length > 0) {
-        const prefix = existingIgnore.length > 0 && !existingIgnore.endsWith("\n") ? "\n" : "";
-        const header = "# CodeGraphContext universal ignore rules (AutoDev)\n";
-        atomicWriteSync(cgcIgnore, `${existingIgnore}${prefix}${header}${missing.join("\n")}\n`);
-    }
-
-    ensureCodeGraphContextPackagePatches(options.home);
 }
 
 function roots(options: MaterializeOptions): string[] {
@@ -1573,7 +1214,6 @@ export function materializeInstallation(options: MaterializeOptions): void {
     runRulesyncGitignore(options.repositoryRoot);
     ensureGlobalGitExcludes(options);
     ensureGlobalRepomixConfig(options);
-    ensureGlobalCodeGraphContext(options);
     ensureBootstrapScript(options);
     composeAndLinkConfigs(options, source);
     ensureCodexAppMcpServerEnabled(options.codexHome);

@@ -19,13 +19,14 @@ autodev:
     cocoindex-code:
       envVars:
         - HOME
-    codegraphcontext:
+    code-graph:
       approval: approve
       tools:
-        - list_indexed_repositories
-        - find_code
-        - analyze_code_relationships
-        - get_repository_stats
+        - graph_status
+        - find_symbols
+        - find_callers
+        - find_callees
+        - file_dependencies
       envVars:
         - HOME
     xacpx:

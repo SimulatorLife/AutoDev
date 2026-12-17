@@ -163,7 +163,7 @@ const chatgptConversationLookupOutputSchema = z.union([
     conflictingConversationLookupSchema
 ]);
 
-const metricNames = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "cgc", "lsp"] as const;
+const metricNames = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "graph", "lsp"] as const;
 const metricNameSchema = z.enum(metricNames);
 const metricSummarySchema = z
     .object({

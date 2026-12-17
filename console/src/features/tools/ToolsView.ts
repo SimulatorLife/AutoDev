@@ -412,11 +412,11 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                             // The wire name, because that is what a row is identified by and
                             // what the href addresses. The visible text is only the tool's
                             // own name: the Source column directly beside it already reads
-                            // `mcp (codegraphcontext)`, and repeating `mcp__codegraphcontext__`
-                            // in the cell spent 20 of the column's 38 characters on a fact the
-                            // neighbour states. That left the longest name needing 413px in a
-                            // 317px box, cut by 96px, and the cut fell inside the one part
-                            // that distinguishes one row from another.
+                            // `mcp (<server>)`, and repeating `mcp__<server>__` in the cell
+                            // spent about half the column's characters on a fact the
+                            // neighbour states. That left the longest name wider than its
+                            // box, and the cut fell inside the one part that distinguishes
+                            // one row from another.
                             title: qualifiedToolName(tool),
                             dataAttributes: { "data-tool-detail-link": toolId(tool) }
                         },
@@ -529,8 +529,8 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                     : React.createElement("span", { className: MUTED_META_CLASS }, "Not cataloged"),
             meta: {
                 // A short label with a space in it -- "Provider role exposure", "MCP
-                // codegraphcontext" -- held to one line at 110 units it needed 191px for,
-                // so all 25 rows were cut at every width including 1280, and a four-letter
+                // cocoindex-code" -- held to one line at 110 units was wider than its box,
+                // so every row was cut at every width including 1280, and a four-letter
                 // header is invisible to a header-width check. Wrapping costs one extra
                 // line on the widest value and shows the rest whole.
                 align: "prose",

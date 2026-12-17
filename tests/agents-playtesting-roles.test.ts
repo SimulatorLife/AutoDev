@@ -19,7 +19,7 @@ function playtestTools(subagent: RuleSyncSubagent): string[] {
 
 // Source-code-write-capable or delegation-capable MCP servers that neither
 // role may ever be granted; both roles are source-read-only and leaf-only.
-const FORBIDDEN_SERVERS = ["lsp", "cocoindex-code", "codegraphcontext", "playwright", "context7", "xacpx", "github"];
+const FORBIDDEN_SERVERS = ["lsp", "cocoindex-code", "code-graph", "playwright", "context7", "xacpx", "github"];
 
 function assertBoundedPlaytestRole(subagent: RuleSyncSubagent): void {
     assert.equal(subagent.kind, "leaf");

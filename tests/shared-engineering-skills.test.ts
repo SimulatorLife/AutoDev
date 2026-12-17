@@ -65,7 +65,7 @@ test("diagnosing skill requires root-cause evidence and verification of the orig
 test("semantic and language-aware skills do not require a structural graph provider", () => {
     for (const skill of ["ccc", "lsp-mcp-server"]) {
         const body = read(`.rulesync/skills/${skill}/SKILL.md`);
-        assert.doesNotMatch(body, /CodeGraphContext|\bCGC\b|list_indexed_repositories/);
+        assert.doesNotMatch(body, /\bcode-graph\b|find_callers/);
         assert.match(body, /structural (?:code )?analysis|code context graph/i);
         assert.match(body, /when available|when exposed|not required|Neither is required/i);
     }
@@ -75,7 +75,7 @@ test("semantic and language-aware skills do not require a structural graph provi
 
 test("shared navigation selects available capabilities rather than mandating a provider", () => {
     const prompt = read(".rulesync/global/rules/agent-baseline.md");
-    assert.doesNotMatch(prompt, /CodeGraphContext|CocoIndex|list_indexed_repositories|\bCGC\b/);
+    assert.doesNotMatch(prompt, /\bcode-graph\b|CocoIndex|find_callers/);
     assert.match(prompt, /semantic code discovery/i);
     assert.match(prompt, /structural analysis/i);
     assert.match(prompt, /language-aware analysis/i);
@@ -110,7 +110,7 @@ test("orchestration uses the xacpx delegation contract without provider-native s
         "references/xacpx-delegation.md"
     ]) {
         const body = read(root + path);
-        assert.doesNotMatch(body, /multi_agent_v1__|codex-code-mode\.md|CodeGraphContext/);
+        assert.doesNotMatch(body, /multi_agent_v1__|codex-code-mode\.md|\bcode-graph\b/);
     }
     const delegation = read(root + "references/xacpx-delegation.md");
     assert.match(delegation, /delegate_request/);

@@ -57,7 +57,6 @@ import { z } from "zod";
 import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
-import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
 import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
@@ -66,7 +65,7 @@ import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
     MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,
-    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_PLAYWRIGHT,
@@ -111,6 +110,7 @@ import {
     isXacpxUnavailableText
 } from "./chatgpt-backend-pool-offline-xacpx.ts";
 import {
+    connectCodeGraphInMemoryBackend,
     connectCommandsInMemoryBackend,
     connectRemotePooledBackend,
     connectStdioPooledBackend,
@@ -125,6 +125,7 @@ import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import { chatgptGoalMutationOutputSchema, type ChatgptGoalScope, GOAL_CONTINUE_TOOL, goalBindingDigests } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
+import type { CodeGraphService } from "./code-graph-service.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import {
@@ -541,20 +542,9 @@ export interface ChatgptBackendPoolOptions {
   */
     readonly commandsScheduler?: CommandScheduler;
     /**
-  Schedule graph refresh only for an authorized workspace tool call.
+  One structural code-graph service for every `code-graph` frontend in the serving gateway.
   */
-    readonly ensureCodeGraphWorkspace?: (workspace: string, signal?: AbortSignal) => Promise<void>;
-    /**
-  A production graph query holds this lease until all backend reads settle.
-  */
-    readonly acquireCodeGraphReadLease?: (
-        workspace: string,
-        signal?: AbortSignal
-    ) => Promise<{
-        readonly summary: { readonly files: number };
-        verifyCurrent(): Promise<void>;
-        release(): void;
-    }>;
+    readonly codeGraph?: CodeGraphService;
     /**
   Ensure the unsandboxed host `ccc run-daemon` is listening before starting or calling a Seatbelt-confined CocoIndex backend.
   */
@@ -928,8 +918,7 @@ class PooledBackendController {
   */
     private readonly hostedCommandTasks = new Map<string, string>();
     private readonly hostedCommandCreations = new Map<string, Promise<HostedCommandCreationOutcome>>();
-    private readonly ensureCodeGraphWorkspace: ChatgptBackendPoolOptions["ensureCodeGraphWorkspace"];
-    private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
+    private readonly codeGraph: ChatgptBackendPoolOptions["codeGraph"];
     private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
 
     private live: LiveBackend | null = null;
@@ -986,8 +975,7 @@ class PooledBackendController {
         this.chatgptSessions = this.name.startsWith("local.") ? undefined : options.chatgptSessions;
         this.codexHome = options.codexHome;
         this.goals = options.admission?.workspaceControl?.goals;
-        this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
-        this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
+        this.codeGraph = options.codeGraph;
         this.ensureCocoIndexDaemon = options.ensureCocoIndexDaemon;
         this.resolveSession = resolveSession;
     }
@@ -1684,6 +1672,9 @@ class PooledBackendController {
         }
 
         const childEnvironment = await this.buildLocalChildEnv();
+        if (this.spec.server === MCP_SERVER_CODE_GRAPH && this.codeGraph) {
+            return connectCodeGraphInMemoryBackend(transportHost, this.spec.cwd, this.codeGraph, this.allowed);
+        }
         if (this.spec.server === MCP_SERVER_COMMANDS && this.commandsScheduler) {
             return connectCommandsInMemoryBackend(
                 transportHost,
@@ -2574,18 +2565,6 @@ controller; never relay resource operations to arbitrary backends.
             await this.recordDeniedToolCall(correlation, conversation, toolName, parameters);
             return errorResponse(id, "Tool is not enabled for this role");
         }
-        let forwardedParameters = parameters;
-        const graphWorkspace = this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_CODEGRAPHCONTEXT ? this.spec.cwd : undefined;
-        if (graphWorkspace !== undefined) {
-            try {
-                forwardedParameters = {
-                    ...parameters,
-                    arguments: scopedCodeGraphArguments(graphWorkspace, toolName, parameters?.arguments)
-                };
-            } catch (error) {
-                return errorResponse(id, error instanceof Error ? error.message : "Invalid graph scope", -32_602);
-            }
-        }
         if (owner === null && parameters?.task !== undefined) {
             return errorResponse(id, TASK_OWNER_REQUIRED);
         }
@@ -2608,8 +2587,6 @@ controller; never relay resource operations to arbitrary backends.
                     id,
                     toolName,
                     parameters,
-                    forwardedParameters,
-                    graphWorkspace,
                     sessionId,
                     owner,
                     signal,
@@ -2795,8 +2772,6 @@ changes the tool reply.
         readonly id: JsonRpcId;
         readonly toolName: string;
         readonly parameters: JsonRecord | null;
-        readonly forwardedParameters: JsonRecord | null;
-        readonly graphWorkspace: string | undefined;
         readonly sessionId: string | null;
         readonly owner: string | null;
         readonly signal: AbortSignal | undefined;
@@ -2806,102 +2781,58 @@ changes the tool reply.
         readonly isGoalMutation: boolean;
         readonly isGoalControlBackend: boolean;
     }): Promise<{ response: JsonRecord; outcome: ToolCallOutcome }> {
-        const {
-            id,
-            toolName,
-            parameters,
-            forwardedParameters,
-            graphWorkspace,
-            sessionId,
-            owner,
-            signal,
-            invocation,
-            goalCommand,
-            changeCapture,
-            isGoalMutation,
-            isGoalControlBackend
-        } = options;
+        const { id, toolName, parameters, sessionId, owner, signal, invocation, goalCommand, changeCapture, isGoalMutation, isGoalControlBackend } =
+            options;
         const startedAt = performance.now();
-        let graphLease: Awaited<ReturnType<NonNullable<ChatgptBackendPoolOptions["acquireCodeGraphReadLease"]>>> | undefined;
-        let shouldRecoverGraph = false;
-        try {
-            if (graphWorkspace !== undefined) graphLease = await this.acquireCodeGraphReadLease?.(graphWorkspace, signal);
-            if (this.spec.kind === "stdio" && this.spec.command === "/usr/bin/sandbox-exec" && this.spec.server === MCP_SERVER_COCOINDEX) {
-                await this.ensureCocoIndexDaemon?.();
-            }
-            let backend: LiveBackend;
-            try {
-                backend = await this.ensureStarted();
-            } catch (startupError) {
-                const message = errorMessage(startupError);
-                const offline = this.offlineXacpxStartupResponse(id, toolName, parameters, message);
-                if (offline) {
-                    return { response: offline, outcome: { status: "ok" } };
-                }
-                throw startupError;
-            }
-            if (graphWorkspace !== undefined) {
-                await this.preflightCodeGraphWorkspace(
-                    backend,
-                    { workspace: graphWorkspace, expectedFiles: graphLease?.summary.files },
-                    toolName,
-                    id,
-                    sessionId,
-                    owner,
-                    signal
-                );
-            }
-            const sendToolCall = (targetBackend: LiveBackend): Promise<JsonRecord> =>
-                this.sendRawRequest(
-                    targetBackend,
-                    TOOL_CALL_METHOD,
-                    forwardedParameters,
-                    id,
-                    sessionId,
-                    this.effectiveToolCallTimeoutMs(targetBackend, parameters, toolName),
-                    owner,
-                    signal,
-                    undefined,
-                    invocation,
-                    goalCommand,
-                    changeCapture ?? undefined
-                );
-            let response =
-                (await this.dispatchHostedCommand({
-                    startedAt,
-                    backend,
-                    toolName,
-                    parameters: forwardedParameters,
-                    id,
-                    sessionId,
-                    owner,
-                    signal,
-                    invocation,
-                    ...(goalCommand && { goalCommand }),
-                    ...(changeCapture && { changeCapture })
-                })) ?? (await sendToolCall(backend));
-            response = await this.retryAfterXacpxGenerationLost(response, backend, sendToolCall, signal);
-            response = this.offlineXacpxUnavailableResponse(response, id, toolName, parameters);
-            this.verifyCodeGraphToolResponse(graphWorkspace, toolName, response, graphLease);
-            await graphLease?.verifyCurrent();
-            return {
-                response,
-                outcome: this.toolCallOutcome(toolName, parameters, response, isGoalMutation, isGoalControlBackend)
-            };
-        } catch (error) {
-            shouldRecoverGraph = true;
-            throw error;
-        } finally {
-            graphLease?.release();
-            if (shouldRecoverGraph && graphWorkspace !== undefined && !signal?.aborted) {
-                try {
-                    await this.ensureCodeGraphWorkspace?.(graphWorkspace, signal);
-                } catch {
-                    // Recovery scheduling must not replace the original graph error.
-                    if (!signal?.aborted) process.stderr.write("CodeGraphContext recovery scheduling failed.\n");
-                }
-            }
+        if (this.spec.kind === "stdio" && this.spec.command === "/usr/bin/sandbox-exec" && this.spec.server === MCP_SERVER_COCOINDEX) {
+            await this.ensureCocoIndexDaemon?.();
         }
+        let backend: LiveBackend;
+        try {
+            backend = await this.ensureStarted();
+        } catch (startupError) {
+            const message = errorMessage(startupError);
+            const offline = this.offlineXacpxStartupResponse(id, toolName, parameters, message);
+            if (offline) {
+                return { response: offline, outcome: { status: "ok" } };
+            }
+            throw startupError;
+        }
+        const sendToolCall = (targetBackend: LiveBackend): Promise<JsonRecord> =>
+            this.sendRawRequest(
+                targetBackend,
+                TOOL_CALL_METHOD,
+                parameters,
+                id,
+                sessionId,
+                this.effectiveToolCallTimeoutMs(targetBackend, parameters, toolName),
+                owner,
+                signal,
+                undefined,
+                invocation,
+                goalCommand,
+                changeCapture ?? undefined
+            );
+        let response =
+            (await this.dispatchHostedCommand({
+                startedAt,
+                backend,
+                toolName,
+                parameters,
+                id,
+                sessionId,
+                owner,
+                signal,
+                invocation,
+                ...(goalCommand && { goalCommand }),
+                ...(changeCapture && { changeCapture })
+            })) ?? (await sendToolCall(backend));
+        response = await this.retryAfterXacpxGenerationLost(response, backend, sendToolCall, signal);
+        response = this.offlineXacpxUnavailableResponse(response, id, toolName, parameters);
+        return {
+            response,
+            outcome: this.toolCallOutcome(toolName, parameters, response, isGoalMutation, isGoalControlBackend)
+        };
     }
 
     private dispatchHostedCommand(
@@ -2944,39 +2875,6 @@ changes the tool reply.
     private offlineXacpxStartupResponse(id: JsonRpcId, toolName: string, parameters: JsonRecord | null, message: string): JsonRecord | null {
         if (this.spec.kind !== "stdio" || this.spec.server !== MCP_SERVER_XACPX || !isXacpxUnavailableText(message)) return null;
         return buildOfflineXacpxReadOnlyResponse(id, toolName, parameters?.arguments, { ...this.gatewayEnv, ...this.spec.env }, message);
-    }
-
-    private async preflightCodeGraphWorkspace(
-        backend: LiveBackend,
-        graph: { readonly workspace: string; readonly expectedFiles: number | undefined },
-        toolName: string,
-        id: JsonRpcId,
-        sessionId: string | null,
-        owner: string | null,
-        signal: AbortSignal | undefined
-    ): Promise<void> {
-        const preflight = (name: string): Promise<JsonRecord> =>
-            this.sendRawRequest(
-                backend,
-                TOOL_CALL_METHOD,
-                {
-                    name,
-                    arguments: scopedCodeGraphArguments(graph.workspace, name, {})
-                },
-                id,
-                sessionId,
-                this.toolCallTimeoutMs,
-                owner,
-                signal
-            );
-        if (toolName !== "list_indexed_repositories") {
-            const listing = await preflight("list_indexed_repositories");
-            if (listing.error || !didVerifyCodeGraphWorkspaceListing(graph.workspace, listing.result))
-                throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
-        }
-        if (toolName === "get_repository_stats") return;
-        const stats = await preflight("get_repository_stats");
-        verifyCodeGraphWorkspaceStats(graph.workspace, stats.result, graph.expectedFiles);
     }
 
     private effectiveToolCallTimeoutMs(targetBackend: LiveBackend, parameters: JsonRecord | null, toolName: string): number {
@@ -3029,21 +2927,6 @@ changes the tool reply.
             "Router has no live XACPX worker generation"
         );
         return offline ?? response;
-    }
-
-    private verifyCodeGraphToolResponse(
-        graphWorkspace: string | undefined,
-        toolName: string,
-        response: JsonRecord,
-        graphLease: Awaited<ReturnType<NonNullable<ChatgptBackendPoolOptions["acquireCodeGraphReadLease"]>>> | undefined
-    ): void {
-        if (graphWorkspace === undefined) return;
-        if (toolName === "list_indexed_repositories") {
-            const listed = didVerifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
-            if (graphLease && !listed) throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
-        } else if (toolName === "get_repository_stats") {
-            verifyCodeGraphWorkspaceStats(graphWorkspace, response.result, graphLease?.summary.files);
-        }
     }
 
     private toolCallOutcome(

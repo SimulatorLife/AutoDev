@@ -8,7 +8,7 @@ document, so a keyboard user crosses the same fourteen links on every page
 before reaching anything the page actually offers. Measured across eight
 routes it is fourteen tab stops on all of them, and on the sparser pages that
 is most of the page: `/mcps` has twenty-two focusable elements in total and
-only eight inside `<main>`, `/tools/find_code` twenty-three and nine, `/memory`
+only eight inside `<main>`, `/tools/find_symbols` twenty-three and nine, `/memory`
 twenty-nine and fifteen.
 
 The link is visually hidden until it takes focus, then reveals itself over the

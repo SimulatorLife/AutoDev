@@ -630,7 +630,7 @@ test("canonical .rulesync/permissions.jsonc derives reviewed ChatGPT MCP permiss
     assert.deepEqual([...summary.deniedServers].sort(compareStrings), ["playtest", "playwright"]);
     assert.deepEqual(summary.allowedTools, {
         "cocoindex-code": ["search"],
-        codegraphcontext: ["list_indexed_repositories", "find_code", "analyze_code_relationships", "get_repository_stats"]
+        "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
     });
 });
 

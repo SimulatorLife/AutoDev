@@ -684,12 +684,6 @@ test("platform host and installation primitives are Runtime-owned behind package
             exportTarget: "./src/platform/runtime-reconciliation.ts"
         },
         {
-            name: "code-graph-ensure",
-            runtimePath: "runtime/src/platform/code-graph-ensure.ts",
-            legacyPath: "src/platform/code-graph-ensure.ts",
-            exportTarget: "./src/platform/code-graph-ensure.ts"
-        },
-        {
             name: "router-ensure",
             runtimePath: "runtime/src/platform/router-ensure.ts",
             legacyPath: "src/platform/router-ensure.ts",

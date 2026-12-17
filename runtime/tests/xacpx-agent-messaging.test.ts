@@ -55,16 +55,10 @@ async function spawnWorker(
 /**
  * The peer messages one worker reports to its coordinator.
  */
-async function workerMessages(
-    socketPath: string,
-    coordinatorSession: string,
-    workerSession: string
-): Promise<Array<Record<string, unknown>>> {
-    const agents = await rpcOk<Array<{ handle: string; messages?: Array<Record<string, unknown>> }>>(
-        socketPath,
-        "agent.list",
-        { coordinatorSession }
-    );
+async function workerMessages(socketPath: string, coordinatorSession: string, workerSession: string): Promise<Array<Record<string, unknown>>> {
+    const agents = await rpcOk<Array<{ handle: string; messages?: Array<Record<string, unknown>> }>>(socketPath, "agent.list", {
+        coordinatorSession
+    });
     return agents.find((agent) => agent.handle === workerSession)?.messages ?? [];
 }
 

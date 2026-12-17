@@ -245,7 +245,7 @@ export interface SessionInvestigation {
     readonly repeatedSearches: number;
     readonly context: {
         readonly ccc: number;
-        readonly cgc: number;
+        readonly graph: number;
         readonly lsp: number;
     };
 }
@@ -940,7 +940,7 @@ const sessionInvestigationSchema = z.object({
     repeatedSearches: finiteNumberSchema,
     context: z.object({
         ccc: finiteNumberSchema,
-        cgc: finiteNumberSchema,
+        graph: finiteNumberSchema,
         lsp: finiteNumberSchema
     })
 });

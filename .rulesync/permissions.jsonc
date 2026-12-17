@@ -21,7 +21,6 @@
       // CLIs (should only be invoked via MCPs)
       "ccc *": "deny",
       "aws *": "deny",
-      "cgc *": "deny",
       "gh *": "deny",
       // Destructive system commands
       "sudo *": "deny",
@@ -100,7 +99,6 @@
       "~/.docker/**": "allow",
       "~/.xacpx/**": "allow",
       "~/.cocoindex_code/**": "allow",
-      "~/.codegraphcontext/**": "allow",
       "~/.playwright-mcp/**": "allow",
       "~/.ssh/**": "deny",
       "~/.gnupg/**": "deny",
@@ -122,16 +120,19 @@
     "mcp__cocoindex-code__search": {
       "*": "allow"
     },
-    "mcp__codegraphcontext__list_indexed_repositories": {
+    "mcp__code-graph__graph_status": {
       "*": "allow"
     },
-    "mcp__codegraphcontext__find_code": {
+    "mcp__code-graph__find_symbols": {
       "*": "allow"
     },
-    "mcp__codegraphcontext__analyze_code_relationships": {
+    "mcp__code-graph__find_callers": {
       "*": "allow"
     },
-    "mcp__codegraphcontext__get_repository_stats": {
+    "mcp__code-graph__find_callees": {
+      "*": "allow"
+    },
+    "mcp__code-graph__file_dependencies": {
       "*": "allow"
     },
     "mcp__lsp": {

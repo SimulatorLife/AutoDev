@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -7,28 +7,24 @@ import test, { type TestContext } from "node:test";
 import {
     checkAntigravity,
     checkCocoIndex,
-    checkCodeGraphContext,
+    checkCodeGraphEngine,
     checkGitHubMcpServer,
     checkPlaywrightChromium,
     type DependencyDependencies,
     type DependencyOptions,
     installAntigravity,
     installCocoIndex,
-    installCodeGraphContext,
     installGitHubMcpServer,
     installPlaywrightChromium,
     installPythonLanguageServer,
     resolveDependencyOptions
 } from "@simulatorlife/autodev-runtime/platform/dependencies";
-import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 
 function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions {
     return {
         cocoindexPackage: "cocoindex-code[full]==0.2.41",
-        codegraphcontextPackage: "codegraphcontext==0.6.13",
         pythonLanguageServerPackage: "python-lsp-server==1.15.0",
         skipCocoIndex: false,
-        skipCodeGraphContext: false,
         skipLanguageServer: false,
         skipPipx: false,
         skipAntigravity: false,
@@ -42,7 +38,6 @@ function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions 
 function dependencies(overrides: Partial<DependencyDependencies> = {}): DependencyDependencies {
     return {
         commandPath: () => null,
-        codeGraphContextBinary: () => null,
         capture: () => null,
         run: () => 0,
         fileExists: () => false,
@@ -68,23 +63,18 @@ test("dependency options read the installer skip switches", () => {
     assert.deepEqual(
         resolveDependencyOptions({
             AUTODEV_SKIP_COCOINDEX_INSTALL: "1",
-            AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL: "1",
             AUTODEV_SKIP_LSP_INSTALL: "1",
             AUTODEV_SKIP_PIPX_INSTALL: "1",
             AUTODEV_SKIP_AGY_INSTALL: "1",
             AUTODEV_UPDATE_AGY: "1",
             AUTODEV_SKIP_GITHUB_MCP_INSTALL: "1",
-            AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL: "1",
-            AUTODEV_CODEGRAPHCONTEXT_BIN: "/custom/codegraphcontext"
+            AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL: "1"
         }),
         {
             cocoindexPackage: "cocoindex-code[full]==0.2.41",
-            codegraphcontextPackage: "codegraphcontext==0.6.13",
             pythonLanguageServerPackage: "python-lsp-server==1.15.0",
             skipCocoIndex: true,
-            skipCodeGraphContext: true,
             skipLanguageServer: true,
-            codegraphcontextBin: "/custom/codegraphcontext",
             skipPipx: true,
             skipAntigravity: true,
             updateAntigravity: true,
@@ -179,187 +169,16 @@ test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {
     ]);
 });
 
-test("CodeGraphContext installation uses typed pipx and respects skip and bin override", (t) => {
-    const { binary, venvPython } = codeGraphFixture(t);
-    assert.equal(installCodeGraphContext(options({ skipCodeGraphContext: true }), dependencies()), 0);
-    assert.equal(
-        installCodeGraphContext(
-            options({ codegraphcontextBin: "/opt/bin/codegraphcontext" }),
-            dependencies({ fileExists: (f) => f === "/opt/bin/codegraphcontext" })
-        ),
-        0
-    );
-    assert.throws(
-        () => installCodeGraphContext(options({ codegraphcontextBin: "/missing/codegraphcontext" }), dependencies({ fileExists: () => false })),
-        /missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN/
-    );
-    let isPipx = false;
-    let isInstalled = false;
-    const calls: string[][] = [];
-    const result = installCodeGraphContext(
-        options(),
-        dependencies({
-            codeGraphContextBinary: () => (isInstalled ? binary : null),
-            capture: (command) => (command === venvPython ? "0.6.13" : null),
-            commandPath: (command) =>
-                command === "brew"
-                    ? "/opt/homebrew/bin/brew"
-                    : command === "pipx" && isPipx
-                      ? "/opt/homebrew/bin/pipx"
-                      : command === "codegraphcontext"
-                        ? "/usr/local/bin/codegraphcontext"
-                        : null,
-            run: (command, arguments_) => {
-                calls.push([command, ...arguments_]);
-                if (command === "brew" || command.endsWith("/brew")) isPipx = true;
-                if (arguments_.includes("codegraphcontext==0.6.13")) isInstalled = true;
-                return 0;
-            }
-        })
-    );
-    assert.equal(result, 0);
-    assert.deepEqual(calls, [
-        ["/opt/homebrew/bin/brew", "install", "pipx"],
-        ["/opt/homebrew/bin/pipx", "ensurepath"],
-        ["/opt/homebrew/bin/pipx", "install", "--upgrade", "codegraphcontext==0.6.13"]
-    ]);
-});
-
-function codeGraphFixture(t: TestContext) {
-    // The installer resolves the executable it runs, so the fixture has to
-    // describe the physical paths a resolved executable points at.
-    const temporary = mkdtempSync(join(tmpdir(), "autodev-cgc-pipx-home-"));
-    const base = realpathSync(temporary);
-    t.after(() => rmSync(base, { recursive: true, force: true }));
-
-    const pipxHome = join(base, "pipx");
-    const venv = join(pipxHome, "venvs", "codegraphcontext");
-    const scripts = join(venv, "bin");
-    const packageDirectory = join(venv, "lib", "python3.13", "site-packages", "codegraphcontext");
-    const binaryDirectory = join(base, "bin");
-    mkdirSync(packageDirectory, { recursive: true });
-    mkdirSync(scripts, { recursive: true });
-    mkdirSync(binaryDirectory);
-    const venvBinary = join(scripts, "codegraphcontext");
-    const venvPython = join(scripts, "python");
-    const binary = join(binaryDirectory, "codegraphcontext");
-    writeFileSync(venvBinary, "", { mode: 0o755 });
-    writeFileSync(venvPython, "");
-    symlinkSync(venvBinary, binary);
-
-    return { binary, venvPython, pipxHome, binaryDirectory };
-}
-
-test("an existing CodeGraphContext install is reconciled in the venv backing its executable", (t) => {
-    const { binary, venvPython, pipxHome, binaryDirectory } = codeGraphFixture(t);
-    let installedVersion = "0.6.14";
-    const calls: string[][] = [];
-    const result = installCodeGraphContext(
-        options(),
-        dependencies({
-            commandPath: (command) => (command === "pipx" ? "/opt/homebrew/bin/pipx" : null),
-            codeGraphContextBinary: () => binary,
-            capture: (command, arguments_) => (command === venvPython && arguments_.includes("-I") ? installedVersion : null),
-            run: (command, arguments_, environment) => {
-                calls.push([command, ...arguments_]);
-                assert.equal(environment?.PIPX_HOME, pipxHome);
-                assert.equal(environment?.PIPX_BIN_DIR, binaryDirectory);
-                installedVersion = "0.6.13";
-                return 0;
-            }
-        })
-    );
-    assert.equal(result, 0);
-    assert.deepEqual(calls, [["/opt/homebrew/bin/pipx", "install", "--upgrade", "codegraphcontext==0.6.13"]]);
-});
-
-test("a successful pipx reconciliation must leave the pinned CodeGraphContext version active", (t) => {
-    const { binary, venvPython } = codeGraphFixture(t);
-    assert.throws(
-        () =>
-            installCodeGraphContext(
-                options(),
-                dependencies({
-                    commandPath: (command) => (command === "pipx" ? "/opt/bin/pipx" : null),
-                    codeGraphContextBinary: () => binary,
-                    capture: (command, arguments_) => (command === venvPython && arguments_.includes("-I") ? "0.6.14" : null),
-                    run: () => 0
-                })
-            ),
-        /did not reach pinned version 0.6.13 after pipx installation/
-    );
-});
-
-test("an existing CodeGraphContext install at the pinned version is left in place", (t) => {
-    const { binary, venvPython } = codeGraphFixture(t);
-    const result = installCodeGraphContext(
-        options(),
-        dependencies({
-            commandPath: (command) => (command === "pipx" ? "/opt/bin/pipx" : null),
-            codeGraphContextBinary: () => binary,
-            capture: (command, arguments_) => (command === venvPython && arguments_.includes("-I") ? "0.6.13" : null),
-            run: () => assert.fail("a pinned installation should not be reinstalled")
-        })
-    );
-    assert.equal(result, 0);
-});
-
-test("macOS CodeGraphContext installation provisions FalkorDB's OpenMP runtime before pipx", (t) => {
-    const { binary, venvPython } = codeGraphFixture(t);
-    const calls: string[][] = [];
-    let isLibompInstalled = false;
-    let isCodeGraphInstalled = false;
-    const fixture = dependencies({
-        platform: "darwin",
-        commandPath: (command) => {
-            if (command === "brew") return "/opt/homebrew/bin/brew";
-            if (command === "pipx") return "/opt/homebrew/bin/pipx";
-            return null;
-        },
-        codeGraphContextBinary: () => (isCodeGraphInstalled ? binary : null),
-        capture: (command, arguments_) => {
-            if (isLibompInstalled && arguments_.join(" ") === "list --versions libomp") return "libomp 22.0.0";
-            if (isCodeGraphInstalled && command === venvPython && arguments_.includes("-I")) {
-                return "0.6.13";
-            }
-            return null;
-        },
-        run: (command, arguments_) => {
-            calls.push([command, ...arguments_]);
-            if (arguments_.join(" ") === "install libomp") isLibompInstalled = true;
-            if (arguments_.includes("codegraphcontext==0.6.13")) isCodeGraphInstalled = true;
-            return 0;
-        }
-    });
-    assert.equal(installCodeGraphContext(options(), fixture), 0);
-    assert.deepEqual(calls, [
-        ["/opt/homebrew/bin/brew", "install", "libomp"],
-        ["/opt/homebrew/bin/pipx", "install", "--upgrade", "codegraphcontext==0.6.13"]
-    ]);
-    assert.equal(installCodeGraphContext(options(), fixture), 0);
-    assert.equal(calls.length, 2, "existing dependencies must not be reinstalled");
-    isLibompInstalled = false;
-    assert.equal(installCodeGraphContext(options(), fixture), 0);
-    assert.deepEqual(calls[2], ["/opt/homebrew/bin/brew", "install", "libomp"]);
-    isLibompInstalled = false;
-    assert.equal(installCodeGraphContext(options(), { ...fixture, run: () => 7 }), 7);
-});
-
-test("macOS native installs replace a non-Apple clang from PATH", (t) => {
-    const { binary, venvPython } = codeGraphFixture(t);
-    let isInstalled = false;
+test("macOS native installs replace a non-Apple clang from PATH", () => {
     let installEnvironment: NodeJS.ProcessEnv | undefined;
-    const result = installCodeGraphContext(
+    const result = installCocoIndex(
         options(),
         dependencies({
-            codeGraphContextBinary: () => (isInstalled ? binary : null),
             commandPath: (command) =>
                 command === "pipx" ? "/opt/homebrew/bin/pipx" : command === "clang" ? "/opt/homebrew/opt/llvm/bin/clang" : null,
-            capture: (command) =>
-                command === venvPython ? "0.6.13" : command === "/opt/homebrew/opt/llvm/bin/clang" ? "Homebrew clang version 18" : null,
+            capture: (command) => (command === "/opt/homebrew/opt/llvm/bin/clang" ? "Homebrew clang version 18" : null),
             run: (_command, _arguments, environment) => {
                 installEnvironment = environment;
-                isInstalled = true;
                 return 0;
             },
             fileExists: (filePath) => filePath === "/usr/bin/clang" || filePath === "/usr/bin/clang++",
@@ -394,42 +213,20 @@ test("Python language-server installation falls back to python user installs whe
     ]);
 });
 
-test("dependency checks honor explicit skips and fail closed when tools are missing", () => {
+test("the CocoIndex check honors an explicit skip and fails closed when the tool is missing", () => {
     assert.equal(checkCocoIndex(options({ skipCocoIndex: true }), emptyEnvironment()), 0);
     assert.equal(checkCocoIndex(options(), emptyEnvironment()), 1);
-    assert.equal(checkCodeGraphContext(options({ skipCodeGraphContext: true }), dependencies()), 0);
-    assert.equal(checkCodeGraphContext(options(), dependencies(), emptyEnvironment()), 1);
-    assert.equal(checkCodeGraphContext(options({ codegraphcontextBin: "/custom/cgc" }), dependencies({ fileExists: (f) => f === "/custom/cgc" })), 0);
-    assert.equal(checkCodeGraphContext(options({ codegraphcontextBin: "/missing/cgc" }), dependencies({ fileExists: () => false })), 1);
 });
 
-test("CodeGraphContext resolution ignores ambient PATH and honors pipx location and explicit overrides", (t) => {
-    const base = mkdtempSync(join(tmpdir(), "autodev-cgc-resolution-"));
-    t.after(() => rmSync(base, { recursive: true, force: true }));
-
-    const home = join(base, "home");
-    const globalBin = join(base, "global", "bin");
-    mkdirSync(globalBin, { recursive: true });
-    const globalBinary = join(globalBin, "codegraphcontext");
-    writeFileSync(
-        globalBinary,
-        `#!/bin/sh
-exit 0
-`,
-        { mode: 0o755 }
-    );
-
-    assert.equal(resolveCodeGraphContextBinary({ HOME: home, PATH: globalBin }), null);
-
-    const pipxBin = join(base, "pipx", "bin");
-    mkdirSync(pipxBin, { recursive: true });
-    const pipxBinary = join(pipxBin, "codegraphcontext");
-    writeFileSync(pipxBinary, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    assert.equal(resolveCodeGraphContextBinary({ HOME: home, PIPX_BIN_DIR: pipxBin, PATH: globalBin }), pipxBinary);
-    assert.equal(resolveCodeGraphContextBinary({ AUTODEV_CODEGRAPHCONTEXT_BIN: globalBinary, HOME: home, PATH: globalBin }), globalBinary);
+test("the code graph check loads the native parser backend the Runtime's pnpm install provides", (t) => {
+    const lines = captureOutput(t);
+    const status = checkCodeGraphEngine();
+    t.mock.restoreAll();
+    assert.equal(status, 0);
+    assert.deepEqual(lines, ["ok code graph native parser backend\n"]);
 });
 
-test("the dependency checks find the pipx installs the MCP launcher finds", () => {
+test("the CocoIndex check finds the pipx install the MCP launcher finds", () => {
     // pipx installs into `~/.local/bin`, which a shell profile puts on PATH and
     // a bare process does not. The checks used to look at PATH alone, so they
     // reported an installed tool as missing on a machine where the launcher
@@ -437,11 +234,8 @@ test("the dependency checks find the pipx installs the MCP launcher finds", () =
     const home = mkdtempSync(join(tmpdir(), "autodev-deps-home-"));
     const bin = join(home, ".local", "bin");
     mkdirSync(bin, { recursive: true });
-    for (const command of ["codegraphcontext", "ccc"]) {
-        writeFileSync(join(bin, command), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    }
+    writeFileSync(join(bin, "ccc"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const environment: NodeJS.ProcessEnv = { PATH: "", HOME: home };
-    assert.equal(checkCodeGraphContext(options(), dependencies(), environment), 0);
     assert.equal(checkCocoIndex(options(), environment), 0);
     rmSync(home, { recursive: true, force: true });
 });

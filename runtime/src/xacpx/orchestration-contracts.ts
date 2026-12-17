@@ -105,11 +105,7 @@ message whose outcome the coordinator can observe later.
 */
 export const xacpxAgentMessageStatusSchema = z.enum(["queued", "delivering", "completed", "failed", "cancelled"]);
 export type XacpxAgentMessageStatus = z.infer<typeof xacpxAgentMessageStatusSchema>;
-export const TERMINAL_XACPX_AGENT_MESSAGE_STATES: ReadonlySet<XacpxAgentMessageStatus> = new Set([
-    "completed",
-    "failed",
-    "cancelled"
-]);
+export const TERMINAL_XACPX_AGENT_MESSAGE_STATES: ReadonlySet<XacpxAgentMessageStatus> = new Set(["completed", "failed", "cancelled"]);
 
 /**
 The delivery mode one admitted message carries. `queue` never cancels the

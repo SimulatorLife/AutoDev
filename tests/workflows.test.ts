@@ -417,11 +417,10 @@ RAW_COMMENT="$(
 
 test("Gates provisions host test dependencies even when an independent check fails", async () => {
     const workflow = await readWorkflow("gates.yml");
-    for (const id of ["setup-uv", "install-chromium", "install-codegraphcontext"]) {
+    for (const id of ["setup-uv", "install-chromium"]) {
         assert.ok(workflow.includes("id: " + id + "\n              if: ${{ !cancelled() && steps.install.outcome == 'success' }}"));
         assert.ok(workflow.includes("steps." + id + ".outcome == 'success'"));
     }
-    assert.match(workflow, /run: node runtime\/src\/platform\/dependencies\.ts install-codegraphcontext/u);
 });
 
 test("AutoDev CI makes workspace-owned workflow and shell validation mandatory", async () => {

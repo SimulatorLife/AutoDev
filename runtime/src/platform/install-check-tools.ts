@@ -18,12 +18,11 @@ import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { antigravitySkillsStatus, missingAntigravityPermissions } from "./antigravity-settings.ts";
 import { claudeCodeHeadersHelperCommand, claudeCodeTelemetryDrift } from "./claude-code-telemetry.ts";
 import { claudeDesktopMcpCheck } from "./claude-desktop-mcp.ts";
-import { checkCodeGraphDatabase } from "./code-graph-ensure.ts";
 import { commandCatalogueApproval, pendingCommandCatalogueMessage } from "./command-catalogue-approval.ts";
 import {
     checkAntigravity,
     checkCocoIndex,
-    checkCodeGraphContext,
+    checkCodeGraphEngine,
     checkGitHubMcpServer,
     checkPlaywrightChromium,
     checkPythonLanguageServer,
@@ -185,7 +184,7 @@ export function checkManagedToolchain(paths: RunInstallPaths, failures: { value:
 export function checkDependencies(paths: RunInstallPaths, failures: { value: number }): void {
     const options = resolveDependencyOptions(process.env);
     if (checkCocoIndex(options) !== 0) failures.value = 1;
-    if (checkCodeGraphContext(options) !== 0) failures.value = 1;
+    if (checkCodeGraphEngine() !== 0) failures.value = 1;
     if (checkPythonLanguageServer(options) !== 0) failures.value = 1;
     if (checkGitHubMcpServer(options) !== 0) failures.value = 1;
     if (checkPlaywrightChromium(options) !== 0) failures.value = 1;
@@ -196,13 +195,4 @@ export function checkDependencies(paths: RunInstallPaths, failures: { value: num
         }) !== 0
     )
         failures.value = 1;
-    // The graph database is the other half of the CodeGraphContext dependency:
-    // the executable being installed says nothing about whether the server can
-    // reach the graph it answers queries from. Without this the only symptom is
-    // an MCP client reporting "Connection closed", which names no cause.
-    //
-    // A host that has declined the CodeGraphContext dependency is not asked
-    // about its database: the executable check already reported the absence,
-    // and a database that was never installed is not a second missing thing.
-    if (!options.skipCodeGraphContext && checkCodeGraphDatabase(process.env, paths.repositoryRoot) !== 0) failures.value = 1;
 }

@@ -11,7 +11,7 @@ const MCP_ORDER: Record<string, number> = {
     filesystem: 0,
     lsp: 1,
     "cocoindex-code": 2,
-    codegraphcontext: 3,
+    "code-graph": 3,
     playwright: 4,
     openaiDeveloperDocs: 5,
     context7: 6,

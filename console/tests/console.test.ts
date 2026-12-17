@@ -758,7 +758,7 @@ test("the shell lets a keyboard user reach the page body without walking the nav
     // the same fourteen tab stops sat in front of every page. Measured in headless
     // Chromium across eight routes: fourteen before `<main>` on all of them, and on
     // the sparser pages most of the page -- `/mcps` has 22 focusable elements in
-    // total and 8 inside `<main>`, `/tools/find_code` 23 and 9, `/memory` 29 and 15.
+    // total and 8 inside `<main>`, `/tools/find_symbols` 23 and 9, `/memory` 29 and 15.
     //
     // Four things have to hold together, and each is a separate way for a skip
     // link to be useless: it must come first in the tab order rather than after the
@@ -987,10 +987,10 @@ test("the Tools summary row counts one collection once, not twice", () => {
 test("the Tools cell does not repeat the server name its own Source column states", () => {
     // The catalog carries `source`, `server` and `name` separately and the cell
     // printed the joined `mcp__<server>__<name>` form beside a Source column
-    // already reading `mcp (codegraphcontext)`. Twenty of the column's
-    // thirty-eight characters went on a fact the neighbour stated, which left the
-    // longest name needing 414px in a 317px box and cut it by 96px -- inside the
-    // one part of the cell that distinguishes one row from another.
+    // already reading `mcp (<server>)`. About half the column's characters went
+    // on a fact the neighbour stated, which left the longest name wider than its
+    // box and cut it inside the one part of the cell that distinguishes one row
+    // from another.
     const markup = renderToStaticMarkup(
         React.createElement(ToolsView, {
             coverage: "complete",
@@ -1000,10 +1000,10 @@ test("the Tools cell does not repeat the server name its own Source column state
             filters: { source: "", role: "" },
             tools: [
                 {
-                    name: "analyze_code_relationships",
+                    name: "find_callers",
                     source: "mcp",
                     sourceAuthority: "rulesync-mcp",
-                    server: "codegraphcontext",
+                    server: "code-graph",
                     exposedRoles: ["orchestrator"],
                     availability: "configured"
                 }
@@ -1012,17 +1012,17 @@ test("the Tools cell does not repeat the server name its own Source column state
     );
 
     // The visible text is the tool's own name...
-    assert.match(markup, />analyze_code_relationships</, "the cell shows the tool name, not the joined wire name");
+    assert.match(markup, />find_callers</, "the cell shows the tool name, not the joined wire name");
     // ...the server is still stated, once, by the Source cell: the pill says
     // what kind of source it is and the server's own name is the link that
     // opens that server's page...
     assert.match(markup, /data-source="mcp"/, "the Source cell states the source kind");
-    assert.match(markup, /href="\/mcps\/codegraphcontext"/, "the server name opens the server's own page");
-    assert.match(markup, />codegraphcontext</, "the server name is stated by the Source cell");
+    assert.match(markup, /href="\/mcps\/code-graph"/, "the server name opens the server's own page");
+    assert.match(markup, />code-graph</, "the server name is stated by the Source cell");
     // ...and nothing lost the qualified identifier: it is the row's title and
     // its address.
-    assert.match(markup, /title="mcp__codegraphcontext__analyze_code_relationships"/);
-    assert.match(markup, /href="\/tools\/mcp__codegraphcontext__analyze_code_relationships"/);
+    assert.match(markup, /title="mcp__code-graph__find_callers"/);
+    assert.match(markup, /href="\/tools\/mcp__code-graph__find_callers"/);
 
     // A native tool has no server, so there is no prefix to elide and the cell
     // is unchanged.
@@ -2887,7 +2887,7 @@ test("no column is narrower than its own header", () => {
             React.createElement(ToolsView, {
                 tools: [
                     {
-                        name: "find_code",
+                        name: "find_symbols",
                         source: "rulesync",
                         exposedRoles: ["orchestrator"],
                         description: "Find code"
@@ -3093,7 +3093,7 @@ test("DataTable keeps a truncated cell's full value reachable, whatever it is bu
                 React.createElement("span", { key: "a" }, r.v),
                 React.createElement("span", { key: "b" }, "workflow_dispatch")
             ),
-        (r: { v: string }) => React.createElement("a", { href: "/mcps/codegraphcontext", className: "font-mono" }, r.v),
+        (r: { v: string }) => React.createElement("a", { href: "/mcps/code-graph", className: "font-mono" }, r.v),
         // A component whose visible text arrives as a `label` prop rather than as
         // children, which is how `StatusBadge` is written. Reading children alone
         // found nothing here, so the cell got no title -- the same hole the rule
@@ -6264,7 +6264,7 @@ test("ToolsView states no catalogue count when the execution contract was not re
                     name: "read_file",
                     source: "mcp",
                     sourceAuthority: "rulesync-mcp",
-                    server: "codegraphcontext",
+                    server: "code-graph",
                     availability: "configured",
                     exposedRoles: []
                 }

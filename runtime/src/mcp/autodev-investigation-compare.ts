@@ -1,9 +1,9 @@
 import type { SessionDiagnosticsReport } from "@simulatorlife/autodev-core";
 
 type Investigation = SessionDiagnosticsReport["threads"][number]["investigation"];
-type Metric = "toolCalls" | "tokens" | "filesRead" | "repeatedReads" | "searches" | "repeatedSearches" | "ccc" | "cgc" | "lsp";
+type Metric = "toolCalls" | "tokens" | "filesRead" | "repeatedReads" | "searches" | "repeatedSearches" | "ccc" | "graph" | "lsp";
 
-const METRICS: readonly Metric[] = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "cgc", "lsp"];
+const METRICS: readonly Metric[] = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "graph", "lsp"];
 
 interface MetricSummary {
     readonly observed: number;
@@ -20,8 +20,8 @@ interface InvestigationSummary {
     readonly metrics: Record<Metric, MetricSummary>;
 }
 
-function isContextMetric(metric: Metric): metric is "ccc" | "cgc" | "lsp" {
-    return (["ccc", "cgc", "lsp"] as readonly string[]).includes(metric);
+function isContextMetric(metric: Metric): metric is "ccc" | "graph" | "lsp" {
+    return (["ccc", "graph", "lsp"] as readonly string[]).includes(metric);
 }
 
 function metricValue(record: Investigation, metric: Metric): number | undefined {

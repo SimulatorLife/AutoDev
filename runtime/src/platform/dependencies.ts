@@ -2,6 +2,7 @@ import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readFile
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
+import { getNativeTreeSitterLoadError, isNativeTreeSitterAvailable } from "@lzehrung/codegraph-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-version";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -9,7 +10,6 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import {
     resolveAgyBinary,
     resolveCocoIndexBinary,
-    resolveCodeGraphContextBinary,
     resolveCommandOnPath,
     resolveGitHubMcpBinary,
     resolvePlaywrightChromium,
@@ -18,16 +18,11 @@ import {
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { resolveCodeGraphContextInstallation } from "./code-graph-package.ts";
-
 export interface DependencyOptions {
     readonly cocoindexPackage: string;
-    readonly codegraphcontextPackage: string;
     readonly pythonLanguageServerPackage: string;
     readonly skipCocoIndex: boolean;
-    readonly skipCodeGraphContext: boolean;
     readonly skipLanguageServer: boolean;
-    readonly codegraphcontextBin?: string | undefined;
     readonly skipPipx: boolean;
     readonly skipAntigravity: boolean;
     readonly updateAntigravity: boolean;
@@ -37,7 +32,6 @@ export interface DependencyOptions {
 
 export interface DependencyDependencies {
     readonly commandPath: (command: string) => string | null;
-    readonly codeGraphContextBinary: () => string | null;
     readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
     readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
     readonly fileExists: (filePath: string) => boolean;
@@ -54,7 +48,6 @@ export interface DependencyDependencies {
 }
 
 const DEFAULT_COCOINDEX_PACKAGE = "cocoindex-code[full]==0.2.41";
-const DEFAULT_CODEGRAPHCONTEXT_PACKAGE = "codegraphcontext==0.6.13";
 const DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE = "python-lsp-server==1.15.0";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
@@ -64,7 +57,6 @@ const PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS = 600_000;
 function defaultDependencies(): DependencyDependencies {
     return {
         commandPath: (command) => resolveCommandOnPath(command),
-        codeGraphContextBinary: () => resolveCodeGraphContextBinary(),
         capture: (command, arguments_, environment) => {
             const result = runCommandSync(command, arguments_, {
                 stdio: ["ignore", "pipe", "ignore"],
@@ -96,12 +88,9 @@ function defaultDependencies(): DependencyDependencies {
 export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = process.env): DependencyOptions {
     return {
         cocoindexPackage: DEFAULT_COCOINDEX_PACKAGE,
-        codegraphcontextPackage: DEFAULT_CODEGRAPHCONTEXT_PACKAGE,
         pythonLanguageServerPackage: DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE,
         skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
-        skipCodeGraphContext: environment.AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL === "1",
         skipLanguageServer: environment.AUTODEV_SKIP_LSP_INSTALL === "1",
-        codegraphcontextBin: environment.AUTODEV_CODEGRAPHCONTEXT_BIN,
         skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
         skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
         updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1",
@@ -202,90 +191,6 @@ export function installCocoIndex(options = resolveDependencyOptions(), dependenc
     const pipx = ensurePipx(options, dependencies);
     writeErrorLine(`installing CocoIndex Code with pipx (${options.cocoindexPackage})`);
     return dependencies.run(pipx, ["install", options.cocoindexPackage], nativeBuildEnvironment(dependencies));
-}
-
-/**
-FalkorDB Lite loads the OpenMP runtime on macOS. Provision the native
-library through the same host installer used by local and CI installations.
-Custom CodeGraphContext binaries remain the operator's responsibility.
-*/
-function codeGraphContextInstallEnvironment(binary: string | null, dependencies: DependencyDependencies): NodeJS.ProcessEnv {
-    const environment = nativeBuildEnvironment(dependencies);
-    if (!binary) return environment;
-    const installation = resolveCodeGraphContextInstallation(binary);
-    if (!installation || path.basename(installation.venvDirectory) !== "codegraphcontext") return environment;
-    const venvsDirectory = path.dirname(installation.venvDirectory);
-    if (path.basename(venvsDirectory) !== "venvs") return environment;
-
-    environment.PIPX_HOME = path.dirname(venvsDirectory);
-    environment.PIPX_BIN_DIR = path.dirname(binary);
-    return environment;
-}
-
-function ensureFalkorRuntime(dependencies: DependencyDependencies): number {
-    if (dependencies.platform !== "darwin") return 0;
-    const brew = dependencies.commandPath("brew");
-    if (!brew) {
-        writeErrorLine("FalkorDB Lite requires libomp on macOS; ensure it is available if using a non-Homebrew installation.");
-        return 0;
-    }
-    const { command, args } = homebrewInvocation(brew, ["list", "--versions", "libomp"], dependencies);
-    if (dependencies.capture(command, args)) return 0;
-    const install = homebrewInvocation(brew, ["install", "libomp"], dependencies);
-    writeErrorLine("installing FalkorDB Lite's macOS OpenMP runtime with Homebrew (libomp)");
-    return dependencies.run(install.command, install.args);
-}
-
-function codeGraphContextVersion(binary: string, dependencies: DependencyDependencies): string | null {
-    const installation = resolveCodeGraphContextInstallation(binary);
-    if (!installation) return null;
-    // Distribution metadata does not import the CLI or initialize its graph backend.
-    return dependencies.capture(installation.python, [
-        "-I",
-        "-c",
-        "from importlib.metadata import version; print(version('codegraphcontext'))"
-    ]);
-}
-
-export function installCodeGraphContext(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
-    if (options.skipCodeGraphContext) {
-        writeErrorLine("skipping CodeGraphContext installation (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)");
-        return 0;
-    }
-    const configured = options.codegraphcontextBin;
-    if (configured) {
-        if (dependencies.fileExists(configured)) {
-            writeErrorLine(`ok CodeGraphContext executable (${configured})`);
-            return 0;
-        }
-        fail(`CodeGraphContext executable is missing or not executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`);
-    }
-    const nativeStatus = ensureFalkorRuntime(dependencies);
-    if (nativeStatus !== 0) return nativeStatus;
-    const existing = dependencies.codeGraphContextBinary();
-    const pinnedVersion = parseCliVersion(options.codegraphcontextPackage);
-    const installedVersion = existing ? codeGraphContextVersion(existing, dependencies) : null;
-    if (existing && (pinnedVersion === null || installedVersion === pinnedVersion)) {
-        writeErrorLine(`ok CodeGraphContext executable (${existing})`);
-        return 0;
-    }
-    const pipx = ensurePipx(options, dependencies);
-    writeErrorLine(`${existing ? "reconciling" : "installing"} CodeGraphContext with pipx (${options.codegraphcontextPackage})`);
-    const installStatus = dependencies.run(
-        pipx,
-        ["install", "--upgrade", options.codegraphcontextPackage],
-        codeGraphContextInstallEnvironment(existing, dependencies)
-    );
-    if (installStatus !== 0) return installStatus;
-
-    const updated = dependencies.codeGraphContextBinary();
-    if (!updated) fail("CodeGraphContext installation did not produce a resolvable executable");
-    const updatedVersion = codeGraphContextVersion(updated, dependencies);
-    if (!updatedVersion || (pinnedVersion !== null && updatedVersion !== pinnedVersion)) {
-        fail(`CodeGraphContext did not reach pinned version ${pinnedVersion} after pipx installation (found ${updatedVersion ?? "unknown"} at ${updated})`);
-    }
-    writeErrorLine(`ok CodeGraphContext executable (${updated})`);
-    return 0;
 }
 
 export function installPythonLanguageServer(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
@@ -603,36 +508,20 @@ export function checkCocoIndex(options = resolveDependencyOptions(), environment
     return 1;
 }
 
-export function checkCodeGraphContext(
-    options = resolveDependencyOptions(),
-    dependencies = defaultDependencies(),
-    environment: NodeJS.ProcessEnv = process.env
-): number {
-    if (options.skipCodeGraphContext) {
-        writeLine("skipping CodeGraphContext executable check (AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL=1)");
+/**
+The code graph's parser backend: the prebuilt `@lzehrung/codegraph-native`
+binary pnpm installs as a platform optional dependency. A host whose platform
+package did not install cannot build a code graph; nothing is installed here
+because the binary comes with the Runtime's own dependencies.
+*/
+export function checkCodeGraphEngine(): number {
+    if (isNativeTreeSitterAvailable()) {
+        writeLine("ok code graph native parser backend");
         return 0;
     }
-    const configured = options.codegraphcontextBin;
-    if (configured) {
-        if (dependencies.fileExists(configured)) {
-            writeLine(`ok CodeGraphContext executable (${configured})`);
-            return 0;
-        }
-        writeLine(`missing CodeGraphContext executable at AUTODEV_CODEGRAPHCONTEXT_BIN (${configured})`);
-        return 1;
-    }
-    // The same resolution the MCP launcher uses, because the launcher is what
-    // has to run the tool. pipx installs into `~/.local/bin`, which a shell
-    // profile puts on PATH and a bare process does not, so a PATH-only lookup
-    // reported an installed tool as missing -- and then the graph database
-    // check beside it answered, which is how a working dependency was reported
-    // as missing while the thing that depends on it worked.
-    const existing = resolveCodeGraphContextBinary(environment);
-    if (existing) {
-        writeLine(`ok CodeGraphContext executable (${existing})`);
-        return 0;
-    }
-    writeLine("missing CodeGraphContext executable codegraphcontext (run the installer without AUTODEV_SKIP_CODEGRAPHCONTEXT_INSTALL)");
+    writeLine(
+        `missing code graph native parser backend (${getNativeTreeSitterLoadError() ?? "no prebuilt binary for this platform"}); reinstall the Runtime dependencies with pnpm`
+    );
     return 1;
 }
 
@@ -659,11 +548,10 @@ const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) 
     "install-github-mcp": (options) => installGitHubMcpServer(options),
     "check-github-mcp": (options) => checkGitHubMcpServer(options),
     "install-cocoindex": (options) => installCocoIndex(options),
-    "install-codegraphcontext": (options) => installCodeGraphContext(options),
     "install-pylsp": (options) => installPythonLanguageServer(options),
     "check-cocoindex": (options) => checkCocoIndex(options),
-    "check-codegraphcontext": (options) => checkCodeGraphContext(options),
     "check-pylsp": (options) => checkPythonLanguageServer(options),
+    "check-code-graph": () => checkCodeGraphEngine(),
     "install-playwright-chromium": (options) => installPlaywrightChromium(options),
     "check-playwright-chromium": (options) => checkPlaywrightChromium(options)
 };

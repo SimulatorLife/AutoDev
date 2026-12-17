@@ -267,17 +267,15 @@ and `~/.local/bin/autodev-bootstrap`) idempotently reconciles a checkout's
 `.git/info/exclude` and tool-specific exclusions without manually configuring each
 repository. It adheres to the configure-once-globally principle: universal local
 and tool-generated artifacts are ignored at the user/global level
-(`~/.gitignore_global`, `~/.config/repomix/repomix.config.json`,
-`~/.codegraphcontext/.env`, and `~/.codegraphcontext/.cgcignore`), so arbitrary
+(`~/.gitignore_global` and `~/.config/repomix/repomix.config.json`), so arbitrary
 repositories work out-of-the-box without modifying tracked repository files.
 
 When entering a codebase, the bootstrap runs automatically on session start
 (via the `SessionStart` hook) or can be executed directly:
 
 ```bash
-autodev repo bootstrap                               # reconcile active repository
-autodev repo bootstrap --check                       # report only, exit 1 if changes are pending
-autodev repo bootstrap --cgc-mode per_repo [<path>]  # specify active tool mode explicitly
+autodev repo bootstrap            # reconcile active repository
+autodev repo bootstrap --check    # report only, exit 1 if changes are pending
 # or: bash scripts/bootstrap-repo-exclusions.sh [--check] [<repo-root>]
 ```
 
@@ -287,17 +285,10 @@ It inspects the active repository and toolchain configuration:
   excludes file (`git config core.excludesFile`, falling back to
   `$XDG_CONFIG_HOME/git/ignore` or `~/.gitignore_global`) is effective and
   covers universal tool artifacts.
-- **Active CodeGraphContext (CGC) mode:** CGC runs in `global` mode by default,
-  where global settings (`~/.codegraphcontext/.env`'s `IGNORE_DIRS` and
-  `~/.codegraphcontext/.cgcignore`) ignore Repomix outputs and build/cache
-  artifacts without repo-local files. If CGC is in `per_repo` mode (e.g. a
-  `.codegraphcontext` directory exists or is mapped), the bootstrap safely
-  creates/merges a repo-local `.cgcignore` preserving existing user patterns,
-  and ensures it is kept untracked in `.git/info/exclude`.
 - **Active Repomix mode:** Repomix respects `.gitignore` and global excludes
   by default (`useGitignore: true`). If a repository's local `repomix.config.json`
   explicitly disables gitignore (`"useGitignore": false`), the bootstrap safely
-  creates/merges `.repomixignore` with required CGC, CGC report artifacts (`CGC_REPORT.md`), CocoIndex, LSP, and tool
+  creates/merges `.repomixignore` with the required Repomix, CocoIndex, LSP, and tool
   cache patterns and ensures it is kept untracked in `.git/info/exclude`.
 - **Repository-specific needs:** Leaves the exclusion of Rulesync's own outputs
   to `rulesync gitignore`, which writes them to `.git/info/exclude` instead of
@@ -306,68 +297,36 @@ It inspects the active repository and toolchain configuration:
   so the exclusion has to live in the exclude file, and `rulesync gitignore`
   owns it there.
 - **Machine-local fallbacks:** Adds universal tool fallbacks (`.claude/settings.local.json`,
-  `.cgc/`, `.codegraphcontext/`, `.cgcignore`, `repomix-output.*`, `.repomix/`,
-  `.repomixignore`, `CGC_REPORT.md`, `.cocoindex_code/`, `.lsp/`, `.agent-cache/`, `.playwright-mcp/`,
-  `mcp_debug.log`) only when no global excludes file is effective yet.
+  `repomix-output.*`, `.repomix/`, `.repomixignore`, `.cocoindex_code/`, `.lsp/`,
+  `.agent-cache/`, `.playwright-mcp/`, `mcp_debug.log`) only when no global
+  excludes file is effective yet.
 - **Idempotence & preservation:** It never modifies tracked `.gitignore` or
   tracked repository files, preserves pre-existing user configuration, and reruns
   are byte-identical when nothing has changed.
 
 `tests/bootstrap-repository-exclusions.test.ts` exercises the script against real
-temporary git repositories to prove idempotence, CGC/Repomix mode adaptations,
+temporary git repositories to prove idempotence, Repomix mode adaptations,
 safe merging, no-duplication guarantees, and non-zero exit outside a git repository.
 
-### CodeGraphContext graph bootstrap
+### Code graph
 
-The session-start hook also keeps the active checkout's CodeGraphContext graph
-present and current, so agents never index repositories themselves. After the
-router is healthy, `runtime/src/hooks/session-start.ts` calls `ensureCodeGraph` through
-the `@simulatorlife/autodev-runtime/platform` workspace contract. Outside a git
-checkout it does nothing.
-Inside one it starts a detached worker for the repository's top level and
-returns immediately, so it adds no session-start latency. The worker:
+The `code-graph` MCP server answers structural questions (transitive callers
+and callees, file imports and importers) from a persistent graph of the
+workspace built by the pinned `@lzehrung/codegraph-core` library. There is no
+separate install step, database or bootstrap: the library and its prebuilt
+native parser come with the Runtime's pnpm dependencies, and the graph is built
+on the first query or `graph_status` call and refreshed from the working tree
+on later queries. The gateway runs the engine in one worker thread for all
+roles; a standalone client starts `runtime/src/mcp/code-graph-main.ts` through
+`run-autodev-mcp.sh code-graph`.
 
-- takes a per-repository lock, so a burst of sessions runs one refresh; a lock
-  left by a process that has exited is replaced;
-- obtains a bounded, read-only inventory from the managed pinned CodeGraphContext
-  discovery command, including raw bytes of the files CGC actually indexes and
-  graph-affecting configuration. Git staging and commits alone do not invalidate
-  the graph. It skips graph mutation only when verified exact file-path coverage
-  and the inventory stamp match the last successful run;
-- otherwise runs `codegraphcontext index --no-progress <root>` for a repository
-  the graph does not list, or `codegraphcontext update --quiet <root>` for one
-  it does, recording the new stamp only after exact graph file coverage, meaningful
-  linked-symbol coverage, successful upstream indexing and unchanged inventory.
-  A surviving independent mutation guard can settle after coordinator failure;
-  an unverified prior writer remains fenced.
-
-Its state lives in `$CODEX_HOME/provider-runtime/code-graph/<hash>/` (`lock`,
-`state.json`, and `worker.log`); nothing is written to the repository. The
-worker uses the same binary resolution as the MCP launcher, including
-`AUTODEV_CODEGRAPHCONTEXT_BIN`, and shares CGC's FalkorDB server with the
-running MCP servers. Managed workers and gateway backends require the installed
-pinned CGC package integration, use workspace-specific graph identities, and
-disable auto-watch or backend fallback. An incompatible custom binary fails
-readiness instead of substituting a less accurate inventory. `tests/platform/code-graph-ensure.test.ts` covers it.
-
-**The graph database has to answer, or the MCP server does not start.** CGC
-reads its graph from the database `~/.codegraphcontext/.env` names in
-`DEFAULT_DATABASE`, and the MCP server connects to it before it answers
-anything. A database that is not there takes the whole server with it: it
-exits at startup, writes nothing to stdout, and the MCP client reports
-`Failed to connect: Connection closed` — which names the transport and not the
-cause. The same database is what the session-start refresh writes to, so a
-database that is down leaves the graph stale as well, and the refresh fails
-into a log the operator does not read.
-
-`bash scripts/install.sh --check` therefore asks the database a question
-rather than asking whether the executable is installed: `ok CodeGraphContext
-graph database` when it answers, and the database it was using together with
-the reason it did not when it does not. `codegraphcontext doctor` is the same
-question asked by CGC itself. The local `falkordb` database is the one that
-holds the graph on a host with no shared database server: it starts on
-demand, keeps its data in `~/.codegraphcontext/global/db/falkordb`, and
-`DEFAULT_DATABASE=falkordb` selects it.
+The index lives in `<AutoDev state>/code-graph/<sha256 of the workspace path>/`
+(by default `~/.autodev/code-graph/`), never in the repository. One process
+holds a workspace's cache at a time; a second one is told to use the shared
+gateway. Deleting a cache directory only costs a rebuild. `bash scripts/install.sh --check`
+reports `ok code graph native parser backend` when the platform's prebuilt
+parser loads. Ownership, limits and measurements are in
+[codebase-context-target.md](codebase-context-target.md#code-graph--structural-repository-understanding).
 
 The checks resolve the tools the way the MCP launcher resolves them, because
 the launcher is what has to run them. pipx installs into `~/.local/bin`, which
@@ -429,7 +388,7 @@ workspace's own instruction files); Antigravity children load `~/.gemini/config/
 (verified live on agy 1.5.25). `opencli` web-chat roles have no instruction file,
 so they do not yet receive the baseline.
 
-`.rulesync/mcp.jsonc` declares the `codegraphcontext`, `lsp`, `cocoindex-code`,
+`.rulesync/mcp.jsonc` declares the `code-graph`, `lsp`, `cocoindex-code`,
 and `playwright` MCP servers through the installed `run-autodev-mcp.sh` launcher,
 `openaiDeveloperDocs`, `exa`, `context7`, and `googleDeveloperKnowledge` by URL.
 `exa` (`https://mcp.exa.ai/mcp`) provides web search and page fetching for the
@@ -501,14 +460,13 @@ AutoDev checkout supplying the launcher code and its pinned binaries, so a host
 with more than one AutoDev checkout still runs the workspace it intends.
 `tests/config/mcp-launcher.test.ts` covers both.
 
-The launcher also resolves the tools it starts — `ccc` and `codegraphcontext`,
-which pipx installs into `~/.local/bin` — and it resolves them from the home the
+The launcher also resolves the tools it starts — `ccc`, which pipx installs
+into `~/.local/bin` — and it resolves them from the home the
 server runs with. A host that runs its provider CLI under a temporary `HOME`
 (the Antigravity bridge does, to isolate the CLI's own configuration) hands the
 servers it starts a home that holds none of the user's tools, and the launcher
-then reports an installed tool as missing: "AutoDev CodeGraphContext MCP binary
-is missing" or "AutoDev MCP binary is missing or not executable: `<temporary
-home>/.local/bin/ccc`". `ccc` also reads its global settings from that home, so
+then reports an installed tool as missing: "AutoDev MCP binary is missing or
+not executable: `<temporary home>/.local/bin/ccc`". `ccc` also reads its global settings from that home, so
 the same home decides whether the server can serve at all.
 
 Backend execution must resolve the installed binary and permitted configuration from trusted Runtime context, independently of a provider's isolated HOME. The launcher checks each candidate before selecting it; a nonexistent home-local binary must not shadow a working installation. The gateway target centralizes this backend environment selection and restricts access to approved workspace/index roots and required runtime dependencies. Do not solve missing tools by granting arbitrary home-directory access.
@@ -525,7 +483,7 @@ references, implementations, type hierarchy, hover, signatures, document
 symbols, diagnostics, and rename/code-action/format refactoring. They do not
 see `lsp_workspace_symbols` (CocoIndex owns discovery and `lsp_find_symbol`
 bundles it), `lsp_call_hierarchy`, `lsp_file_imports`, or `lsp_related_files`
-(CodeGraphContext owns call and dependency relationships), or the editor and
+(`code-graph` owns call and dependency relationships), or the editor and
 server-lifecycle tools. `explorer`, `validator`, `smart`, and `orchestrator`
 keep the full LSP surface as the fallback for questions the preferred owner
 cannot answer. `tests/config/config-rendering.test.ts` freezes that split. The LSP MCP starts language servers lazily per detected project root. An empty successful `lsp_server_status` is an idle MCP, not a connection failure. Verify with a file-scoped semantic operation followed by status; do not prewarm every language server during installation.
@@ -550,29 +508,12 @@ MCP entries set `transport = "streamable_http"`, which the installed Codex
 0.153.x role loader requires even when `url` is present.
 Playwright is reserved for explicitly granted UI/browser testing roles; documentation-only and ungranted root roles do not receive it. Resolve tool names and grants from the current role contract, rather than relying on a provider's native tool surface. All ACP profiles and the shared Supergateway (including authenticated ChatGPT sessions) enforce the same canonical role and workspace policy, without provider-specific read-only restrictions.
 
-By default, the installer keeps CodeGraphContext `0.6.13` pinned
-through pipx and installs CocoIndex Code `0.2.41` when absent. Before applying
-the managed package integration, it reconciles an existing CodeGraphContext
-installation and patches the package backing the resolved `codegraphcontext` executable so
-unused pipx environments do not affect installation. The default resolver
-selects the executable under `PIPX_BIN_DIR` (or `~/.local/bin`); set
-`AUTODEV_CODEGRAPHCONTEXT_BIN` to select an external install. An explicitly
-configured executable is not version reconciled by pipx; its package must be
-discoverable from the executable's Python environment so the managed integration
-can be applied. On macOS the shared installer also provisions
-FalkorDB Lite's native OpenMP runtime (`libomp`) through Homebrew, including
-when CodeGraphContext is already installed; non-Homebrew and explicitly
-configured installations must provide their own native runtime. The
-`codegraphcontext` MCP starts through `run-autodev-mcp.sh` in the active
-workspace; its graph database
-persists between turns. Session start indexes and refreshes the active
-checkout's graph (see "CodeGraphContext graph bootstrap"). For code work, agents
-check `list_indexed_repositories` once and treat CGC as unavailable when the
-repository is not listed yet, because CGC answers queries about an unindexed
-repository with empty results. CocoIndex Code stores its
+By default, the installer installs CocoIndex Code `0.2.41` through pipx when
+absent. The `code-graph` server needs no install step (see "Code graph"): its
+first query builds the graph, and an answer that reports `indexing` means the
+build is still running, not that the code is absent. CocoIndex Code stores its
 incremental semantic index in the workspace's `.cocoindex_code/` directory and
-is used only when the relevant concept or implementation location remains
-unknown after graph discovery. Its MCP search refreshes changed files; `ccc init`
+is used when the relevant concept or implementation location is unknown. Its MCP search refreshes changed files; `ccc init`
 is needed only if the MCP reports that the repository is not initialized.
 
 `pnpm clean` deliberately prunes `.cocoindex_code/` from both artifact
@@ -588,16 +529,16 @@ code; do not use `reset --all`, remove the settings, or reset other projects.
 Agents continue using the authorized MCP interface; these are operator
 maintenance commands, not new agent shell permissions.
 
-The CodeGraphContext allowlist, in every code-capable role subagent and (through
-the orchestrator role) the root config, exposes only `list_indexed_repositories`,
-`find_code`, `analyze_code_relationships`, and `get_repository_stats`; indexing
-belongs to session start, and raw Cypher, deletion, remote indexing, and
-directory-watching tools are excluded. The installer runs
+The `code-graph` allowlist, in every code-capable role subagent and (through
+the orchestrator role) the root config, is its five read-only tools:
+`graph_status`, `find_symbols`, `find_callers`, `find_callees`, and
+`file_dependencies`. The server has no indexing, deletion or query-language
+tool to withhold. The installer runs
 none of `codex mcp add`, `copilot mcp add`, or `agy mcp add`: Rulesync writes
 user-level MCP files from the canonical declaration. Install pipx before running
 the installer if it is not already present.
 
-Code-capable roles receive the contracted CodeGraphContext, CocoIndex and LSP tools; other roles must not receive ungranted code-navigation tools. The current ACP provider profile implementation (`runtime/src/acp/provider-profiles.ts`) isolates native settings and effective role capabilities. Missing required tool exposure is an integration defect, not a reason to weaken a role or exclude a provider on tool support. At gateway cutover every provider connects only to its role-scoped gateway endpoints.
+Code-capable roles receive the contracted `code-graph`, CocoIndex and LSP tools; other roles must not receive ungranted code-navigation tools. The current ACP provider profile implementation (`runtime/src/acp/provider-profiles.ts`) isolates native settings and effective role capabilities. Missing required tool exposure is an integration defect, not a reason to weaken a role or exclude a provider on tool support. At gateway cutover every provider connects only to its role-scoped gateway endpoints.
 
 The installer exposes the shared canonical skills through `$HOME/.agents/skills/`; root orchestrators receive the orchestration skill, and leaf roles receive only their own contracted skills. XACPX manages delegation; no parent-native spawn path or provider-specific tool mirroring is required.
 

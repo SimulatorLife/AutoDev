@@ -10,7 +10,7 @@ import { Cli, z } from "incur";
 
 import { type ChatgptConversationRoleStore, ROLE_BINDING_CHALLENGE_PATTERN } from "../shared/chatgpt-conversation-roles.ts";
 import { errorMessage } from "../shared/error-message.ts";
-import { MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { MCP_SERVER_CODE_GRAPH, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { prepareEnrollmentProof } from "./chatgpt-browser-continuation.ts";
 import { type BrowserEnrollmentStore, type HeldGoalEnrollmentResult } from "./chatgpt-browser-enrollments.ts";
 import type { BrowserTurnHistoryStore, ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
@@ -770,8 +770,8 @@ export function nominatedWorkspacePaths(server: string, tool: string, arguments_
         values = Array.isArray(arguments_.paths) ? arguments_.paths : [];
     } else if (server === MCP_SERVER_LSP && LSP_FILE_TOOLS.has(tool)) {
         values = [arguments_.file_path];
-    } else if (server === MCP_SERVER_CODEGRAPHCONTEXT && ["get_repository_stats", "find_code", "analyze_code_relationships"].includes(tool)) {
-        values = [arguments_.repo_path];
+    } else if (server === MCP_SERVER_CODE_GRAPH && tool === "file_dependencies") {
+        values = [arguments_.file];
     } else if (server === MCP_SERVER_XACPX && tool === "delegate_request") {
         values = [arguments_.workingDirectory];
     } else {

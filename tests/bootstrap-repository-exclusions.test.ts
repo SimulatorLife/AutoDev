@@ -138,7 +138,7 @@ test("falls back to a machine-local tool-config entry only when global excludes 
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stderr, /no effective global excludes file/);
         assert.match(readExclude(repository), /^\.claude\/settings\.local\.json$/m);
-        assert.match(readExclude(repository), /^CGC_REPORT\.md$/m);
+        assert.match(readExclude(repository), /^\.cocoindex_code\/$/m);
     } finally {
         rmSync(repository, { recursive: true, force: true });
     }
@@ -162,8 +162,8 @@ test("skips the machine-local fallback once an effective global excludes file ex
 test("does not duplicate an entry the tracked .gitignore already declares", () => {
     const repository = makeRepository("autodev-bootstrap-gitignore-covered-");
     try {
-        writeFileSync(join(repository, ".cgcignore"), "*.log\n");
-        writeFileSync(join(repository, ".gitignore"), ".cgcignore\n");
+        writeFileSync(join(repository, ".repomixignore"), "*.log\n");
+        writeFileSync(join(repository, ".gitignore"), ".repomixignore\n");
         const environment = withEffectiveGlobalExcludes(repository);
 
         const result = runScript(repository, {
@@ -172,7 +172,7 @@ test("does not duplicate an entry the tracked .gitignore already declares", () =
         });
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stdout, /already up to date/);
-        assert.doesNotMatch(readExclude(repository), /cgcignore/);
+        assert.doesNotMatch(readExclude(repository), /repomixignore/);
     } finally {
         rmSync(repository, { recursive: true, force: true });
     }
@@ -183,7 +183,7 @@ test("preserves pre-existing info/exclude content and only appends missing entri
     try {
         mkdirSync(join(repository, ".git", "info"), { recursive: true });
         writeFileSync(excludePath(repository), "# operator note\n/local-scratch/\n");
-        writeFileSync(join(repository, ".cgcignore"), "*.log\n");
+        writeFileSync(join(repository, ".repomixignore"), "*.log\n");
         const environment = withEffectiveGlobalExcludes(repository);
 
         const result = runScript(repository, {
@@ -194,7 +194,7 @@ test("preserves pre-existing info/exclude content and only appends missing entri
         const content = readExclude(repository);
         assert.match(content, /# operator note/);
         assert.match(content, /^\/local-scratch\/$/m);
-        assert.match(content, /^\.cgcignore$/m);
+        assert.match(content, /^\.repomixignore$/m);
     } finally {
         rmSync(repository, { recursive: true, force: true });
     }
@@ -203,7 +203,7 @@ test("preserves pre-existing info/exclude content and only appends missing entri
 test("--check reports pending changes without writing and exits non-zero", () => {
     const repository = makeRepository("autodev-bootstrap-check-");
     try {
-        writeFileSync(join(repository, ".cgcignore"), "*.log\n");
+        writeFileSync(join(repository, ".repomixignore"), "*.log\n");
         const environment = withEffectiveGlobalExcludes(repository);
         const before = readExclude(repository);
 
@@ -244,10 +244,12 @@ test("rejects an unknown option before touching any repository", () => {
     }
 });
 
-test("CGC per-repo mode creates .cgcignore and keeps it untracked in info/exclude", () => {
-    const repository = makeRepository("autodev-bootstrap-cgc-per-repo-");
+test("Repomix with useGitignore:false merges an existing .repomixignore without overwriting user rules", () => {
+    const repository = makeRepository("autodev-bootstrap-repomix-merge-");
     try {
-        mkdirSync(join(repository, ".codegraphcontext"), { recursive: true });
+        writeFileSync(join(repository, "repomix.config.json"), JSON.stringify({ ignore: { useGitignore: false } }, null, 2));
+        const repomixignorePath = join(repository, ".repomixignore");
+        writeFileSync(repomixignorePath, "# Custom user rule\nmy-custom-build/\n");
         const environment = withEffectiveGlobalExcludes(repository);
 
         const result = runScript(repository, {
@@ -256,70 +258,11 @@ test("CGC per-repo mode creates .cgcignore and keeps it untracked in info/exclud
         });
         assert.equal(result.status, 0, result.stderr);
 
-        const cgcignorePath = join(repository, ".cgcignore");
-        const content = readFileSync(cgcignorePath, "utf8");
-        assert.match(content, /repomix-output\.\*/);
-        assert.match(content, /\.codegraphcontext\//);
-        assert.match(content, /CGC_REPORT\.md/);
-
-        // .cgcignore must be kept untracked in info/exclude
-        assert.match(readExclude(repository), /\.cgcignore/);
-
-        // Idempotent: running again leaves .cgcignore identical
-        const before = readFileSync(cgcignorePath, "utf8");
-        const second = runScript(repository, {
-            args: [repository],
-            env: environment
-        });
-        assert.equal(second.status, 0, second.stderr);
-        assert.equal(readFileSync(cgcignorePath, "utf8"), before);
-    } finally {
-        rmSync(repository, { recursive: true, force: true });
-    }
-});
-
-test("CGC per-repo mode safely merges existing .cgcignore without overwriting user rules", () => {
-    const repository = makeRepository("autodev-bootstrap-cgc-merge-");
-    try {
-        mkdirSync(join(repository, ".codegraphcontext"), { recursive: true });
-        const cgcignorePath = join(repository, ".cgcignore");
-        writeFileSync(cgcignorePath, "# Custom user rule\nmy-custom-build/\n");
-        const environment = withEffectiveGlobalExcludes(repository);
-
-        const result = runScript(repository, {
-            args: [repository],
-            env: environment
-        });
-        assert.equal(result.status, 0, result.stderr);
-
-        const content = readFileSync(cgcignorePath, "utf8");
+        const content = readFileSync(repomixignorePath, "utf8");
         assert.match(content, /# Custom user rule/);
         assert.match(content, /my-custom-build\//);
-        assert.match(content, /repomix-output\.\*/);
-        assert.match(content, /CGC_REPORT\.md/);
-    } finally {
-        rmSync(repository, { recursive: true, force: true });
-    }
-});
-
-test("CGC global mode does not create repo-local .cgcignore", () => {
-    const repository = makeRepository("autodev-bootstrap-cgc-global-");
-    try {
-        const environment = withEffectiveGlobalExcludes(repository);
-        const result = runScript(repository, {
-            args: ["--cgc-mode", "global", repository],
-            env: environment
-        });
-        assert.equal(result.status, 0, result.stderr);
-
-        const cgcignorePath = join(repository, ".cgcignore");
-        let isExists = true;
-        try {
-            readFileSync(cgcignorePath, "utf8");
-        } catch {
-            isExists = false;
-        }
-        assert.equal(isExists, false, ".cgcignore must not be created in global mode");
+        assert.match(content, /\*\*\/\.repomix\/\*\*/);
+        assert.match(content, /\*\*\/\.cocoindex_code\/\*\*/);
     } finally {
         rmSync(repository, { recursive: true, force: true });
     }
@@ -339,10 +282,9 @@ test("Repomix with useGitignore:false creates .repomixignore and keeps it untrac
 
         const repomixignorePath = join(repository, ".repomixignore");
         const content = readFileSync(repomixignorePath, "utf8");
-        assert.match(content, /\*\*\/\.codegraphcontext\/\*\*/);
-        assert.match(content, /\*\*\/\.cgc\/\*\*/);
+        assert.match(content, /\*\*\/\.repomix\/\*\*/);
         assert.match(content, /\*\*\/\.cocoindex_code\/\*\*/);
-        assert.match(content, /\*\*\/CGC_REPORT\.md/);
+        assert.match(content, /\*\*\/\.lsp\/\*\*/);
 
         // .repomixignore must be kept untracked in info/exclude
         assert.match(readExclude(repository), /\.repomixignore/);

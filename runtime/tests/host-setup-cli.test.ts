@@ -52,7 +52,7 @@ test("host setup groups generate command help and option contracts from Incur de
             expected: ["--portable-source", "--mcp-source", "--root-role", "--existing-config", "--output", "--permissions-source", "--check"]
         },
         { cli: createWorkspacesCli(), argv: ["discover", "--help"], expected: ["--root"] },
-        { cli: createRepositoryCli(), argv: ["bootstrap", "--help"], expected: ["--check", "--cgc-mode"] },
+        { cli: createRepositoryCli(), argv: ["bootstrap", "--help"], expected: ["--check"] },
         { cli: createCheckCli(), argv: ["--help"], expected: ["check"] },
         { cli: createRenderCli(), argv: ["contract", "--help"], expected: ["--output", "--subagents-dir", "--root-config", "--contract", "--check"] },
         { cli: createRenderCli(), argv: ["mcp", "--help"], expected: ["--mcp-source", "--output", "--check"] }
@@ -148,13 +148,15 @@ test("repository bootstrap check-only mode leaves a temporary repository unchang
     const initialized = runCommandSync("git", ["init"], { cwd: root, stdio: "ignore" });
     assert.equal(initialized.status, 0, initialized.error?.message);
 
+    // A Repomix config that disables .gitignore needs a repo-local .repomixignore.
+    writeFileSync(path.join(root, "repomix.config.json"), JSON.stringify({ ignore: { useGitignore: false } }));
     const excludePath = path.join(root, ".git", "info", "exclude");
     const excludeBefore = readFileSync(excludePath, "utf8");
-    const result = await serve(createRepositoryCli(), ["bootstrap", root, "--check", "--cgc-mode", "per_repo"]);
+    const result = await serve(createRepositoryCli(), ["bootstrap", root, "--check"]);
 
     assert.equal(result.exitCode, 1, result.output);
     assert.equal(readFileSync(excludePath, "utf8"), excludeBefore);
-    assert.equal(existsSync(path.join(root, ".cgcignore")), false);
+    assert.equal(existsSync(path.join(root, ".repomixignore")), false);
 });
 
 test("render contract writes and checks output through the canonical command", async () => {

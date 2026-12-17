@@ -378,7 +378,7 @@ test("ACP MCP tools are checked against canonical role permissions", () => {
         ["explorer", "mcp__filesystem__write_file", "reject"],
         ["explorer", "mcp__filesystem__read_text_file", "allow"],
         ["worker", "mcp__cocoindex-code__search", "allow"],
-        ["worker", "mcp__codegraphcontext__delete_repository", "reject"],
+        ["worker", "mcp__code-graph__delete_repository", "reject"],
         ["worker", "mcp__commands__test", "allow"],
         ["explorer", "mcp__commands__test", "reject"],
         ["worker", "mcp__playwright__browser_navigate", "reject"],
@@ -2092,7 +2092,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
         sessionId: "s4",
         toolCall: {
             toolCallId: "4",
-            name: "mcp__codegraphcontext__delete_repository"
+            name: "mcp__code-graph__delete_repository"
         },
         options
     });
@@ -2156,7 +2156,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "xacpx",
         "github",
         "playwright",

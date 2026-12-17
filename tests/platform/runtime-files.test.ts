@@ -31,7 +31,6 @@ test("runtime targets preserve relative depth for scripts and source files", () 
         "runtime/src/platform/macos/launchd.ts",
         "runtime/src/platform/router-ensure.ts",
         "runtime/src/platform/copilot-ensure.ts",
-        "runtime/src/platform/code-graph-ensure.ts",
         "runtime/src/platform/antigravity-ensure.ts",
         "runtime/src/platform/claude-ensure.ts",
         "runtime/src/platform/minimax-ensure.ts",

@@ -3969,7 +3969,7 @@ test("session investigation comparison executes its canonical handler through CL
                             repeatedReads: 0,
                             searches: isAfter ? 1 : 2,
                             repeatedSearches: 0,
-                            context: { ccc: 0, cgc: 0, lsp: 0 }
+                            context: { ccc: 0, graph: 0, lsp: 0 }
                         }
                     }
                 ]

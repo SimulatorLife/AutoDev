@@ -10,8 +10,8 @@ entries on all three, so the joined `mcp__<server>__<name>` form is a
 composition, not a field. It was being assembled independently in four
 places -- the URL id, the Usage identity list, the list cell and the detail
 page -- which is how the list cell came to print
-`mcp__codegraphcontext__analyze_code_relationships` beside a Source column
-already reading `mcp (codegraphcontext)`, and how the detail page came to
+`mcp__cocoindex-code__search` beside a Source column already reading
+`mcp (cocoindex-code)`, and how the detail page came to
 match an address against three spellings of an entry's name where the list
 wrote exactly one. The composition and the id that carries it are assembled
 here now, and the page asks for the entry rather than deriving it.

@@ -137,12 +137,7 @@ function hashContent(content: string): string {
  * target. A reply is a distinct message even when it repeats its parent's
  * content.
  */
-function duplicateKey(
-    coordinatorSession: string,
-    targetSession: string,
-    replyTo: string | undefined,
-    contentHash: string
-): string {
+function duplicateKey(coordinatorSession: string, targetSession: string, replyTo: string | undefined, contentHash: string): string {
     return [coordinatorSession, targetSession, replyTo ?? "", contentHash].join("\u0000");
 }
 
@@ -177,9 +172,7 @@ export class AgentMessagingController {
                     existing.targetSession !== request.targetSession ||
                     existing.contentHash !== contentHash
                 ) {
-                    throw new AgentMessageConflictError(
-                        `Message identity '${request.messageId}' was already admitted for a different message.`
-                    );
+                    throw new AgentMessageConflictError(`Message identity '${request.messageId}' was already admitted for a different message.`);
                 }
                 return { record: existing, deduplicated: true };
             }
@@ -222,9 +215,7 @@ export class AgentMessagingController {
         if (windowMs <= 0) return undefined;
         const nowMs = Date.parse(now);
         for (const record of this.records.values()) {
-            if (
-                duplicateKey(record.coordinatorSession, record.targetSession, record.replyTo, record.contentHash) !== key
-            ) {
+            if (duplicateKey(record.coordinatorSession, record.targetSession, record.replyTo, record.contentHash) !== key) {
                 continue;
             }
             const age = nowMs - Date.parse(record.createdAt);

@@ -31,7 +31,7 @@ test("the desktop app's registrations are rendered from the canonical declaratio
     assert.deepEqual(Object.keys(servers).sort(compareStrings), [
         "autodev",
         "cocoindex-code",
-        "codegraphcontext",
+        "code-graph",
         "commands",
         "filesystem",
         "lsp",

@@ -116,7 +116,7 @@ test("investigation comparisons preserve missingness and report descriptive delt
                     repeatedReads: 1,
                     searches: 4,
                     repeatedSearches: 1,
-                    context: { ccc: 2, cgc: 1, lsp: 0 }
+                    context: { ccc: 2, graph: 1, lsp: 0 }
                 }
             },
             { investigation: { observed: false } }
@@ -133,7 +133,7 @@ test("investigation comparisons preserve missingness and report descriptive delt
                     repeatedReads: 0,
                     searches: 2,
                     repeatedSearches: 0,
-                    context: { ccc: 1, cgc: 1, lsp: 0 }
+                    context: { ccc: 1, graph: 1, lsp: 0 }
                 }
             }
         ]

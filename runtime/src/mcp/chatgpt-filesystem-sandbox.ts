@@ -15,7 +15,7 @@ import { runCommand, runCommandSync } from "../shared/subprocess.ts";
 import {
     MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,
-    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_GITHUB,
@@ -23,6 +23,7 @@ import {
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import { codeGraphCacheRoot } from "./code-graph-service.ts";
 import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
 
 const packageName = "@modelcontextprotocol/server-filesystem";
@@ -84,7 +85,7 @@ const SUPPORTED_LOCAL_GATEWAY_SERVERS = new Set<string>([
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_LSP,
     MCP_SERVER_COCOINDEX,
-    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_XACPX,
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_GITHUB,
@@ -228,8 +229,10 @@ export function externalMcpBackend(
             ]
         };
     }
-    if (server === MCP_SERVER_CODEGRAPHCONTEXT) {
-        const cgcDirectory = path.join(physicalHome, ".codegraphcontext");
+    if (server === MCP_SERVER_CODE_GRAPH) {
+        // The code graph reads the workspace and writes only its index cache,
+        // which lives in AutoDev state rather than the repository. It needs
+        // no network.
         return {
             command: sandboxExecutable,
             args: [
@@ -238,15 +241,11 @@ export function externalMcpBackend(
                     workspace: physicalWorkspace,
                     home: physicalHome,
                     codexHome: physicalCodexHome,
-                    writableSubpaths: [cgcDirectory],
-                    readableEnvFiles: [path.join(cgcDirectory, ".env")],
-                    allowUnixSockets: true,
-                    allowLocalhostNetwork: true,
-                    allowPosixIpc: true
+                    writableSubpaths: [codeGraphCacheRoot({ ...process.env, HOME: physicalHome })]
                 }),
                 binary,
                 launcher,
-                MCP_SERVER_CODEGRAPHCONTEXT
+                MCP_SERVER_CODE_GRAPH
             ]
         };
     }
@@ -389,7 +388,7 @@ function filesystemMcpBackend(input: {
 
 /**
 Confinement profile for workspace code/orchestration servers (LSP, CocoIndex,
-CodeGraphContext, XACPX): enforces role-scoped write boundaries, blocks host
+code-graph, XACPX): enforces role-scoped write boundaries, blocks host
 secrets/tunnels/`.env*`, and blocks outbound non-local network traffic.
 */
 function workspaceCodeToolSandboxProfile(options: WorkspaceToolSandboxOptions): string {

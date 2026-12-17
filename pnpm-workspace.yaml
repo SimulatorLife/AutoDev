@@ -79,5 +79,15 @@ overrides:
 # and shadow the RuleSync-managed copy.
 skills:
     dirs: []
+# Dependencies whose published manifest omits a package their published code
+# imports. Each entry declares only that missing edge, at the range the
+# package's own release line declares; report it upstream and drop the entry
+# once a release declares it.
+packageExtensions:
+    # 3.7.0's dist/util/resolution/cargo-targets.js imports smol-toml, which
+    # only the full @lzehrung/codegraph package declares.
+    "@lzehrung/codegraph-core@3.7.0":
+        dependencies:
+            smol-toml: ^1.9.1
 minimumReleaseAgeExclude:
     - "@types/node@26.6.12"

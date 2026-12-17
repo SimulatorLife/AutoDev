@@ -1,7 +1,6 @@
 export * from "./antigravity-settings.ts";
 export * from "./chatgpt-tunnel-install.ts";
 export * from "./claude-desktop-mcp.ts";
-export * from "./code-graph-ensure.ts";
 export * from "./codex-permissions-source.ts";
 export * from "./command-catalogue-approval.ts";
 export * from "./console-ensure.ts";

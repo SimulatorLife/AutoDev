@@ -8,7 +8,6 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import {
     isExecutable,
     resolveCocoIndexBinary,
-    resolveCodeGraphContextBinary,
     resolveGitHubMcpBinary,
     resolveRuntimePackageBin,
     runtimeBinDirectory
@@ -23,7 +22,7 @@ import {
     MCP_FILESYSTEM_READ_ONLY_ENV,
     MCP_FILESYSTEM_WORKSPACE_ONLY_ENV,
     MCP_SERVER_AUTODEV,
-    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_GITHUB,
@@ -31,7 +30,6 @@ import {
     MCP_SERVER_XACPX
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
 import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
 import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
 import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
@@ -46,7 +44,7 @@ export type McpName =
     | "playwright"
     | "cocoindex-code"
     | typeof MCP_SERVER_AUTODEV
-    | typeof MCP_SERVER_CODEGRAPHCONTEXT
+    | typeof MCP_SERVER_CODE_GRAPH
     | typeof MCP_SERVER_COMMANDS
     | typeof MCP_SERVER_FILESYSTEM
     | typeof MCP_SERVER_GITHUB
@@ -143,8 +141,7 @@ The tool is resolved from the launcher's own environment, so the home that
 holds the user's install is the one the server runs with. A bridge that
 isolates HOME -- the Antigravity bridge runs its CLI under a temporary one --
 has to tell the servers it starts the user's own home, or the launcher looks
-for `ccc` and `codegraphcontext` in a home that holds neither and reports
-both as missing.
+for `ccc` in a home that does not hold it and reports it as missing.
 */
 /**
 The command a locally installed MCP binary runs, or the failure that names
@@ -218,13 +215,6 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
             ["mcp"]
         );
     }
-    if (tool === MCP_SERVER_CODEGRAPHCONTEXT) {
-        return resolveBinaryMcpCommand(
-            resolveCodeGraphContextBinary(environment),
-            "AutoDev CodeGraphContext MCP binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN",
-            ["mcp", "start"]
-        );
-    }
     if (tool === MCP_SERVER_GITHUB) {
         return resolveBinaryMcpCommand(
             resolveGitHubMcpBinary(environment),
@@ -239,6 +229,13 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
         return {
             binary: node,
             args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/autodev-main.ts")],
+            pathPrepend: [nodeBin]
+        };
+    }
+    if (tool === MCP_SERVER_CODE_GRAPH) {
+        return {
+            binary: node,
+            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/code-graph-main.ts")],
             pathPrepend: [nodeBin]
         };
     }
@@ -424,7 +421,7 @@ function runMcpCommand(
     ];
     const options = {
         cwd: workspace,
-        env: name === MCP_SERVER_CODEGRAPHCONTEXT ? codeGraphWorkspaceEnvironment(workspace, childEnvironment) : childEnvironment,
+        env: childEnvironment,
         stdio: "inherit" as const
     };
     if (name === MCP_SERVER_XACPX) {
