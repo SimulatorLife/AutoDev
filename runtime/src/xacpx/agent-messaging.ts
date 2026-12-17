@@ -1,22 +1,23 @@
 /**
- * Canonical AutoDev implementation of durable XACPX peer-message admission.
- *
- * A peer message (`agent.send`) is admitted before it is delivered. Admission
- * names the message, records it with the coordinator's journal and returns
- * immediately; the worker turn the message triggers runs afterwards, in the
- * target's own queue. A coordinator therefore never waits for a busy worker,
- * and a message whose delivery outcome the coordinator could not observe stays
- * recoverable: its identity, its state and its outcome remain in the record.
- *
- * A caller-supplied message identity makes retry admission idempotent.
- * Identical content without the same identity is a distinct send. Records are
- * retained for the lifetime of the owning coordinator, including recovery.
- */
+Canonical AutoDev implementation of durable XACPX peer-message admission.
+
+A peer message (`agent.send`) is admitted before it is delivered. Admission
+names the message, records it with the coordinator's journal and returns
+immediately; the worker turn the message triggers runs afterwards, in the
+target's own queue. A coordinator therefore never waits for a busy worker,
+and a message whose delivery outcome the coordinator could not observe stays
+recoverable: its identity, its state and its outcome remain in the record.
+
+A caller-supplied message identity makes retry admission idempotent.
+Identical content without the same identity is a distinct send. Records are
+retained for the lifetime of the owning coordinator, including recovery.
+*/
 
 import { createHash, randomUUID } from "node:crypto";
 
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
+import { compareStrings } from "../shared/sorting.ts";
 import {
     TERMINAL_XACPX_AGENT_MESSAGE_STATES,
     type XacpxAgentMessageCompletion,
@@ -29,22 +30,22 @@ import { boundPeerResult, sanitizePeerCompletionError } from "./peer-delegation.
 export type {
     XacpxAgentMessageCompletion,
     XacpxAgentMessageMode,
+    XacpxAgentMessageReceipt,
     XacpxAgentMessageRecord,
-    XacpxAgentMessageRequestedMode,
-    XacpxAgentMessageReceipt
+    XacpxAgentMessageRequestedMode
 } from "./orchestration-contracts.ts";
 
 /**
- * The message identity the coordinator may supply itself. It matches the
- * opaque identifier upstream `@ganglion/xacpx` uses for reply correlation.
- */
+The message identity the coordinator may supply itself. It matches the
+opaque identifier upstream `@ganglion/xacpx` uses for reply correlation.
+*/
 const MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
 
 /**
- * A caller-supplied identity that was already admitted for a different
- * message. The two messages are not interchangeable, so the second admission
- * is refused instead of silently replacing the first.
- */
+A caller-supplied identity that was already admitted for a different
+message. The two messages are not interchangeable, so the second admission
+is refused instead of silently replacing the first.
+*/
 export class AgentMessageConflictError extends Error {
     constructor(message: string) {
         super(message);
@@ -64,19 +65,19 @@ export interface AgentMessageAdmissionRequest {
     readonly completion: XacpxAgentMessageCompletion;
     readonly replyTo?: string;
     /**
-     * The identity the caller supplies, when it retries an admission it could
-     * not observe. A repeated identity for the same message returns the
-     * admitted message.
-     */
+    The identity the caller supplies, when it retries an admission it could
+    not observe. A repeated identity for the same message returns the
+    admitted message.
+    */
     readonly messageId?: string;
 }
 
 export interface AgentMessageAdmission {
     readonly record: XacpxAgentMessageRecord;
     /**
-     * True when the message was already admitted and is therefore not
-     * delivered a second time.
-     */
+    True when the message was already admitted and is therefore not
+    delivered a second time.
+    */
     readonly deduplicated: boolean;
 }
 
@@ -88,28 +89,28 @@ function isOneOf<const Values extends readonly string[]>(value: unknown, values:
 }
 
 /**
- * The mode the coordinator asked for, or null when the request carries a mode
- * this contract does not know.
- */
+The mode the coordinator asked for, or null when the request carries a mode
+this contract does not know.
+*/
 export function parseAgentMessageRequestedMode(value: unknown): XacpxAgentMessageRequestedMode | null {
     if (value === undefined || value === null) return "auto";
     return isOneOf(value, AGENT_MESSAGE_REQUESTED_MODES) ? value : null;
 }
 
 /**
- * The completion signal the coordinator asked for, or null when the request
- * carries a completion this contract does not know.
- */
+The completion signal the coordinator asked for, or null when the request
+carries a completion this contract does not know.
+*/
 export function parseAgentMessageCompletion(value: unknown): XacpxAgentMessageCompletion | null {
     if (value === undefined || value === null) return "none";
     return isOneOf(value, AGENT_MESSAGE_COMPLETION_MODES) ? value : null;
 }
 
 /**
- * The prompt one admitted peer message is delivered as. The peer sees the
- * message's identity, so the answer it produces can be correlated with the
- * message the coordinator admitted.
- */
+The prompt one admitted peer message is delivered as. The peer sees the
+message's identity, so the answer it produces can be correlated with the
+message the coordinator admitted.
+*/
 export function renderAgentMessagePrompt(record: XacpxAgentMessageRecord, content: string): string {
     return `[xacpx-peer-message id=${record.messageId} from=${record.sourceHandle}]\n${content}`;
 }
@@ -127,8 +128,8 @@ function recordKey(coordinatorSession: string, messageId: string): string {
 }
 
 /**
- * The durable ledger of the peer messages one coordinator admitted.
- */
+The durable ledger of the peer messages one coordinator admitted.
+*/
 export class AgentMessagingController {
     private readonly records = new Map<string, XacpxAgentMessageRecord>();
     private readonly waiters = new Map<string, Set<() => void>>();
@@ -138,10 +139,17 @@ export class AgentMessagingController {
         this.now = options.now ?? (() => new Date());
     }
 
+    private update(coordinatorSession: string, messageId: string, change: (record: XacpxAgentMessageRecord) => XacpxAgentMessageRecord): void {
+        const key = recordKey(coordinatorSession, messageId);
+        const record = this.records.get(key);
+        if (!record || TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(record.status)) return;
+        this.records.set(key, change(record));
+    }
+
     /**
-     * Admit one peer message, or return the existing record for an explicit
-     * retry of the same semantic request.
-     */
+    Admit one peer message, or return the existing record for an explicit
+    retry of the same semantic request.
+    */
     admit(request: AgentMessageAdmissionRequest): AgentMessageAdmission {
         const createdAt = this.now().toISOString();
         const contentHash = hashContent(request.content);
@@ -188,9 +196,9 @@ export class AgentMessagingController {
     }
 
     /**
-     * Forget a message that was admitted but never delivered, because the
-     * coordinator's own record of it could not be written.
-     */
+    Forget a message that was admitted but never delivered, because the
+    coordinator's own record of it could not be written.
+    */
     discard(coordinatorSession: string, messageId: string): void {
         this.records.delete(recordKey(coordinatorSession, messageId));
     }
@@ -246,13 +254,13 @@ export class AgentMessagingController {
     }
 
     /**
-     * Wait at most one bounded interval for a terminal outcome. The caller
-     * supplies the timeout so the RPC always settles before its transport.
-     */
+    Wait at most one bounded interval for a terminal outcome. The caller
+    supplies the timeout so the RPC always settles before its transport.
+    */
     async wait(coordinatorSession: string, messageId: string, timeoutMs: number): Promise<XacpxAgentMessageRecord | undefined> {
         const key = recordKey(coordinatorSession, messageId);
         const existing = this.records.get(key);
-        if (!existing || TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(existing.status) || timeoutMs === 0) return existing;
+        if (timeoutMs === 0 || !existing || TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(existing.status)) return existing;
         await new Promise<void>((resolve) => {
             const waiters = this.waiters.get(key) ?? new Set<() => void>();
             const wake = () => {
@@ -269,10 +277,14 @@ export class AgentMessagingController {
         return this.records.get(key);
     }
 
-    /** Wake observers only after the caller has attempted the terminal checkpoint. */
+    /**
+    Wake observers only after the caller has attempted the terminal checkpoint.
+    */
     notify(coordinatorSession: string, messageId: string): void {
         const key = recordKey(coordinatorSession, messageId);
-        for (const wake of this.waiters.get(key) ?? []) wake();
+        const waiters = this.waiters.get(key);
+        if (!waiters) return;
+        for (const wake of waiters) wake();
     }
 
     close(): void {
@@ -282,24 +294,26 @@ export class AgentMessagingController {
     }
 
     /**
-     * Every message one coordinator admitted, oldest first.
-     */
+    Every message one coordinator admitted, oldest first.
+    */
     snapshot(coordinatorSession: string): XacpxAgentMessageRecord[] {
-        return [...this.records.values()]
+        return this.records
+            .values()
             .filter((record) => record.coordinatorSession === coordinatorSession)
-            .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.messageId.localeCompare(right.messageId));
+            .toArray()
+            .sort((left, right) => compareStrings(left.createdAt, right.createdAt) || compareStrings(left.messageId, right.messageId));
     }
 
     /**
-     * The messages one coordinator admitted for one target.
-     */
+    The messages one coordinator admitted for one target.
+    */
     forTarget(coordinatorSession: string, targetSession: string): XacpxAgentMessageRecord[] {
         return this.snapshot(coordinatorSession).filter((record) => record.targetSession === targetSession);
     }
 
     /**
-     * True while the coordinator has an admitted message that has not settled.
-     */
+    True while the coordinator has an admitted message that has not settled.
+    */
     hasPending(coordinatorSession: string, targetSession?: string): boolean {
         return this.snapshot(coordinatorSession).some(
             (record) =>
@@ -319,17 +333,12 @@ export class AgentMessagingController {
 
     forget(coordinatorSession: string): void {
         for (const [key, record] of this.records) {
-            if (record.coordinatorSession === coordinatorSession) {
-                this.records.delete(key);
-                this.notify(coordinatorSession, record.messageId);
+            if (record.coordinatorSession !== coordinatorSession) {
+                continue;
             }
-        }
-    }
 
-    private update(coordinatorSession: string, messageId: string, change: (record: XacpxAgentMessageRecord) => XacpxAgentMessageRecord): void {
-        const key = recordKey(coordinatorSession, messageId);
-        const record = this.records.get(key);
-        if (!record || TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(record.status)) return;
-        this.records.set(key, change(record));
+            this.records.delete(key);
+            this.notify(coordinatorSession, record.messageId);
+        }
     }
 }

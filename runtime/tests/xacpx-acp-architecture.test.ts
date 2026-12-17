@@ -2094,7 +2094,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     assert.deepEqual(workerUngrantedMcp, {
         outcome: { outcome: "selected", optionId: "reject" }
     });
-    const workerDisallowedCgcTool = resolveAcpPermissionResponse("worker", {
+    const workerDisallowedCodeGraphTool = resolveAcpPermissionResponse("worker", {
         sessionId: "s4",
         toolCall: {
             toolCallId: "4",
@@ -2102,7 +2102,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
         },
         options
     });
-    assert.deepEqual(workerDisallowedCgcTool, {
+    assert.deepEqual(workerDisallowedCodeGraphTool, {
         outcome: { outcome: "selected", optionId: "reject" }
     });
 

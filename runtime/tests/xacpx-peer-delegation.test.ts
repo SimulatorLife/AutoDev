@@ -919,14 +919,14 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
     }
 });
 
-test("checkGatewayXacpx verifies live tool surface and peer_list backend readiness", async () => {
+test("checkGatewayXacpx verifies live tool surface, peer listing and message lookup readiness", async () => {
     const home = realpathSync(createShortTemporaryDirectory("adxr-", DAEMON_SOCKET_RESERVED_BYTES));
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(home, "workspace");
     mkdirSync(workspace, { recursive: true });
     ensureLocalAdmission(codexHome);
 
-    let mode: "ok" | "missing-peer-tools" | "peer-unsupported" | "unexpected-peer-list" = "ok";
+    let mode: "ok" | "missing-peer-tools" | "peer-unsupported" | "unexpected-peer-list" | "message-unsupported" | "unexpected-message" = "ok";
     const httpServer = createHttpServer(async (request, response) => {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -950,6 +950,13 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
                 return {
                     content: [{ type: "text", text: "[]" }],
                     structuredContent: { tasks: [] }
+                };
+            }
+            if (request_.params.name === "agent_message_get") {
+                if (mode === "message-unsupported") return { isError: true, content: [{ type: "text", text: "unsupported" }] };
+                return {
+                    content: [{ type: "text", text: "message lookup" }],
+                    structuredContent: { message: mode === "unexpected-message" ? { messageId: "foreign" } : null }
                 };
             }
             if (request_.params.name === "peer_list") {
@@ -1052,6 +1059,12 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
 
         mode = "unexpected-peer-list";
         assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "unexpected-peer-list" }]);
+
+        mode = "message-unsupported";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "message-capability-unavailable" }]);
+
+        mode = "unexpected-message";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "unexpected-message-record" }]);
     } finally {
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
         rmSync(home, { recursive: true, force: true });

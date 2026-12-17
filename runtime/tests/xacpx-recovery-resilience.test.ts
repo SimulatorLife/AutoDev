@@ -729,13 +729,21 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
         assert.match(blockedA.error?.message ?? "", /pkg-a/u);
 
         // 4. Disjoint work in pkg-b AND messaging the healthy persistent worker in pkg-b MUST SUCCEED!
-        const followUpB = await rpcOk<{ status: string; resultText: string }>(socketPath, "agent.send", {
+        const followUpB = await rpcOk<{ status: string; messageId: string }>(socketPath, "agent.send", {
             coordinatorSession: coord,
             to: healthyTask.workerSession,
-            message: "FOLLOWUP_B"
+            message: "FOLLOWUP_B",
+            messageId: "scoped-recovery-followup-b",
+            completion: "result"
         });
-        assert.equal(followUpB.status, "injected");
-        assert.match(followUpB.resultText, /FOLLOWUP_B/u);
+        assert.equal(followUpB.status, "queued");
+        const followUpResult = await rpcOk<{ status: string; resultText: string }>(socketPath, "agent.message.get", {
+            coordinatorSession: coord,
+            messageId: followUpB.messageId,
+            timeoutMs: 5000
+        });
+        assert.equal(followUpResult.status, "completed");
+        assert.match(followUpResult.resultText, /FOLLOWUP_B/u);
 
         // 5. Concurrent independent conversation MUST SUCCEED without interference!
         const otherTask = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
@@ -1532,6 +1540,20 @@ test("offline XACPX read-only fallback serves retained journal evidence when liv
     const coordSession = "offline-coord-session";
     const journal = openXacpxCoordinatorJournal(journalDirectory, coordSession, ws);
     const now = Date.now();
+    const message = {
+        coordinatorSession: coordSession,
+        sourceHandle: coordSession,
+        targetSession: "worker-1",
+        targetRole: "validator",
+        targetWorkspace: ws,
+        contentHash: "fixture-hash",
+        contentLength: 12,
+        requestedMode: "queue",
+        mode: "queue",
+        completion: "result",
+        createdAt: new Date(now).toISOString(),
+        updatedAt: new Date(now).toISOString()
+    } as const;
     journal.save({
         version: 1,
         coordinatorSession: coordSession,
@@ -1580,7 +1602,11 @@ test("offline XACPX read-only fallback serves retained journal evidence when liv
             }
         ],
         groups: [],
-        peers: []
+        peers: [],
+        messages: [
+            { ...message, messageId: "complete-message", status: "completed", resultText: "done", completedAt: message.updatedAt },
+            { ...message, messageId: "pending-message", status: "delivering", deliveredAt: message.updatedAt }
+        ]
     });
     journal.close();
 
@@ -1605,7 +1631,8 @@ rl.on("line", (line) => {
       result: {
         tools: [
           { name: "task_list", description: "list", inputSchema: { type: "object" } },
-          { name: "task_get", description: "get", inputSchema: { type: "object" } }
+          { name: "task_get", description: "get", inputSchema: { type: "object" } },
+          { name: "agent_message_get", description: "get message", inputSchema: { type: "object" } }
         ]
       }
     }) + "\n");
@@ -1634,7 +1661,7 @@ rl.on("line", (line) => {
                     command: process.execPath,
                     args: [fakeXacpx],
                     cwd: ws,
-                    tools: ["task_list", "task_get"],
+                    tools: ["task_list", "task_get", "agent_message_get"],
                     env: {
                         AUTODEV_XACPX_COORDINATOR_SESSION: coordSession,
                         AUTODEV_XACPX_WORKSPACE: ws
@@ -1697,6 +1724,44 @@ rl.on("line", (line) => {
     assert.equal(listData.liveWorkerUnavailable, true);
     assert.equal(listData.tasks.find((task) => task.taskId === "task-completed-1")?.liveStatusUnverified, undefined);
     assert.equal(listData.tasks.find((task) => task.taskId === "task-running-2")?.liveStatusUnverified, true);
+
+    for (const [index, messageId] of ["complete-message", "pending-message", "missing-message"].entries()) {
+        const response = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+            method: "POST",
+            headers: { ...headers, "mcp-session-id": mcpSession },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 10 + index,
+                method: "tools/call",
+                params: { name: "agent_message_get", arguments: { messageId, timeoutMs: 5000 } }
+            })
+        });
+        const body = (await response.json()) as {
+            result?: {
+                isError?: boolean;
+                structuredContent?: {
+                    liveWorkerUnavailable: boolean;
+                    liveStatusUnverified?: boolean;
+                    message: { status: string; resultText?: string; liveStatusUnverified?: boolean } | null;
+                };
+            };
+        };
+        assert.notEqual(body.result?.isError, true);
+        const data = body.result!.structuredContent!;
+        assert.equal(data.liveWorkerUnavailable, true);
+        if (messageId === "complete-message") {
+            assert.equal(data.message?.status, "completed");
+            assert.equal(data.message.resultText, "done");
+            assert.equal(data.liveStatusUnverified, undefined);
+        } else if (messageId === "pending-message") {
+            assert.equal(data.message?.status, "delivering");
+            assert.equal(data.message.liveStatusUnverified, true);
+            assert.equal(data.liveStatusUnverified, true);
+        } else {
+            assert.equal(data.message, null);
+            assert.equal(data.liveStatusUnverified, true);
+        }
+    }
 
     // task_list with activityOnly: true must remain fail-closed when no live worker exists.
     const activeResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {

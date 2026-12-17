@@ -13,6 +13,13 @@ Use the single authorized AutoDev delegation surface: xacpx MCP. The canonical a
 
 When the client supports MCP Tasks, use its advertised task execution and lifecycle operations for native handles. Otherwise use the xacpx task operations above. Do not substitute provider-private delegation APIs, create competing children, or bypass missing authorization. If xacpx is not exposed to a role that requires it, report the capability blocker.
 
+## Peer messaging
+
+- Use `agent_list` to discover a relevant owned target. Send only actionable corrections or genuinely unblocking questions; do not send status polls or acknowledgements.
+- `agent_send` admits asynchronously. Generate a fresh opaque `messageId` for each intentional message, and reuse it with precisely the same request only to recover an ambiguous admission. Admission does not prove delivery.
+- Use `agent_message_get` with that identity and a bounded timeout when the outcome matters; `notify` retains terminal status and `result` retains a bounded final response. External hosts do not receive unsolicited completion prompts. Do not resend merely because a wait timed out. A lost queued message is cancelled; an uncertain dispatch must be reconciled before any replacement is considered.
+- Prefer auto/queue; only request interrupt if waiting would materially harm the task. Never assume same-turn steering is supported.
+
 ## Efficient execution
 
 Batch independent delegations when supported. Keep tool output and reads bounded; prefer targeted discovery, avoid repeating evidence already in context, and choose semantic, structural, language-aware, or source inspection according to the question and available capabilities. Wait for meaningful task events rather than repeatedly polling; timeout does not mean failure.

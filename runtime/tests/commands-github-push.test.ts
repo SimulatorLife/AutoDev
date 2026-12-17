@@ -364,7 +364,7 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     assert.equal(parseGitHubRepositoryIdentity("owner/repository/extra"), null);
     assert.equal(hasCanonicalGitHubOrigin(fixture.workspace, REPOSITORY_IDENTITY), true);
     assert.equal(isSafeGitBranchName("release/2026.12"), true);
-    for (const branch of ["--all", "main:other", "bad..name", "bad//name", ".hidden", "branch.lock", "main~1", String.raw`main\nnext`]) {
+    for (const branch of ["--all", "-option", "main:other", "bad..name", "bad//name", ".hidden", "branch.lock", "main~1", String.raw`main\nnext`]) {
         assert.equal(isSafeGitBranchName(branch), false, branch);
     }
 

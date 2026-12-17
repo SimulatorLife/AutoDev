@@ -25,7 +25,7 @@ import { GITHUB_MCP_RELEASE, githubMcpInstallPath } from "@simulatorlife/autodev
 
 function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions {
     return {
-        cocoindexPackage: "cocoindex-code[full]==0.2.41",
+        cocoindexVersion: "0.2.41",
         skipCocoIndex: false,
         skipPipx: false,
         skipAntigravity: false,
@@ -72,8 +72,8 @@ test("dependency options read the installer skip switches", () => {
             AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL: "1"
         }),
         {
-            cocoindexPackage: "cocoindex-code[full]==0.2.41",
-                skipCocoIndex: true,
+            cocoindexVersion: "0.2.41",
+            skipCocoIndex: true,
             skipPipx: true,
             skipAntigravity: true,
             updateAntigravity: true,
@@ -145,48 +145,160 @@ test("Antigravity installer fails closed on download or post-install verificatio
     assert.throws(() => installAntigravity(options(), { ...dependencies_, run: () => 0 }, environment), /did not produce a runnable executable/);
 });
 
-test("CocoIndex installation uses typed pipx and Homebrew boundaries", () => {
-    let isPipx = false;
-    const calls: string[][] = [];
-    const result = installCocoIndex(
-        options(),
-        dependencies({
-            commandPath: (command) =>
-                command === "brew" ? "/opt/homebrew/bin/brew" : command === "pipx" && isPipx ? "/opt/homebrew/bin/pipx" : null,
-            run: (command, arguments_) => {
-                calls.push([command, ...arguments_]);
-                if (command === "brew" || command.endsWith("/brew")) isPipx = true;
-                return 0;
-            }
-        })
-    );
-    assert.equal(result, 0);
-    assert.deepEqual(calls, [
-        ["/opt/homebrew/bin/brew", "install", "pipx"],
-        ["/opt/homebrew/bin/pipx", "ensurepath"],
-        ["/opt/homebrew/bin/pipx", "install", "cocoindex-code[full]==0.2.41"]
-    ]);
+/**
+A home whose `~/.local/bin/ccc` the shared resolver finds once `place` runs.
+*/
+function withCocoIndexHome(run: (home: string, environment: NodeJS.ProcessEnv, place: () => void) => void): void {
+    const home = mkdtempSync(join(tmpdir(), "autodev-ccc-home-"));
+    try {
+        const place = () => {
+            mkdirSync(join(home, ".local", "bin"), { recursive: true });
+            writeFileSync(join(home, ".local", "bin", "ccc"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        };
+        run(home, { PATH: "", HOME: home }, place);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+}
+
+test("CocoIndex installation uses typed pipx and Homebrew boundaries and verifies the pinned version", (t) => {
+    withCocoIndexHome((home, environment, place) => {
+        let isPipx = false;
+        const calls: string[][] = [];
+        captureOutput(t);
+        const result = installCocoIndex(
+            options(),
+            dependencies({
+                commandPath: (command) =>
+                    command === "brew" ? "/opt/homebrew/bin/brew" : command === "pipx" && isPipx ? "/opt/homebrew/bin/pipx" : null,
+                capture: (command, arguments_) => (command === join(home, ".local", "bin", "ccc") && arguments_[0] === "version" ? "0.2.41\n" : null),
+                run: (command, arguments_) => {
+                    calls.push([command, ...arguments_]);
+                    if (command.endsWith("/brew")) isPipx = true;
+                    if (arguments_[0] === "install" && command.endsWith("/pipx")) place();
+                    return 0;
+                }
+            }),
+            environment
+        );
+        t.mock.restoreAll();
+        assert.equal(result, 0);
+        assert.deepEqual(calls, [
+            ["/opt/homebrew/bin/brew", "install", "pipx"],
+            ["/opt/homebrew/bin/pipx", "ensurepath"],
+            ["/opt/homebrew/bin/pipx", "install", "cocoindex-code[full]==0.2.41"]
+        ]);
+    });
 });
 
-test("macOS native installs replace a non-Apple clang from PATH", () => {
-    let installEnvironment: NodeJS.ProcessEnv | undefined;
-    const result = installCocoIndex(
-        options(),
-        dependencies({
-            commandPath: (command) =>
-                command === "pipx" ? "/opt/homebrew/bin/pipx" : command === "clang" ? "/opt/homebrew/opt/llvm/bin/clang" : null,
-            capture: (command) => (command === "/opt/homebrew/opt/llvm/bin/clang" ? "Homebrew clang version 18" : null),
-            run: (_command, _arguments, environment) => {
-                installEnvironment = environment;
+test("CocoIndex installation falls back to a python user install of pipx when Homebrew is absent", (t) => {
+    withCocoIndexHome((home, environment, place) => {
+        let isPipx = false;
+        const calls: string[][] = [];
+        captureOutput(t);
+        const result = installCocoIndex(
+            options(),
+            dependencies({
+                commandPath: (command) =>
+                    command === "python3" ? "/usr/bin/python3" : command === "pipx" && isPipx ? "/home/test/.local/bin/pipx" : null,
+                capture: (command) => (command === join(home, ".local", "bin", "ccc") ? "0.2.41" : null),
+                run: (command, arguments_) => {
+                    calls.push([command, ...arguments_]);
+                    if (arguments_.join(" ") === "-m pip install --user pipx") isPipx = true;
+                    if (arguments_[0] === "install" && command.endsWith("/pipx")) place();
+                    return 0;
+                }
+            }),
+            environment
+        );
+        t.mock.restoreAll();
+        assert.equal(result, 0);
+        assert.deepEqual(calls, [
+            ["/usr/bin/python3", "-m", "pip", "install", "--user", "pipx"],
+            ["/home/test/.local/bin/pipx", "ensurepath"],
+            ["/home/test/.local/bin/pipx", "install", "cocoindex-code[full]==0.2.41"]
+        ]);
+    });
+});
+
+test("macOS native installs replace a non-Apple clang from PATH", (t) => {
+    withCocoIndexHome((home, environment, place) => {
+        let installEnvironment: NodeJS.ProcessEnv | undefined;
+        captureOutput(t);
+        const result = installCocoIndex(
+            options(),
+            dependencies({
+                commandPath: (command) =>
+                    command === "pipx" ? "/opt/homebrew/bin/pipx" : command === "clang" ? "/opt/homebrew/opt/llvm/bin/clang" : null,
+                capture: (command) =>
+                    command === "/opt/homebrew/opt/llvm/bin/clang"
+                        ? "Homebrew clang version 18"
+                        : command === join(home, ".local", "bin", "ccc")
+                          ? "0.2.41"
+                          : null,
+                run: (_command, arguments_, environment_) => {
+                    if (arguments_[0] === "install") {
+                        installEnvironment = environment_;
+                        place();
+                    }
+                    return 0;
+                },
+                fileExists: (filePath) => filePath === "/usr/bin/clang" || filePath === "/usr/bin/clang++",
+                platform: "darwin"
+            }),
+            environment
+        );
+        t.mock.restoreAll();
+        assert.equal(result, 0);
+        assert.equal(installEnvironment?.CC, "/usr/bin/clang");
+        assert.equal(installEnvironment?.CXX, "/usr/bin/clang++");
+    });
+});
+
+test("an installed ccc of another version is reinstalled at the pinned version, and the check reports the drift", (t) => {
+    withCocoIndexHome((home, environment, place) => {
+        place();
+        let version = "0.2.30";
+        const calls: string[][] = [];
+        const dependencies_ = dependencies({
+            commandPath: (command) => (command === "pipx" ? "/usr/bin/pipx" : null),
+            capture: () => version,
+            run: (command, arguments_) => {
+                calls.push([command, ...arguments_]);
+                if (arguments_[0] === "install") version = "0.2.41";
                 return 0;
-            },
-            fileExists: (filePath) => filePath === "/usr/bin/clang" || filePath === "/usr/bin/clang++",
-            platform: "darwin"
-        })
-    );
-    assert.equal(result, 0);
-    assert.equal(installEnvironment?.CC, "/usr/bin/clang");
-    assert.equal(installEnvironment?.CXX, "/usr/bin/clang++");
+            }
+        });
+        const lines = captureOutput(t);
+        assert.equal(checkCocoIndex(options(), environment, dependencies_), 1);
+        assert.equal(installCocoIndex(options(), dependencies_, environment), 0);
+        assert.equal(checkCocoIndex(options(), environment, dependencies_), 0);
+        assert.equal(installCocoIndex(options(), dependencies_, environment), 0);
+        t.mock.restoreAll();
+        const ccc = join(home, ".local", "bin", "ccc");
+        assert.deepEqual(calls, [["/usr/bin/pipx", "install", "--force", "cocoindex-code[full]==0.2.41"]]);
+        assert.equal(lines[0], `drifted CocoIndex Code at ${ccc}: found 0.2.30, expected 0.2.41; run the AutoDev installer\n`);
+        assert.equal(lines.at(-1), `ok CocoIndex Code 0.2.41 (${ccc})\n`, "a matching installation is reused");
+    });
+});
+
+test("CocoIndex installation fails closed when pipx fails or leaves another version, and an override is never installed over", (t) => {
+    withCocoIndexHome((home, environment, place) => {
+        captureOutput(t);
+        const pipx = { commandPath: (command: string) => (command === "pipx" ? "/usr/bin/pipx" : null) };
+        assert.throws(() => installCocoIndex(options(), dependencies({ ...pipx, run: () => 1 }), environment), /CocoIndex Code installation failed/u);
+        place();
+        assert.throws(
+            () => installCocoIndex(options(), dependencies({ ...pipx, capture: () => "0.2.30" }), environment),
+            /did not produce ccc 0\.2\.41 \(found 0\.2\.30\)/u
+        );
+        const override = { ...environment, AUTODEV_COCOINDEX_BIN: join(home, ".local", "bin", "ccc") };
+        const never = dependencies({ capture: () => "0.3.0", run: () => assert.fail("an override must not be installed over") });
+        assert.equal(installCocoIndex(options(), never, override), 0);
+        assert.equal(checkCocoIndex(options(), override, never), 0);
+        assert.throws(() => installCocoIndex(options(), dependencies({ run: never.run }), override), /override is not runnable/u);
+        t.mock.restoreAll();
+    });
 });
 
 test("the CocoIndex check honors an explicit skip and fails closed when the tool is missing", () => {
@@ -212,7 +324,7 @@ test("the CocoIndex check finds the pipx install the MCP launcher finds", () => 
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "ccc"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const environment: NodeJS.ProcessEnv = { PATH: "", HOME: home };
-    assert.equal(checkCocoIndex(options(), environment), 0);
+    assert.equal(checkCocoIndex(options(), environment, dependencies({ capture: () => "0.2.41" })), 0);
     rmSync(home, { recursive: true, force: true });
 });
 
@@ -309,7 +421,12 @@ test("a missing GitHub MCP server is installed from its pinned official release 
         assert.equal(readFileSync(target, "utf8"), GITHUB_MCP_BODY);
         assert.equal(existsSync(stale), false, "an earlier release AutoDev installed is removed");
         assert.equal(runs[0]?.[0], "/usr/bin/curl");
-        assert.deepEqual(runs[0]?.slice(runs[0].indexOf("--proto"), runs[0].indexOf("--proto") + 4), ["--proto", "=https", "--proto-redir", "=https"]);
+        assert.deepEqual(runs[0]?.slice(runs[0].indexOf("--proto"), runs[0].indexOf("--proto") + 4), [
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https"
+        ]);
         assert.equal(runs[0]?.at(-1), "https://github.com/github/github-mcp-server/releases/download/v9.9.9/github-mcp-server_Linux_x86_64.tar.gz");
         assert.equal(runs[1]?.[0], "/usr/bin/tar");
         assert.equal(runs.length, 2);

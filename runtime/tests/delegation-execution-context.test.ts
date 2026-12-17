@@ -228,12 +228,21 @@ test("direct follow-ups preserve settled delegation records on a reused worker a
             [GOAL_A, GOAL_B]
         );
 
-        const followUp = await rpcOk<{ resultText: string }>(f.socketPath, "agent.send", {
+        const followUp = await rpcOk<{ messageId: string; status: string }>(f.socketPath, "agent.send", {
             coordinatorSession: f.coordinator,
             to: before[1]!.workerSession,
-            message: "DIRECT_FOLLOW_UP"
+            message: "DIRECT_FOLLOW_UP",
+            messageId: "direct-follow-up",
+            completion: "result"
         });
-        assert.equal(followUp.resultText, "FOLLOW_UP_RESULT");
+        assert.equal(followUp.status, "queued");
+        const followUpResult = await rpcOk<{ status: string; resultText: string }>(f.socketPath, "agent.message.get", {
+            coordinatorSession: f.coordinator,
+            messageId: followUp.messageId,
+            timeoutMs: 5000
+        });
+        assert.equal(followUpResult.status, "completed");
+        assert.equal(followUpResult.resultText, "FOLLOW_UP_RESULT");
         assert.deepEqual(await Promise.all([readTask(first), readTask(second)]), before);
         const checkpoint = readXacpxCoordinatorCheckpoint(f.journal, f.coordinator, f.workspace);
         assert.ok(checkpoint && checkpoint !== "unavailable");
@@ -248,6 +257,13 @@ test("direct follow-ups preserve settled delegation records on a reused worker a
         ipc = await start(f);
         await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
         assert.deepEqual(await Promise.all([readTask(first), readTask(second)]), before);
+        assert.deepEqual(
+            await rpcOk(f.socketPath, "agent.message.get", {
+                coordinatorSession: f.coordinator,
+                messageId: followUp.messageId
+            }),
+            followUpResult
+        );
     } finally {
         await ipc.close();
         rmSync(f.root, { recursive: true, force: true });

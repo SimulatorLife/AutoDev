@@ -87,6 +87,7 @@
                 "@openai/codex",
                 "@playwright/mcp",
                 "acpx",
+                "pyright",
                 "supergateway",
                 "typescript-language-server",
                 // Target-state optional trajectory normalization

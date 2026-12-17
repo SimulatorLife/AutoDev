@@ -3,6 +3,7 @@ Read-only acceptance checks for the installed combined gateway. Tool
 inventory and native Tasks are independent capabilities: an advertised Tasks
 object does not prove that the aggregator can route even tasks/list.
 */
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -325,7 +326,9 @@ export const gatewayXacpxReportSchema = z
             "unexpected-task-list",
             "incomplete-tool-surface",
             "peer-capability-unavailable",
-            "unexpected-peer-list"
+            "unexpected-peer-list",
+            "message-capability-unavailable",
+            "unexpected-message-record"
         ])
     })
     .readonly();
@@ -411,17 +414,33 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
         const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, () => ({
             [SESSION_GRANT_META_KEY]: connection.grant()
         }));
-        return [
-            {
-                role,
-                status:
-                    peerStatus === "ok"
-                        ? "ok"
-                        : peerStatus === "invalid-result" || peerStatus === "unexpected-requests"
-                          ? "unexpected-peer-list"
-                          : "peer-capability-unavailable"
-            }
-        ];
+        if (peerStatus !== "ok") {
+            return [
+                {
+                    role,
+                    status:
+                        peerStatus === "invalid-result" || peerStatus === "unexpected-requests"
+                            ? "unexpected-peer-list"
+                            : "peer-capability-unavailable"
+                }
+            ];
+        }
+        try {
+            const result = await client.callTool(
+                {
+                    name: "agent_message_get",
+                    arguments: { messageId: randomUUID() },
+                    _meta: { [SESSION_GRANT_META_KEY]: connection.grant() }
+                },
+                undefined,
+                { timeout: 10_000 }
+            );
+            if (result.isError) return [{ role, status: "message-capability-unavailable" }];
+            const content = result.structuredContent;
+            return [{ role, status: isRecord(content) && content.message === null ? "ok" : "unexpected-message-record" }];
+        } catch {
+            return [{ role, status: "message-capability-unavailable" }];
+        }
     } finally {
         await closeToolDiscoverySession(client, transport);
     }
@@ -441,5 +460,5 @@ export async function requireGatewayXacpxReady(codexHome: string, home: string, 
             `Live XACPX admission failed (${failures || "no role reports"}). Run pnpm autodev -- router status and pnpm autodev -- gateway check-xacpx. Discovery alone does not qualify delegation.${maintenance}`
         );
     }
-    writeLine("AutoDev live XACPX coordinator admission, task listing and peer listing verified.");
+    writeLine("AutoDev live XACPX coordinator admission, task listing, peer listing and message lookup verified.");
 }

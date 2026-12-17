@@ -1,45 +1,45 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { createConnection } from "node:net";
 import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createConnection } from "node:net";
 import path from "node:path";
 import test from "node:test";
-
 import { fileURLToPath } from "node:url";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
+import { resolveMcpCommand } from "../src/mcp/launcher.ts";
 import { privateWrite } from "../src/shared/private-service-files.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { AgentMessagingController } from "../src/xacpx/agent-messaging.ts";
+import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxAgentMessageReceipt, type XacpxAgentMessageRecord } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, issueTestDelegationContext, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 /**
- * Wait until a condition holds, so a test observes the delivery that follows
- * the admission instead of the admission alone.
- */
-async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 5000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (!(await condition())) {
+Wait until a condition holds, so a test observes the delivery that follows
+the admission instead of the admission alone.
+*/
+async function waitFor(isReady: () => boolean | Promise<boolean>): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (!(await isReady())) {
         if (Date.now() > deadline) throw new Error("condition was not met before the deadline");
         await new Promise<void>((resolve) => setTimeout(resolve, 10));
     }
 }
 
 /**
- * Spawn one persistent worker the coordinator owns and can message.
- */
-async function spawnWorker(
-    socketPath: string,
-    coordinatorSession: string,
-    role: string,
-    cwd: string
-): Promise<{ taskId: string; workerSession: string }> {
+Spawn one persistent worker the coordinator owns and can message.
+*/
+async function spawnWorker(socketPath: string, coordinatorSession: string, cwd: string): Promise<{ taskId: string; workerSession: string }> {
     const created = await rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
         sourceHandle: coordinatorSession,
-        targetAgent: role,
+        targetAgent: "explorer",
         cwd,
         task: "init worker",
         executionContext: issueTestDelegationContext(coordinatorSession, cwd)
@@ -56,8 +56,8 @@ async function spawnWorker(
 }
 
 /**
- * The peer messages one worker reports to its coordinator.
- */
+The peer messages one worker reports to its coordinator.
+*/
 async function workerMessages(socketPath: string, coordinatorSession: string, workerSession: string): Promise<Array<Record<string, unknown>>> {
     const agents = await rpcOk<Array<{ handle: string; messages?: Array<Record<string, unknown>> }>>(socketPath, "agent.list", {
         coordinatorSession
@@ -95,7 +95,7 @@ test("a peer message is admitted while its worker is busy and is delivered after
     try {
         const coordinatorSession = "peer-message-coordinator";
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
-        const worker = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+        const worker = await spawnWorker(socketPath, coordinatorSession, root);
 
         // The worker runs a turn of its own, so the peer message meets a busy target.
         await rpcOk(socketPath, "delegate.request", {
@@ -138,7 +138,7 @@ test("a peer message is admitted while its worker is busy and is delivered after
 
         // The peer sees the message identity it was admitted with.
         const delivered = prompts.find((prompt) => prompt.includes("QUEUED_MESSAGE"))!;
-        assert.match(delivered, new RegExp(`\\[xacpx-peer-message id=${receipt.messageId} `, "u"));
+        assert.match(delivered, new RegExp(String.raw`\[xacpx-peer-message id=${receipt.messageId} `, "u"));
 
         const messages = await workerMessages(socketPath, coordinatorSession, worker.workerSession);
         const recorded = messages.find((message) => message.messageId === receipt.messageId);
@@ -147,6 +147,73 @@ test("a peer message is admitted while its worker is busy and is delivered after
         assert.equal(recorded.resultText, "MESSAGE_DONE");
     } finally {
         busyGate.resolve();
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("an ephemeral worker drains its admitted messages before retiring", async () => {
+    const root = realpathSync(createShortTemporaryDirectory("adag-", DAEMON_SOCKET_RESERVED_BYTES));
+    const socketPath = path.join(root, "ipc.sock");
+    const coordinatorSession = "ephemeral-message-coordinator";
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const observed: string[] = [];
+    const manager = createScriptedAcpManager(async (prompt) => {
+        if (prompt.includes("EPHEMERAL_TASK")) {
+            started.resolve();
+            await gate.promise;
+            return "TASK_DONE";
+        }
+        const message = prompt.includes("FIRST_MESSAGE") ? "FIRST_MESSAGE" : "SECOND_MESSAGE";
+        observed.push(message);
+        return message;
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        repositoryRoot: REPO_ROOT
+    });
+    try {
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+        const worker = await rpcOk<{ workerSession: string }>(socketPath, "delegate.request", {
+            sourceHandle: coordinatorSession,
+            targetAgent: "explorer",
+            cwd: root,
+            task: "EPHEMERAL_TASK",
+            parallel: true,
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
+        });
+        await started.promise;
+        for (const message of ["FIRST_MESSAGE", "SECOND_MESSAGE"]) {
+            const receipt = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
+                coordinatorSession,
+                to: worker.workerSession,
+                message,
+                messageId: message,
+                mode: "queue",
+                completion: "result"
+            });
+            assert.equal(receipt.status, "queued");
+        }
+        assert.deepEqual(observed, []);
+        gate.resolve();
+        for (const message of ["FIRST_MESSAGE", "SECOND_MESSAGE"]) {
+            const record = await rpcOk<XacpxAgentMessageRecord>(socketPath, "agent.message.get", {
+                coordinatorSession,
+                messageId: message,
+                timeoutMs: 5000
+            });
+            assert.equal(record.status, "completed");
+            assert.equal(record.resultText, message);
+        }
+        assert.deepEqual(observed, ["FIRST_MESSAGE", "SECOND_MESSAGE"]);
+        await waitFor(() => manager.getPinnedSession(worker.workerSession) === null);
+        assert.equal((await messageRecord(socketPath, coordinatorSession, "SECOND_MESSAGE"))?.status, "completed");
+    } finally {
+        gate.resolve();
         await ipc.close();
         await manager.closeAllSessions();
         rmSync(root, { recursive: true, force: true });
@@ -171,7 +238,7 @@ test("an ambiguous admission is answered with the admitted message and is never 
     try {
         const coordinatorSession = "ambiguous-coordinator";
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
-        const worker = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+        const worker = await spawnWorker(socketPath, coordinatorSession, root);
 
         const request = {
             coordinatorSession,
@@ -257,7 +324,7 @@ test("an explicit message identity is idempotent and a conflicting identity is r
     try {
         const coordinatorSession = "identity-coordinator";
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
-        const worker = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+        const worker = await spawnWorker(socketPath, coordinatorSession, root);
 
         const admitted = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
             coordinatorSession,
@@ -330,7 +397,7 @@ test("peer message delivery is capability-aware: steering is refused and an inte
     try {
         const coordinatorSession = "capability-coordinator";
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
-        const worker = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+        const worker = await spawnWorker(socketPath, coordinatorSession, root);
 
         // The target cannot steer its current turn, so a steer request is refused.
         const steer = await sendIpc(socketPath, "agent.send", {
@@ -488,6 +555,115 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
         assert.equal(retry.error?.code, "TARGET_NOT_FOUND");
         assert.equal(prompts.length, 0);
     } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("pinned native xacpx MCP admits a busy-worker message and exposes its eventual result", { timeout: 30_000 }, async () => {
+    const root = realpathSync(createShortTemporaryDirectory("adnm-", DAEMON_SOCKET_RESERVED_BYTES));
+    const workspace = path.join(root, "workspace");
+    const codexHome = path.join(root, ".codex");
+    mkdirSync(workspace);
+    mkdirSync(codexHome);
+    const socketPath = path.join(root, "ipc.sock");
+    const coordinatorSession = "native-message-coordinator";
+    const busyStarted = Promise.withResolvers<void>();
+    const busyGate = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    const manager = createScriptedAcpManager(async (prompt) => {
+        prompts.push(prompt);
+        if (prompt.includes("NATIVE_BUSY")) {
+            busyStarted.resolve();
+            await busyGate.promise;
+        }
+        return prompt.includes("NATIVE_RESULT") ? "NATIVE_ANSWER" : "READY";
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: workspace,
+        repositoryRoot: REPO_ROOT,
+        coordinatorJournalDirectory: path.join(root, "journal")
+    });
+    const client = new Client({ name: "native-message-test", version: "1.0.0" });
+    try {
+        const environment = {
+            ...chatgptSupergatewayEnvironment(
+                { home: root, codexHome, repositoryRoot: REPO_ROOT },
+                workspace,
+                process.execPath,
+                process.env.PATH ?? ""
+            ),
+            XACPX_ORCHESTRATION_SOCKET: socketPath,
+            AUTODEV_XACPX_WORKSPACE: workspace,
+            AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
+        };
+        await withXacpxLaunchEnvironment(workspace, environment, ["explorer"], async (projected) => {
+            const command = resolveMcpCommand("xacpx", projected);
+            const transport = new StdioClientTransport({
+                command: command.binary,
+                args: command.args,
+                env: Object.fromEntries(Object.entries(projected).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+                cwd: workspace,
+                stderr: "pipe"
+            });
+            try {
+                await client.connect(transport, { timeout: 10_000 });
+                const listed = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
+                assert.ok(listed.get("agent_send")?.inputSchema.required?.includes("messageId"));
+                assert.ok(listed.has("agent_message_get"));
+                const worker = await spawnWorker(socketPath, coordinatorSession, workspace);
+                const target = worker.workerSession;
+                const busy = await client.callTool({
+                    name: "agent_send",
+                    arguments: { to: target, messageId: "native-busy", message: "NATIVE_BUSY", mode: "queue" }
+                });
+                assert.notEqual(busy.isError, true, JSON.stringify(busy));
+                await busyStarted.promise;
+                const arguments_ = { to: target, messageId: "native-result", message: "NATIVE_RESULT", mode: "queue", completion: "result" };
+                const receipt = await client.callTool({ name: "agent_send", arguments: arguments_ });
+                assert.notEqual(receipt.isError, true, JSON.stringify(receipt));
+                assert.equal((receipt.structuredContent as XacpxAgentMessageReceipt).status, "queued");
+                assert.equal(prompts.filter((prompt) => prompt.includes("NATIVE_RESULT")).length, 0);
+                const replayed = await client.callTool({ name: "agent_send", arguments: arguments_ });
+                assert.notEqual(replayed.isError, true, JSON.stringify(replayed));
+                assert.equal((replayed.structuredContent as XacpxAgentMessageReceipt).deduplicated, true);
+                const waiting = client.callTool({
+                    name: "agent_message_get",
+                    arguments: { messageId: "native-result", timeoutMs: 5000 }
+                });
+                busyGate.resolve();
+                const outcome = await waiting;
+                assert.notEqual(outcome.isError, true, JSON.stringify(outcome));
+                const message = (outcome.structuredContent as { message: XacpxAgentMessageRecord }).message;
+                assert.equal(message.status, "completed");
+                assert.equal(message.resultText, "NATIVE_ANSWER");
+                assert.equal(prompts.filter((prompt) => prompt.includes("NATIVE_RESULT")).length, 1);
+                const later = await client.callTool({
+                    name: "agent_send",
+                    arguments: { to: target, messageId: "native-notify", message: "notify", completion: "notify" }
+                });
+                assert.notEqual(later.isError, true, JSON.stringify(later));
+                const notification = await client.callTool({
+                    name: "agent_message_get",
+                    arguments: { messageId: "native-notify", timeoutMs: 5000 }
+                });
+                assert.notEqual(notification.isError, true, JSON.stringify(notification));
+                const notified = (notification.structuredContent as { message: XacpxAgentMessageRecord }).message;
+                assert.equal(notified.status, "completed");
+                assert.equal(notified.resultText, undefined);
+                const unknown = await client.callTool({ name: "agent_message_get", arguments: { messageId: "unknown-message" } });
+                assert.notEqual(unknown.isError, true);
+                assert.deepEqual(unknown.structuredContent, { message: null });
+            } finally {
+                busyGate.resolve();
+                await client.close();
+            }
+        });
+    } finally {
+        busyGate.resolve();
         await ipc.close();
         await manager.closeAllSessions();
         rmSync(root, { recursive: true, force: true });

@@ -20,7 +20,13 @@ export const REQUIRED_XACPX_PEER_TOOLS = [
 export const REQUIRED_XACPX_MESSAGE_TOOLS = ["agent_list", "agent_send", "agent_message_get"] as const;
 
 export const REQUIRED_XACPX_TOOLS = [
-    "delegate_request", "task_get", "task_list", "task_watch", "task_cancel", ...REQUIRED_XACPX_PEER_TOOLS, ...REQUIRED_XACPX_MESSAGE_TOOLS
+    "delegate_request",
+    "task_get",
+    "task_list",
+    "task_watch",
+    "task_cancel",
+    ...REQUIRED_XACPX_PEER_TOOLS,
+    ...REQUIRED_XACPX_MESSAGE_TOOLS
 ] as const;
 
 export function missingRequiredTools(required: readonly string[], tools: readonly string[] | undefined): string[] {

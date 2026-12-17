@@ -24,8 +24,10 @@ import {
 } from "../src/mcp/command-input-revision.ts";
 import {
     type CommandDefinition,
+    commandInputObservationDiagnosticsSchema,
     defaultCommandArguments,
     excludedInputsOf,
+    OBSERVATION_MAX_REPORTED_BYTES,
     parseCommandCatalogueText,
     resolveProfileCommands
 } from "../src/mcp/commands-catalogue.ts";
@@ -56,7 +58,8 @@ function runProbe(
     probe = COMMAND_INPUT_PROBE,
     readRoots: readonly string[] = [],
     policy = "fixture",
-    workspaceRoot = roots[0]!
+    workspaceRoot = roots[0]!,
+    reportedBytes = OBSERVATION_MAX_REPORTED_BYTES
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
     const arguments_ = [
@@ -66,6 +69,7 @@ function runProbe(
         String(maxEntries),
         String(maxBytes),
         "60000",
+        String(reportedBytes),
         cacheFile,
         JSON.stringify({ roots: readRoots, policy }),
         JSON.stringify(generatedOutputs),
@@ -513,6 +517,67 @@ test("execution-private coverage does not spend the entry budget on a large pers
         assert.equal(warm.diagnostics.bytesProcessed, 0);
         writeFileSync(dependency, "module.exports = 2;");
         assert.notEqual(revision(privateRoots, entryBudget), before.revision);
+    } finally {
+        dispose();
+    }
+});
+
+test("an observation reports its byte counts within the bound it was given", () => {
+    const { root, workspace, dispose } = fixture();
+    const cache = path.join(root, "cache");
+    try {
+        mkdirSync(cache);
+        writeFileSync(path.join(workspace, "source.ts"), "export {};\n");
+        const reportedBytes = 4;
+        const probe = runProbe(
+            commandInputRoots({ workspace, cache }, { cacheScope: "execution" }),
+            1000,
+            100_000,
+            [],
+            COMMAND_INPUT_PROBE,
+            [],
+            "fixture",
+            workspace,
+            reportedBytes
+        );
+        const byClass = probe.diagnostics.bytesByInputClass as Record<string, number>;
+        // The pass read more than it may report, so every count is capped at
+        // the bound it was given -- and the capped counts still describe the
+        // pass, so the diagnostics a reader parses are the real ones.
+        assert.deepEqual(byClass, { source: reportedBytes, dependencies: 0, vcs: 0, cache: 0 });
+        assert.equal(probe.diagnostics.bytesProcessed, reportedBytes);
+        const parsed = commandInputObservationDiagnosticsSchema.safeParse({
+            ...probe.diagnostics,
+            purpose: "command_coalescing"
+        });
+        assert.equal(parsed.success, true, "a capped observation still publishes diagnostics a reader can parse");
+        // A caller that names a bound above the ceiling a reader accepts must
+        // not make the pass publish a count nothing can read: the probe's own
+        // ceiling is that bound, so the pass still reports the bytes it read.
+        const changed = "export { const value = 1; };\n";
+        writeFileSync(path.join(workspace, "source.ts"), changed);
+        const aboveCeiling = runProbe(
+            commandInputRoots({ workspace, cache }, { cacheScope: "execution" }),
+            1000,
+            100_000,
+            [],
+            COMMAND_INPUT_PROBE,
+            [],
+            "fixture",
+            workspace,
+            OBSERVATION_MAX_REPORTED_BYTES * 2
+        );
+        const aboveByClass = aboveCeiling.diagnostics.bytesByInputClass as Record<string, number>;
+        assert.equal(aboveByClass.source, Buffer.byteLength(changed));
+        assert.equal(
+            commandInputObservationDiagnosticsSchema.safeParse({
+                ...aboveCeiling.diagnostics,
+                purpose: "command_coalescing"
+            }).success,
+            true,
+            "a bound above the ceiling still publishes diagnostics a reader can parse"
+        );
+        assert.ok(COMMAND_INPUT_PROBE.includes(String(OBSERVATION_MAX_REPORTED_BYTES)), "the probe clamps to the bound a reader accepts");
     } finally {
         dispose();
     }
@@ -1348,6 +1413,7 @@ test("the probe stops at its own deadline and reports where, before its supervis
                     "1000",
                     "100000",
                     "-1",
+                    String(OBSERVATION_MAX_REPORTED_BYTES),
                     "",
                     JSON.stringify({ roots: [], policy: "fixture" }),
                     "[]",
@@ -1425,6 +1491,7 @@ test("workspace observation cache merges entries across differing exclusion sets
                     "1000",
                     "100000",
                     "5000",
+                    String(OBSERVATION_MAX_REPORTED_BYTES),
                     cacheFile,
                     JSON.stringify({ roots: [], policy: "fixture" }),
                     JSON.stringify(excluded),

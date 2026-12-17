@@ -331,10 +331,7 @@ pinned, digest-verified release instead. An override that does not name an
 executable is an error rather than a fall-through, so an operator's explicit
 choice is never silently replaced with another copy.
 */
-export function resolveGitHubMcpBinary(
-    environment: NodeJS.ProcessEnv = process.env,
-    version: string = GITHUB_MCP_RELEASE.version
-): string | null {
+export function resolveGitHubMcpBinary(environment: NodeJS.ProcessEnv = process.env, version: string = GITHUB_MCP_RELEASE.version): string | null {
     const configured = environment.AUTODEV_GITHUB_MCP_BIN?.trim();
     if (configured) {
         const resolved = resolveCommandOnPath(configured, environment);

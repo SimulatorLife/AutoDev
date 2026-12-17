@@ -65,9 +65,12 @@ test("delegation requires the complete native XACPX task and peer lifecycle", ()
         "task_get",
         "task_list",
         "task_cancel",
-        ...REQUIRED_XACPX_PEER_TOOLS
+        ...REQUIRED_XACPX_PEER_TOOLS,
+        "agent_list",
+        "agent_send",
+        "agent_message_get"
     ]);
-    assert.deepEqual(missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "agent_send"]), []);
+    assert.deepEqual(missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "provider_list"]), []);
     for (const tool of REQUIRED_XACPX_TOOLS) {
         assert.deepEqual(missingRequiredXacpxTools(REQUIRED_XACPX_TOOLS.filter((name) => name !== tool)), [tool]);
     }

@@ -15,6 +15,7 @@ import {
     xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
 import {
+    TERMINAL_XACPX_AGENT_MESSAGE_STATES,
     TERMINAL_XACPX_PEER_STATES,
     TERMINAL_XACPX_TASK_STATES,
     type XacpxPeerRequestRecord,
@@ -39,7 +40,7 @@ const XACPX_PROCESS_PERMISSION_DENIED_PATTERN = /\b(?:EACCES|EPERM|Operation not
 const XACPX_GENERATION_LOST_PATTERN = /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
 const XACPX_UNAVAILABLE_PATTERN =
     /Router has no live XACPX worker generation|Router XACPX orchestration(?: IPC)? is unavailable|No live router worker generation is available for XACPX orchestration\.|ORCHESTRATION_UNAVAILABLE/u;
-const XACPX_OFFLINE_READ_ONLY_TOOLS = new Set(["task_list", "task_get", "peer_list", "peer_get"]);
+const XACPX_OFFLINE_READ_ONLY_TOOLS = new Set(["task_list", "task_get", "peer_list", "peer_get", "agent_message_get"]);
 
 /**
 Map only recognized XACPX startup failures to fixed public diagnostics.
@@ -185,6 +186,22 @@ function offlineXacpxPeerGetPayload(parameters: JsonRecord, checkpoint: XacpxCoo
     };
 }
 
+function offlineXacpxMessageGetPayload(
+    parameters: JsonRecord,
+    checkpoint: XacpxCoordinatorCheckpoint,
+    unavailableReason: string
+): OfflineXacpxPayload {
+    const messageId = typeof parameters.messageId === "string" ? parameters.messageId : "";
+    const message =
+        checkpoint.messages?.find((entry) => entry.messageId === messageId && entry.coordinatorSession === checkpoint.coordinatorSession) ?? null;
+    const isLiveStatusUnverified = !message || !TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(message.status);
+    return {
+        ...offlineXacpxPayloadBase(unavailableReason),
+        ...(isLiveStatusUnverified && { liveStatusUnverified: true }),
+        message: message && { ...message, ...(isLiveStatusUnverified && { liveStatusUnverified: true }) }
+    };
+}
+
 function offlineXacpxPayload(
     toolName: string,
     parameters: JsonRecord,
@@ -194,6 +211,7 @@ function offlineXacpxPayload(
     if (toolName === "task_list") return offlineXacpxTaskListPayload(parameters, checkpoint, unavailableReason);
     if (toolName === "task_get") return offlineXacpxTaskGetPayload(parameters, checkpoint, unavailableReason);
     if (toolName === "peer_list") return offlineXacpxPeerListPayload(parameters, checkpoint, unavailableReason);
+    if (toolName === "agent_message_get") return offlineXacpxMessageGetPayload(parameters, checkpoint, unavailableReason);
     return offlineXacpxPeerGetPayload(parameters, checkpoint, unavailableReason);
 }
 

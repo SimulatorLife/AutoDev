@@ -1138,6 +1138,14 @@ export const commandInputObservationFailureSchema = z.enum([
 ]);
 export type CommandInputObservationFailure = z.infer<typeof commandInputObservationFailureSchema>;
 
+/**
+The largest byte count an observation reports, for the whole pass and for each
+input class alike. The probe clamps every reported count to it, so a pass that
+read more than it still publishes diagnostics a reader can parse: the failure
+it stopped at, the stage it stopped in and the entries it had inspected.
+*/
+export const OBSERVATION_MAX_REPORTED_BYTES = 16 * 1024 ** 3;
+
 export const commandInputObservationDiagnosticsSchema = z.strictObject({
     purpose: z.enum(["command_coalescing", "goal_validation", "command_coalescing_and_goal_validation"]),
     stage: z.enum(["execution_identity", "probe_start", "coverage", "hash", "recheck", "complete", "capacity"]),
@@ -1167,38 +1175,19 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
     /**
   The bytes each input class cost to observe, measured the same way the
   entries are: one total per class, never a share of another class's bytes.
-  The classes' bytes add up to `bytesProcessed` for a pass that read every
-  byte it counted.
+  The classes account for the bytes the pass read; a pass that read more than
+  `OBSERVATION_MAX_REPORTED_BYTES` reports each class capped at that bound,
+  so their sum can exceed the reported total.
   */
     bytesByInputClass: z
         .strictObject({
-            source: z
-                .number()
-                .int()
-                .nonnegative()
-                .max(16 * 1024 ** 3),
-            dependencies: z
-                .number()
-                .int()
-                .nonnegative()
-                .max(16 * 1024 ** 3),
-            vcs: z
-                .number()
-                .int()
-                .nonnegative()
-                .max(16 * 1024 ** 3),
-            cache: z
-                .number()
-                .int()
-                .nonnegative()
-                .max(16 * 1024 ** 3)
+            source: z.number().int().nonnegative().max(OBSERVATION_MAX_REPORTED_BYTES),
+            dependencies: z.number().int().nonnegative().max(OBSERVATION_MAX_REPORTED_BYTES),
+            vcs: z.number().int().nonnegative().max(OBSERVATION_MAX_REPORTED_BYTES),
+            cache: z.number().int().nonnegative().max(OBSERVATION_MAX_REPORTED_BYTES)
         })
         .optional(),
-    bytesProcessed: z
-        .number()
-        .int()
-        .nonnegative()
-        .max(16 * 1024 ** 3),
+    bytesProcessed: z.number().int().nonnegative().max(OBSERVATION_MAX_REPORTED_BYTES),
     cacheHits: z.number().int().nonnegative().max(225_000),
     cacheMisses: z.number().int().nonnegative().max(225_000),
     directoryRechecksAvoided: z.number().int().nonnegative().max(225_000).optional(),

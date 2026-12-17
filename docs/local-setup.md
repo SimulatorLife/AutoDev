@@ -488,11 +488,20 @@ server-lifecycle tools. `explorer`, `validator`, `smart`, and `orchestrator`
 keep the full LSP surface as the fallback for questions the preferred owner
 cannot answer. `tests/config/config-rendering.test.ts` freezes that split. The LSP MCP starts language servers lazily per detected project root. An empty successful `lsp_server_status` is an idle MCP, not a connection failure. Verify with a file-scoped semantic operation followed by status; do not prewarm every language server during installation.
 The canonical Rulesync configuration contains provider-specific current projection overrides. The ACP profile and gateway target must deliver the exact effective role tools, regardless of the provider's user-level registry. The `browser-tester` and `smart`
-roles use the pinned TypeScript language server from AutoDev's devDependencies;
-the installer also installs `python-lsp-server==1.15.0` with pipx so Python
-files have a working `pylsp` backend. The launcher adds both AutoDev's
-`node_modules/.bin` and the pipx user bin directory to `PATH` before starting
-the LSP MCP server. The `browser-tester` and `smart`
+roles use the pinned TypeScript language server from the Runtime's
+dependencies, and Python files use the pinned Pyright language server
+(`pyright` 1.1.414, `pyright-langserver --stdio`), also a Runtime dependency:
+neither needs a Python interpreter or pipx to run. Pyright discovers a
+workspace's interpreter and its installed packages from the `python` on the
+server's `PATH` or the project's own `pyrightconfig.json`/`[tool.pyright]`
+settings (`venvPath`/`venv`), and falls back to its bundled typeshed stubs.
+The launcher puts the Runtime's `node_modules/.bin` and Node ahead of `PATH`
+and starts the LSP MCP server in the Runtime directory
+`runtime/src/mcp/lsp-mcp/`, whose `lsp-mcp.json` selects Pyright for Python.
+lsp-mcp-server reads its configuration from its working directory first, so a
+workspace's own `.lsp-mcp.json` never chooses the commands it spawns. Pyright
+offers no document formatting or folding ranges; `lsp_format_document` and
+`lsp_folding_ranges` report `CAPABILITY_NOT_SUPPORTED` for Python. The `browser-tester` and `smart`
 role subagents grant the `playwright` server with tool approval `approve`. The
 `browser-tester` and `docs-researcher` roles are not granted `lsp` because their
 bounded work does not require code navigation. AutoDev declares the MCP bridge, browser
@@ -508,8 +517,11 @@ MCP entries set `transport = "streamable_http"`, which the installed Codex
 0.153.x role loader requires even when `url` is present.
 Playwright is reserved for explicitly granted UI/browser testing roles; documentation-only and ungranted root roles do not receive it. Resolve tool names and grants from the current role contract, rather than relying on a provider's native tool surface. All ACP profiles and the shared Supergateway (including authenticated ChatGPT sessions) enforce the same canonical role and workspace policy, without provider-specific read-only restrictions.
 
-By default, the installer installs CocoIndex Code `0.2.41` through pipx when
-absent. The `code-graph` server needs no install step (see "Code graph"): its
+By default, the installer installs CocoIndex Code `0.2.41` through pipx
+(`cocoindex-code[full]==0.2.41`) when absent, and reinstalls it with
+`pipx install --force` when the resolved `ccc` reports another version
+(`ccc version`); `--check` reports such drift. An `AUTODEV_COCOINDEX_BIN`
+override is operator-owned: it must run, and it is never installed over. The `code-graph` server needs no install step (see "Code graph"): its
 first query builds the graph, and an answer that reports `indexing` means the
 build is still running, not that the code is absent. CocoIndex Code stores its
 incremental semantic index in the workspace's `.cocoindex_code/` directory and
@@ -535,8 +547,11 @@ the orchestrator role) the root config, is its five read-only tools:
 `file_dependencies`. The server has no indexing, deletion or query-language
 tool to withhold. The installer runs
 none of `codex mcp add`, `copilot mcp add`, or `agy mcp add`: Rulesync writes
-user-level MCP files from the canonical declaration. Install pipx before running
-the installer if it is not already present.
+user-level MCP files from the canonical declaration. pipx is needed only for
+CocoIndex Code: the installer bootstraps it with Homebrew or `python3 -m pip
+install --user pipx` when absent, and `AUTODEV_SKIP_COCOINDEX_INSTALL=1` skips
+CocoIndex Code (and with it every Python, pipx and Homebrew requirement of the
+code-intelligence tools).
 
 Code-capable roles receive the contracted `code-graph`, CocoIndex and LSP tools; other roles must not receive ungranted code-navigation tools. The current ACP provider profile implementation (`runtime/src/acp/provider-profiles.ts`) isolates native settings and effective role capabilities. Missing required tool exposure is an integration defect, not a reason to weaken a role or exclude a provider on tool support. At gateway cutover every provider connects only to its role-scoped gateway endpoints.
 
@@ -1263,12 +1278,19 @@ document an exact-version installation flag; this native dependency is not lockf
 `AUTODEV_SKIP_AGY_INSTALL=1` opts out of installation and dependency checks. The vendor
 installer may configure the shell PATH; AutoDev itself resolves the absolute path.
 
-The `github` MCP server is GitHub's official `github-mcp-server`, a native binary
-rather than a Runtime package. The installer adopts an installed copy, or runs
-`brew install github-mcp-server` when none is found, and `--check` reports
-whether it resolves. The launcher looks for it on `PATH` and then in Homebrew's
-`bin` (`$HOMEBREW_PREFIX/bin`, else `/opt/homebrew/bin` and `/usr/local/bin`),
-because launchd starts the gateway without Homebrew on `PATH`.
+The `github` MCP server is GitHub's official `github-mcp-server`, a native Go
+binary rather than a Runtime package. AutoDev pins one release and the SHA-256
+digest GitHub publishes for each platform archive (`GITHUB_MCP_RELEASE` in
+`runtime/src/shared/executables.ts`: 2.3.0 for darwin arm64/x64, linux
+arm64/ia32/x64 and win32 arm64/ia32/x64). The installer downloads the archive
+from the `github/github-mcp-server` release over HTTPS only, refuses it unless
+its digest matches, extracts it with `tar` and publishes the binary by one
+rename to `$AUTODEV_HOME/tools/github-mcp-server/<version>/github-mcp-server`
+(`.exe` on Windows), removing release directories it installed earlier. The
+launcher and `--check` resolve only that versioned path: a copy on `PATH` or in
+Homebrew's prefix is never adopted, since its version and provenance are
+unknown, and a Homebrew copy installed earlier is left to its owner. Upgrading
+changes the version and every digest together.
 `AUTODEV_GITHUB_MCP_BIN` selects an operator-owned executable; an override that
 is not executable is an error, never a fall-through to another copy.
 `AUTODEV_SKIP_GITHUB_MCP_INSTALL=1` opts out of installation and the check. The

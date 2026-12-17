@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import {
     accessSync,
     chmodSync,
-    copyFileSync,
     constants as fsConstants,
+    copyFileSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
@@ -36,7 +36,11 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 export interface DependencyOptions {
-    readonly cocoindexPackage: string;
+    /**
+  The exact CocoIndex Code release, installed with pipx as
+  `cocoindex-code[full]==<version>` and required of the resolved `ccc`.
+  */
+    readonly cocoindexVersion: string;
     readonly skipCocoIndex: boolean;
     readonly skipPipx: boolean;
     readonly skipAntigravity: boolean;
@@ -63,7 +67,7 @@ export interface DependencyDependencies {
     readonly playwrightCli: () => string;
 }
 
-const DEFAULT_COCOINDEX_PACKAGE = "cocoindex-code[full]==0.2.41";
+const DEFAULT_COCOINDEX_VERSION = "0.2.41";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
 const GITHUB_MCP_DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -102,7 +106,7 @@ function defaultDependencies(): DependencyDependencies {
 
 export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = process.env): DependencyOptions {
     return {
-        cocoindexPackage: DEFAULT_COCOINDEX_PACKAGE,
+        cocoindexVersion: DEFAULT_COCOINDEX_VERSION,
         skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
         skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
         skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
@@ -191,19 +195,58 @@ function nativeBuildEnvironment(dependencies: DependencyDependencies): NodeJS.Pr
     return environment;
 }
 
-export function installCocoIndex(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+/**
+The version the resolved `ccc` reports (`ccc version`), or null when it does
+not run or reports none.
+*/
+function cocoIndexVersion(binary: string, dependencies: DependencyDependencies): string | null {
+    return parseCliVersion(dependencies.capture(binary, ["version"]) ?? "");
+}
+
+/**
+Install the pinned CocoIndex Code release, or reconcile an installed `ccc`
+whose version differs from it.
+
+`ccc` is resolved the way the MCP launcher resolves it. An
+`AUTODEV_COCOINDEX_BIN` override is operator-owned: it must run, and it is
+never installed over. Otherwise a missing or differently versioned `ccc` is
+(re)installed with pipx at the exact version and verified afterwards.
+*/
+export function installCocoIndex(
+    options = resolveDependencyOptions(),
+    dependencies = defaultDependencies(),
+    environment: NodeJS.ProcessEnv = process.env
+): number {
     if (options.skipCocoIndex) {
         writeErrorLine("skipping CocoIndex Code installation (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
         return 0;
     }
-    const existing = dependencies.commandPath("ccc");
-    if (existing) {
-        writeErrorLine(`ok CocoIndex Code executable (${existing})`);
+    const existing = resolveCocoIndexBinary(environment);
+    const existingVersion = existing ? cocoIndexVersion(existing, dependencies) : null;
+    if (existing && environment.AUTODEV_COCOINDEX_BIN) {
+        if (!existingVersion) fail(`CocoIndex Code override is not runnable: ${existing}`);
+        writeErrorLine(`ok CocoIndex Code ${existingVersion} (${existing}; operator override)`);
+        return 0;
+    }
+    if (existing && existingVersion === options.cocoindexVersion) {
+        writeErrorLine(`ok CocoIndex Code ${existingVersion} (${existing})`);
         return 0;
     }
     const pipx = ensurePipx(options, dependencies);
-    writeErrorLine(`installing CocoIndex Code with pipx (${options.cocoindexPackage})`);
-    return dependencies.run(pipx, ["install", options.cocoindexPackage], nativeBuildEnvironment(dependencies));
+    const packageSpec = `cocoindex-code[full]==${options.cocoindexVersion}`;
+    if (existing)
+        writeErrorLine(
+            `reinstalling CocoIndex Code ${options.cocoindexVersion} with pipx (found ${existingVersion ?? "an unreadable version"} at ${existing})`
+        );
+    else writeErrorLine(`installing CocoIndex Code with pipx (${packageSpec})`);
+    if (dependencies.run(pipx, ["install", ...(existing ? ["--force"] : []), packageSpec], nativeBuildEnvironment(dependencies)) !== 0)
+        fail("CocoIndex Code installation failed");
+    const installed = resolveCocoIndexBinary(environment);
+    const installedVersion = installed ? cocoIndexVersion(installed, dependencies) : null;
+    if (!installed || installedVersion !== options.cocoindexVersion)
+        fail(`CocoIndex Code installation did not produce ccc ${options.cocoindexVersion} (found ${installedVersion ?? "none"})`);
+    writeErrorLine(`ok CocoIndex Code ${installedVersion} (${installed})`);
+    return 0;
 }
 
 interface AgyVersionCacheEntry {
@@ -287,7 +330,7 @@ function agyVersion(
 /**
 Download one HTTPS resource to `file` with curl, refusing any non-HTTPS hop.
 */
-function downloadHttps(
+function didDownloadHttps(
     dependencies: DependencyDependencies,
     curl: string,
     url: string,
@@ -335,7 +378,7 @@ function installAntigravityFromInstaller(resolvedDependencies: DependencyDepende
     try {
         const script = path.join(directory, "install.sh");
         writeErrorLine("installing Antigravity CLI from Google's official installer");
-        if (!downloadHttps(resolvedDependencies, curl, AGY_INSTALLER_URL, script, environment, 65_000))
+        if (!didDownloadHttps(resolvedDependencies, curl, AGY_INSTALLER_URL, script, environment, 65_000))
             fail("Antigravity CLI installer download failed");
         if (resolvedDependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
     } finally {
@@ -419,7 +462,9 @@ export function githubMcpReleaseAsset(
 ): { readonly name: string; readonly sha256: string } {
     const asset = release.assets[`${platform}-${arch}`];
     if (!asset)
-        fail(`GitHub MCP server ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`);
+        fail(
+            `GitHub MCP server ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`
+        );
     return asset;
 }
 
@@ -459,7 +504,7 @@ export function installGitHubMcpServer(
         const archive = path.join(directory, asset.name);
         writeErrorLine(`installing GitHub MCP server ${release.version} from its official release (${asset.name})`);
         if (
-            !downloadHttps(
+            !didDownloadHttps(
                 dependencies,
                 curl,
                 `https://github.com/github/github-mcp-server/releases/download/v${release.version}/${asset.name}`,
@@ -563,7 +608,11 @@ export function checkPlaywrightChromium(options = resolveDependencyOptions(), de
     return 0;
 }
 
-export function checkCocoIndex(options = resolveDependencyOptions(), environment: NodeJS.ProcessEnv = process.env): number {
+export function checkCocoIndex(
+    options = resolveDependencyOptions(),
+    environment: NodeJS.ProcessEnv = process.env,
+    dependencies = defaultDependencies()
+): number {
     if (options.skipCocoIndex) {
         writeLine("skipping CocoIndex Code executable check (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
         return 0;
@@ -573,12 +622,19 @@ export function checkCocoIndex(options = resolveDependencyOptions(), environment
     // profile puts on PATH and a bare process does not, so a PATH-only lookup
     // reported an installed tool as missing.
     const existing = resolveCocoIndexBinary(environment);
-    if (existing) {
-        writeLine(`ok CocoIndex Code executable (${existing})`);
-        return 0;
+    if (!existing) {
+        writeLine("missing CocoIndex Code executable ccc (run the installer without AUTODEV_SKIP_COCOINDEX_INSTALL)");
+        return 1;
     }
-    writeLine("missing CocoIndex Code executable ccc (run the installer without AUTODEV_SKIP_COCOINDEX_INSTALL)");
-    return 1;
+    const version = cocoIndexVersion(existing, dependencies);
+    if (environment.AUTODEV_COCOINDEX_BIN ? !version : version !== options.cocoindexVersion) {
+        writeLine(
+            `drifted CocoIndex Code at ${existing}: found ${version ?? "an unreadable version"}, expected ${options.cocoindexVersion}; run the AutoDev installer`
+        );
+        return 1;
+    }
+    writeLine(`ok CocoIndex Code ${version} (${existing})`);
+    return 0;
 }
 
 /**

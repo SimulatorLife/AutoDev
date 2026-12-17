@@ -166,7 +166,10 @@ function fixtureToolNamesForServer(server: string, role: string): string[] {
                 "peer_confirm",
                 "peer_cancel",
                 "peer_list",
-                "peer_get"
+                "peer_get",
+                "agent_list",
+                "agent_send",
+                "agent_message_get"
             ];
         }
         case "openaiDeveloperDocs": {
@@ -1935,9 +1938,12 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
             "peer_confirm",
             "peer_cancel",
             "peer_list",
-            "peer_get"
+            "peer_get",
+            "agent_list",
+            "agent_send",
+            "agent_message_get"
         ];
-        setXacpxTools([...completeLifecycle, "agent_send"]);
+        setXacpxTools([...completeLifecycle, "provider_list"]);
         const initial = await reconcile();
         assert.deepEqual(initial.reviewed.xacpx, xacpxTools);
         assert.ok(commandRoles.has("orchestrator"));
@@ -1968,7 +1974,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         assert.deepEqual(readMcpGatewayState(codexHome), degraded);
 
         // Recovery needs no policy, workspace or generation change.
-        setXacpxTools([...completeLifecycle, "agent_send"]);
+        setXacpxTools([...completeLifecycle, "provider_list"]);
         const recovered = await reconcile();
         assert.equal(recovered.policyDigest, initial.policyDigest);
         assert.deepEqual(recovered.reviewed.xacpx, xacpxTools);
@@ -1986,7 +1992,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         symlinkSync(path.join(repository, "runtime", "src"), link);
         const selection = {
             filesystem: ["read_text_file"],
-            xacpx: ["delegate_request", "agent_send"]
+            xacpx: ["delegate_request", "provider_list"]
         };
         const narrowed = await ensureMcpGateway(paths, environment, { workspace, grants: { filesystem: ["read_text_file"] } }, dependencies);
         assert.equal(narrowed.grants.xacpx, undefined);
@@ -2023,7 +2029,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
 
         // A different workspace must also rediscover the backend, even with
         // the same installed release and policy.
-        setXacpxTools([...completeLifecycle, "agent_send"]);
+        setXacpxTools([...completeLifecycle, "provider_list"]);
         const otherWorkspace = path.join(paths.home, "another-project");
         mkdirSync(otherWorkspace);
         const moved = await ensureMcpGateway(paths, { ...environment, AUTODEV_MCP_GATEWAY_WORKSPACE: otherWorkspace }, undefined, dependencies);
@@ -3449,7 +3455,7 @@ test(
         };
         const grants = {
             filesystem: ["read_text_file", "write_file"],
-            xacpx: ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel", "agent_list", "agent_send"]
+            xacpx: ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel", "agent_list", "agent_send", "agent_message_get"]
         };
         const configA = path.join(root, "supergateway-a.json");
         const configB = path.join(root, "supergateway-b.json");
@@ -3711,10 +3717,16 @@ test(
 
             const sendResult = await callA({
                 name: "xacpx__agent_send",
-                arguments: { to: workerHandle, message: "follow-up-step" }
+                arguments: { to: workerHandle, messageId: "gateway-follow-up", message: "follow-up-step", completion: "result" }
             });
             assert.ok(!sendResult.isError);
-            assert.match(JSON.stringify(sendResult), /injected/);
+            assert.equal((sendResult.structuredContent as { status: string }).status, "queued");
+            const followUp = await callA({
+                name: "xacpx__agent_message_get",
+                arguments: { messageId: "gateway-follow-up", timeoutMs: 5000 }
+            });
+            assert.ok(!followUp.isError);
+            assert.equal((followUp.structuredContent as { message: { status: string } }).message.status, "completed");
 
             // 3. Role escalation (orchestrator as child) and unknown role are denied.
             const escalate = await callA({
@@ -3771,9 +3783,14 @@ test(
             assert.equal(cancelFromB.isError, true);
             const sendFromB = await callB({
                 name: "xacpx__agent_send",
-                arguments: { to: workerHandle, message: "cross-session-hijack" }
+                arguments: { to: workerHandle, messageId: "cross-session-message", message: "cross-session-hijack" }
             });
             assert.equal(sendFromB.isError, true);
+            const messageFromB = await callB({
+                name: "xacpx__agent_message_get",
+                arguments: { messageId: "gateway-follow-up" }
+            });
+            assert.equal((messageFromB.structuredContent as { message: unknown }).message, null);
 
             // 6. Lifecycle cancellation of an active child task.
             const runningDelegate = await callA({

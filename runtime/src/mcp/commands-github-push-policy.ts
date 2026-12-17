@@ -75,6 +75,7 @@ export function isSafeGitBranchName(value: string): boolean {
         value === "@" ||
         value.length === 0 ||
         value.length > 128 ||
+        value.startsWith("-") ||
         value.startsWith("/") ||
         value.endsWith("/") ||
         value.includes("//") ||

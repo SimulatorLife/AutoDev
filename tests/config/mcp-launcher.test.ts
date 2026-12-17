@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -546,6 +548,59 @@ test("the launcher passes its caller's server arguments to the server", () => {
     assert.doesNotMatch(result.stderr, /requires AUTODEV_MCP_ROLE/u);
     assert.match(result.stderr, /resolves inside the authorized workspace/u);
     assert.notEqual(result.status, 0);
+});
+
+function isRunning(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+test("terminating the launcher stops the server it launched and the processes that server owns", async () => {
+    // The MCP SDK closes a stdio client by sending the launcher SIGTERM. A
+    // launcher that blocks in spawnSync dies without passing it on, leaving
+    // lsp-mcp-server and its language servers running under PID 1. This
+    // stand-in owns a child the way lsp-mcp-server owns its language servers,
+    // and stops it only when it receives the signal itself.
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-terminate-");
+    const pids: number[] = [];
+    try {
+        const workspace = join(root, "workspace");
+        mkdirSync(join(workspace, ".cocoindex_code"), { recursive: true });
+        const pidFile = join(root, "pids");
+        const server = join(root, "server");
+        writeFileSync(
+            server,
+            `#!/usr/bin/env bash\nsleep 300 &\nchild=$!\ntrap 'kill "$child"; exit 0' TERM\necho "$$ $child" > "${pidFile}.tmp"\nmv "${pidFile}.tmp" "${pidFile}"\nwait "$child"\n`
+        );
+        chmodSync(server, 0o755);
+        const launcher = spawn(process.execPath, [join(repositoryRoot, "runtime/src/mcp/launcher.ts"), "cocoindex-code"], {
+            cwd: workspace,
+            env: { ...process.env, AUTODEV_COCOINDEX_BIN: server, AUTODEV_MCP_WORKSPACE: workspace },
+            stdio: ["pipe", "ignore", "inherit"]
+        });
+        const exited = once(launcher, "exit");
+        const deadline = Date.now() + 15_000;
+        while (!existsSync(pidFile)) {
+            assert.ok(Date.now() < deadline, "the launched server never started");
+            await delay(25);
+        }
+        pids.push(...readFileSync(pidFile, "utf8").trim().split(" ").map(Number));
+        assert.ok(pids.every((pid) => isRunning(pid)));
+
+        launcher.kill("SIGTERM");
+        await exited;
+        while (pids.some((pid) => isRunning(pid))) {
+            assert.ok(Date.now() < deadline, `processes outlived the launcher: ${pids.filter((pid) => isRunning(pid)).join(", ")}`);
+            await delay(25);
+        }
+    } finally {
+        for (const pid of pids) if (isRunning(pid)) process.kill(pid, "SIGKILL");
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 /**

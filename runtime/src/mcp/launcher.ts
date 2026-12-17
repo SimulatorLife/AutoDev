@@ -131,7 +131,7 @@ request fails with ENOENT and lsp-mcp-server exits, which Codex reports as
 
 `cwd` is the directory the server process starts in when it is not the
 workspace. lsp-mcp-server reads its configuration from its working directory
-first, so it starts in the Runtime-owned {@link LSP_MCP_CONFIG_DIRECTORY}:
+before any other location, so it starts in {@link LSP_MCP_CONFIG_DIRECTORY}:
 AutoDev's server selection applies, and a workspace's own `.lsp-mcp.json`
 cannot choose the commands the server spawns.
 */
@@ -143,9 +143,10 @@ export interface McpCommand {
 }
 
 /**
-The directory holding the Runtime's lsp-mcp-server configuration
-(`lsp-mcp.json`), which replaces the server's default Python backend with the
-pinned Pyright language server.
+The Runtime-owned directory the LSP MCP server starts in. Its `lsp-mcp.json`
+replaces the server's own `pylsp` default for Python with the pinned Pyright
+language server, which needs no Python interpreter to run. The directory is
+read-only Runtime source, so confined launches need no write access for it.
 */
 export const LSP_MCP_CONFIG_DIRECTORY = path.join(import.meta.dirname, "lsp-mcp");
 
@@ -195,9 +196,7 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
     const nodeBin = path.dirname(node);
     if (tool === "lsp") {
         const languageServers = [
-            ...new Set(
-                ["typescript-language-server", "pyright"].flatMap((packageName) => runtimeBinDirectory(packageName) ?? [])
-            )
+            ...new Set(["typescript-language-server", "pyright"].flatMap((packageName) => runtimeBinDirectory(packageName) ?? []))
         ];
         return {
             binary: node,

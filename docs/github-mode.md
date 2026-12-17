@@ -38,7 +38,7 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 
 ### 0. Pin the GitHub MCP server
 
-- Install `github-mcp-server` (done: the installer installs the Homebrew formula, 2.3.0 when this was written, and the launcher runs it; see the `github-mcp-server` paragraph in `docs/local-setup.md`).
+- Install `github-mcp-server` (done: the installer installs GitHub's pinned, digest-verified 2.3.0 release archive into AutoDev's home, and the launcher runs it; see the `github-mcp-server` paragraph in `docs/local-setup.md`).
 - Run `tools/list` with `--toolsets pull_requests`.
 - Commit the tool, method and event enums as `tests/fixtures/github-mcp-server/v2.2.0-tools.json`.
 - The README lists consolidated tools: `pull_request_read`, `pull_request_review_write` (create/submit_pending/delete_pending/resolve_thread), `add_comment_to_pending_review`, `add_reply_to_pull_request_comment`, `create_pull_request`, `update_pull_request`, `merge_pull_request` (`expectedHeadSha`). The exact method strings still need to be confirmed against `tools/list`.

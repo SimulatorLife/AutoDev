@@ -26,7 +26,8 @@ import {
     type CommandInputObservationFailure,
     commandInputObservationFailureSchema,
     excludedInputsOf,
-    OBSERVATION_MAX_ATTEMPTS
+    OBSERVATION_MAX_ATTEMPTS,
+    OBSERVATION_MAX_REPORTED_BYTES
 } from "./commands-catalogue.ts";
 import {
     type ApprovedCommandScope,
@@ -263,9 +264,16 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
 
-const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readBoundaryJson, excludedJson, workspaceRoot, ...roots] = process.argv.slice(1);
+const [maxEntriesText, maxBytesText, deadlineText, reportedBytesText, cacheFile, readBoundaryJson, excludedJson, workspaceRoot, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);
 const maxBytes = Number(maxBytesText);
+// The bound on what this pass may report. Every reported byte count is
+// clamped to it, so a pass that read more still publishes diagnostics a
+// reader can parse: the stage it stopped in and the failure it stopped at.
+// The ceiling is the one a reader's schema accepts, so no bound a caller
+// names can make this pass publish a count nothing can read.
+const REPORTED_BYTE_CEILING = ${OBSERVATION_MAX_REPORTED_BYTES};
+const reportedBytes = Math.min(Number(reportedBytesText), REPORTED_BYTE_CEILING);
 const startedAt = performance.now();
 // The probe stops itself before its supervisor would, so the digests it has
 // already proved are kept for the next pass instead of being lost with it.
@@ -308,6 +316,10 @@ const fail = (reason, file) => {
   failure.inputPath = file;
   throw failure;
 };
+// A caller that omits the reported-byte bound would otherwise report NaN
+// for every byte count, which no reader can parse: the pass would look
+// like it never reported anything. The contract violation is the failure.
+if (!Number.isFinite(reportedBytes) || reportedBytes < 0) fail("unsupported_input");
 const located = (error, file) => {
   if (error !== null && typeof error === "object" && error.inputPath === undefined) error.inputPath = file;
   return error;
@@ -542,8 +554,13 @@ function emit(revision, failure, kind, inputPath) {
       elapsedMs: Math.min(45_000, Math.max(0, Math.round(performance.now() - startedAt))),
       entriesInspected: Math.min(225_000, entriesInspected),
       entriesByInputClass,
-      bytesByInputClass,
-      bytesProcessed: Math.min(16 * 1024 ** 3, bytesProcessed),
+      bytesByInputClass: {
+        source: Math.min(reportedBytes, bytesByInputClass.source),
+        dependencies: Math.min(reportedBytes, bytesByInputClass.dependencies),
+        vcs: Math.min(reportedBytes, bytesByInputClass.vcs),
+        cache: Math.min(reportedBytes, bytesByInputClass.cache)
+      },
+      bytesProcessed: Math.min(reportedBytes, bytesProcessed),
       cacheHits: Math.min(225_000, cacheHits),
       cacheMisses: Math.min(225_000, cacheMisses),
       directoryRechecksAvoided,
@@ -1193,6 +1210,7 @@ function observeWorkspaceRevision(
                         String(limits.maxEntries),
                         String(limits.maxBytes),
                         String(probeDeadlineMs(limits.timeoutMs)),
+                        String(OBSERVATION_MAX_REPORTED_BYTES),
                         cache?.file ?? "",
                         probeReadBoundary(readRoots, profile),
                         JSON.stringify(excludedInputs),
@@ -1480,6 +1498,7 @@ export function commandInputObservation(
             String(maxEntries),
             String(maxBytes),
             String(probeDeadlineMs(timeoutMs)),
+            String(OBSERVATION_MAX_REPORTED_BYTES),
             cache?.file ?? "",
             probeReadBoundary(readRoots, profile),
             JSON.stringify(excludedInputs),
