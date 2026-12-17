@@ -11,11 +11,13 @@ import {
     GITHUB_MCP_TOOLSETS,
     githubMcpEnvironment,
     localMcpCredentialEnvironment,
+    LSP_MCP_CONFIG_DIRECTORY,
     resolveCocoindexInitRoot,
     resolveMcpCommand,
     resolveMcpWorkspace,
     runMcp
 } from "@simulatorlife/autodev-runtime/mcp";
+import { GITHUB_MCP_RELEASE, githubMcpInstallPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { MCP_SERVER_CODE_GRAPH } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -494,17 +496,35 @@ test("the LSP server finds the language servers AutoDev pins, whatever PATH Code
     // TypeScript request, which agents saw as "Transport closed". The launcher
     // puts the Runtime's own bin directory and Node ahead of Codex's PATH.
     const command = resolveMcpCommand("lsp", {});
-    const result = spawnSync("bash", ["-c", "command -v node; command -v typescript-language-server"], {
+    const result = spawnSync("bash", ["-c", "command -v node; command -v typescript-language-server; command -v pyright-langserver"], {
         env: {
             PATH: [...command.pathPrepend, "/usr/bin:/bin"].join(":")
         },
         encoding: "utf8"
     });
     assert.equal(result.status, 0, result.stderr);
-    const [node, languageServer] = result.stdout.trim().split("\n", 2);
+    const [node, typescriptServer, pythonServer] = result.stdout.trim().split("\n", 3);
+    const runtimeBin = join(import.meta.dirname, "..", "..", "runtime", "node_modules", ".bin");
     assert.equal(realpathSync(node!), realpathSync(process.execPath));
-    assert.equal(languageServer, join(dirname(command.pathPrepend[0]!), ".bin", "typescript-language-server"));
-    assert.equal(languageServer, join(import.meta.dirname, "..", "..", "runtime", "node_modules", ".bin", "typescript-language-server"));
+    assert.equal(typescriptServer, join(runtimeBin, "typescript-language-server"));
+    assert.equal(pythonServer, join(runtimeBin, "pyright-langserver"));
+});
+
+test("the LSP server starts in the Runtime's configuration directory, which selects the pinned Pyright backend", () => {
+    // lsp-mcp-server reads `.lsp-mcp.json`/`lsp-mcp.json` from its working
+    // directory before any other location. Starting it in the workspace let a
+    // repository choose the commands it spawns; the Runtime directory pins the
+    // Python backend to Pyright, which needs no Python interpreter to run.
+    const command = resolveMcpCommand("lsp", {});
+    assert.equal(command.cwd, LSP_MCP_CONFIG_DIRECTORY);
+    assert.equal(existsSync(join(LSP_MCP_CONFIG_DIRECTORY, ".lsp-mcp.json")), false);
+    const config = JSON.parse(readFileSync(join(LSP_MCP_CONFIG_DIRECTORY, "lsp-mcp.json"), "utf8")) as {
+        servers: { id: string; command: string; args: string[] }[];
+    };
+    assert.deepEqual(
+        config.servers.map(({ id, command: server, args }) => ({ id, command: server, args })),
+        [{ id: "python", command: "pyright-langserver", args: ["--stdio"] }]
+    );
 });
 
 test("the launcher passes its caller's server arguments to the server", () => {
@@ -545,12 +565,16 @@ test("the GitHub MCP server is the official binary, run over stdio with the gran
     try {
         const { binary } = fakeGitHubMcpServer(directory);
         const expected = { binary, args: ["stdio", "--toolsets", "context,repos,issues,pull_requests,users"], pathPrepend: [] };
-        // An operator override, the caller's PATH and Homebrew's bin all find it.
+        // An operator override and the pinned release in AutoDev's home both
+        // run; a copy on the caller's PATH is never adopted in their place.
         assert.deepEqual(resolveMcpCommand("github", { AUTODEV_GITHUB_MCP_BIN: binary }), expected);
-        assert.deepEqual(resolveMcpCommand("github", { PATH: directory, HOMEBREW_PREFIX: join(directory, "no-brew") }), expected);
-        mkdirSync(join(directory, "brew", "bin"), { recursive: true });
-        const brewed = fakeGitHubMcpServer(join(directory, "brew", "bin")).binary;
-        assert.equal(resolveMcpCommand("github", { PATH: "/usr/bin:/bin", HOMEBREW_PREFIX: join(directory, "brew") }).binary, brewed);
+        const environment = { PATH: directory, AUTODEV_HOME: join(directory, "autodev") };
+        assert.throws(() => resolveMcpCommand("github", environment), /GitHub MCP server is missing/u);
+        const installed = githubMcpInstallPath(environment);
+        mkdirSync(dirname(installed), { recursive: true });
+        fakeGitHubMcpServer(dirname(installed));
+        assert.equal(installed, join(directory, "autodev", "tools", "github-mcp-server", GITHUB_MCP_RELEASE.version, "github-mcp-server"));
+        assert.deepEqual(resolveMcpCommand("github", environment), { ...expected, binary: installed });
         assert.deepEqual([...GITHUB_MCP_TOOLSETS], expected.args[2]!.split(","));
     } finally {
         rmSync(directory, { recursive: true, force: true });
@@ -561,7 +585,7 @@ test("a missing GitHub MCP server, or an override that names nothing, fails inst
     const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-missing-");
     try {
         assert.throws(
-            () => resolveMcpCommand("github", { PATH: directory, HOMEBREW_PREFIX: directory }),
+            () => resolveMcpCommand("github", { PATH: directory, AUTODEV_HOME: directory }),
             /GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN/u
         );
         fakeGitHubMcpServer(directory);

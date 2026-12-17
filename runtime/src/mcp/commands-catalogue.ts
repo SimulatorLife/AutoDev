@@ -1164,6 +1164,36 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
             cache: z.number().int().nonnegative().max(225_000)
         })
         .optional(),
+    /**
+  The bytes each input class cost to observe, measured the same way the
+  entries are: one total per class, never a share of another class's bytes.
+  The classes' bytes add up to `bytesProcessed` for a pass that read every
+  byte it counted.
+  */
+    bytesByInputClass: z
+        .strictObject({
+            source: z
+                .number()
+                .int()
+                .nonnegative()
+                .max(16 * 1024 ** 3),
+            dependencies: z
+                .number()
+                .int()
+                .nonnegative()
+                .max(16 * 1024 ** 3),
+            vcs: z
+                .number()
+                .int()
+                .nonnegative()
+                .max(16 * 1024 ** 3),
+            cache: z
+                .number()
+                .int()
+                .nonnegative()
+                .max(16 * 1024 ** 3)
+        })
+        .optional(),
     bytesProcessed: z
         .number()
         .int()

@@ -1,4 +1,19 @@
-import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+    accessSync,
+    chmodSync,
+    copyFileSync,
+    constants as fsConstants,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    statSync
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,6 +23,8 @@ import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-versi
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
+    GITHUB_MCP_RELEASE,
+    githubMcpInstallPath,
     resolveAgyBinary,
     resolveCocoIndexBinary,
     resolveCommandOnPath,
@@ -20,9 +37,7 @@ import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess
 
 export interface DependencyOptions {
     readonly cocoindexPackage: string;
-    readonly pythonLanguageServerPackage: string;
     readonly skipCocoIndex: boolean;
-    readonly skipLanguageServer: boolean;
     readonly skipPipx: boolean;
     readonly skipAntigravity: boolean;
     readonly updateAntigravity: boolean;
@@ -36,6 +51,7 @@ export interface DependencyDependencies {
     readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
     readonly fileExists: (filePath: string) => boolean;
     readonly platform: NodeJS.Platform;
+    readonly arch: NodeJS.Architecture;
     /**
   The installed Chromium the pinned `playwright-core` launches, or null.
   */
@@ -48,11 +64,9 @@ export interface DependencyDependencies {
 }
 
 const DEFAULT_COCOINDEX_PACKAGE = "cocoindex-code[full]==0.2.41";
-const DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE = "python-lsp-server==1.15.0";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
-const GITHUB_MCP_FORMULA = "github-mcp-server";
-const GITHUB_MCP_INSTALL_TIMEOUT_MS = 300_000;
+const GITHUB_MCP_DOWNLOAD_TIMEOUT_MS = 300_000;
 const PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS = 600_000;
 function defaultDependencies(): DependencyDependencies {
     return {
@@ -80,6 +94,7 @@ function defaultDependencies(): DependencyDependencies {
             }
         },
         platform: process.platform,
+        arch: process.arch,
         playwrightChromium: resolvePlaywrightChromium,
         playwrightCli: () => resolveRuntimePackageBin("playwright-core", "playwright-core")
     };
@@ -88,9 +103,7 @@ function defaultDependencies(): DependencyDependencies {
 export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = process.env): DependencyOptions {
     return {
         cocoindexPackage: DEFAULT_COCOINDEX_PACKAGE,
-        pythonLanguageServerPackage: DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE,
         skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
-        skipLanguageServer: environment.AUTODEV_SKIP_LSP_INSTALL === "1",
         skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
         skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
         updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1",
@@ -193,21 +206,6 @@ export function installCocoIndex(options = resolveDependencyOptions(), dependenc
     return dependencies.run(pipx, ["install", options.cocoindexPackage], nativeBuildEnvironment(dependencies));
 }
 
-export function installPythonLanguageServer(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
-    if (options.skipLanguageServer) {
-        writeErrorLine("skipping Python language-server installation (AUTODEV_SKIP_LSP_INSTALL=1)");
-        return 0;
-    }
-    const existing = dependencies.commandPath("pylsp");
-    if (existing) {
-        writeErrorLine(`ok Python language server (${existing})`);
-        return 0;
-    }
-    const pipx = ensurePipx(options, dependencies);
-    writeErrorLine(`installing Python language server with pipx (${options.pythonLanguageServerPackage})`);
-    return dependencies.run(pipx, ["install", options.pythonLanguageServerPackage]);
-}
-
 interface AgyVersionCacheEntry {
     readonly realpath: string;
     readonly ino: number;
@@ -287,6 +285,44 @@ function agyVersion(
 }
 
 /**
+Download one HTTPS resource to `file` with curl, refusing any non-HTTPS hop.
+*/
+function downloadHttps(
+    dependencies: DependencyDependencies,
+    curl: string,
+    url: string,
+    file: string,
+    environment: NodeJS.ProcessEnv,
+    timeoutMs: number
+): boolean {
+    const maxTimeSeconds = Math.max(1, Math.floor(timeoutMs / 1000) - 5);
+    return (
+        dependencies.run(
+            curl,
+            [
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                String(maxTimeSeconds),
+                "--output",
+                file,
+                url
+            ],
+            environment,
+            timeoutMs
+        ) === 0
+    );
+}
+
+/**
 Bootstrap the Antigravity CLI from Google's official HTTPS installer.
 */
 function installAntigravityFromInstaller(resolvedDependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): void {
@@ -299,30 +335,7 @@ function installAntigravityFromInstaller(resolvedDependencies: DependencyDepende
     try {
         const script = path.join(directory, "install.sh");
         writeErrorLine("installing Antigravity CLI from Google's official installer");
-        if (
-            resolvedDependencies.run(
-                curl,
-                [
-                    "--fail",
-                    "--silent",
-                    "--show-error",
-                    "--location",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--connect-timeout",
-                    "15",
-                    "--max-time",
-                    "60",
-                    "--output",
-                    script,
-                    AGY_INSTALLER_URL
-                ],
-                environment,
-                65_000
-            ) !== 0
-        )
+        if (!downloadHttps(resolvedDependencies, curl, AGY_INSTALLER_URL, script, environment, 65_000))
             fail("Antigravity CLI installer download failed");
         if (resolvedDependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
     } finally {
@@ -390,35 +403,95 @@ export function checkAntigravity(
     return 0;
 }
 
+export interface GitHubMcpRelease {
+    readonly version: string;
+    readonly assets: Readonly<Record<string, { readonly name: string; readonly sha256: string }>>;
+}
+
 /**
-The official GitHub MCP server is a Go binary that Homebrew distributes, not
-a package in the Runtime's dependency closure. Adopt an installed copy (an
-`AUTODEV_GITHUB_MCP_BIN` override included) or install the formula. An
-override that is not executable fails rather than being installed over.
+The pinned release archive for one platform, or a failure naming the
+platforms the release publishes.
+*/
+export function githubMcpReleaseAsset(
+    platform: NodeJS.Platform,
+    arch: NodeJS.Architecture,
+    release: GitHubMcpRelease = GITHUB_MCP_RELEASE
+): { readonly name: string; readonly sha256: string } {
+    const asset = release.assets[`${platform}-${arch}`];
+    if (!asset)
+        fail(`GitHub MCP server ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`);
+    return asset;
+}
+
+/**
+Install GitHub's official `github-mcp-server` from its pinned release.
+
+The archive comes from the `github/github-mcp-server` release over HTTPS, its
+SHA-256 digest must equal the one pinned in {@link GITHUB_MCP_RELEASE}, and
+only then is the binary extracted and published by one rename into the
+versioned directory of AutoDev's home. Copies on PATH or in a package
+manager's prefix are not adopted, and other release directories AutoDev
+installed earlier are removed. An `AUTODEV_GITHUB_MCP_BIN` override is
+operator-owned: it is used as given and never installed over.
 */
 export function installGitHubMcpServer(
     options = resolveDependencyOptions(),
     dependencies = defaultDependencies(),
-    environment: NodeJS.ProcessEnv = process.env
+    environment: NodeJS.ProcessEnv = process.env,
+    release: GitHubMcpRelease = GITHUB_MCP_RELEASE
 ): number {
     if (options.skipGitHubMcp) {
         writeErrorLine("skipping GitHub MCP server installation (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
         return 0;
     }
-    const existing = resolveGitHubMcpBinary(environment);
+    const existing = resolveGitHubMcpBinary(environment, release.version);
     if (existing) {
         writeErrorLine(`ok GitHub MCP server (${existing})`);
         return 0;
     }
-    const brew = dependencies.commandPath("brew");
-    if (!brew) fail(`Homebrew is required to install the GitHub MCP server (brew install ${GITHUB_MCP_FORMULA})`);
-    writeErrorLine("installing the GitHub MCP server with Homebrew");
-    const invocation = homebrewInvocation(brew, ["install", GITHUB_MCP_FORMULA], dependencies);
-    if (dependencies.run(invocation.command, invocation.args, environment, GITHUB_MCP_INSTALL_TIMEOUT_MS) !== 0)
-        fail("GitHub MCP server installation failed");
-    const installed = resolveGitHubMcpBinary(environment);
-    if (!installed) fail("GitHub MCP server installation did not produce a runnable github-mcp-server");
-    writeErrorLine(`ok GitHub MCP server (${installed})`);
+    const asset = githubMcpReleaseAsset(dependencies.platform, dependencies.arch, release);
+    const curl = dependencies.commandPath("curl");
+    const tar = dependencies.commandPath("tar");
+    if (!curl || !tar) fail("GitHub MCP server installation requires curl and tar");
+    const target = githubMcpInstallPath(environment, dependencies.platform, release.version);
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-github-mcp-"));
+    try {
+        const archive = path.join(directory, asset.name);
+        writeErrorLine(`installing GitHub MCP server ${release.version} from its official release (${asset.name})`);
+        if (
+            !downloadHttps(
+                dependencies,
+                curl,
+                `https://github.com/github/github-mcp-server/releases/download/v${release.version}/${asset.name}`,
+                archive,
+                environment,
+                GITHUB_MCP_DOWNLOAD_TIMEOUT_MS
+            )
+        )
+            fail("GitHub MCP server download failed");
+        const digest = existsSync(archive) ? createHash("sha256").update(readFileSync(archive)).digest("hex") : "missing";
+        if (digest !== asset.sha256) fail(`GitHub MCP server archive digest mismatch for ${asset.name}: expected ${asset.sha256}, got ${digest}`);
+        const extracted = path.join(directory, "extracted");
+        mkdirSync(extracted);
+        if (dependencies.run(tar, ["-xf", archive, "-C", extracted], environment) !== 0) fail("GitHub MCP server archive extraction failed");
+        const binary = path.join(extracted, path.basename(target));
+        if (!dependencies.fileExists(binary)) fail(`GitHub MCP server archive ${asset.name} holds no ${path.basename(target)}`);
+        const versionDirectory = path.dirname(target);
+        mkdirSync(versionDirectory, { recursive: true, mode: 0o755 });
+        const staging = path.join(versionDirectory, `.staging-${process.pid}-${path.basename(directory)}`);
+        copyFileSync(binary, staging);
+        chmodSync(staging, 0o755);
+        renameSync(staging, target);
+        const releasesDirectory = path.dirname(versionDirectory);
+        for (const entry of readdirSync(releasesDirectory)) {
+            if (entry !== release.version) rmSync(path.join(releasesDirectory, entry), { recursive: true, force: true });
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+    const installed = resolveGitHubMcpBinary(environment, release.version);
+    if (installed !== target) fail("GitHub MCP server installation did not produce a runnable github-mcp-server");
+    writeErrorLine(`ok GitHub MCP server ${release.version} (${installed})`);
     return 0;
 }
 
@@ -525,20 +598,6 @@ export function checkCodeGraphEngine(): number {
     return 1;
 }
 
-export function checkPythonLanguageServer(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
-    if (options.skipLanguageServer) {
-        writeLine("skipping Python language-server check (AUTODEV_SKIP_LSP_INSTALL=1)");
-        return 0;
-    }
-    const existing = dependencies.commandPath("pylsp");
-    if (existing) {
-        writeLine(`ok Python language server (${existing})`);
-        return 0;
-    }
-    writeLine("missing Python language server pylsp (run the installer without AUTODEV_SKIP_LSP_INSTALL)");
-    return 1;
-}
-
 /**
 The script's verbs: each installs or checks one native dependency.
 */
@@ -548,9 +607,7 @@ const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) 
     "install-github-mcp": (options) => installGitHubMcpServer(options),
     "check-github-mcp": (options) => checkGitHubMcpServer(options),
     "install-cocoindex": (options) => installCocoIndex(options),
-    "install-pylsp": (options) => installPythonLanguageServer(options),
     "check-cocoindex": (options) => checkCocoIndex(options),
-    "check-pylsp": (options) => checkPythonLanguageServer(options),
     "check-code-graph": () => checkCodeGraphEngine(),
     "install-playwright-chromium": (options) => installPlaywrightChromium(options),
     "check-playwright-chromium": (options) => checkPlaywrightChromium(options)

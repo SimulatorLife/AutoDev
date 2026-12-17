@@ -166,6 +166,7 @@
         "lsp-mcp-server": "^1.1.28",
         "p-queue": "^10.0.0",
         "playwright-core": "catalog:",
+        "pyright": "1.1.414",
         "quota-axi": "0.1.74",
         "semver": "7.8.6",
         "smol-toml": "catalog:",

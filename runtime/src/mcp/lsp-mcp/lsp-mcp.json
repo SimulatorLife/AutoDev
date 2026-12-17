@@ -1,0 +1,12 @@
+{
+    "servers": [
+        {
+            "id": "python",
+            "extensions": [".py", ".pyi"],
+            "languageIds": ["python"],
+            "command": "pyright-langserver",
+            "args": ["--stdio"],
+            "rootPatterns": ["pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"]
+        }
+    ]
+}

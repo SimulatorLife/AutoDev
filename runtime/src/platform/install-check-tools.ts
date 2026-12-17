@@ -25,7 +25,6 @@ import {
     checkCodeGraphEngine,
     checkGitHubMcpServer,
     checkPlaywrightChromium,
-    checkPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
 import { isMcodeManagedRegionSignedIn, reconcileMcodeProfiles } from "./mcode-profile.ts";
@@ -185,7 +184,6 @@ export function checkDependencies(paths: RunInstallPaths, failures: { value: num
     const options = resolveDependencyOptions(process.env);
     if (checkCocoIndex(options) !== 0) failures.value = 1;
     if (checkCodeGraphEngine() !== 0) failures.value = 1;
-    if (checkPythonLanguageServer(options) !== 0) failures.value = 1;
     if (checkGitHubMcpServer(options) !== 0) failures.value = 1;
     if (checkPlaywrightChromium(options) !== 0) failures.value = 1;
     if (

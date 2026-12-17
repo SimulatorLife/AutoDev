@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { createConnection } from "node:net";
+import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -8,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { privateWrite } from "../src/shared/private-service-files.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
-import { startXacpxOrchestrationIpcServer, type XacpxAgentMessageReceipt } from "../src/xacpx/orchestration-ipc.ts";
+import { AgentMessagingController } from "../src/xacpx/agent-messaging.ts";
+import { startXacpxOrchestrationIpcServer, type XacpxAgentMessageReceipt, type XacpxAgentMessageRecord } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, issueTestDelegationContext, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -17,9 +20,9 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
  * Wait until a condition holds, so a test observes the delivery that follows
  * the admission instead of the admission alone.
  */
-async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 5000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while (!condition()) {
+    while (!(await condition())) {
         if (Date.now() > deadline) throw new Error("condition was not met before the deadline");
         await new Promise<void>((resolve) => setTimeout(resolve, 10));
     }
@@ -60,6 +63,10 @@ async function workerMessages(socketPath: string, coordinatorSession: string, wo
         coordinatorSession
     });
     return agents.find((agent) => agent.handle === workerSession)?.messages ?? [];
+}
+
+async function messageRecord(socketPath: string, coordinatorSession: string, messageId: string): Promise<XacpxAgentMessageRecord | null> {
+    return rpcOk<XacpxAgentMessageRecord | null>(socketPath, "agent.message.get", { coordinatorSession, messageId });
 }
 
 test("a peer message is admitted while its worker is busy and is delivered after the running turn", async () => {
@@ -123,9 +130,11 @@ test("a peer message is admitted while its worker is busy and is delivered after
 
         // The message is queued behind the running turn, not delivered in parallel.
         assert.equal(prompts.filter((prompt) => prompt.includes("QUEUED_MESSAGE")).length, 0);
+        assert.equal((await messageRecord(socketPath, coordinatorSession, receipt.messageId))?.status, "queued");
+        assert.equal((await messageRecord(socketPath, coordinatorSession, receipt.messageId))?.deliveredAt, undefined);
 
         busyGate.resolve();
-        await waitFor(() => prompts.some((prompt) => prompt.includes("QUEUED_MESSAGE")));
+        await waitFor(async () => (await messageRecord(socketPath, coordinatorSession, receipt.messageId))?.status === "completed");
 
         // The peer sees the message identity it was admitted with.
         const delivered = prompts.find((prompt) => prompt.includes("QUEUED_MESSAGE"))!;
@@ -164,28 +173,71 @@ test("an ambiguous admission is answered with the admitted message and is never 
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
         const worker = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
 
-        const admitted = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
+        const request = {
             coordinatorSession,
             to: worker.workerSession,
-            message: "AMBIGUOUS_MESSAGE"
-        });
-        // The coordinator retries the send it could not observe.
-        const retried = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
-            coordinatorSession,
-            to: worker.workerSession,
-            message: "AMBIGUOUS_MESSAGE"
-        });
-
-        assert.equal(retried.messageId, admitted.messageId);
+            message: "AMBIGUOUS_MESSAGE",
+            messageId: "lost_receipt"
+        };
+        // Submit via a connection that never consumes the response, then retry
+        // the caller-owned identity after independently observing admission.
+        const socket = createConnection(socketPath);
+        try {
+            await once(socket, "connect");
+            socket.write(`${JSON.stringify({ id: "lost-response", method: "agent.send", params: request })}\n`);
+            await waitFor(async () => (await messageRecord(socketPath, coordinatorSession, request.messageId)) !== null);
+        } finally {
+            socket.destroy();
+        }
+        const retried = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", request);
+        assert.equal(retried.messageId, request.messageId);
         assert.equal(retried.deduplicated, true);
 
         await waitFor(() => prompts.some((prompt) => prompt.includes("AMBIGUOUS_MESSAGE")));
         assert.equal(prompts.filter((prompt) => prompt.includes("AMBIGUOUS_MESSAGE")).length, 1);
+        const intentionalRepeat = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
+            ...request,
+            messageId: "intentional_repeat"
+        });
+        assert.notEqual(intentionalRepeat.messageId, retried.messageId);
+        await waitFor(async () => (await messageRecord(socketPath, coordinatorSession, intentionalRepeat.messageId))?.status === "completed");
+        assert.equal(prompts.filter((prompt) => prompt.includes("AMBIGUOUS_MESSAGE")).length, 2);
     } finally {
         await ipc.close();
         await manager.closeAllSessions();
         rmSync(root, { recursive: true, force: true });
     }
+});
+
+test("message identity is coordinator scoped and retained throughout the coordinator lifetime", () => {
+    const ledger = new AgentMessagingController();
+    const request = {
+        coordinatorSession: "owner",
+        sourceHandle: "owner",
+        targetSession: "worker",
+        targetRole: "worker",
+        targetWorkspace: "workspace",
+        content: "same",
+        requestedMode: "queue" as const,
+        mode: "queue" as const,
+        completion: "result" as const
+    };
+    const initial = ledger.admit({ ...request, messageId: "first" });
+    ledger.markDelivering("owner", initial.record.messageId);
+    ledger.markCompleted("owner", initial.record.messageId, "done");
+    for (let index = 0; index < 201; index++) {
+        const next = ledger.admit({ ...request, messageId: `other-${index}` });
+        ledger.markDelivering("owner", next.record.messageId);
+        ledger.markCompleted("owner", next.record.messageId, "done");
+    }
+    assert.equal(ledger.admit({ ...request, messageId: "first" }).deduplicated, true);
+    assert.equal(ledger.admit({ ...request, coordinatorSession: "other", sourceHandle: "other", messageId: "first" }).deduplicated, false);
+    assert.notEqual(ledger.admit(request).record.messageId, ledger.admit(request).record.messageId);
+    assert.equal(ledger.record("owner", "first")?.status, "completed");
+    assert.equal(ledger.record("other", "first")?.status, "queued");
+    ledger.forget("owner");
+    assert.equal(ledger.record("owner", "first"), undefined);
+    assert.equal(ledger.record("other", "first")?.status, "queued");
 });
 
 test("an explicit message identity is idempotent and a conflicting identity is refused", async () => {
@@ -232,6 +284,17 @@ test("an explicit message identity is idempotent and a conflicting identity is r
         });
         assert.equal(conflict.ok, false);
         assert.match(conflict.error!.message, /already admitted for a different message/u);
+        for (const changed of [{ mode: "interrupt" }, { completion: "result" }, { replyTo: "another-message" }]) {
+            const semanticConflict = await sendIpc(socketPath, "agent.send", {
+                coordinatorSession,
+                to: worker.workerSession,
+                message: "IDENTITY_MESSAGE",
+                messageId: "msg_test_identity",
+                ...changed
+            });
+            assert.equal(semanticConflict.ok, false);
+            assert.match(semanticConflict.error!.message, /already admitted for a different message/u);
+        }
 
         await waitFor(() => prompts.some((prompt) => prompt.includes("IDENTITY_MESSAGE")));
         assert.equal(prompts.filter((prompt) => prompt.includes("IDENTITY_MESSAGE")).length, 1);
@@ -292,15 +355,15 @@ test("peer message delivery is capability-aware: steering is refused and an inte
             mode: "interrupt"
         });
         assert.equal(interruptIdle.modeUsed, "queue");
+        await waitFor(async () => (await messageRecord(socketPath, coordinatorSession, interruptIdle.messageId))?.status === "completed");
 
-        // A busy target is interrupted: the message runs without waiting for the
-        // running turn to finish on its own.
-        await rpcOk(socketPath, "delegate.request", {
-            sourceHandle: coordinatorSession,
-            targetAgent: "explorer",
-            cwd: root,
-            task: "BUSY_TURN",
-            executionContext: issueTestDelegationContext(coordinatorSession, root)
+        // A busy target is interrupted. This fixture can finish its current
+        // prompt when released, as ACP does not promise immediate cancellation.
+        await rpcOk(socketPath, "agent.send", {
+            coordinatorSession,
+            to: worker.workerSession,
+            message: "BUSY_TURN",
+            mode: "queue"
         });
         await busyStarted.promise;
 
@@ -313,7 +376,9 @@ test("peer message delivery is capability-aware: steering is refused and an inte
         assert.equal(interruptBusy.modeUsed, "interrupt");
         assert.equal(interruptBusy.targetState, "busy");
 
-        await waitFor(() => prompts.some((prompt) => prompt.includes("INTERRUPT_BUSY_MESSAGE")));
+        busyGate.resolve();
+        await waitFor(async () => (await messageRecord(socketPath, coordinatorSession, interruptBusy.messageId))?.status === "completed");
+        assert.equal((await messageRecord(socketPath, coordinatorSession, interruptBusy.messageId))?.interruptOutcome, "requested");
         assert.equal(
             prompts.filter((prompt) => prompt.includes("INTERRUPT_BUSY_MESSAGE")).length,
             1,
@@ -336,8 +401,9 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
     const content = "MESSAGE_ACROSS_RESTART";
     const checkpointDirectory = path.join(journal, createHash("sha256").update(coordinatorSession).digest("hex"));
     mkdirSync(checkpointDirectory, { recursive: true, mode: 0o700 });
+    const checkpointPath = path.join(checkpointDirectory, "checkpoint.json");
     privateWrite(
-        path.join(checkpointDirectory, "checkpoint.json"),
+        checkpointPath,
         JSON.stringify({
             version: 1,
             coordinatorSession,
@@ -364,6 +430,22 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
                     status: "delivering",
                     createdAt,
                     updatedAt: createdAt
+                },
+                {
+                    messageId: "msg_never_dispatched",
+                    coordinatorSession,
+                    sourceHandle: coordinatorSession,
+                    targetSession: "child-explorer-lost",
+                    targetRole: "explorer",
+                    targetWorkspace: path.basename(root),
+                    contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
+                    contentLength: Buffer.byteLength(content, "utf8"),
+                    requestedMode: "queue",
+                    mode: "queue",
+                    completion: "none",
+                    status: "queued",
+                    createdAt,
+                    updatedAt: createdAt
                 }
             ]
         })
@@ -387,12 +469,13 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
         // The lost generation's message is never replayed.
         assert.equal(prompts.length, 0);
 
-        const [directory] = readdirSync(journal);
-        const checkpoint = JSON.parse(readFileSync(path.join(journal, directory, "checkpoint.json"), "utf8"));
+        const checkpoint = JSON.parse(readFileSync(checkpointPath, "utf8"));
         const recovered = checkpoint.messages.find((message: { messageId: string }) => message.messageId === "msg_across_restart");
         assert.ok(recovered, "the admitted message is recovered from the journal");
-        assert.equal(recovered.status, "failed");
+        assert.equal(recovered.status, "uncertain");
         assert.match(recovered.error, /Previous Router generation lost/u);
+        assert.equal((await messageRecord(socketPath, coordinatorSession, "msg_across_restart"))?.status, "uncertain");
+        assert.equal((await messageRecord(socketPath, coordinatorSession, "msg_never_dispatched"))?.status, "cancelled");
 
         // The worker the message targeted did not survive, so the message is
         // not delivered again.

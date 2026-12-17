@@ -87,15 +87,18 @@ function seedTestDiscoveredModels(policy: RoutingPolicy): RoutingPolicy {
 seedTestDiscoveredModels(ROUTING_POLICY);
 
 /**
-The session configuration a faithful ACP adapter publishes for one launch: the
-allocated model, named the way the launched executor names it, and the
-allocated reasoning effort when the allocation carries one. The mcode executor
-names a model by its provider and model -- `minimax/<model>` for the native
-route, `custom_provider:<id>/<model>` for a hosted one -- exactly as the
-pinned MiniMax Code adapter advertises it; the other executors name the
-allocated model directly. An adapter that published no configuration could not
-confirm its allocation, and the Runtime refuses such a session before any work
-is submitted.
+The session configuration this stub offers for one launch: the allocated model,
+named the way the launched executor names it, and the allocated reasoning
+effort when the allocation carries one. The mcode executor names a model by
+its provider and model -- `minimax/<model>` for the native route,
+`custom_provider:<id>/<model>` for a hosted one -- the form the pinned
+MiniMax Code adapter advertises; the other executors name the allocated model
+directly. The stub offers whatever the Router allocated, so it exercises the
+allocation confirmation itself and not the adapter's own catalogue: an
+executor that publishes no configuration, or one that publishes a catalogue
+without the allocated model, refuses the session before any work is
+submitted, and that refusal is covered by the MiniMax allocation-confirmation
+regressions rather than here.
 */
 function acpAdapterSessionConfig(launch: AcpProviderLaunchSpec): {
     readonly options: () => SessionConfigOption[];
@@ -137,10 +140,10 @@ function acpAdapterSessionConfig(launch: AcpProviderLaunchSpec): {
 
 /**
 One ACP conversation of two turns, observed at the adapter boundary: the
-sessions it opened and the prompts it received. The adapter publishes the
-session configuration a faithful executor publishes, so the Runtime confirms
-its allocation for every executor it can be launched as, and one conversation
-is one session whatever provider serves it.
+sessions it opened and the prompts it received. The stub offers the session
+configuration the Runtime confirms its allocation against, so the confirmation
+runs for every executor the conversation can be launched as, and one
+conversation is one session whatever provider serves it.
 */
 async function observeTwoTurnAcpConversation(options: { readonly policy: RoutingPolicy; readonly cwd: string }): Promise<{
     readonly sessions: Array<{ cwd: string; mcpServers: unknown[] }>;
@@ -2013,7 +2016,10 @@ test("a two-turn ACP conversation negotiates one session for every provider the 
     // provider that serves a conversation is a policy decision, not a
     // constant. Every provider the role can reach must serve one
     // conversation as one session: the second turn continues the session it
-    // opened, whatever executor answered the first turn.
+    // opened, whatever executor answered the first turn. This proves the
+    // manager's session contract per provider; that a provider's executor
+    // serves every model the Router discovered for it is a separate
+    // catalogue question.
     const eligible = [
         ...new Set(
             seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }))

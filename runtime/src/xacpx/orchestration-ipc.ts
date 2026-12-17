@@ -112,6 +112,7 @@ interface DelegatedExecution {
     readonly controller: AbortController;
     readonly finished: Promise<void>;
     cancellation?: Promise<{ readonly error: unknown } | undefined>;
+    interruptedForMessage?: boolean;
     isFinishing: boolean;
 }
 
@@ -199,6 +200,7 @@ const DISCOVERY_ALLOWED_ORCHESTRATION_METHODS = new Set([
     "task.list",
     "task.get",
     "agent.list",
+    "agent.message.get",
     "provider.list",
     "provider.model-catalog",
     PROVIDER_CONTROL_CATALOG_RPC_METHOD
@@ -1079,9 +1081,13 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 const failure = await execution.cancellation;
                 if (failure) throw failure.error;
             } else if (task.ephemeralWorkerSession || "error" in outcome) {
-                // A failed persistent worker is never eligible for delegation reuse.
-                // Retire it now instead of retaining a dead or quota-blocked executor.
-                await manager.closeSession(task.workerSession);
+                // An accepted follow-up keeps a healthy ephemeral worker alive
+                // through its queue. Explicit message interruption may retain
+                // a cooperatively cancelled conversation, not a dead executor.
+                const hasFollowUp = agentMessages.hasPending(task.coordinatorSession, task.workerSession);
+                const canContinue = hasFollowUp && ("result" in outcome || execution.interruptedForMessage === true)
+                    && manager.canReuseIdleSession(task.workerSession);
+                if (!canContinue) await manager.closeSession(task.workerSession);
             }
             if (!("result" in outcome) && outcome.error instanceof AcpSessionCleanupFailure) {
                 cleanupError = outcome.error;
@@ -1345,8 +1351,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     ? message
                     : {
                           ...message,
-                          status: "failed" as const,
-                          error: "Previous Router generation lost; peer message outcome is uncertain and was not replayed.",
+                          status: message.status === "queued" ? ("cancelled" as const) : ("uncertain" as const),
+                          error:
+                              message.status === "queued"
+                                  ? "Previous Router generation lost before peer message dispatch; no delivery was attempted."
+                                  : "Previous Router generation lost after dispatch began; peer message outcome is uncertain and was not replayed.",
                           updatedAt: now,
                           completedAt: now
                       }
@@ -1531,6 +1540,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             tasks.values().some((task) => task.coordinatorSession === coordinatorSession && !isTerminal(task.status)) ||
             peerController.hasActiveExecutions(coordinatorSession) ||
             peerController.snapshot(coordinatorSession).some((peer) => peer.status === "running" || peer.status === "needs_confirmation") ||
+            agentMessages.hasPending(coordinatorSession) ||
             listCoordinatorWorkers(coordinatorSession).some((worker) => manager.describeSessionActivity(worker.sessionId).state !== "idle")
         ) {
             throw new OrchestrationRpcError(
@@ -1548,6 +1558,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         for (const [id, group] of groups) if (group.coordinatorSession === coordinatorSession) groups.delete(id);
         for (const [id, task] of latestTaskByWorker) if (task.coordinatorSession === coordinatorSession) latestTaskByWorker.delete(id);
         peerController.forget(coordinatorSession);
+        agentMessages.forget(coordinatorSession);
         mayHaveExecuted.delete(coordinatorSession);
     }
 
@@ -2151,6 +2162,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 createdAt: record.createdAt,
                 updatedAt: record.updatedAt,
                 ...(record.deliveredAt !== undefined && { deliveredAt: record.deliveredAt }),
+                ...(record.interruptOutcome !== undefined && { interruptOutcome: record.interruptOutcome }),
                 ...(record.completedAt !== undefined && { completedAt: record.completedAt }),
                 ...(record.completion === "result" &&
                     record.resultText !== undefined && {
@@ -2197,6 +2209,22 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         });
     }
 
+    async function handleAgentMessageGet(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): Promise<unknown> {
+        const messageId = nonEmptyString(parameters.messageId);
+        if (!coordinatorSession || !messageId) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession and messageId are required");
+        }
+        const timeoutMs = parameters.timeoutMs ?? 0;
+        if (typeof timeoutMs !== "number" || !Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > DEFAULT_WATCH_TIMEOUT_MS) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Message wait timeout must be between 0 and 25000ms.");
+        }
+        const record = await agentMessages.wait(coordinatorSession, messageId, timeoutMs);
+        if (persistenceFailures.has(coordinatorSession)) {
+            throw new OrchestrationRpcError("ORCHESTRATION_CHECKPOINT_UNAVAILABLE", "The XACPX coordinator could not durably record its operation.");
+        }
+        return record ?? null;
+    }
+
     /**
     Admit one peer message for a worker session the coordinator owns.
 
@@ -2214,15 +2242,23 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const targetHandle = nonEmptyString(parameters.to);
         const selector = isRecord(parameters.selector) ? parameters.selector : null;
         const owned = listCoordinatorWorkers(coordinatorSession);
-        const target = targetHandle
-            ? owned.find((session) => session.sessionId === targetHandle)
+        const matches = targetHandle
+            ? owned.filter((session) => session.sessionId === targetHandle)
             : selector
-              ? owned.find((session) => {
+              ? owned.filter((session) => {
                     const isAgentMatch = !selector.agent || session.role === selector.agent;
                     const isWsMatch = !selector.workspace || path.basename(session.cwd) === selector.workspace || session.cwd === selector.workspace;
-                    return isAgentMatch && isWsMatch;
+                    const isNameMatch =
+                        !selector.displayName ||
+                        formatAgentDisplayName(session) === selector.displayName ||
+                        session.sessionId === selector.displayName;
+                    return isAgentMatch && isWsMatch && isNameMatch;
                 })
-              : undefined;
+              : [];
+        if (matches.length > 1) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Agent selector is ambiguous; use the unique worker handle.");
+        }
+        const target = matches[0];
 
         if (!target) {
             const foreign = targetHandle && workerToCoordinator.has(targetHandle) ? "DELIVERY_DENIED" : "TARGET_NOT_FOUND";
@@ -2248,6 +2284,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 "ORCHESTRATION_INVALID_REQUEST",
                 `Unsupported peer message completion '${String(parameters.completion)}'.`
             );
+        }
+        if (!capabilities.receive) {
+            throw new OrchestrationRpcError("TARGET_NOT_FOUND", "Target worker is no longer reachable.");
         }
         if (requestedMode === "steer" && !capabilities.steer) {
             throw new OrchestrationRpcError("TARGET_NOT_STEERABLE", "The target does not support same-turn steering.");
@@ -2275,6 +2314,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
 
         const replyTo = nonEmptyString(parameters.replyTo) ?? undefined;
         const requestedMessageId = nonEmptyString(parameters.messageId) ?? undefined;
+        if (parameters.messageId !== undefined && requestedMessageId === undefined) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "messageId must be a nonempty opaque identifier.");
+        }
         let admission: ReturnType<AgentMessagingController["admit"]>;
         try {
             admission = agentMessages.admit({
@@ -2303,10 +2345,14 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 // cannot retry.
                 persistCoordinator(coordinatorSession);
             } catch (error) {
-                agentMessages.discard(admission.record.messageId);
+                agentMessages.discard(coordinatorSession, admission.record.messageId);
                 throw error;
             }
-            void deliverAgentMessage(admission.record, target, content, coordinatorSession);
+            void deliverAgentMessage(admission.record, target, content, coordinatorSession).catch(() => {
+                // A finalizer failure is tracked by coordinator persistence and
+                // cleanup state; it must not escape a detached RPC operation.
+                quarantined.add(coordinatorSession);
+            });
         }
         return {
             messageId: admission.record.messageId,
@@ -2344,19 +2390,51 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 readOnly: isRoleReadOnly(target.role)
             });
             if (record.mode === "interrupt") {
-                try {
-                    await manager.cancelSession(target.sessionId);
-                } catch {
-                    // A cancel that fails must not stop the message below.
+                const task = latestTaskByWorker.get(target.sessionId);
+                const execution = task && executions.get(task.taskId);
+                if (execution && !execution.isFinishing && !execution.cancellation) {
+                    execution.interruptedForMessage = true;
+                    execution.controller.abort();
                 }
             }
-            agentMessages.markDelivering(record.messageId);
-            const result = await enqueueWorkerTurn(target.sessionId, () =>
-                manager.promptSession(target.sessionId, renderAgentMessagePrompt(record, content), environment)
+            const cancellation =
+                record.mode === "interrupt"
+                    ? manager.cancelSession(target.sessionId).then(
+                          (requested) => ({ requested }) as const,
+                          (error: unknown) => ({ error }) as const
+                      )
+                    : undefined;
+            await enqueueWorkerTurn(
+                target.sessionId,
+                async () => {
+                    const interrupted = await cancellation;
+                    if (interrupted && "error" in interrupted) throw interrupted.error;
+                    if (isClosing || closingCoordinators.has(coordinatorSession) || !manager.getPinnedSession(target.sessionId)) {
+                        agentMessages.markCancelled(coordinatorSession, record.messageId, "Target session closed before message dispatch.");
+                        return;
+                    }
+                    assertRecoveryScopeAllowed(coordinatorSession, {
+                        kind: "worker",
+                        workerSession: target.sessionId,
+                        role: target.role,
+                        cwd: target.cwd,
+                        readOnly: isRoleReadOnly(target.role)
+                    });
+                    // Persist the dispatch boundary before the provider can execute.
+                    // Queued records therefore prove that no prompt was attempted.
+                    agentMessages.markDelivering(
+                        coordinatorSession,
+                        record.messageId,
+                        interrupted ? (interrupted.requested ? "requested" : "not_active") : undefined
+                    );
+                    persistCoordinator(coordinatorSession);
+                    const result = await manager.promptSession(target.sessionId, renderAgentMessagePrompt(record, content), environment);
+                    agentMessages.markCompleted(coordinatorSession, record.messageId, result.outputText);
+                },
+                record.mode === "interrupt" ? 1 : 0
             );
-            agentMessages.markCompleted(record.messageId, result.outputText);
         } catch (error) {
-            agentMessages.markFailed(record.messageId, error);
+            agentMessages.markFailed(coordinatorSession, record.messageId, error);
         } finally {
             try {
                 persistCoordinator(coordinatorSession);
@@ -2364,7 +2442,15 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 // The checkpoint failure is tracked by the coordinator's own
                 // persistence state and never changes the delivery outcome.
             }
-            finishOperation?.();
+            agentMessages.notify(coordinatorSession, record.messageId);
+            try {
+                const task = latestTaskByWorker.get(target.sessionId);
+                if (task?.ephemeralWorkerSession && !agentMessages.hasPending(coordinatorSession, target.sessionId)) {
+                    await manager.closeSession(target.sessionId);
+                }
+            } finally {
+                finishOperation?.();
+            }
         }
     }
 
@@ -2389,6 +2475,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         ["task.approve", handleTaskApprove],
         ["task.cancel", handleTaskCancel],
         ["agent.list", handleAgentList],
+        ["agent.message.get", handleAgentMessageGet],
         ["agent.send", handleAgentSend]
     ]);
 
@@ -2678,6 +2765,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         await offlineRecoveryRun;
         for (const session of recoveryRechecks.keys()) cancelRecoveryRecheck(session);
         peerController.close();
+        agentMessages.close();
         for (const execution of executions.values()) {
             execution.controller.abort();
         }

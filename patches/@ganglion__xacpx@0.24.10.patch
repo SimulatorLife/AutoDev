@@ -1,5 +1,4 @@
 diff --git a/dist/cli.js b/dist/cli.js
-index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e819024b5c2 100755
 --- a/dist/cli.js
 +++ b/dist/cli.js
 @@ -31610,12 +31610,13 @@ function buildXacpxMcpToolRegistry(input) {
@@ -37,7 +36,63 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
              });
              results.push({
                index,
-@@ -31882,14 +31884,14 @@ ${receiptMarker}`, receipt);
+@@ -31841,39 +31843,51 @@
+ `);
+       return createSuccessResult(text, { agents });
+     })
+   }, {
++    name: "agent_message_get",
++    description: "Read an admitted peer message and its eventual outcome by caller-owned messageId, even if the worker is no longer reachable. Set timeoutMs for a bounded wait for terminal completion; use this rather than sending status messages. Unknown identity returns null; an uncertain outcome must not be replayed blindly.",
++    inputSchema: exports_external.object({
++      messageId: exports_external.string().min(1).max(128),
++      timeoutMs: exports_external.number().int().min(0).max(25000).optional().describe("Bounded terminal-state wait; 0 returns immediately")
++    }).strict(),
++    handler: async (args) => await asToolResult(async () => {
++      const message = await transport.getAgentMessage({ coordinatorSession, ...args });
++      return createSuccessResult(message ? `Peer message ${message.messageId}: ${message.status}.${message.resultText !== undefined ? "\n" + message.resultText : ""}${message.error !== undefined ? "\n" + message.error : ""}` : "No admitted peer message with this identity.", { message });
++    })
++  }, {
+     name: "agent_send",
+-    description: "Send a high-value asynchronous peer message to another agent. ONLY use this when: (1) you have critical information that directly alters the target's current work (e.g. breaking schema change, interface takeover), or (2) you need an unblocking decision only the target can provide. DO NOT send acknowledgments ('Received', 'OK', 'Working on it'), status polling ('Are you done?'), or conversational chatter. One-way notifications require NO reply. Provide replyTo when answering an earlier message. Completion modes: none (one-way message; no completion signal is returned), notify (after the peer turn triggered by this message reaches terminal state, xacpx notifies the sender that the peer completed/failed/cancelled), result (after the peer turn reaches terminal state, xacpx returns the peer's bounded final assistant result to the sender). Note agent_send still returns delivery admission immediately. mode='interrupt' requests cancellation of the target Agent's current turn and reserves this message as its highest-priority next turn; xacpx waits for the current turn to fully settle before starting the message, and never runs the two turns in parallel. Some runtimes may finish the current turn instead of stopping immediately. Use interrupt only when waiting behind ordinary queued work would materially harm the task. The default/auto mode NEVER selects interrupt, and xacpx never escalates a message to interrupt based on its wording.",
++    description: "Send a high-value asynchronous peer message to another agent. ONLY use this when: (1) you have critical information that directly alters the target's current work (e.g. breaking schema change, interface takeover), or (2) you need an unblocking decision only the target can provide. DO NOT send acknowledgments ('Received', 'OK', 'Working on it'), status polling ('Are you done?'), or conversational chatter. One-way notifications require NO reply. Provide replyTo when answering an earlier message. Choose a fresh caller-owned messageId for every intentional send; reuse the same ID and identical request only to recover ambiguous admission. Completion modes: none (one-way), notify (terminal state), result (terminal state and bounded assistant result). agent_send returns durable admission immediately; use agent_message_get with a bounded timeout to observe completion. mode='interrupt' requests cancellation of the target Agent's current turn and reserves this message as its highest-priority next turn; xacpx waits for the current turn to fully settle before starting the message, and never runs the two turns in parallel. Some runtimes may finish the current turn instead of stopping immediately. Use interrupt only when waiting behind ordinary queued work would materially harm the task. The default/auto mode NEVER selects interrupt, and xacpx never escalates a message to interrupt based on its wording.",
+     inputSchema: exports_external.object({
+       to: exports_external.string().min(1).optional().describe("Target opaque handle from agent_list"),
+       selector: exports_external.object({
+         displayName: exports_external.string().min(1).optional().describe("Target display name or alias"),
+         workspace: exports_external.string().min(1).optional().describe("Target workspace"),
+         agent: exports_external.string().min(1).optional().describe("Target agent type")
+       }).strict().refine((s) => Boolean(s.displayName || s.workspace || s.agent), "Target selector must specify at least one criterion (displayName, workspace, or agent)").optional().describe("Target selector criteria when handle is not known"),
++      messageId: exports_external.string().regex(/^[A-Za-z0-9_-]{1,128}$/u).describe("Caller-owned idempotency identity; use a fresh ID per intentional send, reuse it only to recover the same request"),
+       message: exports_external.string().min(1).describe("Concise, actionable message content"),
+       mode: exports_external.enum(["auto", "steer", "queue", "interrupt"]).optional().describe("Delivery mode (default: auto -> queue). 'interrupt' REQUESTS cancellation of the target's current turn and reserves this message as its highest-priority next turn; xacpx waits for the current turn to fully settle first, and some runtimes may finish it instead of stopping immediately. 'auto' and 'queue' never cancel. 'steer' injects into the target's active turn when the runtime supports it."),
+       replyTo: exports_external.string().min(1).optional().describe("Message ID being replied to, if continuing a thread"),
+-      completion: exports_external.enum(["none", "notify", "result"]).optional().describe("Completion notification mode: 'none' (one-way message; no completion signal is returned), 'notify' (notifies sender when peer turn reaches terminal state), or 'result' (returns peer's bounded final assistant result). Note agent_send still returns delivery admission immediately.")
++      completion: exports_external.enum(["none", "notify", "result"]).optional().describe("Completion observation mode: 'none' (one-way), 'notify' (terminal state), or 'result' (terminal state plus bounded assistant result). Observe completion with agent_message_get; admission returns immediately.")
+     }).strict().refine((data) => data.to !== undefined && data.selector === undefined || data.to === undefined && data.selector !== undefined, {
+       message: "Exactly one of 'to' or 'selector' must be specified."
+     }),
+     handler: async (args) => await asToolResult(async () => {
+       const input2 = args;
+       const receipt = await transport.sendAgentMessage({
+         coordinatorSession,
+         ...sourceHandle ? { sourceHandle } : {},
+         ...input2,
+         ...input2.completion !== undefined ? { completion: input2.completion } : {}
+       });
+       const completion = input2.completion ?? "none";
+       let completionHint = "";
+       if (completion === "notify") {
+-        completionHint = " xacpx will notify this session when the peer turn completes. Do not poll or send acknowledgement messages.";
++        completionHint = " Use agent_message_get with this messageId to wait for terminal status when needed; do not send acknowledgement messages.";
+       } else if (completion === "result") {
+-        completionHint = " xacpx will return the peer's final result to this session when it completes. Do not poll or send acknowledgement messages.";
++        completionHint = " Use agent_message_get with this messageId to wait for the bounded result when needed; do not send acknowledgement messages.";
+       }
+       const receiptMarker = `xacpx-agent-send-receipt:v1 ${JSON.stringify({
+         messageId: receipt.messageId,
+         status: receipt.status
+       })}`;
+@@ -31882,14 +31896,14 @@ ${receiptMarker}`, receipt);
      })
    }, {
      name: "peer_delegate",
@@ -54,7 +109,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
        if (!transport.peerDelegate)
          throw new Error(PEER_NOT_BOUND_MESSAGE);
        const input2 = args;
-@@ -31899,7 +31901,8 @@ ${receiptMarker}`, receipt);
+@@ -31899,7 +31913,8 @@ ${receiptMarker}`, receipt);
          ...input2.targetWorkspace !== undefined ? { targetWorkspace: input2.targetWorkspace } : {},
          task: input2.task,
          ...input2.requestId !== undefined ? { requestId: input2.requestId } : {},
@@ -64,7 +119,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
        });
        return createSuccessResult(`Peer delegation "${record3.requestId}" created.
  - Status: ${record3.status}
-@@ -31962,7 +31965,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
+@@ -31962,7 +31977,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
      })
    }, {
      name: "peer_cancel",
@@ -73,7 +128,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
      inputSchema: exports_external.object({
        requestId: exports_external.string().min(1)
      }).strict(),
-@@ -31974,7 +31977,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
+@@ -31974,7 +31989,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
          originatorAlias: sourceHandle ?? coordinatorSession
        });
        return createSuccessResult(`Peer delegation "${record3.requestId}" cancelled.
@@ -82,7 +137,19 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
  Next: if the task is still needed, delegate it again with a new requestId and approve it. This is a new delegation, not a resend.`, record3);
      })
    }, {
-@@ -32623,7 +32626,9 @@ function createOrchestrationTransport(endpoint, deps = {}) {
+@@ -32489,8 +32504,11 @@
+     return await this.request("conversation.group_say", input);
+   }
+   async agentSend(input) {
+     return await this.request("agent.send", input);
+   }
++  async agentMessageGet(input) {
++    return await this.request("agent.message.get", input);
++  }
+   async peerDelegate(input) {
+     return await this.request("peer.delegate", input);
+   }
+@@ -32623,7 +32641,9 @@ function createOrchestrationTransport(endpoint, deps = {}) {
        ...input.workingDirectory !== undefined ? { cwd: input.workingDirectory } : {},
        ...input.role !== undefined ? { role: input.role } : {},
        ...input.groupId !== undefined ? { groupId: input.groupId } : {},
@@ -93,7 +160,25 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
      }),
      createGroup: async (input) => await client.createGroup(input),
      getTask: async (input) => await client.getTaskForCoordinator(input),
-@@ -32819,7 +32824,8 @@ function createXacpxMcpServer(options) {
+@@ -32680,11 +32700,17 @@
+     sendAgentMessage: async (input) => {
+       if (!client.agentSend) {
+         throw new Error("orchestration client agentSend is not configured");
+       }
+       return await client.agentSend(input);
+     },
++    getAgentMessage: async (input) => {
++      if (!client.agentMessageGet) {
++        throw new Error("orchestration client agentMessageGet is not configured");
++      }
++      return await client.agentMessageGet(input);
++    },
+     peerDelegate: async (input) => {
+       if (!client.peerDelegate) {
+         throw new Error("orchestration client peerDelegate is not configured");
+       }
+       return await client.peerDelegate(input);
+@@ -32819,7 +32845,8 @@ function createXacpxMcpServer(options) {
            state: await getToolState(),
            args: parsed.data,
            taskParams: request.params.task,
@@ -103,7 +188,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
          });
        }
        return await createWatchMcpTask({
-@@ -32830,7 +32836,10 @@ function createXacpxMcpServer(options) {
+@@ -32830,7 +32857,10 @@ function createXacpxMcpServer(options) {
          watchTasksById
        });
      }
@@ -115,7 +200,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e81
    });
    server.setRequestHandler(GetTaskPayloadRequestSchema, async (request) => {
      const watchTask = watchTasksById.get(request.params.taskId);
-@@ -32868,7 +32877,7 @@ async function createDelegationMcpTask(input) {
+@@ -32868,7 +32898,7 @@ async function createDelegationMcpTask(input) {
    if (!delegateTool) {
      throw new McpError(ErrorCode.MethodNotFound, "delegate_request is not registered");
    }

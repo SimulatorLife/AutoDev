@@ -123,16 +123,31 @@ export function githubMcpEnvironment(environment: NodeJS.ProcessEnv, dependencie
 
 /**
 `pathPrepend` holds directories the server needs ahead of the caller's PATH.
-lsp-mcp-server spawns its language servers (`typescript-language-server`)
-by bare name, and the environment Codex starts MCP servers in does not carry
-AutoDev's `node_modules/.bin`: without it every TypeScript request fails with
-ENOENT and lsp-mcp-server exits, which Codex reports as "Transport closed".
+lsp-mcp-server spawns its language servers (`typescript-language-server`,
+`pyright-langserver`) by bare name, and the environment Codex starts MCP
+servers in does not carry AutoDev's `node_modules/.bin`: without it every
+request fails with ENOENT and lsp-mcp-server exits, which Codex reports as
+"Transport closed".
+
+`cwd` is the directory the server process starts in when it is not the
+workspace. lsp-mcp-server reads its configuration from its working directory
+first, so it starts in the Runtime-owned {@link LSP_MCP_CONFIG_DIRECTORY}:
+AutoDev's server selection applies, and a workspace's own `.lsp-mcp.json`
+cannot choose the commands the server spawns.
 */
 export interface McpCommand {
     binary: string;
     args: string[];
     pathPrepend: string[];
+    cwd?: string;
 }
+
+/**
+The directory holding the Runtime's lsp-mcp-server configuration
+(`lsp-mcp.json`), which replaces the server's default Python backend with the
+pinned Pyright language server.
+*/
+export const LSP_MCP_CONFIG_DIRECTORY = path.join(import.meta.dirname, "lsp-mcp");
 
 /**
 The command an MCP server runs, and the tools it is resolved from.
@@ -179,11 +194,16 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
     const node = process.execPath;
     const nodeBin = path.dirname(node);
     if (tool === "lsp") {
-        const languageServers = runtimeBinDirectory("typescript-language-server");
+        const languageServers = [
+            ...new Set(
+                ["typescript-language-server", "pyright"].flatMap((packageName) => runtimeBinDirectory(packageName) ?? [])
+            )
+        ];
         return {
             binary: node,
             args: [resolveRuntimePackageBin("lsp-mcp-server", "lsp-mcp-server")],
-            pathPrepend: [...(languageServers ? [languageServers] : []), nodeBin]
+            pathPrepend: [...languageServers, nodeBin],
+            cwd: LSP_MCP_CONFIG_DIRECTORY
         };
     }
     if (tool === "playwright")
@@ -420,7 +440,7 @@ function runMcpCommand(
             : [])
     ];
     const options = {
-        cwd: workspace,
+        cwd: command.cwd ?? workspace,
         env: childEnvironment,
         stdio: "inherit" as const
     };

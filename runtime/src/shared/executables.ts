@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { autodevHome } from "@simulatorlife/autodev-data";
 import type * as PlaywrightCoreModule from "playwright-core";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
@@ -282,26 +283,66 @@ export function findCodexAppMcpServer(
 }
 
 /**
-The official GitHub MCP server (`github-mcp-server`): `AUTODEV_GITHUB_MCP_BIN`
-as given, else the first executable on PATH, else Homebrew's `bin`.
+The official GitHub MCP server release AutoDev installs: GitHub's own
+`github/github-mcp-server` release archives, pinned to one version and to the
+SHA-256 digest GitHub publishes for each platform's archive. Upgrading means
+changing the version and every digest together.
+*/
+export const GITHUB_MCP_RELEASE = {
+    version: "2.3.0",
+    assets: {
+        "darwin-arm64": { name: "github-mcp-server_Darwin_arm64.tar.gz", sha256: "dbe8322b27ab50af8e378e0ceebabb98512ac481e498bd5d239d95a8c2a8a93e" },
+        "darwin-x64": { name: "github-mcp-server_Darwin_x86_64.tar.gz", sha256: "38acb7d9794fde8e0bfe808ac2e6e3c99cd5d8191b7704758da7f9e6a476edf4" },
+        "linux-arm64": { name: "github-mcp-server_Linux_arm64.tar.gz", sha256: "6f79d97406ab6ac5a19f418f25ad5eca2a739f8d651d3b59595cbb90c0b8b648" },
+        "linux-ia32": { name: "github-mcp-server_Linux_i386.tar.gz", sha256: "322dd3f37edc776b6c5c35da4dc997051694166b83503606c57814ebebcf6137" },
+        "linux-x64": { name: "github-mcp-server_Linux_x86_64.tar.gz", sha256: "c420926e6a59bf29b18eb80c36f0f48fafb733c3c008bb1d487c294f4d3c6fd7" },
+        "win32-arm64": { name: "github-mcp-server_Windows_arm64.zip", sha256: "0476af53024a9d9256737592b1e4b70cfb7bd815fd9d43cec4213b6b74856abf" },
+        "win32-ia32": { name: "github-mcp-server_Windows_i386.zip", sha256: "ea2c7f8e2efca9b22ec0b97535e507aee6e53e6ca1a6d91aff16346826ad8489" },
+        "win32-x64": { name: "github-mcp-server_Windows_x86_64.zip", sha256: "15b658171f82622975f9d72037c7ad1ce8a5124cd1d516925c19c908a5b646d8" }
+    }
+} as const satisfies { version: string; assets: Readonly<Record<string, { name: string; sha256: string }>> };
 
-Homebrew's directory is searched because launchd starts the gateway with a
-minimal PATH that does not carry it, and Homebrew is how the installer puts
-the server there. `HOMEBREW_PREFIX` names that directory when it is set; the
-two standard prefixes are used otherwise. An override that does not name an
+/**
+Where the installer places the pinned GitHub MCP server: a directory of
+AutoDev's own home named by the release version, so a different pin is a
+different path and a copy from another release is never taken for this one.
+*/
+export function githubMcpInstallPath(
+    environment: NodeJS.ProcessEnv = process.env,
+    platform: NodeJS.Platform = process.platform,
+    version: string = GITHUB_MCP_RELEASE.version
+): string {
+    return path.join(
+        autodevHome(environment),
+        "tools",
+        "github-mcp-server",
+        version,
+        platform === "win32" ? "github-mcp-server.exe" : "github-mcp-server"
+    );
+}
+
+/**
+The official GitHub MCP server (`github-mcp-server`): `AUTODEV_GITHUB_MCP_BIN`
+as given, else the pinned release the installer placed in AutoDev's home.
+
+An executable found on PATH or in a package manager's prefix is not adopted:
+its version and provenance are unknown, and the installer provisions the
+pinned, digest-verified release instead. An override that does not name an
 executable is an error rather than a fall-through, so an operator's explicit
 choice is never silently replaced with another copy.
 */
-export function resolveGitHubMcpBinary(environment: NodeJS.ProcessEnv = process.env): string | null {
+export function resolveGitHubMcpBinary(
+    environment: NodeJS.ProcessEnv = process.env,
+    version: string = GITHUB_MCP_RELEASE.version
+): string | null {
     const configured = environment.AUTODEV_GITHUB_MCP_BIN?.trim();
     if (configured) {
         const resolved = resolveCommandOnPath(configured, environment);
         if (resolved) return path.resolve(resolved);
         throw new Error(`AUTODEV_GITHUB_MCP_BIN is not an executable path: ${configured}`);
     }
-    const prefix = environment.HOMEBREW_PREFIX?.trim();
-    const homebrewBins = prefix ? [path.join(prefix, "bin")] : ["/opt/homebrew/bin", "/usr/local/bin"];
-    return findExecutable("github-mcp-server", [environment.PATH ?? "", ...homebrewBins].filter(Boolean).join(path.delimiter));
+    const installed = githubMcpInstallPath(environment, process.platform, version);
+    return isExecutable(installed) ? installed : null;
 }
 
 /**

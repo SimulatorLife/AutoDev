@@ -41,6 +41,7 @@ interface ObservationSummary {
     readonly directoryListingsReused: number;
     readonly contentIdentityHits: number;
     readonly entriesByInputClass: Readonly<Record<string, number>>;
+    readonly bytesByInputClass: Readonly<Record<string, number>>;
 }
 
 interface LaneMeasurement {
@@ -116,7 +117,8 @@ function summarize(observation: Awaited<ReturnType<typeof observeCommandWorkspac
         cacheMisses: diagnostics?.cacheMisses ?? 0,
         directoryListingsReused: diagnostics?.directoryListingsReused ?? 0,
         contentIdentityHits: diagnostics?.contentIdentityHits ?? 0,
-        entriesByInputClass: diagnostics?.entriesByInputClass ?? {}
+        entriesByInputClass: diagnostics?.entriesByInputClass ?? {},
+        bytesByInputClass: diagnostics?.bytesByInputClass ?? {}
     };
 }
 
@@ -183,9 +185,12 @@ function describe(workspace: string, measurement: CoverageMeasurement): string {
         const classes = Object.entries(lane.cold.entriesByInputClass)
             .map(([name, count]) => `${name}=${count}`)
             .join(",");
+        const classBytes = Object.entries(lane.cold.bytesByInputClass)
+            .map(([name, count]) => `${name}=${count}`)
+            .join(",");
         lines.push(
             `lane: ${lane.lane}`,
-            `  cold: entries=${lane.cold.entriesInspected} bytes=${lane.cold.bytesProcessed} elapsed=${lane.cold.elapsedMs}ms classes={${classes}}`,
+            `  cold: entries=${lane.cold.entriesInspected} bytes=${lane.cold.bytesProcessed} elapsed=${lane.cold.elapsedMs}ms classes={${classes}} classBytes={${classBytes}}`,
             `  warm: entries=${lane.warm.entriesInspected} bytes=${lane.warm.bytesProcessed} elapsed=${lane.warm.elapsedMs}ms cacheHits=${lane.warm.cacheHits} listingsReused=${lane.warm.directoryListingsReused}`,
             ...(lane.cold.failure ? [`  failure: ${lane.cold.failure}`] : [])
         );

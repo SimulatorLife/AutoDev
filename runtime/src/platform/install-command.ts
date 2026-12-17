@@ -21,7 +21,6 @@ import {
     installCocoIndex,
     installGitHubMcpServer,
     installPlaywrightChromium,
-    installPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
 import { materializeInstallation, runtimeModules } from "./install-materializer.ts";
@@ -180,7 +179,6 @@ export async function runInstallCommand(options: InstallCommandOptions, override
             const dependencyOptions = resolveDependencyOptions(process.env);
             if (
                 installCocoIndex(dependencyOptions) !== 0 ||
-                installPythonLanguageServer(dependencyOptions) !== 0 ||
                 installAntigravity(dependencyOptions, undefined, {
                     ...process.env,
                     HOME: home,

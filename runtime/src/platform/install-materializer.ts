@@ -108,6 +108,8 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/vendor/jev-playtest-lab/src/core.js",
     // Confined backend commands resolve this launcher by filesystem path.
     "runtime/src/mcp/launcher.ts",
+    // The LSP MCP server starts in this directory and reads its configuration there.
+    "runtime/src/mcp/lsp-mcp/lsp-mcp.json",
     "runtime/src/mcp/commands-main.ts",
     "runtime/src/mcp/autodev-main.ts",
     "runtime/src/hooks/native-session.ts"

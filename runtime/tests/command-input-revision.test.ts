@@ -518,6 +518,33 @@ test("execution-private coverage does not spend the entry budget on a large pers
     }
 });
 
+test("an observation attributes the bytes it read to the input class that cost them", () => {
+    const { root, workspace, dispose } = fixture();
+    const cache = path.join(root, "cache");
+    try {
+        mkdirSync(cache);
+        mkdirSync(path.join(workspace, "node_modules"));
+        const source = "export {};\n";
+        const dependency = "module.exports = 1;\n";
+        const cached = "cached bytes\n";
+        writeFileSync(path.join(workspace, "source.ts"), source);
+        writeFileSync(path.join(workspace, "node_modules", "dependency.js"), dependency);
+        writeFileSync(path.join(cache, "entry"), cached);
+        const sharedRoots = commandInputRoots({ workspace, cache }, {});
+        const probe = runProbe(sharedRoots);
+        const byClass = probe.diagnostics.bytesByInputClass as Record<string, number>;
+        assert.equal(byClass.source, Buffer.byteLength(source));
+        assert.equal(byClass.dependencies, Buffer.byteLength(dependency));
+        assert.equal(byClass.cache, Buffer.byteLength(cached));
+        assert.equal(byClass.vcs, 0);
+        // Every byte the pass read belongs to exactly one class, so the
+        // classes account for the pass's own total.
+        assert.equal(byClass.source + byClass.dependencies + byClass.vcs + byClass.cache, probe.diagnostics.bytesProcessed);
+    } finally {
+        dispose();
+    }
+});
+
 test("unchanged directory membership avoids redundant listing without missing concurrent new inputs", () => {
     const { workspace, dispose } = fixture();
     try {

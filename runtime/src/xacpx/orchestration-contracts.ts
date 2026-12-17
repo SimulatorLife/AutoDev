@@ -103,9 +103,9 @@ The lifecycle of one peer message (`agent.send`). A message is admitted
 state. The admission state is durable, so an ambiguous admission still names a
 message whose outcome the coordinator can observe later.
 */
-export const xacpxAgentMessageStatusSchema = z.enum(["queued", "delivering", "completed", "failed", "cancelled"]);
+export const xacpxAgentMessageStatusSchema = z.enum(["queued", "delivering", "completed", "failed", "cancelled", "uncertain"]);
 export type XacpxAgentMessageStatus = z.infer<typeof xacpxAgentMessageStatusSchema>;
-export const TERMINAL_XACPX_AGENT_MESSAGE_STATES: ReadonlySet<XacpxAgentMessageStatus> = new Set(["completed", "failed", "cancelled"]);
+export const TERMINAL_XACPX_AGENT_MESSAGE_STATES: ReadonlySet<XacpxAgentMessageStatus> = new Set(["completed", "failed", "cancelled", "uncertain"]);
 
 /**
 The delivery mode one admitted message carries. `queue` never cancels the
@@ -148,6 +148,7 @@ export const xacpxAgentMessageRecordSchema = z
         createdAt: z.string(),
         updatedAt: z.string(),
         deliveredAt: z.string().optional(),
+        interruptOutcome: z.enum(["requested", "not_active"]).optional(),
         completedAt: z.string().optional(),
         resultText: z.string().optional(),
         resultTruncated: z.boolean().optional(),

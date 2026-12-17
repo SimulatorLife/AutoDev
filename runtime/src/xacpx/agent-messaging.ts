@@ -8,11 +8,9 @@
  * and a message whose delivery outcome the coordinator could not observe stays
  * recoverable: its identity, its state and its outcome remain in the record.
  *
- * Retries are idempotent. A repeated send of the same content to the same
- * target returns the admitted message instead of delivering it twice, which is
- * what an ambiguous timeout -- the coordinator gave up before the admission
- * receipt arrived -- requires. Delivery therefore happens at most once per
- * admitted message.
+ * A caller-supplied message identity makes retry admission idempotent.
+ * Identical content without the same identity is a distinct send. Records are
+ * retained for the lifetime of the owning coordinator, including recovery.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -35,20 +33,6 @@ export type {
     XacpxAgentMessageRequestedMode,
     XacpxAgentMessageReceipt
 } from "./orchestration-contracts.ts";
-
-/**
- * The window a repeated send of the same content is answered with the
- * admitted message instead of a new admission. It covers the orchestration
- * RPC timeout the coordinator gives up on, so a retry after an ambiguous
- * timeout never delivers the message twice.
- */
-export const DEFAULT_AGENT_MESSAGE_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
-
-/**
- * The number of admitted messages one coordinator keeps. The oldest settled
- * message is dropped first; an unsettled message is never dropped.
- */
-const MAX_MESSAGES_PER_COORDINATOR = 200;
 
 /**
  * The message identity the coordinator may supply itself. It matches the
@@ -96,13 +80,20 @@ export interface AgentMessageAdmission {
     readonly deduplicated: boolean;
 }
 
+const AGENT_MESSAGE_REQUESTED_MODES = ["auto", "steer", "queue", "interrupt"] as const satisfies readonly XacpxAgentMessageRequestedMode[];
+const AGENT_MESSAGE_COMPLETION_MODES = ["none", "notify", "result"] as const satisfies readonly XacpxAgentMessageCompletion[];
+
+function isOneOf<const Values extends readonly string[]>(value: unknown, values: Values): value is Values[number] {
+    return typeof value === "string" && values.includes(value as Values[number]);
+}
+
 /**
  * The mode the coordinator asked for, or null when the request carries a mode
  * this contract does not know.
  */
 export function parseAgentMessageRequestedMode(value: unknown): XacpxAgentMessageRequestedMode | null {
     if (value === undefined || value === null) return "auto";
-    return value === "auto" || value === "steer" || value === "queue" || value === "interrupt" ? value : null;
+    return isOneOf(value, AGENT_MESSAGE_REQUESTED_MODES) ? value : null;
 }
 
 /**
@@ -111,7 +102,7 @@ export function parseAgentMessageRequestedMode(value: unknown): XacpxAgentMessag
  */
 export function parseAgentMessageCompletion(value: unknown): XacpxAgentMessageCompletion | null {
     if (value === undefined || value === null) return "none";
-    return value === "none" || value === "notify" || value === "result" ? value : null;
+    return isOneOf(value, AGENT_MESSAGE_COMPLETION_MODES) ? value : null;
 }
 
 /**
@@ -125,20 +116,14 @@ export function renderAgentMessagePrompt(record: XacpxAgentMessageRecord, conten
 
 export interface AgentMessagingControllerOptions {
     readonly now?: () => Date;
-    readonly dedupeWindowMs?: number;
 }
 
 function hashContent(content: string): string {
     return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-/**
- * The identity two sends share when they carry the same content to the same
- * target. A reply is a distinct message even when it repeats its parent's
- * content.
- */
-function duplicateKey(coordinatorSession: string, targetSession: string, replyTo: string | undefined, contentHash: string): string {
-    return [coordinatorSession, targetSession, replyTo ?? "", contentHash].join("\u0000");
+function recordKey(coordinatorSession: string, messageId: string): string {
+    return JSON.stringify([coordinatorSession, messageId]);
 }
 
 /**
@@ -146,17 +131,16 @@ function duplicateKey(coordinatorSession: string, targetSession: string, replyTo
  */
 export class AgentMessagingController {
     private readonly records = new Map<string, XacpxAgentMessageRecord>();
+    private readonly waiters = new Map<string, Set<() => void>>();
     private readonly now: () => Date;
-    private readonly dedupeWindowMs: number;
 
     constructor(options: AgentMessagingControllerOptions = {}) {
         this.now = options.now ?? (() => new Date());
-        this.dedupeWindowMs = options.dedupeWindowMs ?? DEFAULT_AGENT_MESSAGE_DEDUPE_WINDOW_MS;
     }
 
     /**
-     * Admit one peer message, or return the message an earlier identical send
-     * already admitted.
+     * Admit one peer message, or return the existing record for an explicit
+     * retry of the same semantic request.
      */
     admit(request: AgentMessageAdmissionRequest): AgentMessageAdmission {
         const createdAt = this.now().toISOString();
@@ -165,25 +149,23 @@ export class AgentMessagingController {
             throw new AgentMessageConflictError(`Message identity '${request.messageId}' is not a valid opaque message id.`);
         }
         if (request.messageId !== undefined) {
-            const existing = this.records.get(request.messageId);
+            const existing = this.record(request.coordinatorSession, request.messageId);
             if (existing) {
                 if (
                     existing.coordinatorSession !== request.coordinatorSession ||
                     existing.targetSession !== request.targetSession ||
-                    existing.contentHash !== contentHash
+                    existing.contentHash !== contentHash ||
+                    existing.sourceHandle !== request.sourceHandle ||
+                    existing.requestedMode !== request.requestedMode ||
+                    existing.completion !== request.completion ||
+                    existing.replyTo !== request.replyTo
                 ) {
                     throw new AgentMessageConflictError(`Message identity '${request.messageId}' was already admitted for a different message.`);
                 }
                 return { record: existing, deduplicated: true };
             }
-        } else {
-            const duplicate = this.findDuplicate(
-                duplicateKey(request.coordinatorSession, request.targetSession, request.replyTo, contentHash),
-                createdAt
-            );
-            if (duplicate) return { record: duplicate, deduplicated: true };
         }
-        const messageId = request.messageId ?? `msg_${randomUUID().replace(/-/gu, "").slice(0, 16)}`;
+        const messageId = request.messageId ?? `msg_${randomUUID()}`;
         const record: XacpxAgentMessageRecord = {
             messageId,
             coordinatorSession: request.coordinatorSession,
@@ -201,61 +183,45 @@ export class AgentMessagingController {
             createdAt,
             updatedAt: createdAt
         };
-        this.records.set(messageId, record);
-        this.prune(request.coordinatorSession);
+        this.records.set(recordKey(request.coordinatorSession, messageId), record);
         return { record, deduplicated: false };
-    }
-
-    /**
-     * The admitted message an identical send already produced, while it is
-     * still inside the duplicate-suppression window.
-     */
-    private findDuplicate(key: string, now: string): XacpxAgentMessageRecord | undefined {
-        const windowMs = this.dedupeWindowMs;
-        if (windowMs <= 0) return undefined;
-        const nowMs = Date.parse(now);
-        for (const record of this.records.values()) {
-            if (duplicateKey(record.coordinatorSession, record.targetSession, record.replyTo, record.contentHash) !== key) {
-                continue;
-            }
-            const age = nowMs - Date.parse(record.createdAt);
-            if (age >= 0 && age < windowMs) return record;
-        }
-        return undefined;
     }
 
     /**
      * Forget a message that was admitted but never delivered, because the
      * coordinator's own record of it could not be written.
      */
-    discard(messageId: string): void {
-        this.records.delete(messageId);
+    discard(coordinatorSession: string, messageId: string): void {
+        this.records.delete(recordKey(coordinatorSession, messageId));
     }
 
-    markDelivering(messageId: string): void {
-        this.update(messageId, (record) => ({
+    markDelivering(coordinatorSession: string, messageId: string, interruptOutcome?: "requested" | "not_active"): void {
+        const now = this.now().toISOString();
+        this.update(coordinatorSession, messageId, (record) => ({
             ...record,
             status: "delivering",
-            deliveredAt: this.now().toISOString(),
-            updatedAt: this.now().toISOString()
+            deliveredAt: now,
+            updatedAt: now,
+            ...(interruptOutcome !== undefined && { interruptOutcome })
         }));
     }
 
-    markCompleted(messageId: string, resultText: string): void {
-        const bounded = boundPeerResult(resultText);
-        this.update(messageId, (record) => ({
-            ...record,
-            status: "completed",
-            resultText: bounded,
-            resultTruncated: bounded !== resultText,
-            completedAt: this.now().toISOString(),
-            updatedAt: this.now().toISOString()
-        }));
+    markCompleted(coordinatorSession: string, messageId: string, resultText: string): void {
+        this.update(coordinatorSession, messageId, (record) => {
+            const bounded = record.completion === "result" ? boundPeerResult(resultText) : undefined;
+            return {
+                ...record,
+                status: "completed",
+                ...(bounded !== undefined && { resultText: bounded, resultTruncated: bounded !== resultText }),
+                completedAt: this.now().toISOString(),
+                updatedAt: this.now().toISOString()
+            };
+        });
     }
 
-    markFailed(messageId: string, error: unknown): void {
+    markFailed(coordinatorSession: string, messageId: string, error: unknown): void {
         const now = this.now().toISOString();
-        this.update(messageId, (record) => ({
+        this.update(coordinatorSession, messageId, (record) => ({
             ...record,
             status: "failed",
             error: sanitizePeerCompletionError(errorMessage(error)),
@@ -264,23 +230,55 @@ export class AgentMessagingController {
         }));
     }
 
-    /**
-     * Mark a message that was still unsettled when the previous Router
-     * generation was lost. Its outcome is unknown, so it is never replayed.
-     */
-    markUnsettled(messageId: string, reason: string): void {
+    markCancelled(coordinatorSession: string, messageId: string, reason: string): void {
         const now = this.now().toISOString();
-        this.update(messageId, (record) => ({
+        this.update(coordinatorSession, messageId, (record) => ({
             ...record,
-            status: "failed",
+            status: "cancelled",
             error: reason,
             completedAt: now,
             updatedAt: now
         }));
     }
 
-    record(messageId: string): XacpxAgentMessageRecord | undefined {
-        return this.records.get(messageId);
+    record(coordinatorSession: string, messageId: string): XacpxAgentMessageRecord | undefined {
+        return this.records.get(recordKey(coordinatorSession, messageId));
+    }
+
+    /**
+     * Wait at most one bounded interval for a terminal outcome. The caller
+     * supplies the timeout so the RPC always settles before its transport.
+     */
+    async wait(coordinatorSession: string, messageId: string, timeoutMs: number): Promise<XacpxAgentMessageRecord | undefined> {
+        const key = recordKey(coordinatorSession, messageId);
+        const existing = this.records.get(key);
+        if (!existing || TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(existing.status) || timeoutMs === 0) return existing;
+        await new Promise<void>((resolve) => {
+            const waiters = this.waiters.get(key) ?? new Set<() => void>();
+            const wake = () => {
+                clearTimeout(timer);
+                waiters.delete(wake);
+                if (waiters.size === 0) this.waiters.delete(key);
+                resolve();
+            };
+            const timer = setTimeout(wake, timeoutMs);
+            timer.unref();
+            waiters.add(wake);
+            this.waiters.set(key, waiters);
+        });
+        return this.records.get(key);
+    }
+
+    /** Wake observers only after the caller has attempted the terminal checkpoint. */
+    notify(coordinatorSession: string, messageId: string): void {
+        const key = recordKey(coordinatorSession, messageId);
+        for (const wake of this.waiters.get(key) ?? []) wake();
+    }
+
+    close(): void {
+        for (const waiters of this.waiters.values()) {
+            for (const wake of waiters) wake();
+        }
     }
 
     /**
@@ -302,43 +300,36 @@ export class AgentMessagingController {
     /**
      * True while the coordinator has an admitted message that has not settled.
      */
-    hasPending(coordinatorSession: string): boolean {
-        return this.snapshot(coordinatorSession).some((record) => !TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(record.status));
+    hasPending(coordinatorSession: string, targetSession?: string): boolean {
+        return this.snapshot(coordinatorSession).some(
+            (record) =>
+                (targetSession === undefined || record.targetSession === targetSession) && !TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(record.status)
+        );
     }
 
     restore(records: readonly XacpxAgentMessageRecord[]): void {
         for (const record of records) {
-            if (this.records.has(record.messageId)) {
+            const key = recordKey(record.coordinatorSession, record.messageId);
+            if (this.records.has(key)) {
                 throw new Error("Conflicting recovered peer message identity.");
             }
-            this.records.set(record.messageId, record);
+            this.records.set(key, record);
         }
     }
 
     forget(coordinatorSession: string): void {
-        for (const [messageId, record] of this.records) {
-            if (record.coordinatorSession === coordinatorSession) this.records.delete(messageId);
+        for (const [key, record] of this.records) {
+            if (record.coordinatorSession === coordinatorSession) {
+                this.records.delete(key);
+                this.notify(coordinatorSession, record.messageId);
+            }
         }
     }
 
-    private update(messageId: string, change: (record: XacpxAgentMessageRecord) => XacpxAgentMessageRecord): void {
-        const record = this.records.get(messageId);
-        if (!record) return;
-        this.records.set(messageId, change(record));
-    }
-
-    /**
-     * Keep the ledger bounded. Only settled messages are dropped.
-     */
-    private prune(coordinatorSession: string): void {
-        const owned = [...this.records.values()].filter((record) => record.coordinatorSession === coordinatorSession);
-        if (owned.length <= MAX_MESSAGES_PER_COORDINATOR) return;
-        const surplus = owned.length - MAX_MESSAGES_PER_COORDINATOR;
-        const settled = owned
-            .filter((record) => TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(record.status))
-            .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-        for (const record of settled.slice(0, surplus)) {
-            this.records.delete(record.messageId);
-        }
+    private update(coordinatorSession: string, messageId: string, change: (record: XacpxAgentMessageRecord) => XacpxAgentMessageRecord): void {
+        const key = recordKey(coordinatorSession, messageId);
+        const record = this.records.get(key);
+        if (!record || TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(record.status)) return;
+        this.records.set(key, change(record));
     }
 }

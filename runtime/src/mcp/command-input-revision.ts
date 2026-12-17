@@ -279,6 +279,10 @@ const cachedDirectories = new Map();
 let stage = "coverage";
 let entriesInspected = 0;
 const entriesByInputClass = { source: 0, dependencies: 0, vcs: 0, cache: 0 };
+// The bytes each input class cost, measured the same way the entries are:
+// one total per class, never attributed across classes. A class that cannot
+// be measured contributes nothing rather than borrowing another's bytes.
+const bytesByInputClass = { source: 0, dependencies: 0, vcs: 0, cache: 0 };
 let bytesProcessed = 0;
 let cacheHits = 0;
 let cacheMisses = 0;
@@ -538,6 +542,7 @@ function emit(revision, failure, kind, inputPath) {
       elapsedMs: Math.min(45_000, Math.max(0, Math.round(performance.now() - startedAt))),
       entriesInspected: Math.min(225_000, entriesInspected),
       entriesByInputClass,
+      bytesByInputClass,
       bytesProcessed: Math.min(16 * 1024 ** 3, bytesProcessed),
       cacheHits: Math.min(225_000, cacheHits),
       cacheMisses: Math.min(225_000, cacheMisses),
@@ -709,6 +714,7 @@ async function hashContents(handle, before, entry) {
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
     if (bytesRead === 0) break;
     bytesProcessed += bytesRead;
+    if (entry.inputClass in bytesByInputClass) bytesByInputClass[entry.inputClass] += bytesRead;
     length += bytesRead;
     if (bytesProcessed > maxBytes) fail("byte_limit", entry.file);
     content.update(buffer.subarray(0, bytesRead));
