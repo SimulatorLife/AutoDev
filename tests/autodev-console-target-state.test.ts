@@ -560,22 +560,13 @@ test("canonical migration tracker records the current repository quality-gate ev
         /`pnpm (?:run )?typecheck` passes for root and all four workspaces/u,
         "typecheck evidence must record the current root and workspace typecheck result"
     );
-    // Lint/format status is evidence, not a desired green badge. Do not require
-    // green while other sessions have in-progress files; the migration must
-    // report the observed failure rather than claiming a pass.
+    // Lint/format status is evidence, not a desired green badge. This checked
+    // repository state passes both gates, so the tracker must record that result.
+    assert.match(migration, /`pnpm lint:ci` passes with no findings/u, "the tracker must report the current repository-wide lint result");
+    assert.match(migration, /`pnpm format:check` passes/u, "the tracker must record the current repository-wide formatting result");
     assert.match(
         migration,
-        /`pnpm lint:ci` currently fails with \d+ (?:errors|problems)/u,
-        "the tracker must report the current repository-wide lint result"
-    );
-    assert.match(
-        migration,
-        /`pnpm format:check` (?:currently fails on \w+ concurrently modified files|passes)/u,
-        "the tracker must record the current repository-wide formatting result"
-    );
-    assert.match(
-        migration,
-        /`TMPDIR=\/tmp pnpm test:root` reports [\s\S]{0,160}?\d+ failed \/ \d+ skipped/u,
+        /`TMPDIR=\/tmp pnpm test:root` reports \d+ tests \/ \d+ passed \/ 0 failed \/ \d+ skipped/u,
         "the tracker must record the root suite result under the isolated-temp collision reproduction"
     );
     // The tracker records how many of a suite's tests passed. That number is

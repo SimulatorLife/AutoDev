@@ -930,27 +930,41 @@ index 05a28f7..59a3b09 100644
 + * backslashes the site inserted. This accepts exactly that difference, and
 + * refuses every other one.
 + */
-+export function chatgptStoredPromptMatches(storedText, submittedText) {
++export function chatgptStoredPromptMismatch(storedText, submittedText) {
 +    const stored = String(storedText ?? '');
 +    const submitted = String(submittedText ?? '');
-+    let index = 0;
++    let storedIndex = 0;
 +    // Both sides are indexed by UTF-16 code unit, so a character outside the
 +    // basic plane compares as the two units it is stored as.
-+    for (let position = 0; position < submitted.length; position += 1) {
-+        const character = submitted[position];
-+        if (index >= stored.length) return false;
-+        if (stored[index] === character) {
-+            index += 1;
++    for (let submittedIndex = 0; submittedIndex < submitted.length; submittedIndex += 1) {
++        const character = submitted[submittedIndex];
++        if (stored[storedIndex] === character) {
++            storedIndex += 1;
 +            continue;
 +        }
 +        // A backslash the site inserted before this character.
-+        if (stored[index] === '\\' && stored[index + 1] === character) {
-+            index += 2;
++        if (stored[storedIndex] === '\\' && stored[storedIndex + 1] === character) {
++            storedIndex += 2;
 +            continue;
 +        }
-+        return false;
++        return {
++            storedLength: stored.length,
++            submittedLength: submitted.length,
++            storedOffset: storedIndex,
++            submittedOffset: submittedIndex
++        };
 +    }
-+    return index === stored.length;
++    if (storedIndex === stored.length) return null;
++    return {
++        storedLength: stored.length,
++        submittedLength: submitted.length,
++        storedOffset: storedIndex,
++        submittedOffset: submitted.length
++    };
++}
++
++export function chatgptStoredPromptMatches(storedText, submittedText) {
++    return chatgptStoredPromptMismatch(storedText, submittedText) === null;
 +}
 +
 +/**
@@ -972,6 +986,7 @@ index 05a28f7..59a3b09 100644
 +    let storedError = '';
 +    let storedErrorSince = 0;
 +    let wrongPromptSince = 0;
++    let wrongPromptReason = '';
 +    let lastGenerating = false;
 +    const progressFd = Number(process.env.OPENCLI_PROGRESS_FD);
 +    const writeProgress = Number.isInteger(progressFd) && progressFd >= 3
@@ -1034,17 +1049,34 @@ index 05a28f7..59a3b09 100644
 +
 +        // A repeated prompt must have a different user-message node than the
 +        // last persisted one. Exact text matching rejects substring collisions.
-+        const matchesSubmittedTurn = !!stored.promptId
-+            && (!options.baselinePromptId || stored.promptId !== options.baselinePromptId)
-+            && chatgptStoredPromptMatches(stripChatGPTAppReference(stored.promptText), expectedPromptText);
++        const storedPrompt = stripChatGPTAppReference(stored.promptText);
++        const promptMismatch = chatgptStoredPromptMismatch(storedPrompt, expectedPromptText);
++        const mismatchReasons = [];
++        if (!stored.promptId) mismatchReasons.push('stored prompt id is missing');
++        else if (options.baselinePromptId && stored.promptId === options.baselinePromptId) {
++            mismatchReasons.push('stored prompt id did not advance');
++        }
++        if (promptMismatch) {
++            mismatchReasons.push(
++                'stored prompt text differs (stored_length=' + promptMismatch.storedLength
++                    + ', submitted_length=' + promptMismatch.submittedLength
++                    + ', stored_offset=' + promptMismatch.storedOffset
++                    + ', submitted_offset=' + promptMismatch.submittedOffset + ')'
++            );
++        }
++        const matchesSubmittedTurn = mismatchReasons.length === 0;
 +        if (!matchesSubmittedTurn) {
++            wrongPromptReason = mismatchReasons.join('; ');
 +            if (!wrongPromptSince) wrongPromptSince = now;
 +            if (now - wrongPromptSince >= 12000) {
-+                throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
++                throw new CommandExecutionError(
++                    'ChatGPT stored reply belongs to a different prompt or turn (' + wrongPromptReason + ')'
++                );
 +            }
 +            continue;
 +        }
 +        wrongPromptSince = 0;
++        wrongPromptReason = '';
 +        if (stored.text !== lastStoredText || generatingNow) {
 +            lastStoredText = stored.text;
 +            // Only time after generation stops counts toward fallback stability.
@@ -1067,7 +1099,9 @@ index 05a28f7..59a3b09 100644
 +        throw new CommandExecutionError('ChatGPT did not create a conversation URL after sending the message');
 +    }
 +    if (wrongPromptSince) {
-+        throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
++        throw new CommandExecutionError(
++            'ChatGPT stored reply belongs to a different prompt or turn (' + wrongPromptReason + ')'
++        );
 +    }
 +    if (storedError && !lastGenerating) {
 +        throw new CommandExecutionError("ChatGPT's stored reply could not be read: " + storedError);
