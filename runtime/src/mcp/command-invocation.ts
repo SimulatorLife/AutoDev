@@ -19,11 +19,14 @@ Every value is validated before it becomes an argument element, and nothing
 silently broadens: an empty selector list, an unknown package or an
 unsupported workspace pattern is rejected rather than read as "everything".
 Error messages never echo a caller-supplied value.
-*/
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import path from "node:path";
 
-import { parse as parseYaml } from "yaml";
+The workspace's own packages are discovered by `workspace-packages.ts`, the
+one owner of that fact. A workspace this repository cannot read is
+rejected here, too: a selector resolved against a workspace whose manifests
+were skipped would name the wrong scope.
+*/
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
 
 import {
     CommandCatalogueError,
@@ -31,9 +34,16 @@ import {
     type CommandResult,
     type CommandSelectors,
     expandCommandArguments,
-    isSafeWorkspaceRelativePath,
     parseCommandInput
 } from "./commands-catalogue.ts";
+import {
+    discoverWorkspacePackages,
+    isWithin,
+    normalizeWorkspaceRelativePath,
+    ROOT_PACKAGE,
+    WorkspaceManifestError,
+    type WorkspacePackage
+} from "./workspace-packages.ts";
 
 export type CommandSelection = NonNullable<CommandResult["selection"]>;
 
@@ -45,20 +55,6 @@ export interface CommandInvocation {
     readonly selection: CommandSelection | null;
 }
 
-interface WorkspacePackage {
-    /**
-  Workspace-relative package directory; `.` for the root package.
-  */
-    readonly directory: string;
-    readonly name: string | null;
-    readonly dependencies: ReadonlySet<string>;
-}
-
-const MAX_MANIFEST_BYTES = 256 * 1024;
-const MAX_WORKSPACE_PACKAGES = 256;
-const ROOT_PACKAGE = ".";
-const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
-
 function compareText(left: string, right: string): number {
     if (left === right) return 0;
     return left < right ? -1 : 1;
@@ -66,20 +62,6 @@ function compareText(left: string, right: string): number {
 
 function invalid(message: string, code: string): CommandCatalogueError {
     return new CommandCatalogueError(message, code);
-}
-
-/**
-Normalize a workspace-relative path lexically, or null when it is unsafe.
-*/
-function normalizeWorkspaceRelativePath(value: string): string | null {
-    let normalized = value.replaceAll(/\/{2,}/gu, "/");
-    while (normalized.startsWith("./")) normalized = normalized.slice(2);
-    while (normalized.length > 1 && normalized.endsWith("/")) normalized = normalized.slice(0, -1);
-    return isSafeWorkspaceRelativePath(normalized) ? normalized : null;
-}
-
-function isWithin(root: string, candidate: string): boolean {
-    return candidate === root || candidate.startsWith(`${root}${path.sep}`);
 }
 
 /**
@@ -137,99 +119,35 @@ Sorted unique paths with every path inside another selected one removed.
 */
 function collapsePaths(paths: readonly string[]): string[] {
     const sorted = [...new Set(paths)].sort(compareText);
-    return sorted.filter((candidate) => sorted.every((other) => other === candidate || !candidate.startsWith(`${other}/`)));
+    return sorted.filter((candidate) => sorted.every((other) => candidate === other || !candidate.startsWith(`${other}/`)));
 }
 
-function readManifest(file: string): unknown {
-    const entry = lstatSync(file, { throwIfNoEntry: false });
-    if (!entry) return null;
-    if (!entry.isFile() || entry.size > MAX_MANIFEST_BYTES) {
-        throw invalid("A workspace manifest is not a bounded regular file.", "UNSUPPORTED_WORKSPACE");
-    }
-    return readFileSync(file, "utf8");
-}
-
-function packageAt(root: string, directory: string): WorkspacePackage | null {
-    const text = readManifest(path.join(root, directory, "package.json"));
-    if (text === null) return null;
-    let manifest: unknown;
+/**
+The workspace's own packages, as the selector needs them. A workspace that
+cannot be read is rejected: a selection resolved against a workspace whose
+manifests were skipped would name the wrong scope.
+*/
+function workspacePackages(root: string): readonly WorkspacePackage[] {
     try {
-        manifest = JSON.parse(text as string);
-    } catch {
-        throw invalid("A workspace package manifest is not valid JSON.", "UNSUPPORTED_WORKSPACE");
+        return discoverWorkspacePackages(root);
+    } catch (error) {
+        if (error instanceof WorkspaceManifestError) throw invalid(error.message, "UNSUPPORTED_WORKSPACE");
+        throw error;
     }
-    const record = manifest !== null && typeof manifest === "object" ? (manifest as Record<string, unknown>) : {};
-    const dependencies = new Set(
-        DEPENDENCY_FIELDS.flatMap((field) => {
-            const declared = record[field];
-            return declared !== null && typeof declared === "object" ? Object.keys(declared) : [];
-        })
-    );
-    const name = typeof record.name === "string" && record.name.length > 0 && record.name.length <= 214 ? record.name : null;
-    return { directory, name, dependencies };
 }
 
 /**
-The workspace's pnpm packages: the root package plus every directory its
-`pnpm-workspace.yaml` names literally or as `dir/*`. Any other pattern is
-unsupported for selection rather than guessed at.
+The names one package declares a dependency on, in every field that
+declares one.
 */
-function discoverWorkspacePackages(workspace: string): readonly WorkspacePackage[] {
-    const root = realpathSync(workspace);
-    const rootPackage = packageAt(root, ROOT_PACKAGE) ?? { directory: ROOT_PACKAGE, name: null, dependencies: new Set<string>() };
-    const packages = new Map<string, WorkspacePackage>([[ROOT_PACKAGE, rootPackage]]);
-    const patterns = declaredPackagePatterns(root);
-    for (const pattern of patterns) {
-        const candidates = patternDirectories(root, pattern);
-        for (const directory of candidates) {
-            const found = isPlainDirectory(root, directory) ? packageAt(root, directory) : null;
-            if (found) packages.set(directory, found);
-            if (packages.size > MAX_WORKSPACE_PACKAGES) throw invalid("The workspace declares too many packages.", "UNSUPPORTED_WORKSPACE");
-        }
-    }
-    return packages.values().toArray();
+function declaredNames(candidate: WorkspacePackage): ReadonlySet<string> {
+    return new Set(candidate.dependencies.map((dependency) => dependency.name));
 }
 
 /**
-The positive `packages` patterns of the workspace's `pnpm-workspace.yaml`.
+Select the package one selector value names: its directory, or its own
+name.
 */
-function declaredPackagePatterns(root: string): string[] {
-    const text = readManifest(path.join(root, "pnpm-workspace.yaml"));
-    if (text === null) return [];
-    let declared: unknown;
-    try {
-        declared = parseYaml(text as string, { maxAliasCount: 0 });
-    } catch {
-        throw invalid("The workspace's pnpm-workspace.yaml is not valid YAML.", "UNSUPPORTED_WORKSPACE");
-    }
-    const patterns = declared !== null && typeof declared === "object" ? (declared as Record<string, unknown>).packages : undefined;
-    return (Array.isArray(patterns) ? patterns : []).filter((pattern): pattern is string => typeof pattern === "string" && !pattern.startsWith("!"));
-}
-
-/**
-The directories one supported pattern -- a literal directory or `dir/*` --
-names.
-*/
-function patternDirectories(root: string, pattern: string): string[] {
-    const isChildren = pattern.endsWith("/*");
-    const base = normalizeWorkspaceRelativePath(isChildren ? pattern.slice(0, -2) : pattern);
-    if (base === null || base.includes("*")) {
-        throw invalid("The workspace declares a package pattern selection does not support.", "UNSUPPORTED_WORKSPACE");
-    }
-    if (!isChildren) return [base];
-    if (!isPlainDirectory(root, base)) return [];
-    return readdirSync(path.join(root, base), { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => `${base}/${entry.name}`);
-}
-
-function isPlainDirectory(root: string, directory: string): boolean {
-    return (
-        normalizeWorkspaceRelativePath(directory) === directory &&
-        lstatSync(path.join(root, directory), { throwIfNoEntry: false })?.isDirectory() === true
-    );
-}
-
 function selectPackage(packages: readonly WorkspacePackage[], value: string): string {
     const directory = value === ROOT_PACKAGE ? ROOT_PACKAGE : normalizeWorkspaceRelativePath(value);
     const match = packages.find((candidate) => candidate.directory === directory || candidate.name === value);
@@ -237,6 +155,10 @@ function selectPackage(packages: readonly WorkspacePackage[], value: string): st
     return match.directory;
 }
 
+/**
+The package that owns a workspace-relative path: the deepest package
+directory that contains it.
+*/
 function owningPackage(packages: readonly WorkspacePackage[], relativePath: string): string {
     let owner = ROOT_PACKAGE;
     for (const { directory } of packages) {
@@ -259,6 +181,7 @@ function withDependents(packages: readonly WorkspacePackage[], selected: Readonl
     const result = new Set(selected);
     if (result.size > 0) result.add(ROOT_PACKAGE);
     const byDirectory = new Map(packages.map((entry) => [entry.directory, entry]));
+    const dependencies = new Map(packages.map((entry) => [entry.directory, declaredNames(entry)]));
     let isChanged = true;
     while (isChanged) {
         isChanged = false;
@@ -266,7 +189,7 @@ function withDependents(packages: readonly WorkspacePackage[], selected: Readonl
             if (result.has(candidate.directory)) continue;
             const isDependsOnSelected = result.values().some((directory) => {
                 const name = byDirectory.get(directory)?.name;
-                return name !== null && name !== undefined && candidate.dependencies.has(name);
+                return name !== null && name !== undefined && dependencies.get(candidate.directory)?.has(name) === true;
             });
             if (!isDependsOnSelected) {
                 continue;
@@ -279,6 +202,10 @@ function withDependents(packages: readonly WorkspacePackage[], selected: Readonl
     return result;
 }
 
+/**
+The selected packages in a canonical order: the root package first, then
+the rest by directory.
+*/
 function sortPackages(directories: Iterable<string>): string[] {
     return [...directories].sort((left, right) => {
         if (left === ROOT_PACKAGE || right === ROOT_PACKAGE) return Number(right === ROOT_PACKAGE) - Number(left === ROOT_PACKAGE);
@@ -312,7 +239,7 @@ export function resolveCommandInvocation(
     let workspaces: string[] = [];
     const workspaceRule = definition.selectors?.workspaces;
     if (workspaceRule && (values.workspaces || (paths.length > 0 && rule?.toWorkspaces))) {
-        const packages = discoverWorkspacePackages(root);
+        const packages = workspacePackages(root);
         const selected = new Set((values.workspaces ?? []).map((value) => selectPackage(packages, value)));
         if (rule?.toWorkspaces) for (const selectedPath of paths) selected.add(owningPackage(packages, selectedPath));
         workspaces = sortPackages(workspaceRule.includeDependents ? withDependents(packages, selected) : selected);

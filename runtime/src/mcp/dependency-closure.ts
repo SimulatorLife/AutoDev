@@ -22,6 +22,7 @@ import path from "node:path";
 
 import { compareStrings } from "../shared/sorting.ts";
 import {
+    declaredDependencies,
     discoverWorkspacePackages,
     isWithin,
     type WorkspaceDependency,
@@ -31,12 +32,17 @@ import {
 } from "./workspace-packages.ts";
 
 const MAX_MANIFEST_BYTES = 256 * 1024;
+/**
+The most packages one closure may resolve. A checkout larger than this is
+reported as truncated rather than as a closure that knows less than it
+claims.
+*/
 const MAX_CLOSURE_PACKAGES = 4096;
 
 /**
 A package the installed tree provides.
 */
-export interface InstalledDependency {
+interface InstalledDependency {
     /**
     The name the dependency was resolved under. An alias keeps its alias,
     because that is the name an importing package uses.
@@ -59,18 +65,23 @@ export interface InstalledDependency {
     through a link. The package manager installs a workspace package's
     development dependencies, so they are part of the closure.
     */
-    readonly workspacePackage: boolean;
+    readonly isWorkspacePackage: boolean;
 }
 
 /**
 A dependency the installed tree does not provide.
 */
-export interface UnresolvedDependency {
+interface UnresolvedDependency {
     readonly requestedName: string;
     readonly requirement: string;
     readonly kind: WorkspaceDependencyKind;
     /**
-    The workspace-relative directory of the package that declares it.
+    Whether the manifest itself marks this dependency optional.
+    */
+    readonly optional: boolean;
+    /**
+    The package that declares it: a workspace-relative directory for a
+    package of the workspace, the physical directory for an installed one.
     */
     readonly declaredBy: string;
 }
@@ -85,11 +96,54 @@ export interface InstalledDependencyClosure {
     */
     readonly unresolved: readonly UnresolvedDependency[];
     /**
-    Whether every required dependency resolved. An incomplete closure
-    cannot verify a coverage: the checkout is missing something it
-    declares.
+    The installed packages whose own manifest could not be read. Their
+    dependencies are unknown, so the closure cannot be complete.
+    */
+    readonly unreadable: readonly string[];
+    /**
+    Whether the closure stopped at its package bound before it ran out of
+    dependencies. A truncated closure knows less about the tree than it
+    claims, so it cannot be complete.
+    */
+    readonly truncated: boolean;
+    /**
+    Whether every required dependency resolved and every manifest was
+    readable. An incomplete closure cannot verify a coverage: the checkout
+    is missing something it declares, or something it declares cannot be
+    read.
     */
     readonly complete: boolean;
+}
+
+/**
+One package the closure still has to look at.
+*/
+interface ClosureEntry {
+    readonly directory: string;
+    readonly dependencies: readonly WorkspaceDependency[];
+    /**
+    The package that declares them: a workspace-relative directory for a
+    package of the workspace, the physical directory for an installed one.
+    */
+    readonly declaredBy: string;
+    readonly isWorkspacePackage: boolean;
+}
+
+/**
+The physical directory a path names, or undefined when it names none.
+*/
+function physicalDirectory(candidate: string): string | undefined {
+    let resolved: string | undefined;
+    const entry = lstatSync(candidate, { throwIfNoEntry: false });
+    if (entry) {
+        try {
+            const physical = realpathSync(candidate);
+            if (lstatSync(physical).isDirectory()) resolved = physical;
+        } catch {
+            // A path that cannot be resolved names no installed package.
+        }
+    }
+    return resolved;
 }
 
 /**
@@ -105,80 +159,51 @@ already the dependency's own directory.
 */
 function resolveInstalledPackage(fromDirectory: string, name: string): string | undefined {
     let current = fromDirectory;
+    let resolved: string | undefined;
     for (;;) {
         if (path.basename(current) !== "node_modules") {
-            const candidate = path.join(current, "node_modules", name);
-            const resolved = physicalDirectory(candidate);
-            if (resolved !== undefined) return resolved;
+            resolved = physicalDirectory(path.join(current, "node_modules", name));
+            if (resolved !== undefined) break;
         }
         const parent = path.dirname(current);
-        if (parent === current) return undefined;
+        if (parent === current) break;
         current = parent;
     }
+    return resolved;
 }
 
 /**
-The physical directory a path names, or undefined when it names none.
+What an installed package's own manifest says about it: the name and
+version it declares, the dependencies it declares, and whether the manifest
+could be read at all. One read answers all three.
 */
-function physicalDirectory(candidate: string): string | undefined {
-    const entry = lstatSync(candidate, { throwIfNoEntry: false });
-    if (!entry) return undefined;
-    try {
-        const resolved = realpathSync(candidate);
-        return lstatSync(resolved).isDirectory() ? resolved : undefined;
-    } catch {
-        return undefined;
-    }
+interface InstalledManifest {
+    readonly name: string | null;
+    readonly version: string | null;
+    readonly dependencies: readonly WorkspaceDependency[];
+    readonly readable: boolean;
 }
 
 /**
-The dependencies of an installed package, read from its own manifest.
+The manifest of one installed package.
 */
-function installedDependencies(directory: string): readonly WorkspaceDependency[] {
+function installedManifest(directory: string): InstalledManifest {
     const manifest = path.join(directory, "package.json");
     const entry = lstatSync(manifest, { throwIfNoEntry: false });
-    if (!entry || !entry.isFile() || entry.size > MAX_MANIFEST_BYTES) return [];
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(readFileSync(manifest, "utf8"));
-    } catch {
-        return [];
+    if (!entry || !entry.isFile() || entry.size > MAX_MANIFEST_BYTES) {
+        return { name: null, version: null, dependencies: [], readable: false };
     }
-    const record = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-    const required = record.dependencies !== null && typeof record.dependencies === "object" ? (record.dependencies as Record<string, string>) : {};
-    const optional = record.optionalDependencies !== null && typeof record.optionalDependencies === "object" ? (record.optionalDependencies as Record<string, string>) : {};
-    const peers = record.peerDependencies !== null && typeof record.peerDependencies === "object" ? (record.peerDependencies as Record<string, string>) : {};
-    const peerMeta = record.peerDependenciesMeta !== null && typeof record.peerDependenciesMeta === "object" ? (record.peerDependenciesMeta as Record<string, { optional?: boolean }>) : {};
-    const dependencies: WorkspaceDependency[] = [];
-    for (const [name, requirement] of Object.entries(required)) {
-        if (typeof requirement !== "string") continue;
-        dependencies.push({ name, requirement, kind: "required", optional: false });
-    }
-    for (const [name, requirement] of Object.entries(peers)) {
-        if (typeof requirement !== "string") continue;
-        dependencies.push({ name, requirement, kind: "peer", optional: peerMeta[name]?.optional === true });
-    }
-    for (const [name, requirement] of Object.entries(optional)) {
-        if (typeof requirement !== "string") continue;
-        dependencies.push({ name, requirement, kind: "optional", optional: true });
-    }
-    return dependencies;
-}
-
-/**
-The installed manifest's own name and version.
-*/
-function installedIdentity(directory: string): { readonly name: string | null; readonly version: string | null } {
-    const manifest = path.join(directory, "package.json");
     try {
         const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
         const record = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
         return {
             name: typeof record.name === "string" ? record.name : null,
-            version: typeof record.version === "string" ? record.version : null
+            version: typeof record.version === "string" ? record.version : null,
+            dependencies: declaredDependencies(parsed),
+            readable: true
         };
     } catch {
-        return { name: null, version: null };
+        return { name: null, version: null, dependencies: [], readable: false };
     }
 }
 
@@ -187,8 +212,93 @@ Whether a resolved package is one of the workspace's own packages.
 */
 function isWorkspacePackageDirectory(root: string, directory: string): boolean {
     if (!isWithin(root, directory)) return false;
-    const modules = path.join(root, "node_modules");
-    return !isWithin(modules, directory);
+    return !isWithin(path.join(root, "node_modules"), directory);
+}
+
+/**
+The entry a resolved package adds to the closure: its own dependencies, and
+the identity it is known by.
+*/
+function resolvedEntry(root: string, directory: string): { readonly entry: ClosureEntry; readonly manifest: InstalledManifest } {
+    const isWorkspacePackage = isWorkspacePackageDirectory(root, directory);
+    // A workspace package reached through a link declares its own
+    // dependencies, and the manager installed its development ones.
+    const linked = isWorkspacePackage ? workspacePackageAt(root, path.relative(root, directory)) : null;
+    const manifest = linked ? { name: linked.name, version: null, dependencies: linked.dependencies, readable: true } : installedManifest(directory);
+    return {
+        entry: {
+            directory,
+            dependencies: manifest.dependencies,
+            declaredBy: isWorkspacePackage ? path.relative(root, directory).split(path.sep).join("/") : directory,
+            isWorkspacePackage
+        },
+        manifest
+    };
+}
+
+/**
+The unresolved declaration of one dependency the tree does not provide.
+*/
+function unresolvedDependency(entry: ClosureEntry, dependency: WorkspaceDependency): UnresolvedDependency {
+    return {
+        requestedName: dependency.name,
+        requirement: dependency.requirement,
+        kind: dependency.kind,
+        optional: dependency.optional,
+        declaredBy: entry.declaredBy
+    };
+}
+
+/**
+Every package the closure resolves, and every declaration it could not.
+*/
+function collectClosure(
+    root: string,
+    entries: readonly ClosureEntry[],
+    maxPackages: number
+): {
+    readonly dependencies: Map<string, InstalledDependency>;
+    readonly unresolved: UnresolvedDependency[];
+    readonly unreadable: string[];
+    readonly isTruncated: boolean;
+} {
+    const dependencies = new Map<string, InstalledDependency>();
+    const unresolved: UnresolvedDependency[] = [];
+    const unreadable: string[] = [];
+    const visited = new Set<string>();
+    const queue = [...entries];
+    let isTruncated = false;
+    while (queue.length > 0) {
+        if (dependencies.size >= maxPackages) {
+            isTruncated = true;
+            break;
+        }
+        const current = queue.shift();
+        if (!current || visited.has(current.directory)) continue;
+        visited.add(current.directory);
+        for (const dependency of current.dependencies) {
+            // The package manager installs a development dependency only for
+            // the workspace's own packages, never for the ones it installs.
+            if (dependency.kind === "development" && !current.isWorkspacePackage) continue;
+            const resolved = resolveInstalledPackage(current.directory, dependency.name);
+            if (resolved === undefined) {
+                unresolved.push(unresolvedDependency(current, dependency));
+                continue;
+            }
+            if (dependencies.has(resolved)) continue;
+            const resolvedPackage = resolvedEntry(root, resolved);
+            dependencies.set(resolved, {
+                requestedName: dependency.name,
+                name: resolvedPackage.manifest.name ?? dependency.name,
+                version: resolvedPackage.manifest.version,
+                directory: resolved,
+                isWorkspacePackage: resolvedPackage.entry.isWorkspacePackage
+            });
+            if (!resolvedPackage.manifest.readable) unreadable.push(resolved);
+            queue.push(resolvedPackage.entry);
+        }
+    }
+    return { dependencies, unresolved, unreadable, isTruncated };
 }
 
 /**
@@ -198,80 +308,40 @@ The entries are the workspace's own packages unless the caller names them:
 a command that runs in one package needs that package's closure, not the
 whole checkout's.
 */
-export function installedDependencyClosure(workspaceRoot: string, entries?: readonly WorkspacePackage[]): InstalledDependencyClosure {
+export function installedDependencyClosure(
+    workspaceRoot: string,
+    options: { readonly entries?: readonly WorkspacePackage[]; readonly maxPackages?: number } = {}
+): InstalledDependencyClosure {
     const root = realpathSync(workspaceRoot);
-    const packages = entries ?? discoverWorkspacePackages(root);
-    const dependencies = new Map<string, InstalledDependency>();
-    const unresolved: UnresolvedDependency[] = [];
-    const visited = new Set<string>();
-    const queue: { readonly directory: string; readonly dependencies: readonly WorkspaceDependency[]; readonly declaredBy: string; readonly workspacePackage: boolean }[] = [];
-    for (const entry of packages) {
-        queue.push({
-            directory: path.join(root, entry.directory),
-            dependencies: entry.dependencies,
-            declaredBy: entry.directory,
-            workspacePackage: true
-        });
-    }
-    while (queue.length > 0) {
-        const current = queue.shift();
-        if (!current || visited.has(current.directory)) continue;
-        visited.add(current.directory);
-        for (const dependency of current.dependencies) {
-            // The package manager installs a development dependency only for
-            // the workspace's own packages, never for the ones it installs.
-            if (dependency.kind === "development" && !current.workspacePackage) continue;
-            const resolved = resolveInstalledPackage(current.directory, dependency.name);
-            if (resolved === undefined) {
-                unresolved.push({
-                    requestedName: dependency.name,
-                    requirement: dependency.requirement,
-                    kind: dependency.kind,
-                    declaredBy: current.declaredBy
-                });
-                continue;
-            }
-            if (dependencies.has(resolved)) continue;
-            const identity = installedIdentity(resolved);
-            const workspacePackage = isWorkspacePackageDirectory(root, resolved);
-            dependencies.set(resolved, {
-                requestedName: dependency.name,
-                name: identity.name ?? dependency.name,
-                version: identity.version,
-                directory: resolved,
-                workspacePackage
-            });
-            if (dependencies.size > MAX_CLOSURE_PACKAGES) break;
-            // A workspace package reached through a link declares its own
-            // dependencies, and the manager installed its development ones.
-            const linked = workspacePackage ? workspacePackageAt(root, path.relative(root, resolved)) : null;
-            queue.push({
-                directory: resolved,
-                dependencies: linked?.dependencies ?? installedDependencies(resolved),
-                declaredBy: current.declaredBy,
-                workspacePackage
-            });
-        }
-    }
-    const sorted = [...dependencies.values()].sort(
-        (left, right) => compareStrings(left.name, right.name) || compareStrings(left.version ?? "", right.version ?? "") || compareStrings(left.directory, right.directory)
-    );
-    const unresolvedSorted = [...unresolved].sort(
+    const packages = options.entries ?? discoverWorkspacePackages(root);
+    const queue: ClosureEntry[] = packages.map((entry) => ({
+        directory: path.join(root, entry.directory),
+        dependencies: entry.dependencies,
+        declaredBy: entry.directory,
+        isWorkspacePackage: true
+    }));
+    const collected = collectClosure(root, queue, options.maxPackages ?? MAX_CLOSURE_PACKAGES);
+    const dependencies = collected.dependencies
+        .values()
+        .toArray()
+        .sort(
+            (left, right) =>
+                compareStrings(left.name, right.name) ||
+                compareStrings(left.version ?? "", right.version ?? "") ||
+                compareStrings(left.directory, right.directory)
+        );
+    const unresolved = [...collected.unresolved].sort(
         (left, right) => compareStrings(left.requestedName, right.requestedName) || compareStrings(left.declaredBy, right.declaredBy)
     );
+    const unreadable = [...new Set(collected.unreadable)].sort(compareStrings);
     return {
-        dependencies: sorted,
-        unresolved: unresolvedSorted,
-        complete: !unresolvedSorted.some((entry) => entry.kind === "required" || (entry.kind === "peer" && !entry.optional))
+        dependencies,
+        unresolved,
+        unreadable,
+        truncated: collected.isTruncated,
+        complete:
+            !collected.isTruncated &&
+            unreadable.length === 0 &&
+            unresolved.every((entry) => entry.kind !== "required" && (entry.kind !== "peer" || entry.optional))
     };
-}
-
-/**
-The workspace-relative path of an installed package, when it lies inside
-the workspace.
-*/
-function workspaceRelativePath(root: string, directory: string): string | null {
-    const relative = path.relative(root, directory);
-    if (relative.length === 0 || relative.startsWith("..") || path.isAbsolute(relative)) return null;
-    return relative.split(path.sep).join("/");
 }

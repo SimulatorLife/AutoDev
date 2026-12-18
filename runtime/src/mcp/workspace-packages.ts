@@ -33,7 +33,7 @@ import { isSafeWorkspaceRelativePath } from "./commands-catalogue.ts";
 /**
 The root package's own directory, workspace-relative.
 */
-const ROOT_PACKAGE = ".";
+export const ROOT_PACKAGE = ".";
 
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_WORKSPACE_PACKAGES = 256;
@@ -82,24 +82,19 @@ export interface WorkspacePackage {
 /**
 Why a workspace could not be read.
 */
-export type WorkspaceManifestFailure =
-    | "manifest_unreadable"
-    | "manifest_invalid"
-    | "workspace_invalid"
-    | "pattern_unsupported"
-    | "too_many_packages";
+export type WorkspaceManifestFailure = "manifest_unreadable" | "manifest_invalid" | "workspace_invalid" | "pattern_unsupported" | "too_many_packages";
 
 /**
 A workspace this module cannot read. Every reader that needs the workspace
 to be complete fails closed on it.
 */
 export class WorkspaceManifestError extends Error {
-    constructor(
-        readonly failure: WorkspaceManifestFailure,
-        message: string
-    ) {
+    readonly failure: WorkspaceManifestFailure;
+
+    constructor(failure: WorkspaceManifestFailure, message: string) {
         super(message);
         this.name = "WorkspaceManifestError";
+        this.failure = failure;
     }
 }
 
@@ -182,7 +177,10 @@ export function declaredDependencies(manifest: unknown): readonly WorkspaceDepen
     for (const [name, requirement] of Object.entries(optional)) {
         dependencies.set(name, { name, requirement, kind: "optional", optional: true });
     }
-    return [...dependencies.values()].sort((left, right) => compareText(left.name, right.name));
+    return dependencies
+        .values()
+        .toArray()
+        .sort((left, right) => compareText(left.name, right.name));
 }
 
 /**
@@ -262,5 +260,8 @@ export function discoverWorkspacePackages(workspace: string): readonly Workspace
             }
         }
     }
-    return [...packages.values()].sort((left, right) => compareText(left.directory, right.directory));
+    return packages
+        .values()
+        .toArray()
+        .sort((left, right) => compareText(left.directory, right.directory));
 }

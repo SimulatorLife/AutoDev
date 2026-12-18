@@ -1,24 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import {
-    chmodSync,
-    closeSync,
-    constants,
-    copyFileSync,
-    cpSync,
-    existsSync,
-    fstatSync,
-    lstatSync,
-    mkdirSync,
-    openSync,
-    readFileSync,
-    statSync
-} from "node:fs";
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { hasModeBits, isRecord } from "@simulatorlife/autodev-core";
+import { isRecord } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import type { RoleMcpGrant, RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { parseTomlFile, type TomlTable, type TomlValue } from "@simulatorlife/autodev-runtime/config";
@@ -37,6 +24,7 @@ import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import type { ExecutorLaunch } from "../shared/executor-launch.ts";
+import { openPrivateEmptyFile } from "../shared/private-service-files.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -712,23 +700,7 @@ async function codexCheckStatus(binary: string, arguments_: string[], environmen
 }
 
 function openSpecializedReceipt(file: string): number {
-    const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-        const stat = fstatSync(fd);
-        if (
-            !stat.isFile() ||
-            stat.nlink !== 1 ||
-            stat.size > 0 ||
-            hasModeBits(stat.mode, 0o077, process.platform) ||
-            (process.getuid && stat.uid !== process.getuid())
-        ) {
-            throw new Error("Specialized execution receipt is not a private, unused record.");
-        }
-        return fd;
-    } catch (error) {
-        closeSync(fd);
-        throw error;
-    }
+    return openPrivateEmptyFile(file, "Specialized execution receipt is not a private, unused record.");
 }
 
 function spawnSpecializedSupervisor(recovery?: SpecializedExecutionRecovery) {

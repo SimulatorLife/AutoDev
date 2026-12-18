@@ -57,6 +57,30 @@ export function privateRead(file: string, maxBytes = Infinity): string {
     }
 }
 
+/**
+Open a private, empty file for append without following a leaf symlink. The
+caller supplies the domain-specific refusal message.
+*/
+export function openPrivateEmptyFile(file: string, failureMessage: string): number {
+    const descriptor = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const stat = fstatSync(descriptor);
+        if (
+            !stat.isFile() ||
+            stat.nlink !== 1 ||
+            stat.size > 0 ||
+            hasModeBits(stat.mode, 0o077, process.platform) ||
+            (process.getuid && stat.uid !== process.getuid())
+        ) {
+            throw new Error(failureMessage);
+        }
+        return descriptor;
+    } catch (error) {
+        closeSync(descriptor);
+        throw error;
+    }
+}
+
 export function isPrivateOwnedDirectory(stat: Stats): boolean {
     return stat.isDirectory() && !hasModeBits(stat.mode, 0o077, process.platform) && (!process.getuid || stat.uid === process.getuid());
 }
