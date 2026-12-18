@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 
 import rootPackage from "../../package.json" with { type: "json" };
 
-const { MAX_GITHUB_RELEASE_BODY_LENGTH } = (await import(new URL("../../release-notes.js", import.meta.url).href)) as {
+const { MAX_GITHUB_RELEASE_BODY_LENGTH } = (await import(new URL("../../release-gate.js", import.meta.url).href)) as {
     MAX_GITHUB_RELEASE_BODY_LENGTH: number;
 };
 
