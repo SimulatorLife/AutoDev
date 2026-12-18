@@ -177,7 +177,7 @@ ${metric_columns}
     \`Sum\` Float64 CODEC(ZSTD(1)),
     \`ValueAtQuantiles.Quantile\` Array(Float64) CODEC(ZSTD(1)),
     \`ValueAtQuantiles.Value\` Array(Float64) CODEC(ZSTD(1)),
-    \`Flags\` UInt32 CODEC(ZSTD(1)),
+${metric_flags_column}
 ${metric_indexes}
 )
 ${metric_table_options}
