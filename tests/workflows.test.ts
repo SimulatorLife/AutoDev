@@ -1123,3 +1123,28 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         await rm(consumerRoot, { recursive: true, force: true });
     }
 });
+
+test("Gates passes the Runtime-pinned uv executable to both test lanes", async () => {
+    const [workflow, executables] = await Promise.all([
+        readWorkflow("gates.yml"),
+        readFile(path.join(root, "runtime", "src", "shared", "executables.ts"), "utf8")
+    ]);
+    const releaseStart = executables.indexOf("export const UV_RELEASE: PinnedRelease = {");
+    const releaseEnd = executables.indexOf("\n};", releaseStart);
+    const version = executables.slice(releaseStart, releaseEnd).match(/version: "([^"]+)"/u)?.[1];
+    assert.ok(releaseStart !== -1 && releaseEnd > releaseStart && version, "the Runtime must declare its uv version pin");
+
+    const setupStart = workflow.indexOf("            - name: Setup uv\n");
+    const setupEnd = workflow.indexOf("\n            - name: Install the browser", setupStart);
+    assert.notEqual(setupStart, -1, "Gates must set up uv");
+    assert.notEqual(setupEnd, -1, "uv setup must end before browser installation");
+    assert.ok(workflow.slice(setupStart, setupEnd).includes(`version: "${version}"`), "setup-uv must install the Runtime's exact pinned version");
+
+    const binding = "AUTODEV_UV_BIN: ${{ steps.setup-uv.outputs.uv-path }}";
+    const testStart = workflow.indexOf("            - name: Test\n");
+    const hostStart = workflow.indexOf("            - name: Host integration tests\n");
+    const sandboxStart = workflow.indexOf("\n    sandbox:", hostStart);
+    assert.ok(testStart !== -1 && hostStart > testStart && sandboxStart > hostStart, "Gates must define both test lanes before the sandbox job");
+    assert.ok(workflow.slice(testStart, hostStart).includes(binding), "the root test lane must receive the installed uv path");
+    assert.ok(workflow.slice(hostStart, sandboxStart).includes(binding), "the host test lane must receive the installed uv path");
+});

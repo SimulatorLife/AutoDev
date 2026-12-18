@@ -5,10 +5,11 @@ The source commit is pinned in the versioned patch; the dependency graph comes
 from upstream's committed extension lockfile.
 */
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -34,6 +35,68 @@ export function opencliBridgeSource(repositoryRoot: string) {
 }
 
 type Run = typeof runCommandSync;
+
+interface PackageManifest {
+    readonly dependencies?: Record<string, string>;
+    readonly devDependencies?: Record<string, string>;
+}
+
+/**
+The module specifiers a TypeScript source imports or re-exports statically.
+*/
+const IMPORT_SPECIFIER = /^\s*(?:import\s*|(?:import|export)\s[^"'(;=]*\sfrom\s*)["']([^"']+)["']/gmu;
+
+/**
+The package a bare module specifier names, or null for a relative path or a
+Node built-in.
+*/
+function importedPackage(specifier: string): string | null {
+    if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:")) return null;
+    const segments = specifier.split("/");
+    return specifier.startsWith("@") ? segments.slice(0, 2).join("/") : (segments[0] ?? null);
+}
+
+/**
+The development dependencies the isolated extension workspace must add so
+that its typecheck covers exactly the sources upstream typechecks.
+
+Upstream's extension sources, its tests among them, import packages that
+upstream declares only in its root workspace and that the extension resolves
+from there: `vitest` since 2.0, `jsdom` since 2.1. The isolated extension
+build cannot reach that root, so it supplies each such package at upstream's
+own root range, with the `@types/` package upstream pairs it with. A package
+neither manifest declares is upstream's own defect and fails the build
+rather than resolving at some unpinned version. These are type-only
+development dependencies; none is part of the packaged extension.
+*/
+export function extensionRootDevelopmentDependencies(sources: Iterable<string>, extension: PackageManifest, upstreamRoot: PackageManifest): string[] {
+    const declared = (manifest: PackageManifest, name: string) => manifest.dependencies?.[name] ?? manifest.devDependencies?.[name];
+    const imported = new Set<string>();
+    for (const source of sources)
+        for (const match of source.matchAll(IMPORT_SPECIFIER)) {
+            const name = importedPackage(match[1] as string);
+            if (name !== null && declared(extension, name) === undefined) imported.add(name);
+        }
+    const additions: string[] = [];
+    for (const name of [...imported].toSorted(compareStrings)) {
+        const range = declared(upstreamRoot, name)?.trim();
+        if (!range) throw new Error(`Upstream does not declare ${name}, which its extension sources import.`);
+        additions.push(`${name}@${range}`);
+        const types = name.startsWith("@") ? null : `@types/${name}`;
+        const typesRange = types === null || declared(extension, types) !== undefined ? undefined : declared(upstreamRoot, types)?.trim();
+        if (types !== null && typesRange) additions.push(`${types}@${typesRange}`);
+    }
+    return additions;
+}
+
+/**
+The TypeScript sources of the extension at `directory`.
+*/
+function extensionSources(directory: string): string[] {
+    return readdirSync(directory, { recursive: true, encoding: "utf8" })
+        .filter((file) => file.endsWith(".ts"))
+        .map((file) => readFileSync(path.join(directory, file), "utf8"));
+}
 
 /**
 The published release directory for one patch digest. The builder publishes
@@ -78,7 +141,7 @@ export function buildOpencliBridge(repositoryRoot: string, releaseRoot: string, 
         const packageManager = JSON.parse(readFileSync(path.join(repositoryRoot, MANIFEST_FILE), "utf8")) as { packageManager?: string };
         if (!PNPM_PIN.test(packageManager.packageManager ?? "")) throw new Error("An exact pnpm 12 toolchain pin is required.");
         const extensionManifestFile = path.join(extension, MANIFEST_FILE);
-        const extensionManifest = JSON.parse(readFileSync(extensionManifestFile, "utf8")) as Record<string, unknown>;
+        const extensionManifest = JSON.parse(readFileSync(extensionManifestFile, "utf8")) as Record<string, unknown> & PackageManifest;
         writeFileSync(extensionManifestFile, JSON.stringify({ ...extensionManifest, packageManager: packageManager.packageManager }, null, 2) + "\n");
         // Explicit workspace root confines import/install to the extension, not
         // the upstream CLI or this AutoDev checkout.
@@ -87,18 +150,14 @@ export function buildOpencliBridge(repositoryRoot: string, releaseRoot: string, 
             throw new Error("Browser Bridge build is using a different pnpm version than AutoDev pins.");
         }
         invoke(extension, "pnpm", ["import"]);
-        // Upstream's extension test sources import `vitest`, which upstream
-        // declares in its root workspace and the extension resolves from there.
-        // The isolated extension build cannot reach that root, so the build
-        // supplies upstream's own range: the typecheck then covers exactly the
-        // sources upstream typechecks. `vitest` is a type-only development
-        // dependency; it is not part of the packaged extension.
-        const upstreamRoot = JSON.parse(readFileSync(path.join(checkout, MANIFEST_FILE), "utf8")) as {
-            devDependencies?: { vitest?: string };
-        };
-        const vitestRange = upstreamRoot.devDependencies?.vitest?.trim();
-        if (!vitestRange) throw new Error("Upstream does not declare the vitest range its extension test sources need.");
-        invoke(extension, "pnpm", ["add", "--save-dev", "--ignore-scripts", `vitest@${vitestRange}`]);
+        const upstreamRoot = JSON.parse(readFileSync(path.join(checkout, MANIFEST_FILE), "utf8")) as PackageManifest;
+        const rootDevelopmentDependencies = extensionRootDevelopmentDependencies(
+            extensionSources(path.join(extension, "src")),
+            extensionManifest,
+            upstreamRoot
+        );
+        if (rootDevelopmentDependencies.length > 0)
+            invoke(extension, "pnpm", ["add", "--save-dev", "--ignore-scripts", ...rootDevelopmentDependencies]);
         invoke(extension, "pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"]);
         invoke(extension, "pnpm", ["run", "typecheck"]);
         invoke(extension, "pnpm", ["run", "build"]);
@@ -139,7 +198,7 @@ export function buildOpencliBridge(repositoryRoot: string, releaseRoot: string, 
                     upstreamLockSha256: lockSha256,
                     pnpmLockSha256,
                     packageManager: packageManager.packageManager,
-                    vitestRange,
+                    rootDevelopmentDependencies,
                     backgroundSha256
                 },
                 null,
@@ -165,8 +224,11 @@ if (isEntryPoint(import.meta.url)) {
     // reports where it is instead of failing the operator's way to it.
     const source = opencliBridgeSource(repositoryRoot);
     const published = path.join(opencliBridgeReleaseDirectory(releaseRoot, source), "extension");
-    const extension = existsSync(published) ? published : buildOpencliBridge(repositoryRoot, releaseRoot);
-    writeLine(existsSync(published) ? `Browser Bridge release already published: ${extension}` : `Browser Bridge built: ${extension}`);
+    // Decided once, before building: a fresh build publishes the release, so
+    // asking again afterwards would report every new build as a prior one.
+    const alreadyPublished = existsSync(published);
+    const extension = alreadyPublished ? published : buildOpencliBridge(repositoryRoot, releaseRoot);
+    writeLine(alreadyPublished ? `Browser Bridge release already published: ${extension}` : `Browser Bridge built: ${extension}`);
     writeLine(
         "No Chrome changes were made. Follow the operator-approved installation and qualification instructions in docs/chatgpt-secure-mcp-tunnel.md."
     );

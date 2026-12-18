@@ -122,6 +122,8 @@ jobs:
               id: setup-uv
               if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               uses: astral-sh/setup-uv@v10.3.2
+              with:
+                  version: "0.14.0"
 
             # The visual browser driver drives a Playwright Chromium. Without one the
             # driver reports itself unavailable, and the suites that measure it
@@ -175,6 +177,7 @@ jobs:
               if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               env:
                   AUTODEV_ENFORCE_INVENTORY: "1"
+                  AUTODEV_UV_BIN: ${{ steps.setup-uv.outputs.uv-path }}
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: pnpm test
@@ -186,6 +189,7 @@ jobs:
             - name: Host integration tests
               if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.setup-uv.outcome == 'success' && steps.install-chromium.outcome == 'success' }}
               env:
+                  AUTODEV_UV_BIN: ${{ steps.setup-uv.outputs.uv-path }}
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: pnpm run test:host

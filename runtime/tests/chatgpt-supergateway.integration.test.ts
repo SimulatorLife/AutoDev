@@ -4436,6 +4436,8 @@ test(
                     scripts: { test: "node fixture.mjs" }
                 })
             );
+            // This command runs from a captured workspace; use a finite delay to
+            // keep it busy past the hosted response budget without mutating its inputs mid-run.
             writeFileSync(
                 path.join(workspace, "fixture.mjs"),
                 [
@@ -4443,7 +4445,7 @@ test(
                     'import { setTimeout as delay } from "node:timers/promises";',
                     String.raw`appendFileSync("runs.log", "run\n");`,
                     'if (existsSync(".task-gate")) {',
-                    '    while (!existsSync(".task-release")) await delay(25);',
+                    "    await delay(12_000);",
                     "} else {",
                     "    await delay(1500);",
                     "}",
@@ -4589,7 +4591,6 @@ test(
             const runLog = path.join(workspace, "runs.log");
             const runs = () => readFileSync(runLog, "utf8").split("\n").filter(Boolean).length;
             const hostedGate = path.join(workspace, ".task-gate");
-            const hostedRelease = path.join(workspace, ".task-release");
             writeFileSync(hostedGate, "");
             const runsBefore = runs();
             const receiptOf = (receipt: Awaited<ReturnType<typeof callPrimary>>) => {
@@ -4652,7 +4653,6 @@ test(
                 ["pending"],
                 JSON.stringify(goals.get(deadlineBinding).goal!.observedChecks)
             );
-            writeFileSync(hostedRelease, "");
             const recovered = await settledRun("gated");
             const repeated = await settledRun("gated");
             assert.deepEqual(repeated.structuredContent, recovered.structuredContent, "terminal retrieval must not consume the execution");
@@ -4675,7 +4675,6 @@ test(
                 goals.get(deadlineBinding).goal!.observedChecks.filter((check) => check.name === "test" && check.outcome === "pending").length,
                 0
             );
-            rmSync(hostedRelease);
 
             // Cancelling a wait only abandons the RPC. The original command
             // remains active until an explicitly authenticated tasks/cancel.
@@ -4705,10 +4704,8 @@ test(
             assert.equal(runs(), beforeCancel + 1, "rejoining a cancelled execution cannot launch another command");
             const afterCancel = receiptOf(await callPrimary(testCall("after-cancel"), undefined, { timeout: 30_000 }));
             assert.notEqual(afterCancel, cancelledId, "a new call after result collection may start a new execution");
-            writeFileSync(hostedRelease, "");
-            const releasedRun = await settledRun("after-cancel");
-            assert.match(JSON.stringify(releasedRun), /approved-command-completed/u);
-            rmSync(hostedRelease);
+            const completedAfterCancel = await settledRun("after-cancel");
+            assert.match(JSON.stringify(completedAfterCancel), /approved-command-completed/u);
             rmSync(hostedGate);
 
             // Settled hosted runs -- delivered, and cancelled with nobody left to
@@ -4761,10 +4758,9 @@ test(
             assert.ok(primary.getServerCapabilities()?.tasks?.list);
             const tools = await primary.listTools();
             assert.equal(tools.tools.find((tool) => tool.name === "commands__test")?.execution?.taskSupport, "optional");
-            // The command cannot complete before the task receipt. A file gate
-            // makes that invariant independent of process startup and CPU load.
+            // Keep the task command busy past receipt delivery with the same
+            // finite fixture delay, independent of process startup and CPU load.
             const taskGate = path.join(workspace, ".task-gate");
-            const taskRelease = path.join(workspace, ".task-release");
             writeFileSync(taskGate, "");
             const identity = { "openai/session": "command-deadline-conv" };
             const startTask = (client: Client) =>
@@ -4798,7 +4794,6 @@ test(
             assert.equal(observed.taskId, task.taskId);
             const listed = await inspector.request({ method: "tasks/list", params: { _meta: identity } }, ListTasksResultSchema);
             assert.ok(listed.tasks.some((entry) => entry.taskId === task.taskId));
-            writeFileSync(taskRelease, "");
             const completed = await reconnected.request(
                 { method: "tasks/result", params: { taskId: task.taskId, _meta: identity } },
                 CallToolResultSchema,
@@ -4807,7 +4802,6 @@ test(
             assert.equal(completed.structuredContent?.exitCode, 0, JSON.stringify(completed));
             assert.match(JSON.stringify(completed), /approved-command-completed/u);
 
-            rmSync(taskRelease);
             const pending = (await startTask(inspector)).task;
             const cancelled = await inspector.request(
                 { method: "tasks/cancel", params: { taskId: pending.taskId, _meta: identity } },

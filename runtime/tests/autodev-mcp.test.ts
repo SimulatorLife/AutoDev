@@ -1353,7 +1353,9 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
                 AUTODEV_XACPX_COORDINATOR_SESSION: `external-${coordinatorSession}`,
                 XACPX_ORCHESTRATION_SOCKET: socketPath
             },
-            timeout: 20_000
+            // Loading the full operation tree and contacting the IPC owner can
+            // exceed 20 seconds on hosted Windows; keep the subprocess bounded.
+            timeout: 60_000
         }
     );
     assert.ok(frontend.stdout.includes("codex"), frontend.stdout);

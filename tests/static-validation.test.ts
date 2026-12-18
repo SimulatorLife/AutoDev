@@ -8,7 +8,7 @@ import test from "node:test";
 const root = path.resolve(import.meta.dirname, "..");
 
 function validate(mode: "workflow" | "shell", ...files: string[]) {
-    const result = spawnSync(process.execPath, [path.join(root, "scripts", "validate-static.mjs"), mode, ...files], {
+    const result = spawnSync(process.execPath, [path.join(root, "scripts", "validate-static.ts"), mode, ...files], {
         cwd: root,
         encoding: "utf8",
         // Neither global linters nor shell shims can participate.
