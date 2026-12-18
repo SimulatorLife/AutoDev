@@ -1,4 +1,4 @@
-import { formatReleaseBody, MAX_GITHUB_RELEASE_BODY_LENGTH } from "./release-notes.js";
+import { formatReleaseBody, MAX_GITHUB_RELEASE_BODY_LENGTH } from "./release-gate.js";
 
 const patchReleaseTypes = ["fix", "perf", "refactor", "style", "test", "build", "ci", "chore", "revert"];
 
