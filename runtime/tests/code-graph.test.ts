@@ -208,6 +208,28 @@ test("the MCP server offers the role's granted tools as read-only and reports fa
     assert.equal((JSON.parse(content.text) as { readonly root: string }).root, root);
 });
 
+test("the gateway pool requires its shared service when a code-graph backend is configured", async () => {
+    await assert.rejects(
+        startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    "worker.code-graph": {
+                        kind: "stdio",
+                        server: "code-graph",
+                        command: "unused",
+                        args: [],
+                        cwd: process.cwd(),
+                        tools: ["graph_status"]
+                    }
+                }
+            },
+            { gatewayEnv: {} }
+        ),
+        /requires its shared CodeGraphService when a code-graph backend is configured/u
+    );
+});
+
 test("the gateway pool serves code-graph in-process from the shared service, limited to the role's grant", async (t) => {
     const { root, environment } = fixtureWorkspace(t);
     const service = new CodeGraphService({ environment, callDeadlineMs: 60_000 });

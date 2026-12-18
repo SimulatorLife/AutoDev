@@ -41,7 +41,7 @@ Prefer it over repeated step-by-step LSP or file traversal when the question is 
 | Recovery | a stopped engine fails its waiting calls with the cause and the next call restarts it from the disk caches; an unreadable cache is deleted and rebuilt once; a failed build is retried after 30 s, not on every call |
 | Readiness | a loaded, published snapshot, never the existence of a cache; `graph_status` reports `not_built`, `indexing`, `ready`, `refreshing` or `failed`, with file count, parser coverage, build time, progress, pending changed files and the last failure |
 | Freshness | every query checks the working tree (`freshness.policy: "check"`); a change starts an incremental refresh and the answer comes from the previous snapshot labelled `stale` with the changed files, until the refresh publishes |
-| MCP exposure | the gateway serves `code-graph` in-process (`connectCodeGraphInMemoryBackend`), like `commands`, with no subprocess; standalone clients launch `runtime/src/mcp/code-graph-main.ts` through `run-autodev-mcp.sh`. Every tool is read-only (`readOnlyHint`, no open world) |
+| MCP exposure | the gateway and install preflight serve `code-graph` in-process through `connectCodeGraphInMemoryBackend`, like `commands`; standalone clients launch `runtime/src/mcp/code-graph-main.ts` from the installed source tree through `run-autodev-mcp.sh`. Every tool is read-only (`readOnlyHint`, no open world) |
 
 Indexing is never an agent action: there is no index, delete or job tool, and the first query or `graph_status` call starts the build.
 

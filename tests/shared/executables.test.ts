@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type * as ExecutablesModule from "@simulatorlife/autodev-runtime/shared/executables";
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -48,6 +48,9 @@ function runtimeFixture(): {
         copyFileSync(new URL(`../../runtime/src/shared/${file}`, import.meta.url), join(moduleDirectory, file));
     }
     const scope = join(root, "runtime", "node_modules", "@jackwener");
+    const dataScope = join(root, "runtime", "node_modules", "@simulatorlife");
+    mkdirSync(dataScope, { recursive: true });
+    symlinkSync(fileURLToPath(new URL("../../data", import.meta.url)), join(dataScope, "autodev-data"), "dir");
     return {
         root,
         load: () => import(pathToFileURL(modulePath).href),

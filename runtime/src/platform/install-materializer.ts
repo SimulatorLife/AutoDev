@@ -80,7 +80,6 @@ const CHECKOUT_ONLY_RUNTIME_EXPORTS = new Set([
     "./cli/autodev",
     "./cli/development",
     "./cli/opencli-version",
-    "./cli/control-api-preflight",
     "./hooks",
     "./mcp",
     "./playtesting",
@@ -108,6 +107,8 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/vendor/jev-playtest-lab/src/core.js",
     // Confined backend commands resolve this launcher by filesystem path.
     "runtime/src/mcp/launcher.ts",
+    // Standalone clients launch this backend through the Runtime MCP launcher.
+    "runtime/src/mcp/code-graph-main.ts",
     // The LSP MCP server starts in this directory and reads its configuration there.
     "runtime/src/mcp/lsp-mcp/lsp-mcp.json",
     "runtime/src/mcp/commands-main.ts",

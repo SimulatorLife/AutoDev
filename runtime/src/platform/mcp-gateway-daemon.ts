@@ -19,9 +19,8 @@ import {
 import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import type { externalMcpBackend } from "../mcp/chatgpt-filesystem-sandbox.ts";
 import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation.ts";
-import { CodeGraphService } from "../mcp/code-graph-service.ts";
-import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { createGatewayAdmission } from "../mcp/gateway-admission.ts";
+import { createGatewayBackendServices } from "../mcp/gateway-backend-services.ts";
 import { publishedGatewayCallObservations } from "../mcp/gateway-observations.ts";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
@@ -92,7 +91,8 @@ export async function runMcpGatewayDaemon(
     const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
     const serve = async (xacpxCatalogueSocket?: string): Promise<number> => {
         let backendPool: ChatgptBackendPoolHandle | undefined;
-        const commandsScheduler = new CommandScheduler();
+        const backendServices = createGatewayBackendServices(gatewayEnvironment);
+        const { commandsScheduler } = backendServices;
         const ledger = publishedGatewayCallObservations(paths.codexHome, {
             nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null,
             commandScheduler: () => (backendPool ? commandsScheduler.snapshot() : null)
@@ -101,9 +101,6 @@ export async function runMcpGatewayDaemon(
             file: gatewayReplacementStatusFile(paths.codexHome),
             scheduler: commandsScheduler
         });
-        // One structural code-graph engine for every role and client the
-        // gateway serves, so each workspace is indexed once.
-        const codeGraph = new CodeGraphService({ environment: gatewayEnvironment });
         let closing: Promise<void> | undefined;
         const closePool = (): Promise<void> => {
             closing ??= (async () => {
@@ -111,15 +108,14 @@ export async function runMcpGatewayDaemon(
                 ledger.close();
                 replacement.close();
                 await Promise.allSettled([commandsScheduler.close(), backendPool?.close()]);
-                await codeGraph.close();
+                await backendServices.codeGraph.close();
             })();
             return closing;
         };
         try {
             backendPool = await startChatgptBackendPool(poolConfig, {
                 gatewayEnv: gatewayEnvironment,
-                commandsScheduler,
-                codeGraph,
+                ...backendServices,
                 ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
                 secretEnv: daemonEnvironment,
                 observations: ledger.observations,

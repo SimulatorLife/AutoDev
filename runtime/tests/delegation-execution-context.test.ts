@@ -72,7 +72,7 @@ function start(f: Fixture) {
         executionContextSecret: () => SECRET,
         manager: createScriptedAcpManager(async (prompt) => {
             f.prompts.push(prompt);
-            if (prompt === "DIRECT_FOLLOW_UP") return "FOLLOW_UP_RESULT";
+            if (prompt === `[xacpx-peer-message id=direct-follow-up from=${f.coordinator}]\nDIRECT_FOLLOW_UP`) return "FOLLOW_UP_RESULT";
             // The worker's first action: what the durable journal says about
             // its task, before the delegation reply has been read by anyone.
             const checkpoint = readXacpxCoordinatorCheckpoint(f.journal, f.coordinator, f.workspace);
@@ -236,12 +236,12 @@ test("direct follow-ups preserve settled delegation records on a reused worker a
             completion: "result"
         });
         assert.equal(followUp.status, "queued");
-        const followUpResult = await rpcOk<{ status: string; resultText: string }>(f.socketPath, "agent.message.get", {
+        const followUpResult = await rpcOk<{ status: string; resultText: string; error?: string }>(f.socketPath, "agent.message.get", {
             coordinatorSession: f.coordinator,
             messageId: followUp.messageId,
             timeoutMs: 5000
         });
-        assert.equal(followUpResult.status, "completed");
+        assert.equal(followUpResult.status, "completed", followUpResult.error);
         assert.equal(followUpResult.resultText, "FOLLOW_UP_RESULT");
         assert.deepEqual(await Promise.all([readTask(first), readTask(second)]), before);
         const checkpoint = readXacpxCoordinatorCheckpoint(f.journal, f.coordinator, f.workspace);

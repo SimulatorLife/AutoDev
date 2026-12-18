@@ -436,13 +436,15 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     gateway.stderr?.on("data", recordLog);
 
     let isReady = false;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const readinessDeadline = Date.now() + 30_000;
+    while (!isReady && Date.now() < readinessDeadline) {
         if (gateway.exitCode !== null || gateway.signalCode !== null) {
             throw new Error(`Supergateway exited before readiness: ${logs}`);
         }
         try {
+            const requestTimeout = Math.max(1, Math.min(1000, readinessDeadline - Date.now()));
             const response = await fetch(`http://127.0.0.1:${port}/readyz`, {
-                signal: AbortSignal.timeout(1000)
+                signal: AbortSignal.timeout(requestTimeout)
             });
             if (response.ok) {
                 isReady = true;

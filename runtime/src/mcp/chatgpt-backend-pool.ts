@@ -4318,6 +4318,10 @@ export async function startChatgptBackendPool(
     options: ChatgptBackendPoolOptions
 ): Promise<ChatgptBackendPoolHandle> {
     const config = chatgptBackendPoolConfigSchema.parse(rawConfig);
+    const hasCodeGraphBackend = Object.values(config.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_CODE_GRAPH);
+    if (hasCodeGraphBackend && !options.codeGraph) {
+        throw new Error("The gateway backend pool requires its shared CodeGraphService when a code-graph backend is configured");
+    }
     const token = options.token?.trim() || randomBytes(32).toString("hex");
     const discoveryCache = new CatalogueDiscoveryCache();
     const controllers = new Map<string, BackendRoute>();

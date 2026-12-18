@@ -318,8 +318,13 @@ const fail = (reason, file) => {
 };
 // A caller that omits the reported-byte bound would otherwise report NaN
 // for every byte count, which no reader can parse: the pass would look
-// like it never reported anything. The contract violation is the failure.
-if (!Number.isFinite(reportedBytes) || reportedBytes < 0) fail("unsupported_input");
+// like it never reported anything. The contract violation is the failure,
+// published the way every other failure is published, so the reader still
+// learns what the pass could not do and why.
+if (!Number.isFinite(reportedBytes) || reportedBytes < 0) {
+  emit(null, "unsupported_input", classify("unsupported_input"));
+  process.exit(1);
+}
 const located = (error, file) => {
   if (error !== null && typeof error === "object" && error.inputPath === undefined) error.inputPath = file;
   return error;
@@ -354,19 +359,29 @@ const HASH_CHUNK_BYTES = 1024 * 1024;
 // content and directory identities; older records are never interpreted.
 const digestCacheVersion = 4;
 const MAX_READ_ATTESTATIONS = 8;
-const readBoundary = JSON.parse(readBoundaryJson);
+// The probe's contract with its caller: the arguments it reads. A caller
+// that names them wrongly gets the same typed failure every other contract
+// violation gets, never a crash that leaves the reader with nothing.
+let readBoundary;
+let excluded;
+try {
+  readBoundary = JSON.parse(readBoundaryJson);
+  excluded = JSON.parse(excludedJson).map((output) => {
+    if (!workspaceRoot || typeof output?.path !== "string" ||
+        !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
+        output.path.split("/").some((segment) => segment === "." || segment === "..") ||
+        !["file", "directory", "isolated"].includes(output.kind))
+      fail("unsupported_input");
+    const file = path.resolve(workspaceRoot, ...output.path.split("/"));
+    if (!within(workspaceRoot, file) || file === workspaceRoot) fail("unsupported_input");
+    return { file, kind: output.kind };
+  });
+} catch (error) {
+  emit(null, "unsupported_input", classify("unsupported_input"));
+  process.exit(1);
+}
 const readableRoots = readBoundary.roots.map((root) => {
   try { return realpathSync(root); } catch { return root; }
-});
-const excluded = JSON.parse(excludedJson).map((output) => {
-  if (!workspaceRoot || typeof output?.path !== "string" ||
-      !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
-      output.path.split("/").some((segment) => segment === "." || segment === "..") ||
-      !["file", "directory", "isolated"].includes(output.kind))
-    fail("unsupported_input");
-  const file = path.resolve(workspaceRoot, ...output.path.split("/"));
-  if (!within(workspaceRoot, file) || file === workspaceRoot) fail("unsupported_input");
-  return { file, kind: output.kind };
 });
 const excludedByPath = new Map(excluded.map((output) => [output.file, output]));
 const isolated = excluded.filter((output) => output.kind === "isolated");

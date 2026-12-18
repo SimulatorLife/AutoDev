@@ -522,6 +522,43 @@ test("execution-private coverage does not spend the entry budget on a large pers
     }
 });
 
+test("a probe run whose contract is malformed publishes a typed failure", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        writeFileSync(path.join(workspace, "source.ts"), "export {};\n");
+        // The reported-byte bound is one the caller owes the probe. A caller
+        // that omits it shifts the arguments, and the probe must publish the
+        // failure it cannot avoid instead of crashing with nothing to read.
+        let stdout = "";
+        try {
+            stdout = execFileSync(
+                process.execPath,
+                [
+                    "--input-type=module",
+                    "--eval",
+                    COMMAND_INPUT_PROBE,
+                    "1000",
+                    "100000",
+                    "5000",
+                    "",
+                    JSON.stringify({ roots: [], policy: "fixture" }),
+                    "[]",
+                    workspace
+                ],
+                { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+            );
+        } catch (error) {
+            stdout = (error as { stdout?: string }).stdout ?? "";
+        }
+        const reported = JSON.parse(stdout) as { failure: string; diagnostics: { stage: string; classification: string } };
+        assert.equal(reported.failure, "unsupported_input");
+        assert.equal(reported.diagnostics.stage, "coverage");
+        assert.equal(reported.diagnostics.classification, "filesystem_access");
+    } finally {
+        dispose();
+    }
+});
+
 test("an observation reports its byte counts within the bound it was given", () => {
     const { root, workspace, dispose } = fixture();
     const cache = path.join(root, "cache");

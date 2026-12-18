@@ -32559,7 +32559,9 @@ export interface operations {
                                     | "unexpected-task-list"
                                     | "incomplete-tool-surface"
                                     | "peer-capability-unavailable"
-                                    | "unexpected-peer-list";
+                                    | "unexpected-peer-list"
+                                    | "message-capability-unavailable"
+                                    | "unexpected-message-record";
                             }[];
                         };
                         meta: {

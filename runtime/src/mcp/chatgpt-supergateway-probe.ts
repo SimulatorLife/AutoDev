@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -70,8 +70,8 @@ import {
     requestContinuationInputSchema,
     requestContinuationOutputSchema
 } from "./chatgpt-goals.ts";
-import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
+import { createGatewayBackendServices } from "./gateway-backend-services.ts";
 import { closeToolDiscoverySession, listPaginatedMcpTools } from "./tool-discovery.ts";
 import {
     continuationBridgeInputSchema,
@@ -734,37 +734,42 @@ async function probeConfiguredSupergateway(
     if (!token) throw new Error("Supergateway API key file is empty");
 
     const probePort = await allocateLoopbackPort();
-    // Every gateway member is a route on the sibling backend pool, admitting
-    // local sessions exactly as the service does.
-    reportPhase("start admitted backend pool");
-    const pool: ChatgptBackendPoolHandle = await startChatgptBackendPool(poolConfig, {
-        gatewayEnv: environment,
-        commandsScheduler: new CommandScheduler(),
-        ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
-        secretEnv: environment,
-        ...(localSurfaces.length > 0 && {
-            admission: createGatewayAdmission({
-                repositoryRoot: requiredEnvironment(environment, "AUTODEV_REPO_ROOT"),
-                node: requiredEnvironment(environment, "AUTODEV_NODE_BIN"),
-                home: requiredEnvironment(environment, "HOME"),
-                codexHome: requiredEnvironment(environment, "CODEX_HOME"),
-                catalogueWorkspace: requiredEnvironment(environment, "AUTODEV_MCP_WORKSPACE"),
-                runtimeSource: path.resolve(import.meta.dirname, "..")
-            })
-        })
-    });
-    const gatewayEnvironment = {
-        ...environment,
-        [CHATGPT_MCP_POOL_PORT_ENV]: String(pool.port),
-        [CHATGPT_MCP_POOL_TOKEN_ENV]: pool.token
-    };
-    reportPhase("start Supergateway and wait for readiness");
-    const launch = supergatewaySpawnCommand(executable, ["--config", configFile, "--port", String(probePort)]);
-    const child = spawn(launch.command, launch.args, {
-        env: gatewayEnvironment,
-        stdio: ["pipe", "ignore", "inherit"]
-    });
+    const backendServices = createGatewayBackendServices(environment);
+    let pool: ChatgptBackendPoolHandle | undefined;
+    let probeChild: ChildProcess | undefined;
     try {
+        // Every gateway member is a route on the sibling backend pool, admitting
+        // local sessions exactly as the service does.
+        reportPhase("start admitted backend pool");
+        const activePool = await startChatgptBackendPool(poolConfig, {
+            gatewayEnv: environment,
+            ...backendServices,
+            ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
+            secretEnv: environment,
+            ...(localSurfaces.length > 0 && {
+                admission: createGatewayAdmission({
+                    repositoryRoot: requiredEnvironment(environment, "AUTODEV_REPO_ROOT"),
+                    node: requiredEnvironment(environment, "AUTODEV_NODE_BIN"),
+                    home: requiredEnvironment(environment, "HOME"),
+                    codexHome: requiredEnvironment(environment, "CODEX_HOME"),
+                    catalogueWorkspace: requiredEnvironment(environment, "AUTODEV_MCP_WORKSPACE"),
+                    runtimeSource: path.resolve(import.meta.dirname, "..")
+                })
+            })
+        });
+        pool = activePool;
+        const gatewayEnvironment = {
+            ...environment,
+            [CHATGPT_MCP_POOL_PORT_ENV]: String(activePool.port),
+            [CHATGPT_MCP_POOL_TOKEN_ENV]: activePool.token
+        };
+        reportPhase("start Supergateway and wait for readiness");
+        const launch = supergatewaySpawnCommand(executable, ["--config", configFile, "--port", String(probePort)]);
+        const child = spawn(launch.command, launch.args, {
+            env: gatewayEnvironment,
+            stdio: ["pipe", "ignore", "inherit"]
+        });
+        probeChild = child;
         const isReady = await didWaitForProbe(
             {
                 probe: async () => {
@@ -795,7 +800,7 @@ async function probeConfiguredSupergateway(
                     name,
                     surface,
                     config,
-                    pool,
+                    pool: activePool,
                     poolConfig,
                     probePort,
                     token,
@@ -838,11 +843,11 @@ async function probeConfiguredSupergateway(
         const localWorkerCount = Math.min(localSurfaces.length, availableParallelism());
         await Promise.all(Array.from({ length: localWorkerCount }, probeNext));
     } finally {
-        await didStopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
         try {
-            await pool.close();
-        } catch {
-            // Best effort: a failed pool close must not mask the probe verdict.
+            if (probeChild) await didStopChild(probeChild, { termGraceMs: 3000, killGraceMs: 3000 });
+        } finally {
+            await Promise.allSettled([...(pool ? [pool.close()] : []), backendServices.commandsScheduler.close()]);
+            await Promise.allSettled([backendServices.codeGraph.close()]);
         }
     }
 }

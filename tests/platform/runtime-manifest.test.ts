@@ -212,6 +212,7 @@ test("the generated Runtime loads its gateway entrypoint and backend dependencie
         const tree = runtimeSourceTree(repositoryRoot, home, join(repositoryRoot, "runtime/node_modules"));
         assert.ok(tree.files.has("platform/mcp-gateway-policy-review.ts"));
         assert.ok(tree.files.has("mcp/launcher.ts"));
+        assert.ok(tree.files.has("mcp/code-graph-main.ts"));
         assert.ok(tree.files.has("mcp/chatgpt-goal-progress.ts"));
         assert.ok(tree.files.has("mcp/command-supervisor.ts"));
         materializeRuntimeSourceGeneration(home, tree);
@@ -625,7 +626,6 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
     const cliFiles = [
         "autodev.ts",
         "config.ts",
-        "control-api-preflight.ts",
         "development.ts",
         "index.ts",
         "install.ts",
@@ -639,6 +639,10 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
         assert.equal(existsSync(join(repositoryRoot, "runtime/src/cli", filename)), true);
         assert.equal(existsSync(join(repositoryRoot, "src/cli", filename)), false);
     }
+    const sharedPreflightPath = "runtime/src/shared/control-api-preflight.ts";
+    assert.equal(existsSync(join(repositoryRoot, sharedPreflightPath)), true);
+    assert.ok((installedModules as readonly string[]).includes(sharedPreflightPath));
+    assert.equal(runtimePackage.exports["./shared/control-api-preflight"], "./src/shared/control-api-preflight.ts");
     assert.equal(runtimePackage.exports["./cli"], "./src/cli/index.ts");
     assert.equal(runtimePackage.exports["./cli/provider-agent"], "./src/cli/provider-agent.ts");
     assert.equal(runtimePackage.exports["./cli/autodev"], "./src/cli/autodev.ts");
