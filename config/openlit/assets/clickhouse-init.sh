@@ -38,7 +38,7 @@ metric_exemplar_columns='    `Exemplars.FilteredAttributes` Array(Map(LowCardina
 
 metric_histogram_metadata_columns='    `Min` Float64 CODEC(ZSTD(1)),
     `Max` Float64 CODEC(ZSTD(1)),
-    `AggregationTemporality` Int32 CODEC(ZSTD(1))'
+    `AggregationTemporality` Int32 CODEC(ZSTD(1)),'
 
 metric_table_options='ENGINE = MergeTree
 PARTITION BY toDate(TimeUnix)
@@ -177,7 +177,7 @@ ${metric_columns}
     \`Sum\` Float64 CODEC(ZSTD(1)),
     \`ValueAtQuantiles.Quantile\` Array(Float64) CODEC(ZSTD(1)),
     \`ValueAtQuantiles.Value\` Array(Float64) CODEC(ZSTD(1)),
-    \`Flags\` UInt32 CODEC(ZSTD(1)),
+${metric_flags_column}
 ${metric_indexes}
 )
 ${metric_table_options}

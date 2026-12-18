@@ -4414,7 +4414,7 @@ test(
     "combined gateway preserves profile-only command deadlines and routes native tasks to their scoped owner",
     {
         skip: process.env.AUTODEV_TEST_SUPERGATEWAY !== "1" || process.platform !== "darwin",
-        timeout: 120_000
+        timeout: 180_000
     },
     async () => {
         const root = createTemporaryRoot("autodev-gateway-command-deadline-");
@@ -4427,12 +4427,12 @@ test(
         try {
             mkdirSync(workspace);
             mkdirSync(codexHome, { mode: 0o700 });
+            // This fixture uses CI's installed pnpm; it tests command routing and deadlines, not package-manager bootstrap.
             writeFileSync(
                 path.join(workspace, "package.json"),
                 JSON.stringify({
                     name: "command-deadline-fixture",
                     private: true,
-                    packageManager: "pnpm@12.29.0",
                     scripts: { test: "node fixture.mjs" }
                 })
             );
@@ -4544,11 +4544,17 @@ test(
             // loaded to settle within the budget -- the same run rejoined until
             // it settles. The gated runs below prove the budget boundary itself.
             const testCall = (idempotencyKey: string) => ({ name: "commands__test", arguments: { idempotencyKey } });
+            // The approved command has a 600-second lifetime, while each hosted
+            // response may legitimately return a running receipt after 4 seconds.
+            // Rejoin until terminal within this test's own bounded budget; a small
+            // retry count turns ordinary macOS runner latency into a false failure.
+            const settleDeadline = performance.now() + 150_000;
             const settledRun = async (key: string) => {
                 let reply = await callPrimary(testCall(key), undefined, { timeout: 30_000 });
-                for (let rejoins = 0; (reply.structuredContent as { status?: string } | undefined)?.status === "running"; rejoins++) {
-                    assert.ok(rejoins < 5, JSON.stringify(reply));
-                    reply = await callPrimary(testCall(key), undefined, { timeout: 30_000 });
+                while ((reply.structuredContent as { status?: string } | undefined)?.status === "running") {
+                    const remainingMs = Math.floor(settleDeadline - performance.now());
+                    assert.ok(remainingMs > 0, `command ${key} did not settle: ${JSON.stringify(reply)}`);
+                    reply = await callPrimary(testCall(key), undefined, { timeout: Math.min(30_000, remainingMs) });
                 }
                 return reply;
             };

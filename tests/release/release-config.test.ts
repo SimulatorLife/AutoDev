@@ -79,7 +79,15 @@ test("semantic-release creates and advances real local Git releases without publ
     git(repository, "push", "-u", "origin", "main");
 
     const { default: semanticRelease } = (await import(import.meta.resolve("semantic-release"))) as {
-        default: (options: Record<string, unknown>, config: { cwd: string; stdout: PassThrough; stderr: PassThrough }) => Promise<LocalReleaseResult>;
+        default: (
+            options: Record<string, unknown>,
+            config: {
+                cwd: string;
+                env: NodeJS.ProcessEnv;
+                stdout: PassThrough;
+                stderr: PassThrough;
+            }
+        ) => Promise<LocalReleaseResult>;
     };
     const rootRequire = createRequire(new URL("../../release.config.js", import.meta.url));
     const plugins = releaseConfig.plugins
@@ -88,9 +96,18 @@ test("semantic-release creates and advances real local Git releases without publ
             name === "@semantic-release/git" || name === "@semantic-release/exec" ? rootRequire.resolve(name) : semanticReleaseRequire.resolve(name),
             options
         ]);
+    // semantic-release still detects its branch through env-ci when ci is
+    // false. In a pull_request workflow, GITHUB_ACTIONS selects GitHub's PR
+    // merge ref instead of this fixture's local main branch.
+    let releaseOutput = "";
     const release = async (): Promise<LocalReleaseResult> => {
         const output = new PassThrough();
-        output.resume();
+        output.setEncoding("utf8");
+        output.on("data", (chunk) => {
+            releaseOutput += chunk;
+        });
+        const releaseEnvironment = { ...process.env };
+        delete releaseEnvironment.GITHUB_ACTIONS;
         try {
             return await semanticRelease(
                 {
@@ -101,7 +118,7 @@ test("semantic-release creates and advances real local Git releases without publ
                     ci: false,
                     dryRun: false
                 },
-                { cwd: repository, stdout: output, stderr: output }
+                { cwd: repository, env: releaseEnvironment, stdout: output, stderr: output }
             );
         } finally {
             output.destroy();
@@ -113,7 +130,7 @@ test("semantic-release creates and advances real local Git releases without publ
     };
     const verify = async (expected: string): Promise<void> => {
         const result = await release();
-        assert.ok(result);
+        assert.ok(result, releaseOutput);
         assert.equal(result.nextRelease.version, expected);
         assert.equal(result.nextRelease.gitTag, "v" + expected);
         const expectedManifest = { ...initialManifest, version: expected };
