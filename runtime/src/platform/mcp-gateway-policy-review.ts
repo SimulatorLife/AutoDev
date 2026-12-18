@@ -17,7 +17,7 @@ export const REQUIRED_XACPX_PEER_TOOLS = [
 // Native XACPX lifecycle required for a delegation-owning role. Discovery
 // of unrelated task tools alone is not proof that a child can be delegated,
 // observed, retrieved, peer-delegated, and cancelled.
-export const REQUIRED_XACPX_MESSAGE_TOOLS = ["agent_list", "agent_send", "agent_message_get"] as const;
+const REQUIRED_XACPX_MESSAGE_TOOLS = ["agent_list", "agent_send", "agent_message_get"] as const;
 
 export const REQUIRED_XACPX_TOOLS = [
     "delegate_request",

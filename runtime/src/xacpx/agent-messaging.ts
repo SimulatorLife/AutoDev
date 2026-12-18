@@ -27,13 +27,7 @@ import {
 } from "./orchestration-contracts.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "./peer-delegation.ts";
 
-export type {
-    XacpxAgentMessageCompletion,
-    XacpxAgentMessageMode,
-    XacpxAgentMessageReceipt,
-    XacpxAgentMessageRecord,
-    XacpxAgentMessageRequestedMode
-} from "./orchestration-contracts.ts";
+export type { XacpxAgentMessageCompletion, XacpxAgentMessageRecord, XacpxAgentMessageRequestedMode } from "./orchestration-contracts.ts";
 
 /**
 The message identity the coordinator may supply itself. It matches the

@@ -103,7 +103,7 @@ The lifecycle of one peer message (`agent.send`). A message is admitted
 state. The admission state is durable, so an ambiguous admission still names a
 message whose outcome the coordinator can observe later.
 */
-export const xacpxAgentMessageStatusSchema = z.enum(["queued", "delivering", "completed", "failed", "cancelled", "uncertain"]);
+const xacpxAgentMessageStatusSchema = z.enum(["queued", "delivering", "completed", "failed", "cancelled", "uncertain"]);
 export type XacpxAgentMessageStatus = z.infer<typeof xacpxAgentMessageStatusSchema>;
 export const TERMINAL_XACPX_AGENT_MESSAGE_STATES: ReadonlySet<XacpxAgentMessageStatus> = new Set(["completed", "failed", "cancelled", "uncertain"]);
 
@@ -112,14 +112,14 @@ The delivery mode one admitted message carries. `queue` never cancels the
 target's current turn; `interrupt` reserves the message as the target's next
 turn after requesting cancellation of the turn it interrupts.
 */
-export const xacpxAgentMessageModeSchema = z.enum(["queue", "interrupt"]);
+const xacpxAgentMessageModeSchema = z.enum(["queue", "interrupt"]);
 export type XacpxAgentMessageMode = z.infer<typeof xacpxAgentMessageModeSchema>;
 
 /**
 The mode the coordinator asked for. `auto` and `steer` never cancel the
 target's turn.
 */
-export const xacpxAgentMessageRequestedModeSchema = z.enum(["auto", "steer", "queue", "interrupt"]);
+const xacpxAgentMessageRequestedModeSchema = z.enum(["auto", "steer", "queue", "interrupt"]);
 export type XacpxAgentMessageRequestedMode = z.infer<typeof xacpxAgentMessageRequestedModeSchema>;
 
 /**
@@ -127,7 +127,7 @@ The completion signal the coordinator asked for. `none` asks for no
 completion signal, `notify` for the terminal state alone and `result` for
 the terminal state and the peer's bounded final result.
 */
-export const xacpxAgentMessageCompletionSchema = z.enum(["none", "notify", "result"]);
+const xacpxAgentMessageCompletionSchema = z.enum(["none", "notify", "result"]);
 export type XacpxAgentMessageCompletion = z.infer<typeof xacpxAgentMessageCompletionSchema>;
 
 export const xacpxAgentMessageRecordSchema = z
