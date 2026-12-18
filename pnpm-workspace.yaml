@@ -46,7 +46,6 @@ allowBuilds:
     fs-ext: true
     node-pty: true
     protobufjs: true
-    tldjs: true
     unrs-resolver: true
 patchedDependencies:
     "@agentclientprotocol/codex-acp@2.14.1": patches/@agentclientprotocol__codex-acp@2.14.1.patch
