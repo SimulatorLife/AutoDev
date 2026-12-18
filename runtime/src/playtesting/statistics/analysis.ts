@@ -342,7 +342,10 @@ function resolveUvBinary(): string {
         throw new PlaytestStatisticTransportError("uv-missing", errorMessage(error));
     }
     if (!uvBinary)
-        throw new PlaytestStatisticTransportError("uv-missing", `uv ${UV_RELEASE.version} is not installed; run the AutoDev installer or set AUTODEV_UV_BIN.`);
+        throw new PlaytestStatisticTransportError(
+            "uv-missing",
+            `uv ${UV_RELEASE.version} is not installed; run the AutoDev installer or set AUTODEV_UV_BIN.`
+        );
     return uvBinary;
 }
 
