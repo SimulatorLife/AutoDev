@@ -1,0 +1,13 @@
+# Runtime-owned, hash-locked CocoIndex Code environment. The AutoDev installer
+# syncs it with the pinned uv (`uv sync --frozen`) into
+# $AUTODEV_HOME/tools/cocoindex-code/<uv.lock digest>/ on a uv-managed CPython.
+# Upgrade: change the exact release below, run `uv lock` here, and commit both files.
+[project]
+name = "autodev-cocoindex-code"
+version = "0.1.0"
+requires-python = "==3.13.*"
+dependencies = ["cocoindex-code[full]==0.2.41"]
+
+[tool.uv]
+managed = true
+package = false

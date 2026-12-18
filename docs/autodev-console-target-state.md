@@ -268,11 +268,12 @@ package-owned entry points in the Runtime dependency closure, not global
 installations. Explicit `CODEX_BIN`, `CLAUDE_BIN`, `COPILOT_BIN` and
 `MCODE_BIN` overrides are supported and invalid overrides fail closed.
 Antigravity is managed by the same installer dependency lifecycle via Google's
-native installer, not an npm wrapper. It adopts a healthy `~/.local/bin/agy`,
-bootstraps missing or broken installations, supports an explicit latest-release
-update policy (`AUTODEV_UPDATE_AGY=1`), and verifies the executable and actual
-version read-only. `AGY_CLI_PATH` is an operator-owned override; the vendor does
-not document exact-version pinning. Missing pnpm
+native installer, not an npm wrapper. It bootstraps missing or broken installations,
+updates an existing `~/.local/bin/agy` to the newest release through the vendor
+updater on every install (the vendor publishes no exact-version install, so
+AutoDev tracks latest rather than pinning), and verifies the executable and
+actual version read-only. `AGY_CLI_PATH` is an operator-owned override that is
+never updated. Missing pnpm
 tooling is a visible prerequisite failure, never an implicit switch to a
 different package or runtime manager. Installation must not create or rewrite
 the operator's `.zprofile` to select Node. JavaScript target repositories

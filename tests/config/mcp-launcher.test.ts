@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -14,6 +14,7 @@ import {
     githubMcpEnvironment,
     localMcpCredentialEnvironment,
     LSP_MCP_CONFIG_DIRECTORY,
+    lspMcpWorkingDirectory,
     resolveCocoindexInitRoot,
     resolveMcpCommand,
     resolveMcpWorkspace,
@@ -512,13 +513,62 @@ test("the LSP server finds the language servers AutoDev pins, whatever PATH Code
     assert.equal(pythonServer, join(runtimeBin, "pyright-langserver"));
 });
 
+/**
+Run `body` with a consumer.json holding `config`, or none when it is undefined.
+*/
+function withConsumerConfig(config: unknown, body: (environment: NodeJS.ProcessEnv) => void): void {
+    const directory = mkdtempSync(join(tmpdir(), "autodev-lsp-consumer-"));
+    try {
+        const file = join(directory, "consumer.json");
+        if (config !== undefined) writeFileSync(file, JSON.stringify(config));
+        body({ HOME: directory, AUTODEV_HOME: directory, AUTODEV_CONSUMER_CONFIG_FILE: file });
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+}
+
+const RUBY_SERVER = {
+    id: "ruby-lsp",
+    extensions: [".rb"],
+    languageIds: ["ruby"],
+    command: "/opt/tools/ruby-lsp",
+    args: ["--stdio"],
+    rootPatterns: ["Gemfile"]
+};
+
+function consumerWithLanguageServers(servers: unknown[]): object {
+    return { schema: "autodev-consumer-v1", ...withoutSchema(), lsp: { servers } };
+}
+
+function withoutSchema(): object {
+    return {
+        github: {
+            automationRepository: null,
+            defaultOwner: null,
+            tokenSecretName: "AUTODEV_GITHUB_TOKEN",
+            commitIdentity: { name: null, email: null }
+        },
+        discovery: { roots: [], includeDefaultDirectories: true },
+        openlit: { organisationName: "AutoDev", organisationSlug: "autodev" },
+        commandProfile: null
+    };
+}
+
 test("the LSP server starts in the Runtime's configuration directory, which selects the pinned Pyright backend", () => {
     // lsp-mcp-server reads `.lsp-mcp.json`/`lsp-mcp.json` from its working
     // directory before any other location. Starting it in the workspace let a
     // repository choose the commands it spawns; the Runtime directory pins the
     // Python backend to Pyright, which needs no Python interpreter to run.
-    const command = resolveMcpCommand("lsp", {});
-    assert.equal(command.cwd, LSP_MCP_CONFIG_DIRECTORY);
+    withConsumerConfig(undefined, (environment) => {
+        assert.equal(lspMcpWorkingDirectory(environment).cwd, LSP_MCP_CONFIG_DIRECTORY);
+    });
+    withConsumerConfig({ schema: "autodev-consumer-v1", ...withoutSchema() }, (environment) => {
+        assert.equal(
+            lspMcpWorkingDirectory(environment).cwd,
+            LSP_MCP_CONFIG_DIRECTORY,
+            "a consumer.json without lsp servers keeps the Runtime directory"
+        );
+    });
     assert.equal(existsSync(join(LSP_MCP_CONFIG_DIRECTORY, ".lsp-mcp.json")), false);
     const config = JSON.parse(readFileSync(join(LSP_MCP_CONFIG_DIRECTORY, "lsp-mcp.json"), "utf8")) as {
         servers: { id: string; command: string; args: string[] }[];
@@ -527,6 +577,42 @@ test("the LSP server starts in the Runtime's configuration directory, which sele
         config.servers.map(({ id, command: server, args }) => ({ id, command: server, args })),
         [{ id: "python", command: "pyright-langserver", args: ["--stdio"] }]
     );
+});
+
+test("operator language servers from consumer.json are added to the Runtime's in a private directory removed on exit", () => {
+    withConsumerConfig(consumerWithLanguageServers([RUBY_SERVER]), (environment) => {
+        const directory = lspMcpWorkingDirectory(environment);
+        assert.notEqual(directory.cwd, LSP_MCP_CONFIG_DIRECTORY);
+        assert.equal(dirname(directory.cwd), tmpdir(), "confined launches may write only temporary directories");
+        const file = join(directory.cwd, "lsp-mcp.json");
+        assert.equal(statSync(file).mode & 0o777, 0o600);
+        const config = JSON.parse(readFileSync(file, "utf8")) as { servers: { id: string }[] };
+        assert.deepEqual(
+            config.servers.map(({ id }) => id),
+            ["python", "ruby-lsp"]
+        );
+        assert.deepEqual(config.servers[1], RUBY_SERVER);
+        directory.release();
+        assert.equal(existsSync(directory.cwd), false);
+    });
+});
+
+test("operator language servers cannot replace AutoDev's, run a relative command or repeat an id, and a broken consumer.json fails the launch", () => {
+    const refused: [unknown, RegExp][] = [
+        [{ ...RUBY_SERVER, id: "python" }, /provisioned by AutoDev and cannot be replaced/u],
+        [{ ...RUBY_SERVER, id: "typescript" }, /provisioned by AutoDev and cannot be replaced/u],
+        [{ ...RUBY_SERVER, command: "./bin/ruby-lsp" }, /bare executable name or an absolute path/u],
+        [{ ...RUBY_SERVER, extensions: ["rb"] }, /Extensions must look like/u],
+        [{ ...RUBY_SERVER, initializationOptions: {} }, /Unrecognized key/u]
+    ];
+    for (const [server, message] of refused) {
+        withConsumerConfig(consumerWithLanguageServers([server]), (environment) => {
+            assert.throws(() => lspMcpWorkingDirectory(environment), message);
+        });
+    }
+    withConsumerConfig(consumerWithLanguageServers([RUBY_SERVER, RUBY_SERVER]), (environment) => {
+        assert.throws(() => lspMcpWorkingDirectory(environment), /Language server ids must be unique/u);
+    });
 });
 
 test("the launcher passes its caller's server arguments to the server", () => {

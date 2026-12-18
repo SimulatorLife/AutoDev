@@ -499,8 +499,18 @@ The launcher puts the Runtime's `node_modules/.bin` and Node ahead of `PATH`
 and starts the LSP MCP server in the Runtime directory
 `runtime/src/mcp/lsp-mcp/`, whose `lsp-mcp.json` selects Pyright for Python.
 lsp-mcp-server reads its configuration from its working directory first, so a
-workspace's own `.lsp-mcp.json` never chooses the commands it spawns. Pyright
-offers no document formatting or folding ranges; `lsp_format_document` and
+workspace's own `.lsp-mcp.json` never chooses the commands it spawns.
+Language servers for other languages are registered in AutoDev's own
+`$AUTODEV_HOME/config/consumer.json` under `lsp.servers` (`id`, `extensions`,
+`languageIds`, `command`, `args`, optional `rootPatterns`). The consumer schema
+validates them: `command` is a bare name resolved on the server's `PATH` or an
+absolute path, never a relative one; ids are unique; and `typescript` and
+`python` belong to AutoDev and cannot be replaced. With any registered, the
+launcher writes the Runtime configuration plus those servers to a private
+temporary directory (mode 0600, writable even in read-only confined launches),
+starts the server there and removes it when the server exits; an invalid
+`consumer.json` fails the launch. The upstream user-level
+`~/.config/lsp-mcp/config.json` is not read. Pyright offers no document formatting or folding ranges; `lsp_format_document` and
 `lsp_folding_ranges` report `CAPABILITY_NOT_SUPPORTED` for Python. The `browser-tester` and `smart`
 role subagents grant the `playwright` server with tool approval `approve`. The
 `browser-tester` and `docs-researcher` roles are not granted `lsp` because their
@@ -1270,10 +1280,11 @@ overrides remain available; an invalid override is not silently ignored.
 The workspace build allowlist permits Claude Code's native executable installation
 and MiniMax Code's native SQLite installation. The same AutoDev installer
 bootstraps Antigravity (`agy`) via Google's official HTTPS installer when absent
-or unreadable, then verifies `--version`. Healthy installations at `~/.local/bin/agy`
-are reused; `AUTODEV_UPDATE_AGY=1 pnpm run install:autodev` invokes the vendor's
-latest-release updater (stop active Antigravity sessions first). Google does not
-document an exact-version installation flag; this native dependency is not lockfile-pinned.
+or unreadable, then verifies `--version`. Because Google publishes no exact-version
+installation, AutoDev keeps `agy` on the newest release instead of pinning it: every
+`pnpm run install:autodev` runs the vendor's `agy update` on an existing
+`~/.local/bin/agy` (about 1 s and a no-op when it is already current; stop active
+Antigravity sessions before installing) and verifies the resulting version.
 `AGY_CLI_PATH` selects an operator-owned executable that AutoDev validates but never updates.
 `AUTODEV_SKIP_AGY_INSTALL=1` opts out of installation and dependency checks. The vendor
 installer may configure the shell PATH; AutoDev itself resolves the absolute path.

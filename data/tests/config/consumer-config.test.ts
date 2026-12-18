@@ -100,6 +100,23 @@ test("consumer config fails closed on malformed values and corrupted JSON", asyn
     }
 });
 
+test("a consumer config written before lsp.servers existed reads with no extra language servers, and updates keep registered ones", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "autodev-consumer-lsp-"));
+    const environment = { AUTODEV_HOME: home };
+    try {
+        const { lsp: _lsp, ...withoutLsp } = defaultConsumerConfig();
+        await mkdir(path.join(home, "config"), { recursive: true });
+        await writeFile(path.join(home, "config", "consumer.json"), JSON.stringify(withoutLsp));
+        assert.deepEqual(loadEffectiveConsumerConfig({ environment, home }).lsp, { servers: [] });
+        const server = { id: "gopls", extensions: [".go"], languageIds: ["go"], command: "gopls", args: [] };
+        updateConsumerConfig({ lsp: { servers: [server] } }, { environment, home });
+        updateConsumerConfig({ commandProfile: "default" }, { environment, home });
+        assert.deepEqual(loadEffectiveConsumerConfig({ environment, home }).lsp.servers, [server]);
+    } finally {
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
 test("ConfigRepository applies deterministic precedence and excludes local-only workspaces from GitHub scheduler policy", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-policy-precedence-"));
     const autodevHome = path.join(root, ".autodev");

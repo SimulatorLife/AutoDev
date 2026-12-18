@@ -21,33 +21,33 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { getNativeTreeSitterLoadError, isNativeTreeSitterAvailable } from "@lzehrung/codegraph-core";
+import { autodevHome } from "@simulatorlife/autodev-data";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-version";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
+    COCOINDEX_PROJECT_DIRECTORY,
+    cocoIndexEnvironmentDirectory,
     GITHUB_MCP_RELEASE,
-    githubMcpInstallPath,
+    type PinnedRelease,
+    type PinnedReleaseAsset,
+    pinnedCocoIndexVersion,
+    pinnedReleaseInstallPath,
     resolveAgyBinary,
     resolveCocoIndexBinary,
     resolveCommandOnPath,
-    resolveGitHubMcpBinary,
+    resolvePinnedReleaseBinary,
     resolvePlaywrightChromium,
-    resolveRuntimePackageBin
+    resolveRuntimePackageBin,
+    UV_RELEASE
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 export interface DependencyOptions {
-    /**
-  The exact CocoIndex Code release, installed with pipx as
-  `cocoindex-code[full]==<version>` and required of the resolved `ccc`.
-  */
-    readonly cocoindexVersion: string;
     readonly skipCocoIndex: boolean;
-    readonly skipPipx: boolean;
     readonly skipAntigravity: boolean;
-    readonly updateAntigravity: boolean;
     readonly skipGitHubMcp: boolean;
     readonly skipPlaywrightChromium: boolean;
 }
@@ -74,11 +74,11 @@ export interface DependencyDependencies {
     readonly playwrightCli: () => string;
 }
 
-const DEFAULT_COCOINDEX_VERSION = "0.2.41";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
 const AGY_DOWNLOAD_TIMEOUT_MS = 60_000;
-const GITHUB_MCP_DOWNLOAD_TIMEOUT_MS = 300_000;
+const RELEASE_DOWNLOAD_TIMEOUT_MS = 300_000;
+const COCOINDEX_SYNC_TIMEOUT_MS = 1_800_000;
 const PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS = 600_000;
 function defaultDependencies(): DependencyDependencies {
     return {
@@ -115,11 +115,8 @@ function defaultDependencies(): DependencyDependencies {
 
 export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = process.env): DependencyOptions {
     return {
-        cocoindexVersion: DEFAULT_COCOINDEX_VERSION,
         skipCocoIndex: environment.AUTODEV_SKIP_COCOINDEX_INSTALL === "1",
-        skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
         skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
-        updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1",
         skipGitHubMcp: environment.AUTODEV_SKIP_GITHUB_MCP_INSTALL === "1",
         skipPlaywrightChromium: environment.AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL === "1"
     };
@@ -148,62 +145,6 @@ export function homebrewInvocation(
     return { command: brew, args: [...arguments_] };
 }
 
-function ensurePipx(options: DependencyOptions, dependencies: DependencyDependencies): string {
-    const existing = dependencies.commandPath("pipx");
-    if (existing) {
-        writeErrorLine(`ok pipx (${existing})`);
-        return existing;
-    }
-    if (options.skipPipx) fail("pipx installation is disabled (AUTODEV_SKIP_PIPX_INSTALL=1)");
-
-    const brew = dependencies.commandPath("brew");
-    let userPipx: string | null = null;
-    if (brew) {
-        const { command, args } = homebrewInvocation(brew, ["install", "pipx"], dependencies);
-        writeErrorLine("installing pipx with Homebrew");
-        dependencies.run(command, args);
-    } else {
-        const python = dependencies.commandPath("python3");
-        if (!python) fail("cannot install pipx automatically: python3 is unavailable");
-        writeErrorLine("installing pipx with pip --user");
-        if (dependencies.run(python, ["-m", "pip", "install", "--user", "pipx"]) !== 0) {
-            fail("could not install pipx with pip --user; the Python environment may be externally managed (PEP 668)");
-        }
-        const userBase = dependencies.capture(python, ["-m", "site", "--user-base"]);
-        userPipx = userBase ? path.join(userBase, "bin", "pipx") : null;
-    }
-
-    const refreshed =
-        dependencies.commandPath("pipx") ??
-        (userPipx && dependencies.fileExists(userPipx) ? userPipx : null) ??
-        ["/opt/homebrew/bin/pipx", "/usr/local/bin/pipx"].find((filePath) => dependencies.fileExists(filePath));
-    if (!refreshed) fail("pipx installation did not put pipx on PATH");
-    dependencies.run(refreshed, ["ensurepath"]);
-    writeErrorLine(`ok pipx installed (${refreshed})`);
-    return refreshed;
-}
-
-function nativeBuildEnvironment(dependencies: DependencyDependencies): NodeJS.ProcessEnv {
-    const environment: NodeJS.ProcessEnv = {};
-    if (!process.env.SDKROOT && dependencies.platform === "darwin") {
-        const sdk = dependencies.capture("xcrun", ["--show-sdk-path"]);
-        if (sdk && existsSync(path.join(sdk, "usr", "include"))) {
-            writeErrorLine(`using macOS SDK at ${sdk} for native dependency builds`);
-            environment.SDKROOT = sdk;
-        }
-    }
-    if (!process.env.CC && dependencies.platform === "darwin" && dependencies.fileExists("/usr/bin/clang")) {
-        const clangOnPath = dependencies.commandPath("clang");
-        const clangOnPathVersion = clangOnPath ? (dependencies.capture(clangOnPath, ["--version"]) ?? "") : "";
-        if (!clangOnPathVersion.includes("Apple clang")) {
-            writeErrorLine("using /usr/bin/clang for native builds (the clang on PATH is not Apple clang)");
-            environment.CC = "/usr/bin/clang";
-            environment.CXX = "/usr/bin/clang++";
-        }
-    }
-    return environment;
-}
-
 /**
 The version the resolved `ccc` reports (`ccc version`), or null when it does
 not run or reports none.
@@ -213,13 +154,34 @@ function cocoIndexVersion(binary: string, dependencies: DependencyDependencies):
 }
 
 /**
-Install the pinned CocoIndex Code release, or reconcile an installed `ccc`
-whose version differs from it.
+The environment `uv` provisions CocoIndex Code with. Every location is
+AutoDev-owned -- the managed CPython under `tools/python`, the package cache
+under `cache/uv` -- and user and project uv configuration is ignored, so the
+result depends only on the pinned uv and the committed lock.
+*/
+function cocoIndexSyncEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const home = autodevHome(environment);
+    return {
+        UV_PROJECT_ENVIRONMENT: cocoIndexEnvironmentDirectory(environment),
+        UV_PYTHON_INSTALL_DIR: path.join(home, "tools", "python"),
+        UV_CACHE_DIR: path.join(home, "cache", "uv"),
+        UV_PYTHON_PREFERENCE: "only-managed",
+        UV_NO_CONFIG: "1",
+        VIRTUAL_ENV: ""
+    };
+}
 
-`ccc` is resolved the way the MCP launcher resolves it. An
-`AUTODEV_COCOINDEX_BIN` override is operator-owned: it must run, and it is
-never installed over. Otherwise a missing or differently versioned `ccc` is
-(re)installed with pipx at the exact version and verified afterwards.
+/**
+Install CocoIndex Code from the Runtime's hash-locked project, or repair it.
+
+The pinned `uv` syncs `runtime/src/shared/cocoindex-code` (`uv sync --frozen
+--no-build`) into the lock-digest environment under
+`$AUTODEV_HOME/tools/cocoindex-code/` on a uv-managed CPython: every package is
+verified against its locked hash, nothing is compiled, and no host Python,
+pipx or Homebrew is involved. The sync runs on every install, which is a quick
+no-op for an intact environment and repairs a damaged one; environments of
+earlier locks are removed afterwards. An `AUTODEV_COCOINDEX_BIN` override is
+operator-owned: it must run, and it is never installed over.
 */
 export function installCocoIndex(
     options = resolveDependencyOptions(),
@@ -230,30 +192,35 @@ export function installCocoIndex(
         writeErrorLine("skipping CocoIndex Code installation (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
         return 0;
     }
-    const existing = resolveCocoIndexBinary(environment);
-    const existingVersion = existing ? cocoIndexVersion(existing, dependencies) : null;
-    if (existing && environment.AUTODEV_COCOINDEX_BIN) {
-        if (!existingVersion) fail(`CocoIndex Code override is not runnable: ${existing}`);
-        writeErrorLine(`ok CocoIndex Code ${existingVersion} (${existing}; operator override)`);
+    if (environment.AUTODEV_COCOINDEX_BIN?.trim()) {
+        const override = resolveCocoIndexBinary(environment)!;
+        const overrideVersion = cocoIndexVersion(override, dependencies);
+        if (!overrideVersion) fail(`CocoIndex Code override is not runnable: ${override}`);
+        writeErrorLine(`ok CocoIndex Code ${overrideVersion} (${override}; operator override)`);
         return 0;
     }
-    if (existing && existingVersion === options.cocoindexVersion) {
-        writeErrorLine(`ok CocoIndex Code ${existingVersion} (${existing})`);
-        return 0;
-    }
-    const pipx = ensurePipx(options, dependencies);
-    const packageSpec = `cocoindex-code[full]==${options.cocoindexVersion}`;
-    if (existing)
-        writeErrorLine(
-            `reinstalling CocoIndex Code ${options.cocoindexVersion} with pipx (found ${existingVersion ?? "an unreadable version"} at ${existing})`
-        );
-    else writeErrorLine(`installing CocoIndex Code with pipx (${packageSpec})`);
-    if (dependencies.run(pipx, ["install", ...(existing ? ["--force"] : []), packageSpec], nativeBuildEnvironment(dependencies)) !== 0)
-        fail("CocoIndex Code installation failed");
+    const uv = resolvePinnedReleaseBinary(UV_RELEASE, environment);
+    if (!uv) fail("CocoIndex Code installation requires uv; install it first (the AutoDev installer does)");
+    const version = pinnedCocoIndexVersion();
+    writeErrorLine(`syncing CocoIndex Code ${version} from its hash-locked environment`);
+    if (
+        dependencies.run(
+            uv,
+            ["sync", "--frozen", "--no-build", "--no-dev", "--no-install-project", "--no-progress", "--project", COCOINDEX_PROJECT_DIRECTORY],
+            cocoIndexSyncEnvironment(environment),
+            COCOINDEX_SYNC_TIMEOUT_MS
+        ) !== 0
+    )
+        fail("CocoIndex Code environment sync failed");
     const installed = resolveCocoIndexBinary(environment);
     const installedVersion = installed ? cocoIndexVersion(installed, dependencies) : null;
-    if (!installed || installedVersion !== options.cocoindexVersion)
-        fail(`CocoIndex Code installation did not produce ccc ${options.cocoindexVersion} (found ${installedVersion ?? "none"})`);
+    if (!installed || installedVersion !== version)
+        fail(`CocoIndex Code installation did not produce ccc ${version} (found ${installedVersion ?? "none"})`);
+    const current = path.basename(cocoIndexEnvironmentDirectory(environment));
+    const environments = path.dirname(cocoIndexEnvironmentDirectory(environment));
+    for (const entry of readdirSync(environments)) {
+        if (entry !== current) rmSync(path.join(environments, entry), { recursive: true, force: true });
+    }
     writeErrorLine(`ok CocoIndex Code ${installedVersion} (${installed})`);
     return 0;
 }
@@ -393,9 +360,11 @@ async function installAntigravityFromInstaller(resolvedDependencies: DependencyD
 }
 
 /**
-Google distributes agy outside pnpm. Adopt the existing vendor installation
-or bootstrap it from the official HTTPS installer. An explicit override is
-operator-owned and is never installed over or upgraded by AutoDev.
+Google distributes agy outside pnpm and publishes no exact-version install,
+so AutoDev keeps it on the newest release: an existing installation is updated
+through the vendor's own updater on every install (a no-op when current), and a
+missing or unreadable one is bootstrapped from the official HTTPS installer.
+An explicit override is operator-owned and is never installed over or updated.
 */
 export async function installAntigravity(
     options = resolveDependencyOptions(),
@@ -409,19 +378,18 @@ export async function installAntigravity(
     const shouldUseCache = dependencies === undefined;
     const resolvedDependencies = dependencies ?? defaultDependencies();
     const binary = resolveAgyBinary(environment);
-    const version = agyVersion(binary, resolvedDependencies, environment, shouldUseCache && !options.updateAntigravity, shouldUseCache);
+    const version = agyVersion(binary, resolvedDependencies, environment);
     if (environment.AGY_CLI_PATH?.trim()) {
         if (!version) fail(`Antigravity CLI override is not runnable: ${binary}`);
         writeErrorLine(`ok Antigravity CLI ${version} (${binary}; operator override)`);
         return 0;
     }
-    if (version && !options.updateAntigravity) {
-        writeErrorLine(`ok Antigravity CLI ${version} (${binary})`);
-        return 0;
-    }
     if (version) {
-        writeErrorLine(`updating Antigravity CLI (${version})`);
-        if (resolvedDependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI update failed");
+        writeErrorLine(`updating Antigravity CLI ${version} to the newest release`);
+        if (
+            resolvedDependencies.run(binary, ["update"], { ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, AGY_INSTALL_TIMEOUT_MS) !== 0
+        )
+            fail("Antigravity CLI update failed");
     } else {
         await installAntigravityFromInstaller(resolvedDependencies, environment);
     }
@@ -452,78 +420,61 @@ export function checkAntigravity(
     return 0;
 }
 
-export interface GitHubMcpRelease {
-    readonly version: string;
-    readonly assets: Readonly<Record<string, { readonly name: string; readonly sha256: string }>>;
-}
-
 /**
-The pinned release archive for one platform, or a failure naming the
-platforms the release publishes.
+The pinned archive of `release` for one platform, or a failure naming the
+platforms it publishes.
 */
-export function githubMcpReleaseAsset(
-    platform: NodeJS.Platform,
-    arch: NodeJS.Architecture,
-    release: GitHubMcpRelease = GITHUB_MCP_RELEASE
-): { readonly name: string; readonly sha256: string } {
+export function pinnedReleaseAsset(release: PinnedRelease, platform: NodeJS.Platform, arch: NodeJS.Architecture): PinnedReleaseAsset {
     const asset = release.assets[`${platform}-${arch}`];
     if (!asset)
-        fail(
-            `GitHub MCP server ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`
-        );
+        fail(`${release.tool} ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`);
     return asset;
 }
 
 /**
-Install GitHub's official `github-mcp-server` from its pinned release.
+Install one executable from its publisher's pinned GitHub release.
 
-The archive comes from the `github/github-mcp-server` release over HTTPS, its
-SHA-256 digest must equal the one pinned in {@link GITHUB_MCP_RELEASE}, and
-only then is the binary extracted and published by one rename into the
-versioned directory of AutoDev's home. Copies on PATH or in a package
-manager's prefix are not adopted, and other release directories AutoDev
-installed earlier are removed. An `AUTODEV_GITHUB_MCP_BIN` override is
-operator-owned: it is used as given and never installed over.
+The archive is downloaded over HTTPS, its SHA-256 digest must equal the pinned
+one, and only then is the executable extracted and published by one rename
+into `$AUTODEV_HOME/tools/<tool>/<version>/`; other versions AutoDev installed
+earlier are removed. Copies on PATH or in a package manager's prefix are never
+adopted. The release's operator override is used as given and never installed
+over.
 */
-export async function installGitHubMcpServer(
-    options = resolveDependencyOptions(),
+export async function installPinnedRelease(
+    release: PinnedRelease,
     dependencies = defaultDependencies(),
-    environment: NodeJS.ProcessEnv = process.env,
-    release: GitHubMcpRelease = GITHUB_MCP_RELEASE
+    environment: NodeJS.ProcessEnv = process.env
 ): Promise<number> {
-    if (options.skipGitHubMcp) {
-        writeErrorLine("skipping GitHub MCP server installation (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
-        return 0;
-    }
-    const existing = resolveGitHubMcpBinary(environment, release.version);
+    const existing = resolvePinnedReleaseBinary(release, environment);
     if (existing) {
-        writeErrorLine(`ok GitHub MCP server (${existing})`);
+        writeErrorLine(`ok ${release.tool} (${existing})`);
         return 0;
     }
-    const asset = githubMcpReleaseAsset(dependencies.platform, dependencies.arch, release);
+    const asset = pinnedReleaseAsset(release, dependencies.platform, dependencies.arch);
     const tar = dependencies.commandPath("tar");
-    if (!tar) fail("GitHub MCP server installation requires tar");
-    const target = githubMcpInstallPath(environment, dependencies.platform, release.version);
-    const directory = mkdtempSync(path.join(tmpdir(), "autodev-github-mcp-"));
+    if (!tar) fail(`${release.tool} installation requires tar`);
+    const target = pinnedReleaseInstallPath(release, environment, dependencies.platform);
+    const directory = mkdtempSync(path.join(tmpdir(), `autodev-${release.tool}-`));
     try {
         const archive = path.join(directory, asset.name);
-        writeErrorLine(`installing GitHub MCP server ${release.version} from its official release (${asset.name})`);
+        writeErrorLine(`installing ${release.tool} ${release.version} from its official release (${asset.name})`);
         try {
             await dependencies.download(
-                `https://github.com/github/github-mcp-server/releases/download/v${release.version}/${asset.name}`,
+                `https://github.com/${release.repository}/releases/download/${release.tagPrefix}${release.version}/${asset.name}`,
                 archive,
-                GITHUB_MCP_DOWNLOAD_TIMEOUT_MS
+                RELEASE_DOWNLOAD_TIMEOUT_MS
             );
         } catch (error) {
-            fail(`GitHub MCP server download failed: ${errorMessage(error)}`);
+            fail(`${release.tool} download failed: ${errorMessage(error)}`);
         }
         const digest = existsSync(archive) ? createHash("sha256").update(readFileSync(archive)).digest("hex") : "missing";
-        if (digest !== asset.sha256) fail(`GitHub MCP server archive digest mismatch for ${asset.name}: expected ${asset.sha256}, got ${digest}`);
+        if (digest !== asset.sha256) fail(`${release.tool} archive digest mismatch for ${asset.name}: expected ${asset.sha256}, got ${digest}`);
         const extracted = path.join(directory, "extracted");
         mkdirSync(extracted);
-        if (dependencies.run(tar, ["-xf", archive, "-C", extracted], environment) !== 0) fail("GitHub MCP server archive extraction failed");
-        const binary = path.join(extracted, path.basename(target));
-        if (!dependencies.fileExists(binary)) fail(`GitHub MCP server archive ${asset.name} holds no ${path.basename(target)}`);
+        if (dependencies.run(tar, ["-xf", archive, "-C", extracted], environment) !== 0) fail(`${release.tool} archive extraction failed`);
+        const binary = path.join(extracted, asset.directory ?? "", path.basename(target));
+        if (!dependencies.fileExists(binary)) fail(`${release.tool} archive ${asset.name} holds no ${path.basename(target)}`);
         const versionDirectory = path.dirname(target);
         mkdirSync(versionDirectory, { recursive: true, mode: 0o755 });
         const staging = path.join(versionDirectory, `.staging-${process.pid}-${path.basename(directory)}`);
@@ -537,10 +488,53 @@ export async function installGitHubMcpServer(
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
-    const installed = resolveGitHubMcpBinary(environment, release.version);
-    if (installed !== target) fail("GitHub MCP server installation did not produce a runnable github-mcp-server");
-    writeErrorLine(`ok GitHub MCP server ${release.version} (${installed})`);
+    const installed = resolvePinnedReleaseBinary(release, environment);
+    if (installed !== target) fail(`${release.tool} installation did not produce a runnable ${path.basename(target)}`);
+    writeErrorLine(`ok ${release.tool} ${release.version} (${installed})`);
     return 0;
+}
+
+/**
+Report whether `release` resolves to a runnable executable.
+*/
+function checkPinnedRelease(release: PinnedRelease, environment: NodeJS.ProcessEnv): number {
+    let binary: string | null;
+    try {
+        binary = resolvePinnedReleaseBinary(release, environment);
+    } catch (error) {
+        writeLine(errorMessage(error));
+        return 1;
+    }
+    if (!binary) {
+        writeLine(`missing ${release.tool} ${release.version}; run the AutoDev installer`);
+        return 1;
+    }
+    writeLine(`ok ${release.tool} (${binary})`);
+    return 0;
+}
+
+export async function installGitHubMcpServer(
+    options = resolveDependencyOptions(),
+    dependencies = defaultDependencies(),
+    environment: NodeJS.ProcessEnv = process.env,
+    release: PinnedRelease = GITHUB_MCP_RELEASE
+): Promise<number> {
+    if (options.skipGitHubMcp) {
+        writeErrorLine("skipping GitHub MCP server installation (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
+        return 0;
+    }
+    return installPinnedRelease(release, dependencies, environment);
+}
+
+/**
+Install the pinned uv every hash-locked Python environment is provisioned with.
+*/
+export function installUv(dependencies = defaultDependencies(), environment: NodeJS.ProcessEnv = process.env): Promise<number> {
+    return installPinnedRelease(UV_RELEASE, dependencies, environment);
+}
+
+export function checkUv(environment: NodeJS.ProcessEnv = process.env): number {
+    return checkPinnedRelease(UV_RELEASE, environment);
 }
 
 export function checkGitHubMcpServer(options = resolveDependencyOptions(), environment: NodeJS.ProcessEnv = process.env): number {
@@ -548,19 +542,7 @@ export function checkGitHubMcpServer(options = resolveDependencyOptions(), envir
         writeLine("skipping GitHub MCP server check (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
         return 0;
     }
-    let binary: string | null;
-    try {
-        binary = resolveGitHubMcpBinary(environment);
-    } catch (error) {
-        writeLine(errorMessage(error));
-        return 1;
-    }
-    if (!binary) {
-        writeLine("missing GitHub MCP server (github-mcp-server); run the AutoDev installer");
-        return 1;
-    }
-    writeLine(`ok GitHub MCP server (${binary})`);
-    return 0;
+    return checkPinnedRelease(GITHUB_MCP_RELEASE, environment);
 }
 
 /**
@@ -621,19 +603,16 @@ export function checkCocoIndex(
         return 0;
     }
     // The same resolution the MCP launcher uses, because the launcher is what
-    // has to run the tool. pipx installs into `~/.local/bin`, which a shell
-    // profile puts on PATH and a bare process does not, so a PATH-only lookup
-    // reported an installed tool as missing.
+    // has to run the tool.
     const existing = resolveCocoIndexBinary(environment);
     if (!existing) {
-        writeLine("missing CocoIndex Code executable ccc (run the installer without AUTODEV_SKIP_COCOINDEX_INSTALL)");
+        writeLine("missing CocoIndex Code environment (run the installer without AUTODEV_SKIP_COCOINDEX_INSTALL)");
         return 1;
     }
     const version = cocoIndexVersion(existing, dependencies);
-    if (environment.AUTODEV_COCOINDEX_BIN ? !version : version !== options.cocoindexVersion) {
-        writeLine(
-            `drifted CocoIndex Code at ${existing}: found ${version ?? "an unreadable version"}, expected ${options.cocoindexVersion}; run the AutoDev installer`
-        );
+    const expected = pinnedCocoIndexVersion();
+    if (environment.AUTODEV_COCOINDEX_BIN ? !version : version !== expected) {
+        writeLine(`drifted CocoIndex Code at ${existing}: found ${version ?? "an unreadable version"}, expected ${expected}; run the AutoDev installer`);
         return 1;
     }
     writeLine(`ok CocoIndex Code ${version} (${existing})`);
@@ -665,6 +644,8 @@ const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) 
     "check-antigravity": (options) => checkAntigravity(options),
     "install-github-mcp": (options) => installGitHubMcpServer(options),
     "check-github-mcp": (options) => checkGitHubMcpServer(options),
+    "install-uv": () => installUv(),
+    "check-uv": () => checkUv(),
     "install-cocoindex": (options) => installCocoIndex(options),
     "check-cocoindex": (options) => checkCocoIndex(options),
     "check-code-graph": () => checkCodeGraphEngine(),

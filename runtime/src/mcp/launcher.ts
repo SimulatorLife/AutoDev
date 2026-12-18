@@ -1,14 +1,17 @@
 import { spawn, type SpawnOptions } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
+import type { ConsumerLanguageServer } from "@simulatorlife/autodev-core";
+import { loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
+    GITHUB_MCP_RELEASE,
     isExecutable,
     resolveCocoIndexBinary,
-    resolveGitHubMcpBinary,
+    resolvePinnedReleaseBinary,
     resolveRuntimePackageBin,
     runtimeBinDirectory
 } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -129,17 +132,16 @@ servers in does not carry AutoDev's `node_modules/.bin`: without it every
 request fails with ENOENT and lsp-mcp-server exits, which Codex reports as
 "Transport closed".
 
-`cwd` is the directory the server process starts in when it is not the
-workspace. lsp-mcp-server reads its configuration from its working directory
-before any other location, so it starts in {@link LSP_MCP_CONFIG_DIRECTORY}:
-AutoDev's server selection applies, and a workspace's own `.lsp-mcp.json`
-cannot choose the commands the server spawns.
+Servers start in the workspace, except lsp-mcp-server: it reads its
+configuration from its working directory before any other location, so it
+starts in {@link LSP_MCP_CONFIG_DIRECTORY} or the composed directory
+`lspMcpWorkingDirectory` gives. AutoDev's server selection applies, and a
+workspace's own `.lsp-mcp.json` cannot choose the commands the server spawns.
 */
 export interface McpCommand {
     binary: string;
     args: string[];
     pathPrepend: string[];
-    cwd?: string;
 }
 
 /**
@@ -149,6 +151,33 @@ language server, which needs no Python interpreter to run. The directory is
 read-only Runtime source, so confined launches need no write access for it.
 */
 export const LSP_MCP_CONFIG_DIRECTORY = path.join(import.meta.dirname, "lsp-mcp");
+
+const LSP_MCP_CONFIG_FILE = "lsp-mcp.json";
+
+/**
+The LSP MCP configuration with the operator's language servers from
+`consumer.json` (`lsp.servers`, already validated there) added to the Runtime's
+own. The consumer schema refuses ids of servers AutoDev provisions, so an
+operator server only ever adds a language.
+*/
+export function composeLspMcpConfig(operatorServers: readonly ConsumerLanguageServer[]): { readonly servers: readonly object[] } {
+    const runtime = JSON.parse(readFileSync(path.join(LSP_MCP_CONFIG_DIRECTORY, LSP_MCP_CONFIG_FILE), "utf8")) as { servers: object[] };
+    return { ...runtime, servers: [...runtime.servers, ...operatorServers] };
+}
+
+/**
+The directory the LSP MCP server starts in, and how to release it. With no
+operator language servers it is the read-only Runtime directory. Otherwise the
+composed configuration is written to a private temporary directory (writable
+in confined launches) that is removed when the server exits.
+*/
+export function lspMcpWorkingDirectory(environment: NodeJS.ProcessEnv): { readonly cwd: string; readonly release: () => void } {
+    const operatorServers = loadEffectiveConsumerConfig({ environment }).lsp.servers;
+    if (operatorServers.length === 0) return { cwd: LSP_MCP_CONFIG_DIRECTORY, release: () => {} };
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-lsp-mcp-"));
+    writeFileSync(path.join(directory, LSP_MCP_CONFIG_FILE), `${JSON.stringify(composeLspMcpConfig(operatorServers))}\n`, { mode: 0o600 });
+    return { cwd: directory, release: () => rmSync(directory, { recursive: true, force: true }) };
+}
 
 /**
 The command an MCP server runs, and the tools it is resolved from.
@@ -201,8 +230,7 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
         return {
             binary: node,
             args: [resolveRuntimePackageBin("lsp-mcp-server", "lsp-mcp-server")],
-            pathPrepend: [...languageServers, nodeBin],
-            cwd: LSP_MCP_CONFIG_DIRECTORY
+            pathPrepend: [...languageServers, nodeBin]
         };
     }
     if (tool === "playwright")
@@ -236,7 +264,7 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
     }
     if (tool === MCP_SERVER_GITHUB) {
         return resolveBinaryMcpCommand(
-            resolveGitHubMcpBinary(environment),
+            resolvePinnedReleaseBinary(GITHUB_MCP_RELEASE, environment),
             "AutoDev GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN",
             ["stdio", "--toolsets", GITHUB_MCP_TOOLSETS.join(",")]
         );
@@ -438,12 +466,15 @@ function runMcpCommand(
                 : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir(), environment.CODEX_HOME)
             : [])
     ];
+    const lspDirectory = name === "lsp" ? lspMcpWorkingDirectory(environment) : undefined;
     const options = {
-        cwd: command.cwd ?? workspace,
+        cwd: lspDirectory?.cwd ?? workspace,
         env: childEnvironment,
         stdio: "inherit" as const
     };
-    return runOwnedServer(command.binary, arguments_, options);
+    return lspDirectory
+        ? runOwnedServer(command.binary, arguments_, options).finally(lspDirectory.release)
+        : runOwnedServer(command.binary, arguments_, options);
 }
 
 /**

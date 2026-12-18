@@ -30,7 +30,6 @@ function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions 
         skipCocoIndex: false,
         skipPipx: false,
         skipAntigravity: false,
-        updateAntigravity: false,
         skipGitHubMcp: false,
         skipPlaywrightChromium: false,
         ...overrides
@@ -69,7 +68,6 @@ test("dependency options read the installer skip switches", () => {
             AUTODEV_SKIP_COCOINDEX_INSTALL: "1",
             AUTODEV_SKIP_PIPX_INSTALL: "1",
             AUTODEV_SKIP_AGY_INSTALL: "1",
-            AUTODEV_UPDATE_AGY: "1",
             AUTODEV_SKIP_GITHUB_MCP_INSTALL: "1",
             AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL: "1"
         }),
@@ -78,17 +76,16 @@ test("dependency options read the installer skip switches", () => {
             skipCocoIndex: true,
             skipPipx: true,
             skipAntigravity: true,
-            updateAntigravity: true,
             skipGitHubMcp: true,
             skipPlaywrightChromium: true
         }
     );
 });
 
-test("Antigravity bootstraps once through the official installer and verifies the resolved binary", async () => {
+test("Antigravity bootstraps through the official installer, then every install updates it to the newest release", async (t) => {
     const environment = { HOME: "/home/test", PATH: "" };
     const binary = join(environment.HOME, ".local", "bin", "agy");
-    let isInstalled = false;
+    let installedVersion: string | null = null;
     const calls: string[][] = [];
     const downloads: string[][] = [];
     const dependencies_ = dependencies({
@@ -97,16 +94,20 @@ test("Antigravity bootstraps once through the official installer and verifies th
             downloads.push([url, file]);
             writeFileSync(file, "#!/bin/sh\n");
         },
-        fileExists: (file) => isInstalled && file === binary,
+        fileExists: (file) => installedVersion !== null && file === binary,
         capture: (command, arguments_, environment_) => {
             assert.equal(command, binary);
             assert.deepEqual(arguments_, ["--version"]);
             assert.equal(environment_?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
-            return isInstalled ? "agy 1.5.15" : null;
+            return installedVersion === null ? null : `agy ${installedVersion}`;
         },
-        run: (command, arguments_) => {
+        run: (command, arguments_, environment_) => {
             calls.push([command, ...arguments_]);
-            if (command.endsWith("/bash")) isInstalled = true;
+            if (command.endsWith("/bash")) installedVersion = "1.5.15";
+            if (command === binary) {
+                assert.equal(environment_?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+                installedVersion = "1.6.0";
+            }
             return 0;
         }
     });
@@ -118,10 +119,13 @@ test("Antigravity bootstraps once through the official installer and verifies th
     );
     assert.deepEqual(calls, [["/usr/bin/bash", downloads[0]?.[1]]]);
     assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
+    const lines = captureOutput(t);
     assert.equal(await installAntigravity(options(), dependencies_, environment), 0);
-    assert.equal(calls.length, 1, "healthy installations are reused");
-    assert.equal(await installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
-    assert.deepEqual(calls[1], [binary, "update"]);
+    t.mock.restoreAll();
+    assert.deepEqual(calls[1], [binary, "update"], "an existing installation is updated, not reused as-is");
+    assert.equal(downloads.length, 1, "an update never re-runs the bootstrap installer");
+    assert.deepEqual(lines, ["updating Antigravity CLI 1.5.15 to the newest release\n", `ok Antigravity CLI 1.6.0 (${binary})\n`]);
+    assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
 });
 
 test("Antigravity overrides are operator-owned, and checks and skips never install", async () => {
@@ -133,7 +137,7 @@ test("Antigravity overrides are operator-owned, and checks and skips never insta
             assert.fail("must not install or update");
         }
     });
-    assert.equal(await installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+    assert.equal(await installAntigravity(options(), dependencies_, environment), 0);
     assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
     const absent = dependencies({ run: dependencies_.run });
     await assert.rejects(installAntigravity(options(), absent, environment), /override is not runnable/);

@@ -6,6 +6,7 @@ Agent CLIs follow the Runtime's pinned dependency closure unless an
 operator explicitly overrides the binary.
 */
 
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -283,12 +284,43 @@ export function findCodexAppMcpServer(
 }
 
 /**
-The official GitHub MCP server release AutoDev installs: GitHub's own
-`github/github-mcp-server` release archives, pinned to one version and to the
-SHA-256 digest GitHub publishes for each platform's archive. Upgrading means
-changing the version and every digest together.
+One release asset: the archive name, the SHA-256 digest its publisher states for
+it, and the directory inside the archive that holds the executable (the
+archive root when absent).
 */
-export const GITHUB_MCP_RELEASE = {
+export interface PinnedReleaseAsset {
+    readonly name: string;
+    readonly sha256: string;
+    readonly directory?: string;
+}
+
+/**
+An executable AutoDev installs from its publisher's GitHub release, pinned to
+one version and to the published digest of every platform archive (keyed
+`<platform>-<arch>`). It is installed to
+`$AUTODEV_HOME/tools/<tool>/<version>/<executable>`; `overrideEnvironment`
+names the variable that selects an operator-owned executable instead.
+Upgrading changes the version and every digest together.
+*/
+export interface PinnedRelease {
+    readonly tool: string;
+    readonly executable: string;
+    readonly overrideEnvironment: string;
+    readonly repository: string;
+    readonly tagPrefix: string;
+    readonly version: string;
+    readonly assets: Readonly<Record<string, PinnedReleaseAsset>>;
+}
+
+/**
+GitHub's official `github-mcp-server`.
+*/
+export const GITHUB_MCP_RELEASE: PinnedRelease = {
+    tool: "github-mcp-server",
+    executable: "github-mcp-server",
+    overrideEnvironment: "AUTODEV_GITHUB_MCP_BIN",
+    repository: "github/github-mcp-server",
+    tagPrefix: "v",
     version: "2.3.0",
     assets: {
         "darwin-arm64": { name: "github-mcp-server_Darwin_arm64.tar.gz", sha256: "dbe8322b27ab50af8e378e0ceebabb98512ac481e498bd5d239d95a8c2a8a93e" },
@@ -300,45 +332,84 @@ export const GITHUB_MCP_RELEASE = {
         "win32-ia32": { name: "github-mcp-server_Windows_i386.zip", sha256: "ea2c7f8e2efca9b22ec0b97535e507aee6e53e6ca1a6d91aff16346826ad8489" },
         "win32-x64": { name: "github-mcp-server_Windows_x86_64.zip", sha256: "15b658171f82622975f9d72037c7ad1ce8a5124cd1d516925c19c908a5b646d8" }
     }
-} as const satisfies { version: string; assets: Readonly<Record<string, { name: string; sha256: string }>> };
+};
 
 /**
-Where the installer places the pinned GitHub MCP server: a directory of
-AutoDev's own home named by the release version, so a different pin is a
-different path and a copy from another release is never taken for this one.
+Astral's `uv`, which provisions AutoDev's hash-locked Python environments
+(CocoIndex Code and the Playtesting statistics worker) and the managed
+CPython they run on. Linux uses the statically linked musl builds, which run
+on glibc and musl hosts alike.
 */
-export function githubMcpInstallPath(
+export const UV_RELEASE: PinnedRelease = {
+    tool: "uv",
+    executable: "uv",
+    overrideEnvironment: "AUTODEV_UV_BIN",
+    repository: "astral-sh/uv",
+    tagPrefix: "",
+    version: "0.14.0",
+    assets: {
+        "darwin-arm64": {
+            name: "uv-aarch64-apple-darwin.tar.gz",
+            sha256: "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
+            directory: "uv-aarch64-apple-darwin"
+        },
+        "darwin-x64": {
+            name: "uv-x86_64-apple-darwin.tar.gz",
+            sha256: "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45",
+            directory: "uv-x86_64-apple-darwin"
+        },
+        "linux-arm64": {
+            name: "uv-aarch64-unknown-linux-musl.tar.gz",
+            sha256: "b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c",
+            directory: "uv-aarch64-unknown-linux-musl"
+        },
+        "linux-ia32": {
+            name: "uv-i686-unknown-linux-musl.tar.gz",
+            sha256: "c9750f5c1d7889ee8157e430534c5a4b77d5aa0edab51c29f46a64a483b295fb",
+            directory: "uv-i686-unknown-linux-musl"
+        },
+        "linux-x64": {
+            name: "uv-x86_64-unknown-linux-musl.tar.gz",
+            sha256: "faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08",
+            directory: "uv-x86_64-unknown-linux-musl"
+        },
+        "win32-arm64": { name: "uv-aarch64-pc-windows-msvc.zip", sha256: "8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404" },
+        "win32-ia32": { name: "uv-i686-pc-windows-msvc.zip", sha256: "47fc25bc672b9c1616e00fb3503ea22187c0d7503d1aab2d9b8d5c8db835844a" },
+        "win32-x64": { name: "uv-x86_64-pc-windows-msvc.zip", sha256: "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f" }
+    }
+};
+
+/**
+Where AutoDev installs `release` for `platform`.
+*/
+export function pinnedReleaseInstallPath(
+    release: PinnedRelease,
     environment: NodeJS.ProcessEnv = process.env,
-    platform: NodeJS.Platform = process.platform,
-    version: string = GITHUB_MCP_RELEASE.version
+    platform: NodeJS.Platform = process.platform
 ): string {
     return path.join(
         autodevHome(environment),
         "tools",
-        "github-mcp-server",
-        version,
-        platform === "win32" ? "github-mcp-server.exe" : "github-mcp-server"
+        release.tool,
+        release.version,
+        platform === "win32" ? `${release.executable}.exe` : release.executable
     );
 }
 
 /**
-The official GitHub MCP server (`github-mcp-server`): `AUTODEV_GITHUB_MCP_BIN`
-as given, else the pinned release the installer placed in AutoDev's home.
-
-An executable found on PATH or in a package manager's prefix is not adopted:
-its version and provenance are unknown, and the installer provisions the
-pinned, digest-verified release instead. An override that does not name an
-executable is an error rather than a fall-through, so an operator's explicit
-choice is never silently replaced with another copy.
+The executable `release` runs as: the operator override when set (an error
+when it is not executable, never a fall-through), else AutoDev's pinned
+install, else null. A copy on PATH or in a package manager's prefix is never
+adopted, since its version and provenance are unknown.
 */
-export function resolveGitHubMcpBinary(environment: NodeJS.ProcessEnv = process.env, version: string = GITHUB_MCP_RELEASE.version): string | null {
-    const configured = environment.AUTODEV_GITHUB_MCP_BIN?.trim();
+export function resolvePinnedReleaseBinary(release: PinnedRelease, environment: NodeJS.ProcessEnv = process.env): string | null {
+    const configured = environment[release.overrideEnvironment]?.trim();
     if (configured) {
         const resolved = resolveCommandOnPath(configured, environment);
         if (resolved) return path.resolve(resolved);
-        throw new Error(`AUTODEV_GITHUB_MCP_BIN is not an executable path: ${configured}`);
+        throw new Error(`${release.overrideEnvironment} is not an executable path: ${configured}`);
     }
-    const installed = githubMcpInstallPath(environment, process.platform, version);
+    const installed = pinnedReleaseInstallPath(release, environment);
     return isExecutable(installed) ? installed : null;
 }
 
@@ -363,19 +434,52 @@ export function resolvePlaywrightChromium(): string | null {
 }
 
 /**
-The CocoIndex Code CLI (`ccc`): `AUTODEV_COCOINDEX_BIN` as given, else
-pipx's `~/.local/bin` install, else the first executable on PATH.
+The Runtime-owned Python project that pins CocoIndex Code: `pyproject.toml`
+declares the exact release and `uv.lock` the hash of every package in its
+closure.
+*/
+export const COCOINDEX_PROJECT_DIRECTORY = path.join(import.meta.dirname, "cocoindex-code");
 
-The install is looked for before PATH because pipx's is the copy AutoDev
-installed, and it is looked for at all because the home it lives in is not
-necessarily the process's own. Under a home that holds no install that path
-names a file that is not there, and answering with it would report an
-installed tool as missing while a working copy sits on PATH.
+/**
+The CocoIndex Code release `pyproject.toml` pins, read from its exact
+`cocoindex-code[full]==<version>` requirement.
+*/
+export function pinnedCocoIndexVersion(): string {
+    const manifest = readFileSync(path.join(COCOINDEX_PROJECT_DIRECTORY, "pyproject.toml"), "utf8");
+    const version = /"cocoindex-code\[full\]==([^"]+)"/u.exec(manifest)?.[1];
+    if (!version) throw new Error("CocoIndex Code pyproject.toml declares no exact cocoindex-code[full] release");
+    return version;
+}
+
+/**
+The virtual environment AutoDev syncs CocoIndex Code into: one directory per
+lockfile digest under `$AUTODEV_HOME/tools/cocoindex-code/`, so a changed lock
+gets a fresh environment and never mutates the one a running server uses.
+*/
+export function cocoIndexEnvironmentDirectory(environment: NodeJS.ProcessEnv = process.env): string {
+    const digest = createHash("sha256")
+        .update(readFileSync(path.join(COCOINDEX_PROJECT_DIRECTORY, "uv.lock")))
+        .digest("hex")
+        .slice(0, 16);
+    return path.join(autodevHome(environment), "tools", "cocoindex-code", digest);
+}
+
+/**
+`ccc` inside {@link cocoIndexEnvironmentDirectory}.
+*/
+export function cocoIndexInstallPath(environment: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+    const directory = cocoIndexEnvironmentDirectory(environment);
+    return platform === "win32" ? path.join(directory, "Scripts", "ccc.exe") : path.join(directory, "bin", "ccc");
+}
+
+/**
+The CocoIndex Code CLI (`ccc`): `AUTODEV_COCOINDEX_BIN` as given, else the
+hash-locked environment AutoDev installed, else null. A `ccc` on PATH (a pipx
+install, for one) is never adopted, since its closure is not the locked one.
 */
 export function resolveCocoIndexBinary(environment: NodeJS.ProcessEnv = process.env): string | null {
-    const configured = environment.AUTODEV_COCOINDEX_BIN;
+    const configured = environment.AUTODEV_COCOINDEX_BIN?.trim();
     if (configured) return configured;
-    const installed = environment.HOME ? path.join(environment.HOME, ".local/bin/ccc") : null;
-    if (installed && isExecutable(installed)) return installed;
-    return findExecutable("ccc", environment.PATH);
+    const installed = cocoIndexInstallPath(environment);
+    return isExecutable(installed) ? installed : null;
 }

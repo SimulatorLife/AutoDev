@@ -30,6 +30,8 @@ import path from "node:path";
 
 import type { PlaytestNumericInterval } from "@simulatorlife/autodev-core";
 
+import { errorMessage } from "../../shared/error-message.ts";
+import { resolvePinnedReleaseBinary, UV_RELEASE } from "../../shared/executables.ts";
 import { runCommand } from "../../shared/subprocess.ts";
 import { PlaytestStatEnvironmentError, type ResolvedPlaytestStatEnvironment, resolvePlaytestStatEnvironment } from "./environment.ts";
 import { ACCEPTED_LIBRARY_TOKENS, EXPECTED_LOCK_TAG, EXPECTED_SCIENTIFIC_LOCK, type PlaytestStatisticFixture } from "./lock-manifest.ts";
@@ -144,14 +146,14 @@ export interface RuntimePlaytestStatAnalysisOptions {
 
 export class RuntimePlaytestStatAnalysis {
     private readonly environment: ResolvedPlaytestStatEnvironment;
-    private readonly uvBinary: string;
+    private readonly uvBinary: string | undefined;
     private readonly timeoutMs: number;
     private readonly fixturePathOverride: string | undefined;
     private readonly fixtureTextOverride: string | undefined;
 
     constructor(options: RuntimePlaytestStatAnalysisOptions = {}) {
         this.environment = options.environment ?? resolvePlaytestStatEnvironment();
-        this.uvBinary = options.uvBinary ?? process.env.AUTODEV_PLAYTEST_UV ?? "uv";
+        this.uvBinary = options.uvBinary;
         this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         this.fixturePathOverride = options.fixturePathOverride;
         this.fixtureTextOverride = options.fixtureTextOverride;
@@ -161,9 +163,7 @@ export class RuntimePlaytestStatAnalysis {
         method: "statistics.bootstrap" | "statistics.binomial_proportion" | "statistics.multipletests",
         parameters: Record<string, unknown>
     ): Promise<Extract<JsonRpcEnvelope, { kind: "response" }>> {
-        if (!this.uvBinary) {
-            throw new PlaytestStatisticTransportError("uv-missing", "uv binary path was empty; install uv and set AUTODEV_PLAYTEST_UV or PATH.");
-        }
+        const uvBinary = this.uvBinary ?? resolveUvBinary();
 
         const requestId = randomUUID();
         const payload = JSON.stringify({
@@ -172,7 +172,7 @@ export class RuntimePlaytestStatAnalysis {
             method,
             params: parameters
         });
-        const collected = await runUvWorker(this.uvBinary, this.environment, payload, requestId, this.timeoutMs);
+        const collected = await runUvWorker(uvBinary, this.environment, payload, requestId, this.timeoutMs);
         if (collected.envelope.kind === "error") {
             const error = collected.envelope.error;
             const data = error.data ?? {};
@@ -329,6 +329,22 @@ interface WorkerCollected {
 
 const JSON_LINE_SPLIT_REGEX = /\r?\n/u;
 const STDERR_TAIL_CHARS = 32 * 1024;
+
+/**
+The pinned uv the AutoDev installer provisions, or the `AUTODEV_UV_BIN`
+override; a failure when neither is runnable.
+*/
+function resolveUvBinary(): string {
+    let uvBinary: string | null;
+    try {
+        uvBinary = resolvePinnedReleaseBinary(UV_RELEASE);
+    } catch (error) {
+        throw new PlaytestStatisticTransportError("uv-missing", errorMessage(error));
+    }
+    if (!uvBinary)
+        throw new PlaytestStatisticTransportError("uv-missing", `uv ${UV_RELEASE.version} is not installed; run the AutoDev installer or set AUTODEV_UV_BIN.`);
+    return uvBinary;
+}
 
 /**
 Run one uv worker request to completion: the JSON-RPC payload goes in on

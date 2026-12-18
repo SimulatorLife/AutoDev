@@ -12,7 +12,7 @@ import {
 import type { AcpConfigRejection } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { classifyCliLimit, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
+import { classifyCliLimit, LIMIT_SOURCE_REPORTED, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 
 import type { OpencliRoleTaskSpec } from "../providers/opencli-role.ts";
 import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
@@ -405,6 +405,8 @@ const MCODE_CREDENTIAL_STORE_FAILURES: ReadonlySet<string> = new Set([
     "The OAuth credential file permissions are not private.",
     "The stored OAuth credential record is invalid."
 ]);
+const MCODE_TOKEN_PLAN_LIMIT =
+    /^MiniMax Code Runtime failed: Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage\. \(2056\)$/u;
 const MCODE_BYOK_UPSTREAM_FAILURE =
     /^MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error: ([1-5]\d{2}) status code \(no body\)$/u;
 
@@ -463,6 +465,15 @@ function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
 }
 
 function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurnFailure | null {
+    if (routedProvider === "minimax" && MCODE_TOKEN_PLAN_LIMIT.test(text)) {
+        const limit: ProviderLimit = {
+            limitClass: "quota_exhausted",
+            limitType: "token_plan",
+            resetsAt: null,
+            source: LIMIT_SOURCE_REPORTED
+        };
+        return new AcpTurnFailure("MiniMax Code token plan is exhausted (2056).", limit, "", "quota_exhausted");
+    }
     const upstreamFailure = MCODE_BYOK_UPSTREAM_FAILURE.exec(text);
     if (upstreamFailure && upstreamFailure[1] === routedProvider) {
         const status = Number(upstreamFailure[2]);

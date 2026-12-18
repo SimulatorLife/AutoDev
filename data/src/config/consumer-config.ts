@@ -8,6 +8,7 @@ import {
     consumerConfigSchema,
     type ConsumerDiscoveryConfig,
     type ConsumerGithubConfig,
+    type ConsumerLspConfig,
     type ConsumerOpenlitConfig,
     defaultConsumerConfig
 } from "@simulatorlife/autodev-core";
@@ -60,6 +61,7 @@ export interface ConsumerConfigPatch {
     readonly discovery?: Partial<ConsumerDiscoveryConfig>;
     readonly openlit?: Partial<ConsumerOpenlitConfig>;
     readonly commandProfile?: string | null;
+    readonly lsp?: ConsumerLspConfig;
 }
 
 function sha256(bytes: Uint8Array): string {
@@ -87,7 +89,8 @@ function normalizeConsumerConfig(parsed: ConsumerConfig): ConsumerConfig {
             organisationName: parsed.openlit.organisationName,
             organisationSlug: parsed.openlit.organisationSlug
         },
-        commandProfile: parsed.commandProfile
+        commandProfile: parsed.commandProfile,
+        lsp: { servers: parsed.lsp.servers }
     };
 }
 
@@ -248,7 +251,8 @@ export function updateConsumerConfig(
         github: nextGithub,
         discovery: nextDiscovery,
         openlit: nextOpenlit,
-        commandProfile: patch.commandProfile === undefined ? current.commandProfile : patch.commandProfile
+        commandProfile: patch.commandProfile === undefined ? current.commandProfile : patch.commandProfile,
+        lsp: patch.lsp ?? current.lsp
     };
     return writeConsumerConfig(nextConfig, options);
 }
