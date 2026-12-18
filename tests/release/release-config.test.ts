@@ -79,7 +79,15 @@ test("semantic-release creates and advances real local Git releases without publ
     git(repository, "push", "-u", "origin", "main");
 
     const { default: semanticRelease } = (await import(import.meta.resolve("semantic-release"))) as {
-        default: (options: Record<string, unknown>, config: { cwd: string; env: NodeJS.ProcessEnv; stdout: PassThrough; stderr: PassThrough }) => Promise<LocalReleaseResult>;
+        default: (
+            options: Record<string, unknown>,
+            config: {
+                cwd: string;
+                env: NodeJS.ProcessEnv;
+                stdout: PassThrough;
+                stderr: PassThrough;
+            }
+        ) => Promise<LocalReleaseResult>;
     };
     const rootRequire = createRequire(new URL("../../release.config.js", import.meta.url));
     const plugins = releaseConfig.plugins
