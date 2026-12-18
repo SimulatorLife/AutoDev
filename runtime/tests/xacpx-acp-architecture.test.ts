@@ -2725,6 +2725,105 @@ test("MiniMax Code token-plan exhaustion is a reported quota and routes new work
     }
 });
 
+test("MiniMax Code token-plan exhaustion after prompt submission cools future allocations without replaying the turn", async () => {
+    const savedMinimaxState = { ...providerState("minimax") };
+    const policy = seedTestDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } })
+    );
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+            priority: provider === "minimax" ? 1 : provider === "claude" ? 2 : "disabled",
+            model: null
+        });
+    }
+    const tokenPlanError =
+        "MiniMax Code Runtime failed: Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage. (2056)";
+    const launches: string[] = [];
+    const prompts: string[] = [];
+    const failures: Extract<XacpxTurnEvent, { readonly type: "turn_failed" }>[] = [];
+    COOLDOWNS.clear("minimax");
+    COOLDOWNS.clear("claude");
+
+    const manager = new XacpxSessionManager({
+        policy,
+        eventSink: {
+            emit(event) {
+                if (event.type === "turn_failed") failures.push(event);
+                XACPX_TURN_OBSERVATION.emit(event);
+            }
+        },
+        acpTransportFactory: (launch) => {
+            const route = launch.routingProvider ?? launch.provider;
+            launches.push(route);
+            const sessionConfig = launch.provider === "mcode" ? acpAdapterSessionConfig(launch) : null;
+            return {
+                target: new AgentApp({ name: "mcode-token-plan-after-prompt-fixture" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION,
+                        agentCapabilities: { loadSession: false }
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async () => ({
+                        sessionId: "token-plan-after-prompt-" + route,
+                        ...(sessionConfig && { configOptions: sessionConfig.options() })
+                    }))
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                        assert.ok(sessionConfig);
+                        return { configOptions: sessionConfig.confirm(params.configId, String(params.value)) };
+                    })
+                    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                        prompts.push(route);
+                        if (route === "minimax") throw new Error(tokenPlanError);
+                        await client.notify("session/update", {
+                            sessionId: params.sessionId,
+                            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                        });
+                        return { stopReason: "end_turn" };
+                    })
+                    .onRequest(AGENT_METHODS.session_close, async () => ({})),
+                close: async () => {}
+            };
+        }
+    });
+
+    try {
+        await assert.rejects(
+            () =>
+                manager.executeTurn({
+                    sessionId: "mcode-token-plan-after-prompt",
+                    role: "worker",
+                    cwd: REPO_ROOT,
+                    systemPrompt: "Worker",
+                    promptOrTask: "PONG"
+                }),
+            /Token Plan usage limit reached.*2056/u
+        );
+
+        assert.deepEqual(launches, ["minimax"]);
+        assert.deepEqual(prompts, ["minimax"]);
+        assert.equal(failures.length, 1);
+        assert.equal(failures[0]?.failureClass, "quota_exhausted");
+        assert.equal(COOLDOWNS.get("minimax")?.kind, "hard");
+        assert.equal(COOLDOWNS.get("minimax")?.failureClass, "quota_exhausted");
+        assert.ok(COOLDOWNS.persistedHardEntries().some((entry) => entry.provider === "minimax"));
+
+        const followUp = await manager.executeTurn({
+            sessionId: "mcode-token-plan-follow-up-after-prompt",
+            role: "worker",
+            cwd: REPO_ROOT,
+            systemPrompt: "Worker",
+            promptOrTask: "PONG"
+        });
+        assert.equal(followUp.session.provider, "claude");
+        assert.deepEqual(launches, ["minimax", "claude"]);
+        assert.deepEqual(prompts, ["minimax", "claude"]);
+    } finally {
+        await manager.closeAllSessions();
+        COOLDOWNS.clear("minimax");
+        COOLDOWNS.clear("claude");
+        Object.assign(providerState("minimax"), savedMinimaxState);
+    }
+});
+
 test("MiniMax Code BYOK upstream failures preserve HTTP status in Router health without replaying the submitted task", async () => {
     const provider = "lattice";
     const savedState = { ...providerState(provider) };

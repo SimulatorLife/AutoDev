@@ -329,10 +329,9 @@ parser loads. Ownership, limits and measurements are in
 [codebase-context-target.md](codebase-context-target.md#code-graph--structural-repository-understanding).
 
 The checks resolve the tools the way the MCP launcher resolves them, because
-the launcher is what has to run them. pipx installs into `~/.local/bin`, which
-a shell profile puts on `PATH` and a bare process does not, so a `PATH`-only
-lookup reported an installed tool as missing on a host where the launcher
-started it every day.
+the launcher is what has to run them: AutoDev's own installs under
+`$AUTODEV_HOME/tools/` or an explicit operator override, never a copy that
+happens to be on `PATH`.
 
 Native MCP clients such as Claude Code also start servers with a minimal
 environment, which may omit Node even when it is installed through pnpm. The
@@ -460,13 +459,13 @@ AutoDev checkout supplying the launcher code and its pinned binaries, so a host
 with more than one AutoDev checkout still runs the workspace it intends.
 `tests/config/mcp-launcher.test.ts` covers both.
 
-The launcher also resolves the tools it starts — `ccc`, which pipx installs
-into `~/.local/bin` — and it resolves them from the home the
-server runs with. A host that runs its provider CLI under a temporary `HOME`
-(the Antigravity bridge does, to isolate the CLI's own configuration) hands the
-servers it starts a home that holds none of the user's tools, and the launcher
-then reports an installed tool as missing: "AutoDev MCP binary is missing or
-not executable: `<temporary home>/.local/bin/ccc`". `ccc` also reads its global settings from that home, so
+The launcher also resolves the tools it starts — `ccc`, from the hash-locked
+environment under `$AUTODEV_HOME/tools/cocoindex-code/` — and it resolves them
+from the home the server runs with. A host that runs its provider CLI under a
+temporary `HOME` (the Antigravity bridge does, to isolate the CLI's own
+configuration) hands the servers it starts a home that holds none of the user's
+tools, and the launcher then reports an installed tool as missing ("AutoDev
+CocoIndex Code environment is missing"). `ccc` also reads its global settings from that home, so
 the same home decides whether the server can serve at all.
 
 Backend execution must resolve the installed binary and permitted configuration from trusted Runtime context, independently of a provider's isolated HOME. The launcher checks each candidate before selecting it; a nonexistent home-local binary must not shadow a working installation. The gateway target centralizes this backend environment selection and restricts access to approved workspace/index roots and required runtime dependencies. Do not solve missing tools by granting arbitrary home-directory access.
@@ -527,11 +526,27 @@ MCP entries set `transport = "streamable_http"`, which the installed Codex
 0.153.x role loader requires even when `url` is present.
 Playwright is reserved for explicitly granted UI/browser testing roles; documentation-only and ungranted root roles do not receive it. Resolve tool names and grants from the current role contract, rather than relying on a provider's native tool surface. All ACP profiles and the shared Supergateway (including authenticated ChatGPT sessions) enforce the same canonical role and workspace policy, without provider-specific read-only restrictions.
 
-By default, the installer installs CocoIndex Code `0.2.41` through pipx
-(`cocoindex-code[full]==0.2.41`) when absent, and reinstalls it with
-`pipx install --force` when the resolved `ccc` reports another version
-(`ccc version`); `--check` reports such drift. An `AUTODEV_COCOINDEX_BIN`
-override is operator-owned: it must run, and it is never installed over. The `code-graph` server needs no install step (see "Code graph"): its
+CocoIndex Code is a Runtime-owned, hash-locked Python project:
+`runtime/src/shared/cocoindex-code/pyproject.toml` pins
+`cocoindex-code[full]==0.2.41` and its `uv.lock` records the SHA-256 of every
+package in the closure. On Linux, `torch` comes from PyTorch's CPU index, since
+the index embeds with small local models and the PyPI Linux wheels pull several
+GB of CUDA libraries. Every install runs the pinned uv's `uv sync --frozen
+--no-build` into `$AUTODEV_HOME/tools/cocoindex-code/<uv.lock digest>/` on a
+uv-managed CPython 3.13 under `$AUTODEV_HOME/tools/python`, with its package
+cache in `$AUTODEV_HOME/cache/uv` and user uv configuration ignored. Nothing is
+compiled, and no host Python, pipx or Homebrew is used. A repeat install is a
+no-op check (about 2 s); missing packages are restored, and when `ccc` still
+does not report the pinned release every package is reinstalled from the lock.
+An environment of an earlier lock is removed once the new one verifies. A `ccc`
+on `PATH` (an earlier pipx install, for one) is never adopted; it can be
+removed with `pipx uninstall cocoindex-code`. `--check` reports a missing
+environment or another version (`ccc version`). An `AUTODEV_COCOINDEX_BIN`
+override is operator-owned: it must run, and it is never installed over.
+Upgrading CocoIndex Code means changing the pin, running `uv lock` in that
+directory and committing both files. Alpine/musl hosts are not supported for
+CocoIndex Code because `torch` publishes no musl wheels; set
+`AUTODEV_SKIP_COCOINDEX_INSTALL=1` there. The `code-graph` server needs no install step (see "Code graph"): its
 first query builds the graph, and an answer that reports `indexing` means the
 build is still running, not that the code is absent. CocoIndex Code stores its
 incremental semantic index in the workspace's `.cocoindex_code/` directory and
@@ -557,11 +572,19 @@ the orchestrator role) the root config, is its five read-only tools:
 `file_dependencies`. The server has no indexing, deletion or query-language
 tool to withhold. The installer runs
 none of `codex mcp add`, `copilot mcp add`, or `agy mcp add`: Rulesync writes
-user-level MCP files from the canonical declaration. pipx is needed only for
-CocoIndex Code: the installer bootstraps it with Homebrew or `python3 -m pip
-install --user pipx` when absent, and `AUTODEV_SKIP_COCOINDEX_INSTALL=1` skips
-CocoIndex Code (and with it every Python, pipx and Homebrew requirement of the
-code-intelligence tools).
+user-level MCP files from the canonical declaration. The code-intelligence
+tools need no host Python, pipx or Homebrew: the language servers are Runtime
+dependencies and CocoIndex Code runs in its uv-provisioned environment.
+`AUTODEV_SKIP_COCOINDEX_INSTALL=1` skips CocoIndex Code.
+
+**uv.** Astral's `uv` provisions AutoDev's hash-locked Python environments
+(CocoIndex Code and the Playtesting statistics worker) and the CPython they run
+on. The installer installs it like the GitHub MCP server: `UV_RELEASE` in
+`runtime/src/shared/executables.ts` pins 0.14.0 and the SHA-256 Astral
+publishes for each platform archive (the static musl builds on Linux), the
+archive is downloaded with Node's `fetch` over HTTPS only, verified, and
+published to `$AUTODEV_HOME/tools/uv/<version>/uv`. A `uv` on `PATH` is never
+adopted; `AUTODEV_UV_BIN` selects an operator-owned executable.
 
 Code-capable roles receive the contracted `code-graph`, CocoIndex and LSP tools; other roles must not receive ungranted code-navigation tools. The current ACP provider profile implementation (`runtime/src/acp/provider-profiles.ts`) isolates native settings and effective role capabilities. Missing required tool exposure is an integration defect, not a reason to weaken a role or exclude a provider on tool support. At gateway cutover every provider connects only to its role-scoped gateway endpoints.
 

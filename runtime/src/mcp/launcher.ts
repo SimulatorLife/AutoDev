@@ -258,7 +258,7 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
     if (tool === "cocoindex-code") {
         return resolveBinaryMcpCommand(
             resolveCocoIndexBinary(environment),
-            "AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN",
+            "AutoDev CocoIndex Code environment is missing; run the AutoDev installer or set AUTODEV_COCOINDEX_BIN",
             ["mcp"]
         );
     }
@@ -429,7 +429,7 @@ export function runMcp(
     });
 }
 
-function runMcpCommand(
+async function runMcpCommand(
     name: string,
     repositoryRoot: string,
     workspace: string,
@@ -472,9 +472,11 @@ function runMcpCommand(
         env: childEnvironment,
         stdio: "inherit" as const
     };
-    return lspDirectory
-        ? runOwnedServer(command.binary, arguments_, options).finally(lspDirectory.release)
-        : runOwnedServer(command.binary, arguments_, options);
+    try {
+        return await runOwnedServer(command.binary, arguments_, options);
+    } finally {
+        lspDirectory?.release();
+    }
 }
 
 /**

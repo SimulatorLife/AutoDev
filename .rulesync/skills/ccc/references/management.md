@@ -2,22 +2,7 @@
 
 ## Installation
 
-Install CocoIndex Code via pipx. Two install styles:
-
-```bash
-pipx install 'cocoindex-code[full]'      # batteries included (local embeddings via sentence-transformers)
-pipx install cocoindex-code              # slim (LiteLLM-only; requires a cloud embedding provider + API key)
-```
-
-The `[full]` extra pulls in `sentence-transformers` so the first-run default (local embeddings, no API key) works out of the box. The slim install is for environments where you don't want the torch/transformers deps and plan to use a LiteLLM-supported cloud provider instead.
-
-To upgrade to the latest version:
-
-```bash
-pipx upgrade cocoindex-code
-```
-
-After installation, the `ccc` command is available globally.
+The AutoDev installer provisions CocoIndex Code itself: it syncs the Runtime's hash-locked `cocoindex-code[full]` environment with its pinned `uv` into `$AUTODEV_HOME/tools/cocoindex-code/`. Do not install or upgrade `ccc` with pipx; a `ccc` on `PATH` is not the one AutoDev runs. The `[full]` extra pulls in `sentence-transformers`, so the first-run default (local embeddings, no API key) works out of the box. Upgrading is a change to the Runtime's pin and lock, followed by the AutoDev installer.
 
 ## Project Initialization
 
@@ -40,6 +25,7 @@ ccc init --litellm-model openai/text-embedding-3-small
 This is also the only way to pick a LiteLLM model when stdin isn't a TTY and you've done a slim install.
 
 `ccc init` creates:
+
 - `~/.cocoindex_code/global_settings.yml` (user-level, embedding config + env vars).
 - `.cocoindex_code/settings.yml` (project-level, include/exclude patterns).
 

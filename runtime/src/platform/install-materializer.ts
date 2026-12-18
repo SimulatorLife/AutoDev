@@ -111,6 +111,10 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/mcp/code-graph-main.ts",
     // The LSP MCP server starts in this directory and reads its configuration there.
     "runtime/src/mcp/lsp-mcp/lsp-mcp.json",
+    // The installer syncs CocoIndex Code from this hash-locked project, and the
+    // launcher resolves its environment from the lockfile digest.
+    "runtime/src/shared/cocoindex-code/pyproject.toml",
+    "runtime/src/shared/cocoindex-code/uv.lock",
     "runtime/src/mcp/commands-main.ts",
     "runtime/src/mcp/autodev-main.ts",
     "runtime/src/hooks/native-session.ts"

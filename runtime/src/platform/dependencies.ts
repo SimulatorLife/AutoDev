@@ -30,9 +30,10 @@ import {
     COCOINDEX_PROJECT_DIRECTORY,
     cocoIndexEnvironmentDirectory,
     GITHUB_MCP_RELEASE,
+    managedPythonEnvironment,
+    pinnedCocoIndexVersion,
     type PinnedRelease,
     type PinnedReleaseAsset,
-    pinnedCocoIndexVersion,
     pinnedReleaseInstallPath,
     resolveAgyBinary,
     resolveCocoIndexBinary,
@@ -155,18 +156,15 @@ function cocoIndexVersion(binary: string, dependencies: DependencyDependencies):
 
 /**
 The environment `uv` provisions CocoIndex Code with. Every location is
-AutoDev-owned -- the managed CPython under `tools/python`, the package cache
-under `cache/uv` -- and user and project uv configuration is ignored, so the
-result depends only on the pinned uv and the committed lock.
+AutoDev-owned -- the managed CPython (see `managedPythonEnvironment`), the
+package cache under `cache/uv` -- so the result depends only on the pinned uv
+and the committed lock.
 */
 function cocoIndexSyncEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-    const home = autodevHome(environment);
     return {
+        ...managedPythonEnvironment(environment),
         UV_PROJECT_ENVIRONMENT: cocoIndexEnvironmentDirectory(environment),
-        UV_PYTHON_INSTALL_DIR: path.join(home, "tools", "python"),
-        UV_CACHE_DIR: path.join(home, "cache", "uv"),
-        UV_PYTHON_PREFERENCE: "only-managed",
-        UV_NO_CONFIG: "1",
+        UV_CACHE_DIR: path.join(autodevHome(environment), "cache", "uv"),
         VIRTUAL_ENV: ""
     };
 }
@@ -178,9 +176,10 @@ The pinned `uv` syncs `runtime/src/shared/cocoindex-code` (`uv sync --frozen
 --no-build`) into the lock-digest environment under
 `$AUTODEV_HOME/tools/cocoindex-code/` on a uv-managed CPython: every package is
 verified against its locked hash, nothing is compiled, and no host Python,
-pipx or Homebrew is involved. The sync runs on every install, which is a quick
-no-op for an intact environment and repairs a damaged one; environments of
-earlier locks are removed afterwards. An `AUTODEV_COCOINDEX_BIN` override is
+pipx or Homebrew is involved. The sync runs on every install: it is a quick
+no-op for an intact environment and restores missing or mismatched packages,
+and when `ccc` still does not report the pinned release every package is
+reinstalled from the lock. Environments of earlier locks are removed afterwards. An `AUTODEV_COCOINDEX_BIN` override is
 operator-owned: it must run, and it is never installed over.
 */
 export function installCocoIndex(
@@ -202,26 +201,51 @@ export function installCocoIndex(
     const uv = resolvePinnedReleaseBinary(UV_RELEASE, environment);
     if (!uv) fail("CocoIndex Code installation requires uv; install it first (the AutoDev installer does)");
     const version = pinnedCocoIndexVersion();
+    const sync = (extra: readonly string[]): void => {
+        if (
+            dependencies.run(
+                uv,
+                [
+                    "sync",
+                    "--frozen",
+                    "--no-build",
+                    "--no-dev",
+                    "--no-install-project",
+                    "--no-progress",
+                    ...extra,
+                    "--project",
+                    COCOINDEX_PROJECT_DIRECTORY
+                ],
+                cocoIndexSyncEnvironment(environment),
+                COCOINDEX_SYNC_TIMEOUT_MS
+            ) !== 0
+        )
+            fail("CocoIndex Code environment sync failed");
+    };
+    const verified = (): { readonly binary: string | null; readonly version: string | null } => {
+        const binary = resolveCocoIndexBinary(environment);
+        return { binary, version: binary ? cocoIndexVersion(binary, dependencies) : null };
+    };
     writeErrorLine(`syncing CocoIndex Code ${version} from its hash-locked environment`);
-    if (
-        dependencies.run(
-            uv,
-            ["sync", "--frozen", "--no-build", "--no-dev", "--no-install-project", "--no-progress", "--project", COCOINDEX_PROJECT_DIRECTORY],
-            cocoIndexSyncEnvironment(environment),
-            COCOINDEX_SYNC_TIMEOUT_MS
-        ) !== 0
-    )
-        fail("CocoIndex Code environment sync failed");
-    const installed = resolveCocoIndexBinary(environment);
-    const installedVersion = installed ? cocoIndexVersion(installed, dependencies) : null;
-    if (!installed || installedVersion !== version)
+    sync([]);
+    let installed = verified();
+    if (installed.version !== version) {
+        // A sync restores missing or mismatched packages from their metadata but
+        // not files damaged inside an installed package; reinstalling every
+        // package from the lock rebuilds those.
+        writeErrorLine(`rebuilding the CocoIndex Code environment (ccc reported ${installed.version ?? "nothing"})`);
+        sync(["--reinstall"]);
+        installed = verified();
+    }
+    const installedVersion = installed.version;
+    if (installedVersion !== version || !installed.binary)
         fail(`CocoIndex Code installation did not produce ccc ${version} (found ${installedVersion ?? "none"})`);
     const current = path.basename(cocoIndexEnvironmentDirectory(environment));
     const environments = path.dirname(cocoIndexEnvironmentDirectory(environment));
     for (const entry of readdirSync(environments)) {
         if (entry !== current) rmSync(path.join(environments, entry), { recursive: true, force: true });
     }
-    writeErrorLine(`ok CocoIndex Code ${installedVersion} (${installed})`);
+    writeErrorLine(`ok CocoIndex Code ${installedVersion} (${installed.binary})`);
     return 0;
 }
 
@@ -386,9 +410,7 @@ export async function installAntigravity(
     }
     if (version) {
         writeErrorLine(`updating Antigravity CLI ${version} to the newest release`);
-        if (
-            resolvedDependencies.run(binary, ["update"], { ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, AGY_INSTALL_TIMEOUT_MS) !== 0
-        )
+        if (resolvedDependencies.run(binary, ["update"], { ...environment, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, AGY_INSTALL_TIMEOUT_MS) !== 0)
             fail("Antigravity CLI update failed");
     } else {
         await installAntigravityFromInstaller(resolvedDependencies, environment);
@@ -427,7 +449,9 @@ platforms it publishes.
 export function pinnedReleaseAsset(release: PinnedRelease, platform: NodeJS.Platform, arch: NodeJS.Architecture): PinnedReleaseAsset {
     const asset = release.assets[`${platform}-${arch}`];
     if (!asset)
-        fail(`${release.tool} ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`);
+        fail(
+            `${release.tool} ${release.version} publishes no archive for ${platform}-${arch} (available: ${Object.keys(release.assets).join(", ")})`
+        );
     return asset;
 }
 
@@ -513,7 +537,7 @@ function checkPinnedRelease(release: PinnedRelease, environment: NodeJS.ProcessE
     return 0;
 }
 
-export async function installGitHubMcpServer(
+export function installGitHubMcpServer(
     options = resolveDependencyOptions(),
     dependencies = defaultDependencies(),
     environment: NodeJS.ProcessEnv = process.env,
@@ -521,7 +545,7 @@ export async function installGitHubMcpServer(
 ): Promise<number> {
     if (options.skipGitHubMcp) {
         writeErrorLine("skipping GitHub MCP server installation (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
-        return 0;
+        return Promise.resolve(0);
     }
     return installPinnedRelease(release, dependencies, environment);
 }
@@ -612,7 +636,9 @@ export function checkCocoIndex(
     const version = cocoIndexVersion(existing, dependencies);
     const expected = pinnedCocoIndexVersion();
     if (environment.AUTODEV_COCOINDEX_BIN ? !version : version !== expected) {
-        writeLine(`drifted CocoIndex Code at ${existing}: found ${version ?? "an unreadable version"}, expected ${expected}; run the AutoDev installer`);
+        writeLine(
+            `drifted CocoIndex Code at ${existing}: found ${version ?? "an unreadable version"}, expected ${expected}; run the AutoDev installer`
+        );
         return 1;
     }
     writeLine(`ok CocoIndex Code ${version} (${existing})`);

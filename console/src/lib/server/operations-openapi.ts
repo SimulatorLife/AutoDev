@@ -30607,6 +30607,21 @@ export interface operations {
                                     organisationSlug: string;
                                 };
                                 commandProfile: string | null;
+                                /**
+                                @default {
+                                      "servers": []
+                                    }
+                                */
+                                readonly lsp: {
+                                    readonly servers: {
+                                        id: string;
+                                        readonly extensions: string[];
+                                        readonly languageIds: string[];
+                                        command: string;
+                                        readonly args: string[];
+                                        readonly rootPatterns?: string[];
+                                    }[];
+                                };
                             };
                             /**
                             @enum {string}

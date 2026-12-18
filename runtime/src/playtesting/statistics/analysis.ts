@@ -31,7 +31,7 @@ import path from "node:path";
 import type { PlaytestNumericInterval } from "@simulatorlife/autodev-core";
 
 import { errorMessage } from "../../shared/error-message.ts";
-import { resolvePinnedReleaseBinary, UV_RELEASE } from "../../shared/executables.ts";
+import { managedPythonEnvironment, resolvePinnedReleaseBinary, UV_RELEASE } from "../../shared/executables.ts";
 import { runCommand } from "../../shared/subprocess.ts";
 import { PlaytestStatEnvironmentError, type ResolvedPlaytestStatEnvironment, resolvePlaytestStatEnvironment } from "./environment.ts";
 import { ACCEPTED_LIBRARY_TOKENS, EXPECTED_LOCK_TAG, EXPECTED_SCIENTIFIC_LOCK, type PlaytestStatisticFixture } from "./lock-manifest.ts";
@@ -366,6 +366,7 @@ async function runUvWorker(
         cwd: environment.projectRoot,
         env: {
             ...process.env,
+            ...managedPythonEnvironment(),
             UV_NO_CACHE: "1",
             UV_FROZEN: "1",
             PYTHONHASHSEED: "0"

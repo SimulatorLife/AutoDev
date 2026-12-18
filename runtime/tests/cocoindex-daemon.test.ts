@@ -17,6 +17,13 @@ import {
 import { resolveCocoIndexBinary } from "../src/shared/executables.ts";
 import { MCP_SERVER_COCOINDEX } from "../src/shared/tool-names.ts";
 
+/**
+The live AutoDev installation's environment: the test isolation module points
+`AUTODEV_HOME` away from it, and these host checks run the CocoIndex Code it
+installed.
+*/
+const liveInstallationEnvironment = { ...process.env, AUTODEV_HOME: path.join(homedir(), ".autodev") };
+
 const repository = realpathSync(path.resolve(import.meta.dirname, "../.."));
 
 /**
@@ -304,12 +311,12 @@ test(
         skip:
             process.platform !== "darwin" ||
             !existsSync("/usr/bin/sandbox-exec") ||
-            !resolveCocoIndexBinary(process.env) ||
+            !resolveCocoIndexBinary(liveInstallationEnvironment) ||
             !existsSync(cocoIndexGlobalSettingsPath) ||
             !existsSync(huggingfaceCachePath)
     },
     async () => {
-        const cccBinary = resolveCocoIndexBinary(process.env)!;
+        const cccBinary = resolveCocoIndexBinary(liveInstallationEnvironment)!;
         const userHome = homedir();
         const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-cross-ws-");
         const root = realpathSync(mkdtempSync(temporaryDirectory));
@@ -367,7 +374,8 @@ test(
                 gatewayEnv: {
                     HOME: home,
                     CODEX_HOME: codexHome,
-                    PATH: [path.dirname(process.execPath), path.dirname(cccBinary), process.env.PATH ?? "/usr/bin:/bin"].join(":"),
+                    PATH: [path.dirname(process.execPath), process.env.PATH ?? "/usr/bin:/bin"].join(":"),
+                    AUTODEV_COCOINDEX_BIN: cccBinary,
                     AUTODEV_REPO_ROOT: repository,
                     AUTODEV_NODE_BIN: process.execPath,
                     HF_HUB_OFFLINE: "1",

@@ -29,19 +29,19 @@ Prefer it over repeated step-by-step LSP or file traversal when the question is 
 
 **Ownership.** The dependency owns parsing, extraction, the graph and its queries. AutoDev owns everything around them:
 
-| Concern | Owner |
-| --- | --- |
-| Workspace admission | `CodeGraphService` refuses the home directory, its ancestors and the filesystem root; the gateway admits the workspace per role grant as for every workspace-dependent server |
-| Path confinement | `file_dependencies` resolves `file` inside the admitted root and refuses anything outside it; workspace-control nominates the path; symlinks that leave the root are excluded by the library |
-| Configuration | `useConfig: false`: a repository's own `codegraph.config.json` can neither widen discovery nor break loading |
-| Cache location | `<AutoDev state>/code-graph/<sha256(physical workspace path)>`, mode 0700, never inside a repository; the Seatbelt profile allows writes there and nowhere else, with no network |
-| Concurrency | one exclusive directory lease per workspace cache per process; a second AutoDev process is told to query through the shared gateway instead of racing the writer |
-| Lifecycle and bounds | one engine `worker_threads` Worker per gateway (`resourceLimits.maxOldGenerationSizeMb` 4096), so builds never block the gateway's event loop and memory exhaustion stops only the engine; at most two workspaces loaded, least recently used evicted (its disk cache stays warm) |
-| Deadlines and cancellation | a call waits 30 s, then answers with indexing progress while the build continues; MCP cancellation ends the wait |
-| Recovery | a stopped engine fails its waiting calls with the cause and the next call restarts it from the disk caches; an unreadable cache is deleted and rebuilt once; a failed build is retried after 30 s, not on every call |
-| Readiness | a loaded, published snapshot, never the existence of a cache; `graph_status` reports `not_built`, `indexing`, `ready`, `refreshing` or `failed`, with file count, parser coverage, build time, progress, pending changed files and the last failure |
-| Freshness | every query checks the working tree (`freshness.policy: "check"`); a change starts an incremental refresh and the answer comes from the previous snapshot labelled `stale` with the changed files, until the refresh publishes |
-| MCP exposure | the gateway and install preflight serve `code-graph` in-process through `connectCodeGraphInMemoryBackend`, like `commands`; standalone clients launch `runtime/src/mcp/code-graph-main.ts` from the installed source tree through `run-autodev-mcp.sh`. Every tool is read-only (`readOnlyHint`, no open world) |
+| Concern                    | Owner                                                                                                                                                                                                                                                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace admission        | `CodeGraphService` refuses the home directory, its ancestors and the filesystem root; the gateway admits the workspace per role grant as for every workspace-dependent server                                                                                                                                   |
+| Path confinement           | `file_dependencies` resolves `file` inside the admitted root and refuses anything outside it; workspace-control nominates the path; symlinks that leave the root are excluded by the library                                                                                                                    |
+| Configuration              | `useConfig: false`: a repository's own `codegraph.config.json` can neither widen discovery nor break loading                                                                                                                                                                                                    |
+| Cache location             | `<AutoDev state>/code-graph/<sha256(physical workspace path)>`, mode 0700, never inside a repository; the Seatbelt profile allows writes there and nowhere else, with no network                                                                                                                                |
+| Concurrency                | one exclusive directory lease per workspace cache per process; a second AutoDev process is told to query through the shared gateway instead of racing the writer                                                                                                                                                |
+| Lifecycle and bounds       | one engine `worker_threads` Worker per gateway (`resourceLimits.maxOldGenerationSizeMb` 4096), so builds never block the gateway's event loop and memory exhaustion stops only the engine; at most two workspaces loaded, least recently used evicted (its disk cache stays warm)                               |
+| Deadlines and cancellation | a call waits 30 s, then answers with indexing progress while the build continues; MCP cancellation ends the wait                                                                                                                                                                                                |
+| Recovery                   | a stopped engine fails its waiting calls with the cause and the next call restarts it from the disk caches; an unreadable cache is deleted and rebuilt once; a failed build is retried after 30 s, not on every call                                                                                            |
+| Readiness                  | a loaded, published snapshot, never the existence of a cache; `graph_status` reports `not_built`, `indexing`, `ready`, `refreshing` or `failed`, with file count, parser coverage, build time, progress, pending changed files and the last failure                                                             |
+| Freshness                  | every query checks the working tree (`freshness.policy: "check"`); a change starts an incremental refresh and the answer comes from the previous snapshot labelled `stale` with the changed files, until the refresh publishes                                                                                  |
+| MCP exposure               | the gateway and install preflight serve `code-graph` in-process through `connectCodeGraphInMemoryBackend`, like `commands`; standalone clients launch `runtime/src/mcp/code-graph-main.ts` from the installed source tree through `run-autodev-mcp.sh`. Every tool is read-only (`readOnlyHint`, no open world) |
 
 Indexing is never an agent action: there is no index, delete or job tool, and the first query or `graph_status` call starts the build.
 
@@ -51,13 +51,13 @@ Indexing is never an agent action: there is no index, delete or job tool, and th
 
 **Selection evidence (2026-12-16).** Candidates were run against the same checkout and known-caller ground truth:
 
-| Candidate | Result | Decision |
-| --- | --- | --- |
-| `@lzehrung/codegraph-core` 3.7.0 | Programmatic API; incremental, persistent, out-of-repo cache; native prebuilt parsers; no telemetry | **Selected** |
-| `@colbymchenry/codegraph` 1.6.7 | Accurate (also attributed the test caller); 36 s cold, 1.6 GB; fast incremental sync | Rejected: its database always lives inside the repository (`<root>/.codegraph`), and it ships a 295 MB per-platform bundle with its own Node runtime |
-| `@ataraxy-labs/sem` 0.30.1 | Fast (3.2 s cold) and accurate | Rejected: a Rust CLI/MCP binary with no Node API, so it needs a subprocess; its postinstall downloads the binary (checksums from the same release); telemetry and cloud features need opt-out switches; it follows arbitrary caller-supplied repository paths and reads a parent repository from a nested workspace; no win-arm64 or musl builds |
-| `@sdsrs/code-graph`, `ts-graph-mcp`, `codegraph-mcp`, MindGraph | Not benchmarked | Rejected on inspection: a binary MCP server, TypeScript-only with a heavy model dependency, not published to npm, or unrelated |
-| CodeGraphContext 0.6.13 (previous) | pipx/Python with FalkorDB, patched in place | Removed |
+| Candidate                                                       | Result                                                                                              | Decision                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@lzehrung/codegraph-core` 3.7.0                                | Programmatic API; incremental, persistent, out-of-repo cache; native prebuilt parsers; no telemetry | **Selected**                                                                                                                                                                                                                                                                                                                                     |
+| `@colbymchenry/codegraph` 1.6.7                                 | Accurate (also attributed the test caller); 36 s cold, 1.6 GB; fast incremental sync                | Rejected: its database always lives inside the repository (`<root>/.codegraph`), and it ships a 295 MB per-platform bundle with its own Node runtime                                                                                                                                                                                             |
+| `@ataraxy-labs/sem` 0.30.1                                      | Fast (3.2 s cold) and accurate                                                                      | Rejected: a Rust CLI/MCP binary with no Node API, so it needs a subprocess; its postinstall downloads the binary (checksums from the same release); telemetry and cloud features need opt-out switches; it follows arbitrary caller-supplied repository paths and reads a parent repository from a nested workspace; no win-arm64 or musl builds |
+| `@sdsrs/code-graph`, `ts-graph-mcp`, `codegraph-mcp`, MindGraph | Not benchmarked                                                                                     | Rejected on inspection: a binary MCP server, TypeScript-only with a heavy model dependency, not published to npm, or unrelated                                                                                                                                                                                                                   |
+| CodeGraphContext 0.6.13 (previous)                              | pipx/Python with FalkorDB, patched in place                                                         | Removed                                                                                                                                                                                                                                                                                                                                          |
 
 sem was audited before rejection: no AutoDev code, configuration, hook, test or install path used it. The sem-style summaries in some auto-commit messages come from tooling outside this repository, so there was no commit-description requirement to replace; the user-level sem install is the user's and is not touched by AutoDev.
 
@@ -80,6 +80,8 @@ Examples:
 - “Where does intervention-phase dimming happen?”
 
 Use semantic search to identify likely anchors, then inspect the relevant source or use available structural or language-aware analysis as needed rather than repeatedly searching.
+
+**Provisioning and alternatives (2026-12-18).** CCC is retained as an isolated Python process boundary, provisioned reproducibly: the installer's pinned uv syncs the Runtime-owned, hash-locked project `runtime/src/shared/cocoindex-code/` into `$AUTODEV_HOME/tools/cocoindex-code/<uv.lock digest>/` on a uv-managed CPython, with no host Python, pipx or Homebrew (see [local setup](local-setup.md)). An embeddable Node replacement was benchmarked on this repository and not adopted; the measurements are in the [external executables record](autodev-console-target-state.md#dependency-ownership-and-maintainability).
 
 ### LSP MCP — precise language semantics
 
@@ -128,14 +130,14 @@ LSP      → "What exactly does the language/compiler know here?"
 
 Select by information intent rather than imposing a fixed dependency order:
 
-| Need | Suitable capability |
-| --- | --- |
-| Exact filenames, globs, directories, unindexed paths | Deterministic filesystem discovery |
-| Unknown implementation or behavior | Semantic search; targeted text/source discovery if unavailable |
-| Callers, imports, dependencies, blast radius | Structural analysis; language-aware queries or targeted source inspection if unavailable |
-| Exact definitions, references, types, diagnostics | Language-aware analysis; targeted source and build/compiler evidence as appropriate |
-| Literal strings, configuration, documentation | Text search and direct reads |
-| Confirm implementation details | Targeted source inspection |
+| Need                                                 | Suitable capability                                                                      |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Exact filenames, globs, directories, unindexed paths | Deterministic filesystem discovery                                                       |
+| Unknown implementation or behavior                   | Semantic search; targeted text/source discovery if unavailable                           |
+| Callers, imports, dependencies, blast radius         | Structural analysis; language-aware queries or targeted source inspection if unavailable |
+| Exact definitions, references, types, diagnostics    | Language-aware analysis; targeted source and build/compiler evidence as appropriate      |
+| Literal strings, configuration, documentation        | Text search and direct reads                                                             |
+| Confirm implementation details                       | Targeted source inspection                                                               |
 
 Skip discovery steps whose answers are already known. Verify index coverage and freshness when relying on indexed results. Use the available appropriate validation capability after changes. Do not query multiple tools for the same fact merely to increase confidence.
 
@@ -143,20 +145,20 @@ Skip discovery steps whose answers are already known. Verify index coverage and 
 
 Inspect the **actual installed/current versions and exposed MCP schemas** before disabling or hiding anything. The ownership below is the target hypothesis and must be verified against the real tools.
 
-| Capability                         | Preferred owner | Overlap                                                     |
-| ---------------------------------- | --------------- | ----------------------------------------------------------- |
-| Natural-language/concept discovery | **CCC**         | LSP workspace/symbol search                                 |
+| Capability                         | Preferred owner | Overlap                                                       |
+| ---------------------------------- | --------------- | ------------------------------------------------------------- |
+| Natural-language/concept discovery | **CCC**         | LSP workspace/symbol search                                   |
 | Known-symbol lookup                | **LSP**         | code-graph `find_symbols` (returns handles for graph queries) |
-| Exact definitions                  | **LSP**         | source search                                               |
-| Exact references                   | **LSP**         | code-graph callers/importers are related but not equivalent |
-| Callers/callees                    | **code-graph**  | LSP call hierarchy                                          |
-| Transitive callers/callees         | **code-graph**  | repeated LSP call-hierarchy traversal                       |
-| Module/dependency graph            | **code-graph**  | LSP imports/related-files                                   |
-| Importers (blast radius)           | **code-graph**  | LSP reference/import tooling                                |
-| Exact type/signature/hover         | **LSP**         | none                                                        |
-| Implementations/type semantics     | **LSP**         | none                                                        |
-| Diagnostics/refactoring            | **LSP**         | none                                                        |
-| Semantic similarity search         | **CCC**         | none                                                        |
+| Exact definitions                  | **LSP**         | source search                                                 |
+| Exact references                   | **LSP**         | code-graph callers/importers are related but not equivalent   |
+| Callers/callees                    | **code-graph**  | LSP call hierarchy                                            |
+| Transitive callers/callees         | **code-graph**  | repeated LSP call-hierarchy traversal                         |
+| Module/dependency graph            | **code-graph**  | LSP imports/related-files                                     |
+| Importers (blast radius)           | **code-graph**  | LSP reference/import tooling                                  |
+| Exact type/signature/hover         | **LSP**         | none                                                          |
+| Implementations/type semantics     | **LSP**         | none                                                          |
+| Diagnostics/refactoring            | **LSP**         | none                                                          |
+| Semantic similarity search         | **CCC**         | none                                                          |
 
 Important distinctions:
 

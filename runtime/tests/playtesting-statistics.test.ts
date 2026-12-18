@@ -20,7 +20,7 @@ the deterministic branches without paying the 100,000-resample cost.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -34,6 +34,15 @@ import {
     resolvePlaytestStatEnvironment,
     RuntimePlaytestStatAnalysis
 } from "@simulatorlife/autodev-runtime/playtesting/statistics";
+import { resolvePinnedReleaseBinary, UV_RELEASE } from "@simulatorlife/autodev-runtime/shared/executables";
+
+/**
+The pinned uv of the live AutoDev installation. Host tests run the real worker
+with it; the test isolation module points `AUTODEV_HOME` away from that
+installation.
+*/
+const hostUvBinary = resolvePinnedReleaseBinary(UV_RELEASE, { ...process.env, AUTODEV_HOME: path.join(homedir(), ".autodev") });
+const hostAnalysisOptions = hostUvBinary ? { uvBinary: hostUvBinary } : {};
 
 const RUN_FIXTURE_FLAG = "RUN_PLAYTEST_STATISTICS_FIXTURE";
 
@@ -101,7 +110,7 @@ test("EXPECTED_LOCK_TAG carries the §4 pin order", () => {
 });
 
 test("[host] RuntimePlaytestStatAnalysis returns the locked SciPy exact preference interval", async () => {
-    const analysis = new RuntimePlaytestStatAnalysis();
+    const analysis = new RuntimePlaytestStatAnalysis(hostAnalysisOptions);
     const interval = await analysis.exactBinomialProportionInterval({
         successes: 7,
         trials: 10,
@@ -117,7 +126,7 @@ test("[host] RuntimePlaytestStatAnalysis returns the locked SciPy exact preferen
 });
 
 test("[host] SciPy exact interval flows through Core's frozen preference decision gates", async () => {
-    const analysis = new RuntimePlaytestStatAnalysis();
+    const analysis = new RuntimePlaytestStatAnalysis(hostAnalysisOptions);
     const plan = {
         analysisPlanRef: "synthetic-preference-analysis-v1",
         questionVersion: "synthetic-question-v1",
@@ -370,7 +379,7 @@ test(
         skip: !isFixtureGated() && "Set RUN_PLAYTEST_STATISTICS_FIXTURE=1 to exercise the full §4 fixture (~10s)."
     },
     async () => {
-        const analysis = new RuntimePlaytestStatAnalysis();
+        const analysis = new RuntimePlaytestStatAnalysis(hostAnalysisOptions);
         // The callback form preserves the element type as `number`;
         // `.fill()` on `Array.from({length})` would widen it to `unknown[]`,
         // which the PlaytestBootstrapInput contract cannot accept.
@@ -438,7 +447,7 @@ test(
 );
 
 test("RuntimePlaytestStatAnalysis exposes the on-disk environment fingerprint", () => {
-    const analysis = new RuntimePlaytestStatAnalysis();
+    const analysis = new RuntimePlaytestStatAnalysis(hostAnalysisOptions);
     const fingerprint = analysis.environmentFingerprint();
     assert.match(fingerprint, /^[a-f0-9]{64}$/u);
 });

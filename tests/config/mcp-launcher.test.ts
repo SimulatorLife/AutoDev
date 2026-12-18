@@ -20,7 +20,7 @@ import {
     resolveMcpWorkspace,
     runMcp
 } from "@simulatorlife/autodev-runtime/mcp";
-import { GITHUB_MCP_RELEASE, githubMcpInstallPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { cocoIndexInstallPath, GITHUB_MCP_RELEASE, pinnedReleaseInstallPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { MCP_SERVER_CODE_GRAPH } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -231,49 +231,32 @@ test("the MCP launcher hook runs a Playtesting run's server itself, never throug
     }
 });
 
-test("the launcher resolves installed tools from the home the server runs with", () => {
+test("the launcher resolves CocoIndex Code from the home the server runs with", () => {
     // Observed 2026-10-31: the Antigravity bridge runs its CLI under a temporary
     // HOME, so the launcher looked for `ccc` in a home that does not hold it and
-    // reported it as missing -- "AutoDev MCP binary is
-    // missing or not executable: /var/folders/.../user/.local/bin/ccc" -- while
-    // it was installed in the user's own home.
+    // reported it as missing while it was installed in the user's own home.
     const root = createIsolatedTemporaryDirectory("autodev-mcp-tool-home-");
     try {
-        const toolHome = join(root, "user");
-        const bin = join(toolHome, ".local", "bin");
-        mkdirSync(bin, { recursive: true });
-        writeFileSync(join(bin, "ccc"), "#!/usr/bin/env bash\nexit 0\n");
-        chmodSync(join(bin, "ccc"), 0o755);
-        const environment = {
-            HOME: toolHome,
-            PATH: "/usr/bin:/bin"
-        };
-        assert.deepEqual(resolveMcpCommand("cocoindex-code", environment), {
-            binary: join(bin, "ccc"),
-            args: ["mcp"],
-            pathPrepend: []
-        });
+        const environment = { HOME: join(root, "user"), PATH: "/usr/bin:/bin" };
+        const ccc = cocoIndexInstallPath(environment);
+        assert.ok(ccc.startsWith(join(root, "user", ".autodev", "tools", "cocoindex-code")));
+        mkdirSync(dirname(ccc), { recursive: true });
+        writeFileSync(ccc, "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+        assert.deepEqual(resolveMcpCommand("cocoindex-code", environment), { binary: ccc, args: ["mcp"], pathPrepend: [] });
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
 });
 
-test("a home with no install does not shadow the copy on PATH", () => {
-    // The CocoIndex resolution answered with `$HOME/.local/bin/ccc` without
-    // checking it, so under a home that holds no install it reported an
-    // installed tool as missing while a working copy sat on PATH.
+test("a ccc on PATH is never adopted in place of the hash-locked environment", () => {
     const root = createIsolatedTemporaryDirectory("autodev-mcp-ccc-path-");
     try {
         const bin = join(root, "bin");
         mkdirSync(bin, { recursive: true });
-        writeFileSync(join(bin, "ccc"), "#!/usr/bin/env bash\nexit 0\n");
-        chmodSync(join(bin, "ccc"), 0o755);
-        assert.deepEqual(
-            resolveMcpCommand("cocoindex-code", {
-                HOME: join(root, "isolated"),
-                PATH: bin
-            }),
-            { binary: join(bin, "ccc"), args: ["mcp"], pathPrepend: [] }
+        writeFileSync(join(bin, "ccc"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+        assert.throws(
+            () => resolveMcpCommand("cocoindex-code", { HOME: join(root, "isolated"), PATH: bin }),
+            /CocoIndex Code environment is missing; run the AutoDev installer or set AUTODEV_COCOINDEX_BIN/u
         );
     } finally {
         rmSync(root, { recursive: true, force: true });
@@ -712,7 +695,7 @@ test("the GitHub MCP server is the official binary, run over stdio with the gran
         assert.deepEqual(resolveMcpCommand("github", { AUTODEV_GITHUB_MCP_BIN: binary }), expected);
         const environment = { PATH: directory, AUTODEV_HOME: join(directory, "autodev") };
         assert.throws(() => resolveMcpCommand("github", environment), /GitHub MCP server is missing/u);
-        const installed = githubMcpInstallPath(environment);
+        const installed = pinnedReleaseInstallPath(GITHUB_MCP_RELEASE, environment);
         mkdirSync(dirname(installed), { recursive: true });
         fakeGitHubMcpServer(dirname(installed));
         assert.equal(installed, join(directory, "autodev", "tools", "github-mcp-server", GITHUB_MCP_RELEASE.version, "github-mcp-server"));

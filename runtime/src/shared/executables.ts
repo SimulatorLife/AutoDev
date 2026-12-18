@@ -434,6 +434,26 @@ export function resolvePlaywrightChromium(): string | null {
 }
 
 /**
+The uv settings every AutoDev Python environment runs with: CPython comes only
+from uv's managed builds, installed under `$AUTODEV_HOME/tools/python`, and
+user and project uv configuration files are ignored, so no host interpreter or
+operator setting changes what runs.
+*/
+export interface ManagedPythonEnvironment {
+    readonly UV_PYTHON_INSTALL_DIR: string;
+    readonly UV_PYTHON_PREFERENCE: "only-managed";
+    readonly UV_NO_CONFIG: "1";
+}
+
+export function managedPythonEnvironment(environment: NodeJS.ProcessEnv = process.env): ManagedPythonEnvironment {
+    return {
+        UV_PYTHON_INSTALL_DIR: path.join(autodevHome(environment), "tools", "python"),
+        UV_PYTHON_PREFERENCE: "only-managed",
+        UV_NO_CONFIG: "1"
+    };
+}
+
+/**
 The Runtime-owned Python project that pins CocoIndex Code: `pyproject.toml`
 declares the exact release and `uv.lock` the hash of every package in its
 closure.

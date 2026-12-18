@@ -92,6 +92,13 @@ import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
+/**
+The live AutoDev installation's environment: the test isolation module points
+`AUTODEV_HOME` away from it, and these host checks run the CocoIndex Code it
+installed.
+*/
+const liveInstallationEnvironment = { ...process.env, AUTODEV_HOME: path.join(homedir(), ".autodev") };
+
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const gatewayPoolCleanup = new WeakMap<ChildProcess, Promise<void>>();
 
@@ -2887,7 +2894,7 @@ test(
         writeFileSync(mainFile, 'import { formatGreeting } from "./greeter.ts";\nexport const banner = formatGreeting("AutoDev");\n');
         writeFileSync(brokenFile, 'export const brokenCount: number = "not-a-number";\n');
 
-        const cccBinary = resolveCocoIndexBinary(process.env);
+        const cccBinary = resolveCocoIndexBinary(liveInstallationEnvironment);
         const userHome = homedir();
         const userCccSettings = path.join(userHome, ".cocoindex_code", "global_settings.yml");
         const userHfCache = path.join(userHome, ".cache", "huggingface");
@@ -2947,18 +2954,13 @@ test(
                 (server) => externalMcpBackend(server, repository, workspace, process.execPath, home, codexHome)
             )
         );
-        const servicePath = [
-            path.dirname(process.execPath),
-            path.join(repository, "node_modules/.bin"),
-            ...(cccBinary ? [path.dirname(cccBinary)] : []),
-            process.env.PATH ?? "/usr/bin:/bin"
-        ].join(":");
-        const gatewayEnvironment = chatgptSupergatewayEnvironment(
-            { home, codexHome, repositoryRoot: repository },
-            workspace,
-            process.execPath,
-            servicePath
+        const servicePath = [path.dirname(process.execPath), path.join(repository, "node_modules/.bin"), process.env.PATH ?? "/usr/bin:/bin"].join(
+            ":"
         );
+        const gatewayEnvironment = {
+            ...chatgptSupergatewayEnvironment({ home, codexHome, repositoryRoot: repository }, workspace, process.execPath, servicePath),
+            ...(cccBinary && { AUTODEV_COCOINDEX_BIN: cccBinary })
+        };
         admitExternalConversation({
             home,
             codexHome,

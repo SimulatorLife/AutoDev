@@ -156,7 +156,7 @@ export function createCocoIndexDaemonSupervisor(
 
         const binary = resolveBinary(gatewayEnvironment);
         if (!binary) {
-            throw new Error("AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN");
+            throw new Error("AutoDev CocoIndex Code environment is missing; run the AutoDev installer or set AUTODEV_COCOINDEX_BIN");
         }
 
         mkdirSync(runtimeDirectory, { recursive: true });

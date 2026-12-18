@@ -6,8 +6,22 @@
 name = "autodev-cocoindex-code"
 version = "0.1.0"
 requires-python = "==3.13.*"
-dependencies = ["cocoindex-code[full]==0.2.41"]
+dependencies = [
+    "cocoindex-code[full]==0.2.41",
+    # Declared directly only so that Linux takes it from PyTorch's CPU index:
+    # CocoIndex Code embeds with small local models on the CPU, and the PyPI
+    # Linux wheels pull several GB of CUDA libraries it never uses.
+    "torch",
+]
 
 [tool.uv]
 managed = true
 package = false
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
