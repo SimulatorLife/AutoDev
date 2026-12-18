@@ -439,6 +439,7 @@ declares the exact release and `uv.lock` the hash of every package in its
 closure.
 */
 export const COCOINDEX_PROJECT_DIRECTORY = path.join(import.meta.dirname, "cocoindex-code");
+const PINNED_COCOINDEX_VERSION_PATTERN = /"cocoindex-code\[full\]==([^"]+)"/u;
 
 /**
 The CocoIndex Code release `pyproject.toml` pins, read from its exact
@@ -446,7 +447,7 @@ The CocoIndex Code release `pyproject.toml` pins, read from its exact
 */
 export function pinnedCocoIndexVersion(): string {
     const manifest = readFileSync(path.join(COCOINDEX_PROJECT_DIRECTORY, "pyproject.toml"), "utf8");
-    const version = /"cocoindex-code\[full\]==([^"]+)"/u.exec(manifest)?.[1];
+    const version = PINNED_COCOINDEX_VERSION_PATTERN.exec(manifest)?.[1];
     if (!version) throw new Error("CocoIndex Code pyproject.toml declares no exact cocoindex-code[full] release");
     return version;
 }

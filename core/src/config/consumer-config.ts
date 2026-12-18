@@ -65,6 +65,7 @@ export const RUNTIME_LANGUAGE_SERVER_IDS = ["typescript", "python"] as const;
 
 export const LANGUAGE_SERVER_ID_PATTERN = /^[a-z][a-z0-9-]*$/u;
 const FILE_EXTENSION_PATTERN = /^\.[^\s/\\.][^\s/\\]*$/u;
+const LANGUAGE_SERVER_COMMAND_PATH_SEPARATOR_PATTERN = /[/\\]/u;
 const NON_EMPTY_STRINGS = z.array(z.string().trim().min(1)).min(1).readonly();
 
 /**
@@ -88,7 +89,7 @@ export const consumerLanguageServerSchema = z
             .trim()
             .min(1)
             .refine(
-                (command) => command.startsWith("/") || !/[/\\]/u.test(command),
+                (command) => command.startsWith("/") || !LANGUAGE_SERVER_COMMAND_PATH_SEPARATOR_PATTERN.test(command),
                 "Language server command must be a bare executable name or an absolute path."
             ),
         args: z.array(z.string()).readonly(),
