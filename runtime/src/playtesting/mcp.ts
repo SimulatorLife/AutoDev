@@ -1347,6 +1347,38 @@ const findingsOptionsSchema = z.strictObject({
         .optional(),
     limit: z.coerce.number().int().min(1).max(500).default(50)
 });
+type PlaytestFindingQuery = Parameters<PlaytestingRepositoryOps["listFindings"]>[0];
+type PlaytestFindingListOptions = {
+    readonly severity?: PlaytestFindingQuery["severity"] | undefined;
+    readonly status?: PlaytestFindingQuery["status"] | undefined;
+    readonly verificationStage?: PlaytestFindingQuery["verificationStage"] | undefined;
+    readonly evidenceStatus?: PlaytestFindingQuery["evidenceStatus"] | undefined;
+    readonly findingId?: PlaytestFindingQuery["findingId"] | undefined;
+    readonly limit: number;
+    readonly cursor?: string | undefined;
+};
+
+function listPlaytestFindings(
+    repository: PlaytestingRepositoryOps,
+    workspaceId: string,
+    options: PlaytestFindingListOptions
+): ReturnType<PlaytestingRepositoryOps["listFindings"]> {
+    return repository.listFindings(
+        {
+            workspaceId,
+            ...(options.severity && { severity: options.severity }),
+            ...(options.status && { status: options.status }),
+            ...(options.verificationStage && { verificationStage: options.verificationStage }),
+            ...(options.evidenceStatus && { evidenceStatus: options.evidenceStatus }),
+            ...(options.findingId && { findingId: options.findingId })
+        },
+        {
+            limit: options.limit,
+            ...(options.cursor && { cursor: options.cursor })
+        }
+    );
+}
+
 const policyValidityOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     batchId: z.string().min(1).max(256)
@@ -2930,22 +2962,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     "Playtest data repository is not configured for listing findings."
                 );
 
-                const page = await playtestRepository.listFindings(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        ...(arguments_.severity && { severity: arguments_.severity }),
-                        ...(arguments_.status && { status: arguments_.status }),
-                        ...(arguments_.verificationStage && {
-                            verificationStage: arguments_.verificationStage
-                        }),
-                        ...(arguments_.evidenceStatus && { evidenceStatus: arguments_.evidenceStatus }),
-                        ...(arguments_.findingId && { findingId: arguments_.findingId })
-                    },
-                    {
-                        limit: arguments_.limit,
-                        ...(arguments_.cursor && { cursor: arguments_.cursor })
-                    }
-                );
+                const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
 
                 return playtestingPageEnvelope("findings", targetWorkspaceId, page);
             })
@@ -2984,20 +3001,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     configuredReporting: capabilities.configuredIssueReporting,
                     approvedReporting: capabilities.issueReporting
                 };
-                const page = await playtestRepository.listFindings(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        ...(arguments_.severity && { severity: arguments_.severity }),
-                        ...(arguments_.status && { status: arguments_.status }),
-                        ...(arguments_.verificationStage && {
-                            verificationStage: arguments_.verificationStage
-                        })
-                    },
-                    {
-                        limit: arguments_.limit,
-                        ...(arguments_.cursor && { cursor: arguments_.cursor })
-                    }
-                );
+                const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
                 const drafts: readonly PlaytestIssueDraft[] = buildPlaytestIssueDrafts({
                     ...gates,
                     findings: page.rows
@@ -3100,20 +3104,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     "Playtest data repository is not configured for triage."
                 );
                 const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                const page = await playtestRepository.listFindings(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        ...(arguments_.severity && { severity: arguments_.severity }),
-                        ...(arguments_.status && { status: arguments_.status }),
-                        ...(arguments_.verificationStage && {
-                            verificationStage: arguments_.verificationStage
-                        })
-                    },
-                    {
-                        limit: arguments_.limit,
-                        ...(arguments_.cursor && { cursor: arguments_.cursor })
-                    }
-                );
+                const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
                 const overrides = arguments_.overrides ?? [];
                 const ranked = triagePlaytestFindings(page.rows, overrides);
                 const examined = new Set(page.rows.map((finding) => finding.findingId));

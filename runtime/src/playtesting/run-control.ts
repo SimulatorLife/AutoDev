@@ -5089,6 +5089,35 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         return startReceiptForRegisteredRun(run, active?.phase ?? completed?.status.status ?? "running");
     }
 
+    async function startWithLaunchIntent(input: {
+        readonly workspaceId: string;
+        readonly actorId: string;
+        readonly request: PlaytestLaunchRequest;
+        readonly assignmentCount: number;
+        readonly repository: PlaytestingRepositoryOps;
+        readonly intentRepository: PlaytestLaunchIntentRepository;
+        readonly execute: (intent: PlaytestLaunchIntent) => Parameters<typeof startRegisteredRun>[1];
+    }): Promise<PlaytestRunStartReceipt> {
+        const intent = await reserveLaunchIntent({
+            repository: input.intentRepository,
+            workspaceId: input.workspaceId,
+            actorId: input.actorId,
+            request: input.request,
+            assignmentCount: input.assignmentCount
+        });
+        const alreadyPersisted = await input.repository.getBatch(input.workspaceId, intent.batchId);
+        if (alreadyPersisted) {
+            return startReceiptForPersistedBatch({
+                repository: input.repository,
+                workspaceId: input.workspaceId,
+                batch: alreadyPersisted,
+                activeRun: activeRuns.get(alreadyPersisted.batchId),
+                assignmentQueue
+            });
+        }
+        return startRegisteredRun(input.workspaceId, input.execute(intent));
+    }
+
     const pruneAnalystReviewHistory = (): void => {
         while (analystReviewRuns.size > MAX_RETAINED_ANALYST_RUNS) {
             const oldestTerminal = analystReviewRuns.keys().find((analysisId) => !activeAnalystRuns.has(analysisId));
@@ -5355,43 +5384,32 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                     }
                     assertVisualLaunchLimitsWithinApprovedTarget(parsed.limits, target.limits);
                     const artifacts = artifactStoreForWorkspace(targetWorkspaceId);
-                    const intent = await reserveLaunchIntent({
-                        repository: intentRepository,
+                    return startWithLaunchIntent({
                         workspaceId: targetWorkspaceId,
                         actorId: session.actor,
                         request: parsed,
-                        assignmentCount
+                        assignmentCount,
+                        repository,
+                        intentRepository,
+                        execute: (intent) => (onRegistered) =>
+                            executeApprovedVisualBatch({
+                                session,
+                                workspaceId: targetWorkspaceId,
+                                target,
+                                request: parsed,
+                                requestedBatchId: intent.batchId,
+                                createdAt: intent.createdAt,
+                                artifacts,
+                                repository,
+                                visualTargetRepository,
+                                readWorkspaceCatalog,
+                                activeRuns,
+                                assignmentQueue,
+                                openVisualDriver: options.openVisualDriver ?? ((driverOptions) => PlaytestVisualBrowserDriver.open(driverOptions)),
+                                createVisualPolicy,
+                                onRegistered
+                            })
                     });
-                    const alreadyPersisted = await repository.getBatch(targetWorkspaceId, intent.batchId);
-                    if (alreadyPersisted) {
-                        return startReceiptForPersistedBatch({
-                            repository,
-                            workspaceId: targetWorkspaceId,
-                            batch: alreadyPersisted,
-                            activeRun: activeRuns.get(alreadyPersisted.batchId),
-                            assignmentQueue
-                        });
-                    }
-
-                    return startRegisteredRun(targetWorkspaceId, (onRegistered) =>
-                        executeApprovedVisualBatch({
-                            session,
-                            workspaceId: targetWorkspaceId,
-                            target,
-                            request: parsed,
-                            requestedBatchId: intent.batchId,
-                            createdAt: intent.createdAt,
-                            artifacts,
-                            repository,
-                            visualTargetRepository,
-                            readWorkspaceCatalog,
-                            activeRuns,
-                            assignmentQueue,
-                            openVisualDriver: options.openVisualDriver ?? ((driverOptions) => PlaytestVisualBrowserDriver.open(driverOptions)),
-                            createVisualPolicy,
-                            onRegistered
-                        })
-                    );
                 }
 
                 const approval = activeRunApproval(approvalRepository, targetWorkspaceId);
@@ -5416,45 +5434,34 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                     assignments = parsed.operation.assignments;
                 }
 
-                const intent = await reserveLaunchIntent({
-                    repository: intentRepository,
+                return startWithLaunchIntent({
                     workspaceId: targetWorkspaceId,
                     actorId: session.actor,
                     request: parsed,
-                    assignmentCount
+                    assignmentCount,
+                    repository,
+                    intentRepository,
+                    execute: (intent) => (onRegistered) =>
+                        executeApprovedBatch({
+                            session,
+                            workspaceId: targetWorkspaceId,
+                            approval,
+                            requestedBatchId: intent.batchId,
+                            createdAt: intent.createdAt,
+                            assignments,
+                            branchPlan,
+                            prepared,
+                            artifacts,
+                            repository,
+                            approvalRepository: approvalRepository!,
+                            readWorkspaceCatalog,
+                            launchSandbox: launchSandboxHandler ?? launchPlaytestSandbox,
+                            runEpisode: runEpisodeHandler,
+                            activeRuns,
+                            assignmentQueue,
+                            onRegistered
+                        })
                 });
-                const alreadyPersisted = await repository.getBatch(targetWorkspaceId, intent.batchId);
-                if (alreadyPersisted) {
-                    return startReceiptForPersistedBatch({
-                        repository,
-                        workspaceId: targetWorkspaceId,
-                        batch: alreadyPersisted,
-                        activeRun: activeRuns.get(alreadyPersisted.batchId),
-                        assignmentQueue
-                    });
-                }
-
-                return startRegisteredRun(targetWorkspaceId, (onRegistered) =>
-                    executeApprovedBatch({
-                        session,
-                        workspaceId: targetWorkspaceId,
-                        approval,
-                        requestedBatchId: intent.batchId,
-                        createdAt: intent.createdAt,
-                        assignments,
-                        branchPlan,
-                        prepared,
-                        artifacts,
-                        repository,
-                        approvalRepository: approvalRepository!,
-                        readWorkspaceCatalog,
-                        launchSandbox: launchSandboxHandler ?? launchPlaytestSandbox,
-                        runEpisode: runEpisodeHandler,
-                        activeRuns,
-                        assignmentQueue,
-                        onRegistered
-                    })
-                );
             });
         },
         async lookupRunByRequest(session, workspaceId, requestId) {

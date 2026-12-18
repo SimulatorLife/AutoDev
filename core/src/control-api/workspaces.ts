@@ -117,6 +117,11 @@ export const workspaceCatalogUpdateInputSchema = z
         message: "A workspace update requires a revision and at least one of enablement, base branch or role scope."
     });
 
+const workspaceProfileSchema = z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]*$/u);
+
 const workspaceCatalogEntryShape = {
     id: z
         .string()
@@ -135,16 +140,8 @@ const workspaceCatalogEntryShape = {
         }),
     kind: z.enum(["github", "local"]).optional(),
     localPath: z.string().trim().min(1).optional(),
-    commandProfile: z
-        .string()
-        .trim()
-        .regex(/^[a-z0-9][a-z0-9-]*$/u)
-        .optional(),
-    validationProfile: z
-        .string()
-        .trim()
-        .regex(/^[a-z0-9][a-z0-9-]*$/u)
-        .optional(),
+    commandProfile: workspaceProfileSchema.optional(),
+    validationProfile: workspaceProfileSchema.optional(),
     visibility: z.enum(["public", "private", "local"]).optional()
 } as const;
 
@@ -162,16 +159,8 @@ export const workspaceCatalogEntrySchema = z
         agentRoles: z.array(z.string().trim().min(1)).readonly().nullable(),
         kind: z.enum(["github", "local"]).optional(),
         localPath: z.string().trim().min(1).optional(),
-        commandProfile: z
-            .string()
-            .trim()
-            .regex(/^[a-z0-9][a-z0-9-]*$/u)
-            .optional(),
-        validationProfile: z
-            .string()
-            .trim()
-            .regex(/^[a-z0-9][a-z0-9-]*$/u)
-            .optional(),
+        commandProfile: workspaceProfileSchema.optional(),
+        validationProfile: workspaceProfileSchema.optional(),
         visibility: z.enum(["public", "private", "local"]).optional()
     })
     .strict()

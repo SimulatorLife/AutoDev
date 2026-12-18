@@ -26,6 +26,7 @@ import {
     type UsageMcpToolCallCount,
     type UsageMcpToolErrorCount,
     type UsageMetricsData,
+    type UsageProviderHopMetrics,
     type UsageProviderHopUnsupportedFilter,
     type UsageSessionBreakdown,
     type UsageSessionEvidence,
@@ -1695,22 +1696,6 @@ function agentLaunchMetrics(widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetRes
     };
 }
 
-/**
-The provider-hop evidence one Usage snapshot carries.
-*/
-interface ProviderHopMetrics {
-    readonly providerHops: number | null;
-    readonly providerHopRatePercent: number | null;
-    readonly providerHopsOverTime: readonly UsageTimeBucketCount[] | null;
-    readonly providerHopsByRoute: readonly UsageBreakdownCount[] | null;
-    readonly providerHopsByProvider: readonly UsageBreakdownCount[] | null;
-    readonly providerHopsByRole: readonly UsageBreakdownCount[] | null;
-    readonly providerHopsByWorkspace: readonly UsageBreakdownCount[] | null;
-    readonly providerHopsByReason: readonly UsageBreakdownCount[] | null;
-    readonly providerHopsUnsupportedFilters: readonly UsageProviderHopUnsupportedFilter[];
-    readonly providerHopsBreakdownsPartial: boolean;
-}
-
 const PROVIDER_HOP_BREAKDOWN_IDS: readonly UsageWidgetId[] = [
     "provider-hops-by-route",
     "provider-hops-by-provider",
@@ -1736,7 +1721,7 @@ function providerHopMetrics(
     selection: UsageFilterSelection,
     logicalRequests: number | null,
     isObserved: boolean
-): ProviderHopMetrics {
+): UsageProviderHopMetrics {
     const unsupportedFilters = providerHopUnsupportedFilters(selection);
     if (!isObserved || unsupportedFilters.length > 0) {
         return {

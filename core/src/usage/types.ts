@@ -414,7 +414,55 @@ export interface UsageUnobservedSignal {
 /**
 Historical request, pricing, reliability, skill, and MCP Usage evidence.
 */
-export interface UsageMetricsData {
+export interface UsageProviderHopMetrics {
+    /**
+  Provider hops: changes of the provider serving an agent/role.
+  
+  A hop is counted once per change and carries both providers and the reason
+  for the change, so the count answers "how often" and the breakdowns answer
+  "which way" and "why". Every value is null when the source did not observe
+  it: an empty aggregate is not a measured zero.
+  */
+    readonly providerHops: number | null;
+    /**
+  Source-confirmed provider hops per logical routed request, as a percent.
+  */
+    readonly providerHopRatePercent: number | null;
+    /**
+  Provider hops per time bucket.
+  */
+    readonly providerHopsOverTime: readonly UsageTimeBucketCount[] | null;
+    /**
+  Provider hops grouped by the provider pair the agent moved between.
+  */
+    readonly providerHopsByRoute: readonly UsageBreakdownCount[] | null;
+    /**
+  Provider hops grouped by the provider that now serves the agent.
+  */
+    readonly providerHopsByProvider: readonly UsageBreakdownCount[] | null;
+    /**
+  Provider hops grouped by the agent role that changed provider.
+  */
+    readonly providerHopsByRole: readonly UsageBreakdownCount[] | null;
+    /**
+  Provider hops grouped by workspace.
+  */
+    readonly providerHopsByWorkspace: readonly UsageBreakdownCount[] | null;
+    /**
+  Provider hops grouped by why the provider changed.
+  */
+    readonly providerHopsByReason: readonly UsageBreakdownCount[] | null;
+    /**
+  Filters the source does not record on a provider hop.
+  */
+    readonly providerHopsUnsupportedFilters: readonly UsageProviderHopUnsupportedFilter[];
+    /**
+  True when one or more bounded provider-hop breakdowns may be truncated.
+  */
+    readonly providerHopsBreakdownsPartial: boolean;
+}
+
+export interface UsageMetricsData extends UsageProviderHopMetrics {
     readonly logicalRequests: number | null;
     /**
   The observation signals the Runtime declares as unpublished, with the
@@ -514,51 +562,7 @@ export interface UsageMetricsData {
   */
     readonly contextCompactionsBreakdownsPartial: boolean;
     readonly gitChanges: UsageGitChangeMetrics;
-    /**
-  Provider hops: changes of the provider serving an agent/role.
-  
-  A hop is counted once per change and carries both providers and the reason
-  for the change, so the count answers "how often" and the breakdowns answer
-  "which way" and "why". Every value is null when the source did not observe
-  it: an empty aggregate is not a measured zero.
-  */
-    readonly providerHops: number | null;
-    /**
-  Source-confirmed provider hops per logical routed request, as a percent.
-  */
-    readonly providerHopRatePercent: number | null;
-    /**
-  Provider hops per time bucket.
-  */
-    readonly providerHopsOverTime: readonly UsageTimeBucketCount[] | null;
-    /**
-  Provider hops grouped by the provider pair the agent moved between.
-  */
-    readonly providerHopsByRoute: readonly UsageBreakdownCount[] | null;
-    /**
-  Provider hops grouped by the provider that now serves the agent.
-  */
-    readonly providerHopsByProvider: readonly UsageBreakdownCount[] | null;
-    /**
-  Provider hops grouped by the agent role that changed provider.
-  */
-    readonly providerHopsByRole: readonly UsageBreakdownCount[] | null;
-    /**
-  Provider hops grouped by workspace.
-  */
-    readonly providerHopsByWorkspace: readonly UsageBreakdownCount[] | null;
-    /**
-  Provider hops grouped by why the provider changed.
-  */
-    readonly providerHopsByReason: readonly UsageBreakdownCount[] | null;
-    /**
-  Filters the source does not record on a provider hop.
-  */
-    readonly providerHopsUnsupportedFilters: readonly UsageProviderHopUnsupportedFilter[];
-    /**
-  True when one or more bounded provider-hop breakdowns may be truncated.
-  */
-    readonly providerHopsBreakdownsPartial: boolean;
+
     readonly skillEventsByEvent: readonly { readonly event: string; readonly count: number }[] | null;
     readonly requestsByRole: readonly { readonly role: string; readonly count: number }[] | null;
     /**
