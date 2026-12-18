@@ -114,6 +114,7 @@ done
             assert.ok(statement, `${tableName} SQL statement should exist`);
             for (const column of metricExemplarColumns) assert.equal(statement.split(column).length - 1, 1, column);
             for (const column of metricHistogramMetadataColumns) assert.equal(statement.split(column).length - 1, 1, column);
+            assert.match(statement, /`AggregationTemporality` Int32 CODEC\(ZSTD\(1\)\),\s+INDEX idx_res_attr_key/u);
         }
         for (const statement of metricTables) assert.equal(statement.split(metricFlagsColumn).length - 1, 1, metricFlagsColumn);
     } finally {
