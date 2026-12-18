@@ -16,13 +16,7 @@ import { checkChatgptBrowserBridgeReadiness } from "../mcp/chatgpt-browser-turns
 import type { OpencliBrowserBridgeIncompatibility } from "../shared/opencli-bridge-readiness.ts";
 import { CHATGPT_TUNNEL_API_KEY_ENV, type ChatgptTunnelMode } from "./chatgpt-tunnel-install.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
-import {
-    installAntigravity,
-    installCocoIndex,
-    installGitHubMcpServer,
-    installPlaywrightChromium,
-    resolveDependencyOptions
-} from "./dependencies.ts";
+import { installAntigravity, installCocoIndex, installGitHubMcpServer, installPlaywrightChromium, resolveDependencyOptions } from "./dependencies.ts";
 import { materializeInstallation, runtimeModules } from "./install-materializer.ts";
 import {
     checkRequiredKeychainSecrets,
