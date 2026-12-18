@@ -50,6 +50,10 @@ async function chatgptAdapter(): Promise<{
     selectChatGPTModel: (page: unknown, model: string, options?: { readonly navigateToNew?: boolean }) => Promise<{ Status: string; Model: string }>;
     selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
     chatgptStoredPromptMatches: (storedText: unknown, submittedText: unknown) => boolean;
+    chatgptStoredPromptMismatch: (
+        storedText: unknown,
+        submittedText: unknown
+    ) => { storedLength: number; submittedLength: number; storedOffset: number; submittedOffset: number } | null;
     stripChatGPTAppReference: (text: unknown) => string;
 } | null> {
     let entry: string;
@@ -69,6 +73,10 @@ async function chatgptAdapter(): Promise<{
         ) => Promise<{ Status: string; Model: string }>;
         selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
         chatgptStoredPromptMatches: (storedText: unknown, submittedText: unknown) => boolean;
+        chatgptStoredPromptMismatch: (
+            storedText: unknown,
+            submittedText: unknown
+        ) => { storedLength: number; submittedLength: number; storedOffset: number; submittedOffset: number } | null;
         stripChatGPTAppReference: (text: unknown) => string;
     };
 }
@@ -122,7 +130,7 @@ test("the stored prompt is matched even when the site escapes what it renders as
     // stored reply belongs to a different prompt or turn".
     const adapter = await chatgptAdapter();
     if (adapter === null) return;
-    const { chatgptStoredPromptMatches, stripChatGPTAppReference } = adapter;
+    const { chatgptStoredPromptMatches, chatgptStoredPromptMismatch, stripChatGPTAppReference } = adapter;
 
     const role = "Make edits with the `filesystem` server's `edit_file` (or `write_file`).";
     assert.equal(
@@ -155,6 +163,12 @@ test("the stored prompt is matched even when the site escapes what it renders as
         false,
         "a different prompt is not this prompt"
     );
+    assert.deepEqual(
+        chatgptStoredPromptMismatch("hello, world", "hello world"),
+        { storedLength: 12, submittedLength: 11, storedOffset: 5, submittedOffset: 5 },
+        "mismatch evidence reports only lengths and offsets, never submitted prompt content"
+    );
+    assert.equal(chatgptStoredPromptMismatch("same", "same"), null);
     assert.equal(
         stripChatGPTAppReference("[$autodev](app://asdk_app_123)  the task"),
         "the task",
@@ -1320,7 +1334,10 @@ test("the stored reply must belong to the submitted prompt", async () => {
         () => Response.json(storedConversation(true, "Wrong reply", "A different prompt")),
         () => true
     );
-    await assert.rejects(utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 0.1), /different prompt or turn/u);
+    await assert.rejects(
+        utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 0.1),
+        /different prompt or turn \(stored prompt text differs \(stored_length=\d+, submitted_length=\d+, stored_offset=\d+, submitted_offset=\d+\)\)/u
+    );
 });
 
 test("the pnpm lock references the exact OpenCLI patch SHA256 in all three locations", () => {
