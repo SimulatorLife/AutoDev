@@ -31,14 +31,19 @@ const metricIndexes = [
     "INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1",
     "INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1"
 ];
-const metricValueExemplarColumns = [
-    "`Value` Float64 CODEC(ZSTD(1))",
-    "`Flags` UInt32 CODEC(ZSTD(1))",
+const metricValueColumns = ["`Value` Float64 CODEC(ZSTD(1))"];
+const metricFlagsColumn = "`Flags` UInt32 CODEC(ZSTD(1))";
+const metricExemplarColumns = [
     "`Exemplars.FilteredAttributes` Array(Map(LowCardinality(String), String)) CODEC(ZSTD(1))",
     "`Exemplars.TimeUnix` Array(DateTime64(9)) CODEC(ZSTD(1))",
     "`Exemplars.Value` Array(Float64) CODEC(ZSTD(1))",
     "`Exemplars.SpanId` Array(String) CODEC(ZSTD(1))",
     "`Exemplars.TraceId` Array(String) CODEC(ZSTD(1))"
+];
+const metricHistogramMetadataColumns = [
+    "`Min` Float64 CODEC(ZSTD(1))",
+    "`Max` Float64 CODEC(ZSTD(1))",
+    "`AggregationTemporality` Int32 CODEC(ZSTD(1))"
 ];
 const metricTableOptions = [
     "ENGINE = MergeTree",
@@ -101,8 +106,16 @@ done
         for (const tableName of ["otel_metrics_gauge", "otel_metrics_sum"]) {
             const statement = metricTables.find((metricTable) => metricTable.includes(`CREATE TABLE IF NOT EXISTS ${tableName}`));
             assert.ok(statement, `${tableName} SQL statement should exist`);
-            for (const column of metricValueExemplarColumns) assert.equal(statement.split(column).length - 1, 1, column);
+            for (const column of metricValueColumns) assert.equal(statement.split(column).length - 1, 1, column);
+            for (const column of metricExemplarColumns) assert.equal(statement.split(column).length - 1, 1, column);
         }
+        for (const tableName of ["otel_metrics_histogram", "otel_metrics_exponential_histogram"]) {
+            const statement = metricTables.find((metricTable) => metricTable.includes(`CREATE TABLE IF NOT EXISTS ${tableName}`));
+            assert.ok(statement, `${tableName} SQL statement should exist`);
+            for (const column of metricExemplarColumns) assert.equal(statement.split(column).length - 1, 1, column);
+            for (const column of metricHistogramMetadataColumns) assert.equal(statement.split(column).length - 1, 1, column);
+        }
+        for (const statement of metricTables) assert.equal(statement.split(metricFlagsColumn).length - 1, 1, metricFlagsColumn);
     } finally {
         rmSync(temporary, { recursive: true, force: true });
     }
