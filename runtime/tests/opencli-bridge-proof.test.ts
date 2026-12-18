@@ -5,9 +5,13 @@ import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
+import { opencliBridgePatchFileName, pinnedOpencliVersion } from "../src/cli/opencli-version.ts";
+
 // Test the actual extension module from the pinned, self-contained upstream
 // patch, not a reimplementation of its proof receipt rules.
-const patch = readFileSync(new URL("../../patches/opencli-browser-bridge-v2.0.3.patch", import.meta.url), "utf8");
+const version = pinnedOpencliVersion(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+assert.ok(version);
+const patch = readFileSync(new URL(`../../${opencliBridgePatchFileName(version)}`, import.meta.url), "utf8");
 const marker = "diff --git a/extension/src/enrollment-proof.ts b/extension/src/enrollment-proof.ts\n";
 const modulePatch = patch.split(marker)[1];
 assert.ok(modulePatch);

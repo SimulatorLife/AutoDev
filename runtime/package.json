@@ -139,7 +139,7 @@
         "@anthropic-ai/claude-code": "2.1.346",
         "@ganglion/xacpx": "0.24.10",
         "@github/copilot": "1.0.125",
-        "@jackwener/opencli": "2.0.3",
+        "@jackwener/opencli": "2.1.0",
         "@letta-ai/trajectory": "^0.5.0",
         "@lzehrung/codegraph-core": "3.7.0",
         "@minimax-ai/code": "0.8.8",

@@ -414,7 +414,7 @@ the new ownership.
    `opencli.ts`, which is per account and so unaffected by the browser
    change.
 5. Session longevity: how often each site signs the dedicated profile out.
-6. Whether the AutoDev opencli patch (`patches/@jackwener__opencli@2.0.3.patch`)
+6. Whether the AutoDev opencli patch (`patches/@jackwener__opencli@2.1.0.patch`)
    relies on anything the Browser Bridge provides that `CDPPage` does not:
    `tabs()`/`selectTab()` are no-ops in CDP mode, and network capture and
    native input go through different code paths.

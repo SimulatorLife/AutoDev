@@ -16,7 +16,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { commandFailureMessage, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
-import { pinnedOpencliVersion } from "./opencli-version.ts";
+import { opencliBridgePatchFileName, pinnedOpencliVersion } from "./opencli-version.ts";
 
 const UPSTREAM_COMMIT = /^# Upstream commit: ([a-f0-9]{40})$/mu;
 const PNPM_PIN = /^pnpm@12\.\d+\.\d+$/u;
@@ -25,7 +25,7 @@ const MANIFEST_FILE = "package.json";
 export function opencliBridgeSource(repositoryRoot: string) {
     const version = pinnedOpencliVersion(readFileSync(path.join(repositoryRoot, "runtime/package.json"), "utf8"));
     if (!version) throw new Error("The Runtime must pin an exact OpenCLI version.");
-    const patchFile = path.join(repositoryRoot, "patches", `opencli-browser-bridge-v${version}.patch`);
+    const patchFile = path.join(repositoryRoot, opencliBridgePatchFileName(version));
     const patch = readFileSync(patchFile, "utf8");
     const commit = UPSTREAM_COMMIT.exec(patch)?.[1];
     if (!commit) throw new Error("The Browser Bridge patch must pin an immutable upstream source commit.");

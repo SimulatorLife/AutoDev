@@ -7,6 +7,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { opencliPatchFileName, opencliPatchKey, pinnedOpencliVersion } from "@simulatorlife/autodev-runtime/cli/opencli-version";
 import { geminiModelLimit, OpencliCommandError } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
 import { type Browser, chromium } from "playwright-core";
 
@@ -23,7 +24,7 @@ died with "file input is missing" (session
 way the prompt could reach the site.
 
 The adapter is upstream code, patched in this repository
-(patches/@jackwener__opencli@2.0.3.patch), so it is tested against the
+(patches/@jackwener__opencli@<version>.patch, named by opencliPatchFileName), so it is tested against the
 installed package: the test fails when the patch and the installed adapter
 have drifted apart.
 */
@@ -424,7 +425,7 @@ the CLI cannot name is a level it cannot select, and `--thinking` with a
 name the site does not use fails before the prompt is ever sent.
 
 The adapter is upstream code, patched in this repository
-(patches/@jackwener__opencli@2.0.3.patch), so it is tested against the
+(patches/@jackwener__opencli@<version>.patch, named by opencliPatchFileName), so it is tested against the
 installed package: the test fails when the patch and the installed adapter
 have drifted apart.
 */
@@ -1341,11 +1342,16 @@ test("the stored reply must belong to the submitted prompt", async () => {
 });
 
 test("the pnpm lock references the exact OpenCLI patch SHA256 in all three locations", () => {
-    const patch = readFileSync(fileURLToPath(new URL("../../patches/@jackwener__opencli@2.0.3.patch", import.meta.url)));
-    const lock = readFileSync(fileURLToPath(new URL("../../pnpm-lock.yaml", import.meta.url)), "utf8");
-    const digest = createHash("sha256").update(patch).digest("hex");
-    assert.ok(lock.includes("'@jackwener/opencli@2.0.3': " + digest), "the patchedDependencies entry must match the patch bytes");
-    const importerHashes = Array.from(lock.matchAll(/2\.0\.3\(patch_hash=([0-9a-f]{64})\)/gu), (match) => match[1]);
+    const repositoryFile = (file: string) => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)));
+    const version = pinnedOpencliVersion(repositoryFile("runtime/package.json").toString("utf8"));
+    assert.ok(version, "the Runtime pins an exact OpenCLI version");
+    const lock = repositoryFile("pnpm-lock.yaml").toString("utf8");
+    const digest = createHash("sha256")
+        .update(repositoryFile(opencliPatchFileName(version)))
+        .digest("hex");
+    assert.ok(lock.includes(`'${opencliPatchKey(version)}': ${digest}`), "the patchedDependencies entry must match the patch bytes");
+    const importerHash = new RegExp(String.raw`${RegExp.escape(`${version}(patch_hash=`)}([0-9a-f]{64})\)`, "gu");
+    const importerHashes = Array.from(lock.matchAll(importerHash), (match) => match[1]);
     assert.deepEqual(importerHashes, [digest, digest]);
 });
 

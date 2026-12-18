@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { buildOpencliBridge, opencliBridgeSource } from "../src/cli/opencli-bridge-build.ts";
+import { opencliBridgePatchFileName } from "../src/cli/opencli-version.ts";
 import type { runCommandSync } from "../src/shared/subprocess.ts";
 
 const COMMIT = "a".repeat(40);
@@ -20,7 +21,7 @@ function fixture(root: string, failStep?: string) {
     mkdirSync(path.join(repository, "patches"));
     writeFileSync(path.join(repository, "runtime/package.json"), JSON.stringify({ dependencies: { "@jackwener/opencli": VERSION } }));
     writeFileSync(path.join(repository, "package.json"), JSON.stringify({ packageManager: `pnpm@${PNPM}` }));
-    const patch = path.join(repository, "patches", `opencli-browser-bridge-v${VERSION}.patch`);
+    const patch = path.join(repository, opencliBridgePatchFileName(VERSION));
     writeFileSync(patch, `# Upstream commit: ${COMMIT}\ndiff --git fixture\n`);
     const calls: string[] = [];
     const run: typeof runCommandSync = (command, arguments_, options) => {

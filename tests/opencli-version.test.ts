@@ -7,6 +7,7 @@ import { describe, test, type TestContext } from "node:test";
 
 import {
     OPENCLI_PACKAGE,
+    opencliBridgePatchFileName,
     opencliPatchFileName,
     opencliPatchKey,
     opencliRepositoryDrift,
@@ -68,6 +69,7 @@ function consistentRepository(t: TestContext): string {
     );
     mkdirSync(path.join(directory, "patches"));
     writeFileSync(path.join(directory, opencliPatchFileName(OPENCLI_VERSION)), FIXTURE_PATCH);
+    writeFileSync(path.join(directory, opencliBridgePatchFileName(OPENCLI_VERSION)), FIXTURE_PATCH);
     writeFileSync(path.join(directory, "pnpm-lock.yaml"), lockfileWithPatchHash(createHash("sha256").update(FIXTURE_PATCH).digest("hex")));
     writeInstalledVersion(directory, OPENCLI_VERSION);
     return directory;
@@ -104,6 +106,15 @@ describe("the repository drift check", () => {
         assert.deepEqual(
             opencliRepositoryDrift(directory).map((entry) => [entry.file, entry.expected, entry.found]),
             [[opencliPatchFileName(OPENCLI_VERSION), "present", "missing"]]
+        );
+    });
+
+    test("a repository without the Browser Bridge patch file is drift", (t) => {
+        const directory = consistentRepository(t);
+        rmSync(path.join(directory, opencliBridgePatchFileName(OPENCLI_VERSION)));
+        assert.deepEqual(
+            opencliRepositoryDrift(directory).map((entry) => [entry.file, entry.expected, entry.found]),
+            [[opencliBridgePatchFileName(OPENCLI_VERSION), "present", "missing"]]
         );
     });
 

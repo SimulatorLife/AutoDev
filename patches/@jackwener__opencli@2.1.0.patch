@@ -1,5 +1,5 @@
 diff --git a/cli-manifest.json b/cli-manifest.json
-index 4b294f1db04d234f44a88729727093c2ac44f413..93e10dcc50f3220e47d4e552e0317536440f000c 100644
+index 5ce6df9..3af395f 100644
 --- a/cli-manifest.json
 +++ b/cli-manifest.json
 @@ -5430,12 +5430,27 @@
@@ -72,7 +72,7 @@ index 4b294f1db04d234f44a88729727093c2ac44f413..93e10dcc50f3220e47d4e552e0317536
      "defaultFormat": "plain",
      "type": "js",
 diff --git a/clis/chatgpt/ask-file.js b/clis/chatgpt/ask-file.js
-index 976208dca661fbb87a02335cc87606f5c1a534bb..2b47941bfc22cb153a210f96eb99716726c31d42 100644
+index 976208d..2b47941 100644
 --- a/clis/chatgpt/ask-file.js
 +++ b/clis/chatgpt/ask-file.js
 @@ -5,13 +5,14 @@ import {
@@ -323,7 +323,7 @@ index 7d615f3..dca55e9 100644
  });
 diff --git a/clis/chatgpt/utils.d.ts b/clis/chatgpt/utils.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6fd32ca4118d2a240e59aabdd6c06ea0192496cd
+index 0000000..6fd32ca
 --- /dev/null
 +++ b/clis/chatgpt/utils.d.ts
 @@ -0,0 +1,41 @@
@@ -369,7 +369,7 @@ index 0000000000000000000000000000000000000000..6fd32ca4118d2a240e59aabdd6c06ea0
 +export declare function sendChatGPTMessage(page: IPage, text: string): Promise<boolean>;
 +export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 05a28f7..59a3b09 100644
+index 40aefe4..46f24db 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
 @@ -92,6 +92,7 @@ const COMPOSER_SELECTORS = [
@@ -380,7 +380,7 @@ index 05a28f7..59a3b09 100644
  const SEND_BUTTON_SELECTOR = 'button[data-testid="send-button"]:not([disabled])';
  const SEND_BUTTON_FALLBACK_SELECTORS = [
      '#composer-submit-button:not([disabled])',
-@@ -303,6 +304,9 @@ const PROJECT_LINK_SELECTOR = 'a[href*="/g/g-p-"]';
+@@ -314,6 +315,9 @@ const PROJECT_LINK_SELECTOR = 'a[href*="/g/g-p-"]';
  // Selector used by detail.js to wait for at least one rendered message bubble
  // after navigating to /c/<id>; mirrors the markup queried by getVisibleMessages.
  // 2026-10 redesign: turns are [data-chatgpt-search-unit-key="…:user|:assistant"].
@@ -390,7 +390,7 @@ index 05a28f7..59a3b09 100644
  export const CONVERSATION_MESSAGE_SELECTOR = '[data-message-author-role], article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]';
  
  async function activateChatGPTSessionTab(page) {
-@@ -424,6 +428,22 @@ function requireKnownChatGPTTool(tool) {
+@@ -435,6 +439,22 @@ function requireKnownChatGPTTool(tool) {
      return { key, ...option };
  }
  
@@ -413,7 +413,7 @@ index 05a28f7..59a3b09 100644
  const REASONING_CONTROLS_JS = `
      const reasoningVisible = (element) => {
          if (!(element instanceof HTMLElement) || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-@@ -614,6 +634,52 @@ async function setChatGPTModelConfig(page, target) {
+@@ -625,6 +645,52 @@ async function setChatGPTModelConfig(page, target) {
      return { ok: true, status: response.status, modelSlug, effort };
  }
  
@@ -466,7 +466,7 @@ index 05a28f7..59a3b09 100644
  async function selectModernChatGPTIntelligence(page, target) {
      const desiredEffort = { fast: 'low', balanced: 'medium', advanced: 'high', 'very-high': 'xhigh' }[target.key];
      if (!desiredEffort) return false;
-@@ -632,10 +698,7 @@ async function selectModernChatGPTIntelligence(page, target) {
+@@ -643,10 +709,7 @@ async function selectModernChatGPTIntelligence(page, target) {
          throw new CommandExecutionError('ChatGPT reasoning control is ambiguous or disabled.');
      }
      if (!trigger.found) return false;
@@ -478,7 +478,7 @@ index 05a28f7..59a3b09 100644
      await page.wait(0.5);
      try {
          let focused = false;
-@@ -657,26 +720,43 @@ async function selectModernChatGPTIntelligence(page, target) {
+@@ -668,26 +731,43 @@ async function selectModernChatGPTIntelligence(page, target) {
              if (!requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus')) {
                  throw new CommandExecutionError('ChatGPT reasoning slider lost its unique focus target.');
              }
@@ -529,7 +529,7 @@ index 05a28f7..59a3b09 100644
          await page.goto(`${CHATGPT_URL}/new`, { waitUntil: 'none' });
          await page.wait(2);
      }
-@@ -763,7 +843,7 @@ export async function selectChatGPTModel(page, model) {
+@@ -774,7 +854,7 @@ export async function selectChatGPTModel(page, model) {
      if (!menuButton.found) {
          throw new CommandExecutionError('Could not find the ChatGPT model selector in the composer.');
      }
@@ -538,7 +538,7 @@ index 05a28f7..59a3b09 100644
      await page.wait(0.5);
  
      let optionCenter = null;
-@@ -841,12 +921,12 @@ export async function selectChatGPTModel(page, model) {
+@@ -852,12 +932,12 @@ export async function selectChatGPTModel(page, model) {
      if (!optionCenter?.found) {
          throw new CommandExecutionError(`Could not click the ChatGPT ${target.label} model option.`);
      }
@@ -553,7 +553,7 @@ index 05a28f7..59a3b09 100644
          await page.wait(0.5);
          const checked = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
              const isVisible = (el) => {
-@@ -868,10 +948,10 @@ export async function selectChatGPTModel(page, model) {
+@@ -879,10 +959,10 @@ export async function selectChatGPTModel(page, model) {
              };
          })()`)), 'chatgpt model checked intelligence option');
          if (checked.recognized && checked.checkedIndex === target.intelligenceOrder) {
@@ -566,7 +566,7 @@ index 05a28f7..59a3b09 100644
          throw new CommandExecutionError(`ChatGPT model did not switch to ${target.label}.`);
      }
      return { Status: 'Success', Model: target.label };
-@@ -935,9 +1015,6 @@ export async function getCurrentChatGPTTool(page) {
+@@ -946,9 +1026,6 @@ export async function getCurrentChatGPTTool(page) {
  
  export async function selectChatGPTTool(page, tool) {
      const target = requireKnownChatGPTTool(tool);
@@ -576,7 +576,7 @@ index 05a28f7..59a3b09 100644
      await ensureOnChatGPT(page);
      await ensureChatGPTComposer(page, 'ChatGPT tool selection requires a logged-in ChatGPT session with a visible composer.');
  
-@@ -946,6 +1023,29 @@ export async function selectChatGPTTool(page, tool) {
+@@ -957,6 +1034,29 @@ export async function selectChatGPTTool(page, tool) {
          return { Status: 'Already selected', Tool: target.label };
      }
  
@@ -606,7 +606,7 @@ index 05a28f7..59a3b09 100644
      const menuButton = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
          const isVisible = (el) => {
              if (!(el instanceof HTMLElement)) return false;
-@@ -967,9 +1067,17 @@ export async function selectChatGPTTool(page, tool) {
+@@ -978,9 +1078,17 @@ export async function selectChatGPTTool(page, tool) {
      if (!menuButton.found) {
          throw new CommandExecutionError('Could not find the ChatGPT tools menu button in the composer.');
      }
@@ -625,7 +625,7 @@ index 05a28f7..59a3b09 100644
      let optionCenter = null;
      for (let attempt = 0; attempt < 10; attempt += 1) {
          optionCenter = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
-@@ -982,7 +1090,7 @@ export async function selectChatGPTTool(page, tool) {
+@@ -993,7 +1101,7 @@ export async function selectChatGPTTool(page, tool) {
              };
              const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
              const compact = (value) => normalize(value).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
@@ -634,7 +634,7 @@ index 05a28f7..59a3b09 100644
              const optionSelector = '[role="menuitemradio"], [role="menuitem"], [role="option"], button, div[tabindex="0"]';
              const matchesLabel = (value) => {
                  const normalized = normalize(value).toLowerCase();
-@@ -999,7 +1107,13 @@ export async function selectChatGPTTool(page, tool) {
+@@ -1010,7 +1118,13 @@ export async function selectChatGPTTool(page, tool) {
              const rootSelector = '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-radix-menu-content], [data-testid*="menu"], [data-testid*="popover"], [data-mention-list-scroll-area]';
              const visibleRoots = Array.from(document.querySelectorAll(rootSelector))
                  .filter((node) => node instanceof HTMLElement && isVisible(node) && !node.closest('nav, aside'));
@@ -649,7 +649,7 @@ index 05a28f7..59a3b09 100644
              const options = Array.from(new Set(searchRoots.flatMap((root) => {
                  const matchesRoot = root instanceof HTMLElement && root.matches(optionSelector) ? [root] : [];
                  return matchesRoot.concat(Array.from(root.querySelectorAll(optionSelector)));
-@@ -1026,23 +1140,117 @@ export async function selectChatGPTTool(page, tool) {
+@@ -1037,23 +1151,117 @@ export async function selectChatGPTTool(page, tool) {
                  x: Math.round(rect.left + rect.width / 2),
                  y: Math.round(rect.top + rect.height / 2),
              };
@@ -774,7 +774,7 @@ index 05a28f7..59a3b09 100644
  }
  
  export async function clearChatGPTDraft(page) {
-@@ -1399,7 +1607,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
+@@ -1421,7 +1629,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
      };
  }
  
@@ -783,7 +783,7 @@ index 05a28f7..59a3b09 100644
      const startTime = Date.now();
      let lastKey = '';
      let stableStartedAt = 0;
-@@ -2232,7 +2440,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
+@@ -2254,7 +2462,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
      };
  }
  
@@ -792,7 +792,7 @@ index 05a28f7..59a3b09 100644
      const startTime = Date.now();
      let lastReport = '';
      let stableStartedAt = 0;
-@@ -2314,66 +2522,270 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
+@@ -2336,66 +2544,270 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
      return counts;
  }
  
@@ -912,9 +912,8 @@ index 05a28f7..59a3b09 100644
 +export function stripChatGPTAppReference(text) {
 +    const match = /^\[[^\]]*\]\(app:\/\/[^)]*\)\s*/u.exec(String(text ?? ''));
 +    return match ? String(text).slice(match[0].length) : String(text ?? '');
- }
- 
--export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
++}
++
 +/**
 + * Whether the stored user message is the prompt that was submitted.
 + *
@@ -961,8 +960,9 @@ index 05a28f7..59a3b09 100644
 +        storedOffset: storedIndex,
 +        submittedOffset: submitted.length
 +    };
-+}
-+
+ }
+ 
+-export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
 +export function chatgptStoredPromptMatches(storedText, submittedText) {
 +    return chatgptStoredPromptMismatch(storedText, submittedText) === null;
 +}
@@ -997,9 +997,6 @@ index 05a28f7..59a3b09 100644
 -        if (options.conversationUrl) {
 -            const currentUrl = await currentChatGPTUrl(page);
 -            if (currentUrl && !isSameChatGPTConversation(currentUrl, options.conversationUrl)) {
--                throw new CommandExecutionError(
--                    `ChatGPT navigated away from the target conversation (${options.conversationUrl}); current URL is ${currentUrl}`,
--                );
 +        await page.sleep(2);
 +        const now = Date.now();
 +        const url = await currentChatGPTUrl(page);
@@ -1013,11 +1010,9 @@ index 05a28f7..59a3b09 100644
 +        if (!conversationId) {
 +            if (now - startTime >= 12000) {
 +                throw new CommandExecutionError('ChatGPT did not create a conversation URL after sending the message');
-             }
++            }
 +            continue;
-         }
--        if (await isGenerating(page)) {
--            stableCount = 0;
++        }
 +        if (!observedConversationId) observedConversationId = conversationId;
 +
 +        // Read and emit progress even while ChatGPT is still generating.
@@ -1031,19 +1026,8 @@ index 05a28f7..59a3b09 100644
 +            if (!generatingNow && now - storedErrorSince >= 12000) {
 +                throw new CommandExecutionError("ChatGPT's stored reply could not be read: " + storedError);
 +            }
-             continue;
-         }
--
--        const messages = await getVisibleMessages(page, { textOnly: true });
--        const candidate = findLatestNewAssistantResponse(messages, prompt, baselinePairCounts);
--        if (!candidate || candidate === String(prompt || '').trim()) continue;
--
--        if (candidate === lastText) {
--            stableCount += 1;
--            if (stableCount >= 2) return candidate;
--        } else {
--            lastText = candidate;
--            stableCount = 0;
++            continue;
++        }
 +        storedError = '';
 +        storedErrorSince = 0;
 +
@@ -1069,12 +1053,27 @@ index 05a28f7..59a3b09 100644
 +            wrongPromptReason = mismatchReasons.join('; ');
 +            if (!wrongPromptSince) wrongPromptSince = now;
 +            if (now - wrongPromptSince >= 12000) {
-+                throw new CommandExecutionError(
+                 throw new CommandExecutionError(
+-                    `ChatGPT navigated away from the target conversation (${options.conversationUrl}); current URL is ${currentUrl}`,
 +                    'ChatGPT stored reply belongs to a different prompt or turn (' + wrongPromptReason + ')'
-+                );
-+            }
-+            continue;
-+        }
+                 );
+             }
+-        }
+-        if (await isGenerating(page)) {
+-            stableCount = 0;
+             continue;
+         }
+-
+-        const messages = await getVisibleMessages(page, { textOnly: true });
+-        const candidate = findLatestNewAssistantResponse(messages, prompt, baselinePairCounts);
+-        if (!candidate || candidate === String(prompt || '').trim()) continue;
+-
+-        if (candidate === lastText) {
+-            stableCount += 1;
+-            if (stableCount >= 2) return candidate;
+-        } else {
+-            lastText = candidate;
+-            stableCount = 0;
 +        wrongPromptSince = 0;
 +        wrongPromptReason = '';
 +        if (stored.text !== lastStoredText || generatingNow) {
@@ -1109,7 +1108,7 @@ index 05a28f7..59a3b09 100644
      throw new TimeoutError(
          'chatgpt ask',
          timeoutSeconds,
-@@ -2670,6 +3082,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
+@@ -2692,6 +3104,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
      };
  `;
  
@@ -1207,7 +1206,7 @@ index 05a28f7..59a3b09 100644
  /** Attach documents to the active composer and verify new, ready attachment chips. */
  export async function uploadChatGPTFiles(page, filePaths) {
      const path = await import('node:path');
-@@ -2677,30 +3180,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2699,30 +3202,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
      if (!prepared.ok) return prepared;
      const names = prepared.paths.map(file => path.default.basename(file));
      if (new Set(names).size !== names.length) return { ok: false, reason: 'Attachments must have distinct filenames' };
@@ -1239,7 +1238,7 @@ index 05a28f7..59a3b09 100644
      if (!target.ok) return target;
      let uploaded = false;
      if (typeof page.setFileInput === 'function') {
-@@ -2771,60 +3251,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2793,60 +3273,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
  /**
   * Check if ChatGPT is still generating a response.
   */
@@ -1506,7 +1505,7 @@ index 05a28f7..59a3b09 100644
  }
  
  /**
-@@ -3697,3 +4340,42 @@ export async function getChatGPTImageAssets(page, urls) {
+@@ -3719,3 +4362,42 @@ export async function getChatGPTImageAssets(page, urls) {
          })(${urlsJson})
      `)), 'chatgpt image asset export');
  }
@@ -1550,7 +1549,7 @@ index 05a28f7..59a3b09 100644
 +    }
 +}
 diff --git a/clis/gemini/ask.js b/clis/gemini/ask.js
-index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..c5bdbda2bbc7e14d3b25490e8c55ac0f06e413ab 100644
+index 4ffdfc9..c5bdbda 100644
 --- a/clis/gemini/ask.js
 +++ b/clis/gemini/ask.js
 @@ -4,6 +4,13 @@ import {
@@ -1717,7 +1716,7 @@ index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..c5bdbda2bbc7e14d3b25490e8c55ac0f
      },
  });
 diff --git a/clis/gemini/auth.js b/clis/gemini/auth.js
-index 078b5011b1db68a2cbdfaff857518ad403ddaa27..6b88c3fd0f08bcb4e77597e98cc8abb527af9ab5 100644
+index 078b501..6b88c3f 100644
 --- a/clis/gemini/auth.js
 +++ b/clis/gemini/auth.js
 @@ -1,5 +1,6 @@
@@ -1737,7 +1736,7 @@ index 078b5011b1db68a2cbdfaff857518ad403ddaa27..6b88c3fd0f08bcb4e77597e98cc8abb5
      return readIdentity(page);
    },
 diff --git a/clis/gemini/deep-research.js b/clis/gemini/deep-research.js
-index 9e79f150d901a3ffa0f157a90ac8ebaa0aff7fad..b922f99db6bad373bea5978b388931f7955fbfc1 100644
+index 9e79f15..b922f99 100644
 --- a/clis/gemini/deep-research.js
 +++ b/clis/gemini/deep-research.js
 @@ -1,10 +1,10 @@
@@ -1754,7 +1753,7 @@ index 9e79f150d901a3ffa0f157a90ac8ebaa0aff7fad..b922f99db6bad373bea5978b388931f7
      catch {
          return false;
 diff --git a/clis/gemini/detail.js b/clis/gemini/detail.js
-index 3d4a4439bf533495535ab57174c908a13316906b..dd6df6a71970e3699b00fff82ecfed2916265625 100644
+index 3d4a443..dd6df6a 100644
 --- a/clis/gemini/detail.js
 +++ b/clis/gemini/detail.js
 @@ -1,7 +1,7 @@
@@ -1776,7 +1775,7 @@ index 3d4a4439bf533495535ab57174c908a13316906b..dd6df6a71970e3699b00fff82ecfed29
  
      const conversations = await getGeminiConversationList(page);
 diff --git a/clis/gemini/models.js b/clis/gemini/models.js
-index 061c38c58d59b2b68e2ef56e1c0a96349f64f6d6..8c1ccd83c5fa92f4e2d0999a4c9a332fd78c4d0a 100644
+index 061c38c..8c1ccd8 100644
 --- a/clis/gemini/models.js
 +++ b/clis/gemini/models.js
 @@ -1,6 +1,6 @@
@@ -2011,7 +2010,7 @@ index 061c38c58d59b2b68e2ef56e1c0a96349f64f6d6..8c1ccd83c5fa92f4e2d0999a4c9a332f
          // Step 3: Read model entries from the open menu.
          const raw = await page.evaluate(readMenuModelsScript());
 diff --git a/clis/gemini/utils.js b/clis/gemini/utils.js
-index 46bb5561dda401bf0a4446cbe3e4d555ea074260..35eea770ac87a41c4141327b70041c84be6fb35a 100644
+index 46bb556..35eea77 100644
 --- a/clis/gemini/utils.js
 +++ b/clis/gemini/utils.js
 @@ -1,6 +1,35 @@
@@ -2886,15 +2885,15 @@ index 46bb5561dda401bf0a4446cbe3e4d555ea074260..35eea770ac87a41c4141327b70041c84
 +    }
 +}
 diff --git a/dist/src/browser/daemon-client.d.ts b/dist/src/browser/daemon-client.d.ts
-index 87ad2f23d8c6676d6769c95e9e95832d0d0c1031..2c46f521f862f771315372d4a9736ad851423420 100644
+index ea3d85d..cf0eec8 100644
 --- a/dist/src/browser/daemon-client.d.ts
 +++ b/dist/src/browser/daemon-client.d.ts
 @@ -73,7 +73,7 @@ export declare function supportsCommandJournal(version: string | null | undefine
  export declare function isUnknownOutcomeError(err: unknown): boolean;
  export interface DaemonCommand extends Partial<SlotPolicy> {
      id: string;
--    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'set-file-input' | 'insert-text' | 'bind' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire';
-+    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'set-file-input' | 'insert-text' | 'bind' | 'bind-conversation' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire';
+-    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'sessions' | 'set-file-input' | 'insert-text' | 'bind' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire' | 'interact';
++    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'sessions' | 'set-file-input' | 'insert-text' | 'bind' | 'bind-conversation' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire' | 'interact';
      retainIncomplete?: boolean;
      /** slot-acquire: pooled site and queue wait budget (policy fields via SlotPolicy). */
      site?: string;
@@ -2908,7 +2907,7 @@ index 87ad2f23d8c6676d6769c95e9e95832d0d0c1031..2c46f521f862f771315372d4a9736ad8
      op?: string;
      index?: number;
 diff --git a/package.json b/package.json
-index 72854af4cfbce9c944f6ce6e999ac121b3811a47..207d33895235821e0bca8cdf02a7d3f671815343 100644
+index 5eff1ac..81f286f 100644
 --- a/package.json
 +++ b/package.json
 @@ -28,7 +28,14 @@

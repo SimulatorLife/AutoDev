@@ -14,8 +14,8 @@ and the CLI reported the daemon it found as a stale version of itself.
 The Runtime manifest is the one place the version is written down; this
 module reads it from there and is the one place the repository is judged
 against it. Run as a command, `--write` puts the workspace patch key and the
-patch file name on the manifest's version, and `--check` refuses to leave
-them, the lockfile or the installed package apart: a version bump that updates the manifest and forgets the
+package and Browser Bridge patch file names on the manifest's version, and
+`--check` refuses to leave them, the lockfile or the installed package apart: a version bump that updates the manifest and forgets the
 patch key installs a package the patch no longer applies to, and the bridge
 then runs code AutoDev never patched. `opencliRepositoryDrift` is that check
 as a function, which the test guarding the repository asserts is empty.
@@ -46,8 +46,10 @@ against it, and code that needs the version reads it through this function.
 
 Bumping the version means: `runtime/package.json`, then the
 `opencli-version --write` command for the `patchedDependencies` key in
-`pnpm-workspace.yaml` and the patch file's name, then the lockfile and the
-patch itself rebased onto the new release. A patch applies to one exact
+`pnpm-workspace.yaml` and the two patch files' names, then the lockfile and
+both patches rebased onto the new release: the package patch onto the npm
+tarball, the Browser Bridge patch onto the release's upstream commit, which
+its `# Upstream commit:` header pins. A patch applies to one exact
 release, so a range or tag is not a pin.
 */
 export function pinnedOpencliVersion(manifest: string): string | null {
@@ -82,6 +84,19 @@ it by path, so the name and the key carry the same version twice.
 */
 export function opencliPatchFileName(version: string): string {
     return `patches/${OPENCLI_PACKAGE.replace("/", "__")}@${version}.patch`;
+}
+
+/**
+The patch file that carries AutoDev's changes to a version's Browser Bridge
+extension source.
+
+The bridge is built from the upstream repository at the commit the patch
+pins, not from the npm package, so pnpm never applies this patch; the bridge
+build reads it by this name, and it moves with every version bump just like
+the package patch.
+*/
+export function opencliBridgePatchFileName(version: string): string {
+    return `patches/opencli-browser-bridge-v${version}.patch`;
 }
 
 /**
@@ -353,15 +368,19 @@ function write(root: string): void {
     const workspace = withOpencliPatchEntry(readFileSync(workspacePath(root), "utf8"), opencliPatchKey(version), opencliPatchFileName(version));
     writeFileSync(workspacePath(root), workspace);
 
-    // The patch file carries the version in its name, so a version bump moves
-    // it: the patch's content is rebased by hand, its name by this command.
+    // The patch files carry the version in their names, so a version bump
+    // moves them: their content is rebased by hand, their names by this
+    // command.
     const patches = path.join(root, "patches");
-    const canonical = path.join(root, opencliPatchFileName(version));
     if (existsSync(patches))
-        for (const entry of readdirSync(patches))
-            if (entry.startsWith("@jackwener__opencli@") && entry !== path.basename(canonical))
-                // Moves the existing patch file; there are no new bytes to write.
-                renameSync(path.join(patches, entry), canonical);
+        for (const [prefix, canonical] of [
+            ["@jackwener__opencli@", opencliPatchFileName(version)],
+            ["opencli-browser-bridge-v", opencliBridgePatchFileName(version)]
+        ] as const)
+            for (const entry of readdirSync(patches))
+                if (entry.startsWith(prefix) && entry !== path.basename(canonical))
+                    // Moves the existing patch file; there are no new bytes to write.
+                    renameSync(path.join(patches, entry), path.join(root, canonical));
     writeLine(`opencli pinned at ${version}`);
 }
 
@@ -386,13 +405,11 @@ export function opencliRepositoryDrift(root: string): OpencliVersionDrift[] {
         ...(lockfile !== undefined && { lockfile }),
         ...(hash !== "" && { patchHash: hash })
     });
-    if (!existsSync(path.join(root, opencliPatchFileName(version))))
-        drift.push({
-            file: opencliPatchFileName(version),
-            expected: "present",
-            found: "missing",
-            reason: "the patch for the pinned version is not in the repository"
-        });
+    for (const [file, reason] of [
+        [opencliPatchFileName(version), "the patch for the pinned version is not in the repository"],
+        [opencliBridgePatchFileName(version), "the Browser Bridge patch for the pinned version is not in the repository"]
+    ] as const)
+        if (!existsSync(path.join(root, file))) drift.push({ file, expected: "present", found: "missing", reason });
     const installed = installedVersion(root);
     if (installed !== null && installed !== version)
         drift.push({
@@ -408,7 +425,7 @@ function isRepositoryConsistent(root: string): boolean {
     const drift = opencliRepositoryDrift(root);
     const version = pinnedOpencliVersion(readFileSync(manifestPath(root), "utf8")) ?? "(unpinned)";
     if (drift.length === 0) {
-        writeLine(`opencli ${version}: manifest, patch key, patch file and lockfile agree`);
+        writeLine(`opencli ${version}: manifest, patch key, patch files and lockfile agree`);
         return true;
     }
     for (const entry of drift) writeErrorLine(`${entry.file}: ${entry.reason} (expected ${entry.expected}, found ${entry.found})`);

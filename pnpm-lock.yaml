@@ -236,7 +236,7 @@ packageExtensionsChecksum: sha256-lR2Dxg0dLv5UeR9AobJ0ZSvxsdf444cGi6I/fFCiHBY=
 patchedDependencies:
   '@agentclientprotocol/codex-acp@2.14.1': 6406622b9aa3b9b2c16ae77f23c4bce1348ff0e92118cf5eab073b70e4fdb482
   '@ganglion/xacpx@0.24.10': 0677aa46078c40295b22c5dfae3a94c47fcdeece7f4ddd4de65fc8fe67ca02ec
-  '@jackwener/opencli@2.0.3': a9a6e2d85428f20124cf14a6735447029ecd4df2a68a27894b29d47b77b7567a
+  '@jackwener/opencli@2.1.0': d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
@@ -499,8 +499,8 @@ importers:
         specifier: 1.0.125
         version: 1.0.125
       '@jackwener/opencli':
-        specifier: 2.0.3
-        version: 2.0.3(patch_hash=a9a6e2d85428f20124cf14a6735447029ecd4df2a68a27894b29d47b77b7567a)
+        specifier: 2.1.0
+        version: 2.1.0(patch_hash=d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79)
       '@letta-ai/trajectory':
         specifier: ^0.5.0
         version: 0.5.0
@@ -1390,8 +1390,8 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
 
-  '@jackwener/opencli@2.0.3':
-    resolution: {integrity: sha512-CkmardXwEYYh80sIMXNL0I8LtdLJNGMhSA+E9v2eFn16AhariIjtJjOsMZZuM7j/i5Kt60rIPKa/cHPFMmVxeA==}
+  '@jackwener/opencli@2.1.0':
+    resolution: {integrity: sha512-MybimqwKooFqjp+LPqbeuHvDPDQ2miF3OTIxf4LUoyoMFT5rXHvQtzVVzY9KNKEJBgvw66+dSYskDpY3DRj6JQ==}
     engines: {node: '>=20.18.1'}
     hasBin: true
 
@@ -7052,7 +7052,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@jackwener/opencli@2.0.3(patch_hash=a9a6e2d85428f20124cf14a6735447029ecd4df2a68a27894b29d47b77b7567a)':
+  '@jackwener/opencli@2.1.0(patch_hash=d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79)':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.0
