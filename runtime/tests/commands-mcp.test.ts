@@ -2734,6 +2734,7 @@ test("the installed catalogue separates universal git commands from reusable too
     assert.deepEqual(autodevProfile.typecheck?.generatedOutputs, [
         { path: "tmp", kind: "directory" },
         { path: "console/.next", kind: "directory" },
+        { path: "console/.next-dev", kind: "directory" },
         { path: "console/next-env.d.ts", kind: "file" },
         { path: "runtime/dist/browser-types", kind: "directory" },
         { path: "tsconfig.tsbuildinfo", kind: "file" },

@@ -561,6 +561,63 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
     }
 });
 
+test("stale owned worker handles are not confused with foreign coordinator targets", async () => {
+    const root = realpathSync(createShortTemporaryDirectory("adsg-", DAEMON_SOCKET_RESERVED_BYTES));
+    const socketPath = path.join(root, "ipc.sock");
+    const prompts: string[] = [];
+    const manager = createScriptedAcpManager(async (prompt) => {
+        prompts.push(prompt);
+        return "READY";
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        repositoryRoot: REPO_ROOT
+    });
+    try {
+        const ownerCoordinator = "stale-worker-owner";
+        const foreignCoordinator = "other-worker-owner";
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: ownerCoordinator, workspace: root });
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: foreignCoordinator, workspace: root });
+        const staleWorker = await spawnWorker(socketPath, ownerCoordinator, root);
+        const foreignWorker = await spawnWorker(socketPath, foreignCoordinator, root);
+        await manager.closeSession(staleWorker.workerSession);
+
+        const staleTarget = await sendIpc(socketPath, "agent.send", {
+            coordinatorSession: ownerCoordinator,
+            to: staleWorker.workerSession,
+            messageId: "stale-owned-worker-message",
+            message: "STALE_OWNED_WORKER_MESSAGE"
+        });
+        assert.equal(staleTarget.ok, false);
+        assert.equal(staleTarget.error?.code, "TARGET_NOT_FOUND");
+        assert.equal(await messageRecord(socketPath, ownerCoordinator, "stale-owned-worker-message"), null);
+
+        const foreignTarget = await sendIpc(socketPath, "agent.send", {
+            coordinatorSession: ownerCoordinator,
+            to: foreignWorker.workerSession,
+            messageId: "foreign-worker-message",
+            message: "FOREIGN_WORKER_MESSAGE"
+        });
+        assert.equal(foreignTarget.ok, false);
+        assert.equal(foreignTarget.error?.code, "DELIVERY_DENIED");
+        assert.equal(await messageRecord(socketPath, ownerCoordinator, "foreign-worker-message"), null);
+        assert.equal(
+            prompts.some((prompt) => prompt.includes("STALE_OWNED_WORKER_MESSAGE")),
+            false
+        );
+        assert.equal(
+            prompts.some((prompt) => prompt.includes("FOREIGN_WORKER_MESSAGE")),
+            false
+        );
+    } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("pinned native xacpx MCP admits a busy-worker message and exposes its eventual result", { timeout: 30_000 }, async () => {
     const root = realpathSync(createShortTemporaryDirectory("adnm-", DAEMON_SOCKET_RESERVED_BYTES));
     const workspace = path.join(root, "workspace");

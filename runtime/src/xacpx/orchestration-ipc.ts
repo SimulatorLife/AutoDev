@@ -2253,10 +2253,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const target = matches[0];
 
         if (!target) {
-            const foreign = targetHandle && workerToCoordinator.has(targetHandle) ? "DELIVERY_DENIED" : "TARGET_NOT_FOUND";
+            const recordedOwner = targetHandle ? workerToCoordinator.get(targetHandle) : undefined;
+            const isForeignOwner = recordedOwner !== undefined && !isSameXacpxCoordinatorSession(recordedOwner, coordinatorSession);
             throw new OrchestrationRpcError(
-                foreign,
-                foreign === "DELIVERY_DENIED"
+                isForeignOwner ? "DELIVERY_DENIED" : "TARGET_NOT_FOUND",
+                isForeignOwner
                     ? `Cross-session agent messaging denied for '${targetHandle}'`
                     : "Target child agent session not found in coordinator scope"
             );

@@ -1283,8 +1283,10 @@ binary rather than a Runtime package. AutoDev pins one release and the SHA-256
 digest GitHub publishes for each platform archive (`GITHUB_MCP_RELEASE` in
 `runtime/src/shared/executables.ts`: 2.3.0 for darwin arm64/x64, linux
 arm64/ia32/x64 and win32 arm64/ia32/x64). The installer downloads the archive
-from the `github/github-mcp-server` release over HTTPS only, refuses it unless
-its digest matches, extracts it with `tar` and publishes the binary by one
+from the `github/github-mcp-server` release with Node's built-in `fetch`
+(every redirect hop must stay HTTPS; no `curl` is needed, so minimal hosts such
+as Debian slim and Alpine install the same way), refuses it unless its digest
+matches, extracts it with `tar` and publishes the binary by one
 rename to `$AUTODEV_HOME/tools/github-mcp-server/<version>/github-mcp-server`
 (`.exe` on Windows), removing release directories it installed earlier. The
 launcher and `--check` resolve only that versioned path: a copy on `PATH` or in

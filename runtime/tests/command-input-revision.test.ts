@@ -220,6 +220,38 @@ test("selectors alone never narrow the command's readable coverage", () => {
     assert.equal(commandInputCoverage({ ...definition, cacheScope: undefined }), undefined);
 });
 
+test("typecheck coverage excludes Git and Next development outputs but tracks source", () => {
+    const repository = path.resolve(import.meta.dirname, "../..");
+    const catalogue = parseCommandCatalogueText(readFileSync(path.join(repository, "config/commands.json"), "utf8"));
+    const typecheck = resolveProfileCommands(catalogue, "autodev").typecheck!;
+    const coverage = commandInputCoverage(typecheck);
+    assert.ok(coverage);
+    assert.ok(coverage.excluded.some(({ path: excludedPath, kind }) => excludedPath === ".git" && kind === "isolated"));
+    assert.ok(coverage.excluded.some(({ path: excludedPath, kind }) => excludedPath === "console/.next-dev" && kind === "directory"));
+
+    const { workspace, dispose } = fixture();
+    try {
+        const gitHead = path.join(workspace, ".git", "HEAD");
+        const generatedOutput = path.join(workspace, "console", ".next-dev", "server.js");
+        const source = path.join(workspace, "source.ts");
+        mkdirSync(path.dirname(gitHead), { recursive: true });
+        mkdirSync(path.dirname(generatedOutput), { recursive: true });
+        writeFileSync(gitHead, "main");
+        writeFileSync(generatedOutput, "generated v1");
+        writeFileSync(source, "v1");
+
+        const before = revision([workspace], 100, 100_000, coverage.excluded);
+        writeFileSync(gitHead, "other");
+        writeFileSync(generatedOutput, "generated v2");
+        assert.equal(revision([workspace], 100, 100_000, coverage.excluded), before);
+
+        writeFileSync(source, "v2");
+        assert.notEqual(revision([workspace], 100, 100_000, coverage.excluded), before);
+    } finally {
+        dispose();
+    }
+});
+
 test("a file symlink is only covered when its complete target is observed", () => {
     const { workspace, dispose } = fixture();
     const target = path.join(workspace, "target.ts");
@@ -284,12 +316,13 @@ test("covered roots stay proportional and reusable while unrelated dependencies 
 
         const cold = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
         assert.equal(cold.diagnostics.entriesInspected, 7);
-        assert.equal(cold.diagnostics.bytesProcessed, Buffer.byteLength("export const input = 1;\nmodule.exports = 1;\nref: refs/heads/main\n"));
+        assert.equal(cold.diagnostics.bytesProcessed, Buffer.byteLength("export const input = 1;\nref: refs/heads/main\n"));
+        assert.equal((cold.diagnostics.bytesByInputClass as Record<string, number>).dependencies, 0);
         const warm = runProbe(roots, 100, 100_000, [], COMMAND_INPUT_PROBE, [], "fixture", workspace);
         assert.equal(warm.revision, cold.revision);
         assert.equal(warm.diagnostics.entriesInspected, 7);
         assert.equal(warm.diagnostics.bytesProcessed, 0);
-        assert.equal(warm.diagnostics.cacheHits, 3);
+        assert.equal(warm.diagnostics.cacheHits, 2);
         assert.equal(warm.diagnostics.directoryListingsReused, 3);
         t.diagnostic(
             JSON.stringify({
@@ -636,7 +669,7 @@ test("an observation attributes the bytes it read to the input class that cost t
         const probe = runProbe(sharedRoots);
         const byClass = probe.diagnostics.bytesByInputClass as Record<string, number>;
         assert.equal(byClass.source, Buffer.byteLength(source));
-        assert.equal(byClass.dependencies, Buffer.byteLength(dependency));
+        assert.equal(byClass.dependencies, 0);
         assert.equal(byClass.cache, Buffer.byteLength(cached));
         assert.equal(byClass.vcs, 0);
         // Every byte the pass read belongs to exactly one class, so the
@@ -706,8 +739,9 @@ test("wide nested directory coverage is bounded and warm snapshots detect additi
         const changed = runProbe([workspace]);
         assert.notEqual(changed.revision, warm.revision);
         assert.equal(changed.diagnostics.directoryListingsReused, 9);
-        assert.equal(changed.diagnostics.cacheHits, 159);
-        assert.equal(changed.diagnostics.cacheMisses, 1);
+        assert.equal(changed.diagnostics.bytesProcessed, 0);
+        assert.equal(changed.diagnostics.cacheHits, 0);
+        assert.equal(changed.diagnostics.cacheMisses, 0);
         assert.equal(runProbe([workspace]).revision, changed.revision);
     } finally {
         dispose();

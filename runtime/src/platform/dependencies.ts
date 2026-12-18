@@ -4,6 +4,7 @@ import {
     chmodSync,
     constants as fsConstants,
     copyFileSync,
+    createWriteStream,
     existsSync,
     mkdirSync,
     mkdtempSync,
@@ -16,6 +17,8 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import { getNativeTreeSitterLoadError, isNativeTreeSitterAvailable } from "@lzehrung/codegraph-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
@@ -54,6 +57,10 @@ export interface DependencyDependencies {
     readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
     readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
     readonly fileExists: (filePath: string) => boolean;
+    /**
+  Download one HTTPS resource to `file`, rejecting on failure.
+  */
+    readonly download: (url: string, file: string, timeoutMs: number) => Promise<void>;
     readonly platform: NodeJS.Platform;
     readonly arch: NodeJS.Architecture;
     /**
@@ -70,6 +77,7 @@ export interface DependencyDependencies {
 const DEFAULT_COCOINDEX_VERSION = "0.2.41";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
+const AGY_DOWNLOAD_TIMEOUT_MS = 60_000;
 const GITHUB_MCP_DOWNLOAD_TIMEOUT_MS = 300_000;
 const PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS = 600_000;
 function defaultDependencies(): DependencyDependencies {
@@ -97,6 +105,7 @@ function defaultDependencies(): DependencyDependencies {
                 return false;
             }
         },
+        download: downloadHttps,
         platform: process.platform,
         arch: process.arch,
         playwrightChromium: resolvePlaywrightChromium,
@@ -327,59 +336,56 @@ function agyVersion(
     return parsed;
 }
 
+const MAX_DOWNLOAD_REDIRECTS = 10;
+
 /**
-Download one HTTPS resource to `file` with curl, refusing any non-HTTPS hop.
+Download one HTTPS resource to `file` with Node's built-in `fetch`, following
+at most {@link MAX_DOWNLOAD_REDIRECTS} redirects and refusing any hop that is
+not HTTPS. The whole transfer shares one deadline. No external downloader is
+needed, so minimal hosts without curl install the same way.
 */
-function didDownloadHttps(
-    dependencies: DependencyDependencies,
-    curl: string,
-    url: string,
-    file: string,
-    environment: NodeJS.ProcessEnv,
-    timeoutMs: number
-): boolean {
-    const maxTimeSeconds = Math.max(1, Math.floor(timeoutMs / 1000) - 5);
-    return (
-        dependencies.run(
-            curl,
-            [
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--connect-timeout",
-                "15",
-                "--max-time",
-                String(maxTimeSeconds),
-                "--output",
-                file,
-                url
-            ],
-            environment,
-            timeoutMs
-        ) === 0
-    );
+export async function downloadHttps(url: string, file: string, timeoutMs: number): Promise<void> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    let current = new URL(url);
+    let response: Response | undefined;
+    for (let hop = 0; !response && hop <= MAX_DOWNLOAD_REDIRECTS; hop++) {
+        if (current.protocol !== "https:") throw new Error(`refusing a non-HTTPS download location (${current.protocol}//${current.host})`);
+        // eslint-disable-next-line no-await-in-loop -- each redirect hop depends on the previous response, so hops cannot run concurrently.
+        const reply = await fetch(current, { redirect: "manual", signal });
+        const location = reply.headers.get("location");
+        if (location && reply.status >= 300 && reply.status < 400) {
+            // eslint-disable-next-line no-await-in-loop -- the redirect body is released before the next hop starts.
+            await reply.body?.cancel();
+            current = new URL(location, current);
+        } else {
+            response = reply;
+        }
+    }
+    if (!response) throw new Error(`more than ${MAX_DOWNLOAD_REDIRECTS} redirects`);
+    if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status} from ${current.host}`);
+    }
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(file, { mode: 0o600 }), { signal });
 }
 
 /**
 Bootstrap the Antigravity CLI from Google's official HTTPS installer.
 */
-function installAntigravityFromInstaller(resolvedDependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): void {
+async function installAntigravityFromInstaller(resolvedDependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): Promise<void> {
     if (resolvedDependencies.platform !== "darwin" && resolvedDependencies.platform !== "linux")
         fail("automatic Antigravity CLI installation supports macOS and Linux");
-    const curl = resolvedDependencies.commandPath("curl");
     const bash = resolvedDependencies.commandPath("bash");
-    if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
+    if (!bash) fail("Antigravity CLI installation requires bash");
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
     try {
         const script = path.join(directory, "install.sh");
         writeErrorLine("installing Antigravity CLI from Google's official installer");
-        if (!didDownloadHttps(resolvedDependencies, curl, AGY_INSTALLER_URL, script, environment, 65_000))
-            fail("Antigravity CLI installer download failed");
+        try {
+            await resolvedDependencies.download(AGY_INSTALLER_URL, script, AGY_DOWNLOAD_TIMEOUT_MS);
+        } catch (error) {
+            fail(`Antigravity CLI installer download failed: ${errorMessage(error)}`);
+        }
         if (resolvedDependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
     } finally {
         rmSync(directory, { recursive: true, force: true });
@@ -391,11 +397,11 @@ Google distributes agy outside pnpm. Adopt the existing vendor installation
 or bootstrap it from the official HTTPS installer. An explicit override is
 operator-owned and is never installed over or upgraded by AutoDev.
 */
-export function installAntigravity(
+export async function installAntigravity(
     options = resolveDependencyOptions(),
     dependencies?: DependencyDependencies,
     environment: NodeJS.ProcessEnv = process.env
-): number {
+): Promise<number> {
     if (options.skipAntigravity) {
         writeErrorLine("skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)");
         return 0;
@@ -417,7 +423,7 @@ export function installAntigravity(
         writeErrorLine(`updating Antigravity CLI (${version})`);
         if (resolvedDependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI update failed");
     } else {
-        installAntigravityFromInstaller(resolvedDependencies, environment);
+        await installAntigravityFromInstaller(resolvedDependencies, environment);
     }
     const installed = agyVersion(binary, resolvedDependencies, environment, false, shouldUseCache);
     if (!installed) fail(`Antigravity CLI installation did not produce a runnable executable: ${binary}`);
@@ -479,12 +485,12 @@ manager's prefix are not adopted, and other release directories AutoDev
 installed earlier are removed. An `AUTODEV_GITHUB_MCP_BIN` override is
 operator-owned: it is used as given and never installed over.
 */
-export function installGitHubMcpServer(
+export async function installGitHubMcpServer(
     options = resolveDependencyOptions(),
     dependencies = defaultDependencies(),
     environment: NodeJS.ProcessEnv = process.env,
     release: GitHubMcpRelease = GITHUB_MCP_RELEASE
-): number {
+): Promise<number> {
     if (options.skipGitHubMcp) {
         writeErrorLine("skipping GitHub MCP server installation (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
         return 0;
@@ -495,25 +501,22 @@ export function installGitHubMcpServer(
         return 0;
     }
     const asset = githubMcpReleaseAsset(dependencies.platform, dependencies.arch, release);
-    const curl = dependencies.commandPath("curl");
     const tar = dependencies.commandPath("tar");
-    if (!curl || !tar) fail("GitHub MCP server installation requires curl and tar");
+    if (!tar) fail("GitHub MCP server installation requires tar");
     const target = githubMcpInstallPath(environment, dependencies.platform, release.version);
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-github-mcp-"));
     try {
         const archive = path.join(directory, asset.name);
         writeErrorLine(`installing GitHub MCP server ${release.version} from its official release (${asset.name})`);
-        if (
-            !didDownloadHttps(
-                dependencies,
-                curl,
+        try {
+            await dependencies.download(
                 `https://github.com/github/github-mcp-server/releases/download/v${release.version}/${asset.name}`,
                 archive,
-                environment,
                 GITHUB_MCP_DOWNLOAD_TIMEOUT_MS
-            )
-        )
-            fail("GitHub MCP server download failed");
+            );
+        } catch (error) {
+            fail(`GitHub MCP server download failed: ${errorMessage(error)}`);
+        }
         const digest = existsSync(archive) ? createHash("sha256").update(readFileSync(archive)).digest("hex") : "missing";
         if (digest !== asset.sha256) fail(`GitHub MCP server archive digest mismatch for ${asset.name}: expected ${asset.sha256}, got ${digest}`);
         const extracted = path.join(directory, "extracted");
@@ -657,7 +660,7 @@ export function checkCodeGraphEngine(): number {
 /**
 The script's verbs: each installs or checks one native dependency.
 */
-const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) => number>> = {
+const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) => number | Promise<number>>> = {
     "install-antigravity": (options) => installAntigravity(options),
     "check-antigravity": (options) => checkAntigravity(options),
     "install-github-mcp": (options) => installGitHubMcpServer(options),
@@ -669,22 +672,26 @@ const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) 
     "check-playwright-chromium": (options) => checkPlaywrightChromium(options)
 };
 
-function cli(argv: string[]): number {
+function cli(argv: string[]): number | Promise<number> {
     const command =
         argv.length === 1 && argv[0] !== undefined && Object.hasOwn(DEPENDENCY_COMMANDS, argv[0]) ? DEPENDENCY_COMMANDS[argv[0]] : undefined;
     if (command === undefined) throw new Error(`usage: dependencies ${Object.keys(DEPENDENCY_COMMANDS).join("|")}`);
     return command(resolveDependencyOptions());
 }
 
-function runEntryPoint(): void {
+function reportDependencyFailure(error: unknown): void {
+    writeErrorLine(`dependencies: ${errorMessage(error)}`);
+    process.exitCode = 1;
+}
+
+async function runEntryPoint(argv: string[]): Promise<void> {
     try {
-        process.exitCode = cli(process.argv.slice(2));
+        process.exitCode = await cli(argv);
     } catch (error) {
-        writeErrorLine(`dependencies: ${errorMessage(error)}`);
-        process.exitCode = 1;
+        reportDependencyFailure(error);
     }
 }
 
 if (isEntryPoint(import.meta.url)) {
-    runEntryPoint();
+    await runEntryPoint(process.argv.slice(2));
 }

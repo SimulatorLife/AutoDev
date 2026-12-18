@@ -173,12 +173,12 @@ export async function runInstallCommand(options: InstallCommandOptions, override
             const dependencyOptions = resolveDependencyOptions(process.env);
             if (
                 installCocoIndex(dependencyOptions) !== 0 ||
-                installAntigravity(dependencyOptions, undefined, {
+                (await installAntigravity(dependencyOptions, undefined, {
                     ...process.env,
                     HOME: home,
                     CODEX_HOME: codexHome
-                }) !== 0 ||
-                installGitHubMcpServer(dependencyOptions) !== 0 ||
+                })) !== 0 ||
+                (await installGitHubMcpServer(dependencyOptions)) !== 0 ||
                 installPlaywrightChromium(dependencyOptions) !== 0
             )
                 return 1;

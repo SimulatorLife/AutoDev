@@ -513,10 +513,13 @@ test("root quality scripts validate all code workspaces", () => {
         if (hostTests !== undefined) {
             assert.ok(testScript.endsWith(` ${HOST_TEST_SKIP}`), `${workspace} must skip exactly its host tests`);
             assert.equal(
-                hostTests,
+                hostTests.replace(" --test-concurrency=1", ""),
                 testScript.replace(HOST_TEST_SKIP, () => HOST_TEST_ONLY),
                 `${workspace} test:host must run exactly the tests its suite skips`
             );
+            if (workspace === "runtime") {
+                assert.ok(hostTests.includes(" --test-concurrency=1 "), "Runtime host tests must run serially");
+            }
         }
         const discovery = testScript.replace(` ${HOST_TEST_SKIP}`, "");
         assert.doesNotMatch(discovery, /[*?[\]]/u, `${workspace} must not select its tests with a shell glob`);

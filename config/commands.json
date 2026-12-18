@@ -442,7 +442,7 @@
                 "concurrency": "exclusive",
                 "coalescing": "verified_inputs",
                 "cacheScope": "execution",
-                "isolatedPaths": [".cocoindex_code", ".pnpm-store"],
+                "isolatedPaths": [".cocoindex_code", ".git", ".pnpm-store"],
                 "generatedOutputs": [
                     {
                         "path": "tmp",
@@ -450,6 +450,10 @@
                     },
                     {
                         "path": "console/.next",
+                        "kind": "directory"
+                    },
+                    {
+                        "path": "console/.next-dev",
                         "kind": "directory"
                     },
                     {

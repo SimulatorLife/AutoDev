@@ -39,6 +39,7 @@ function agyDependencies(output: string | null): DependencyDependencies {
         },
         run: () => assert.fail("a check never installs"),
         fileExists: () => true,
+        download: () => assert.fail("a check never downloads"),
         platform: "darwin",
         arch: "arm64",
         playwrightChromium: () => null,

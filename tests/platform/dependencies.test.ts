@@ -13,6 +13,7 @@ import {
     checkPlaywrightChromium,
     type DependencyDependencies,
     type DependencyOptions,
+    downloadHttps,
     type GitHubMcpRelease,
     githubMcpReleaseAsset,
     installAntigravity,
@@ -42,6 +43,7 @@ function dependencies(overrides: Partial<DependencyDependencies> = {}): Dependen
         capture: () => null,
         run: () => 0,
         fileExists: () => false,
+        download: () => Promise.reject(new Error("no network in tests")),
         platform: "linux",
         arch: "x64",
         playwrightChromium: () => null,
@@ -83,13 +85,18 @@ test("dependency options read the installer skip switches", () => {
     );
 });
 
-test("Antigravity bootstraps once through the official installer and verifies the resolved binary", () => {
+test("Antigravity bootstraps once through the official installer and verifies the resolved binary", async () => {
     const environment = { HOME: "/home/test", PATH: "" };
     const binary = join(environment.HOME, ".local", "bin", "agy");
     let isInstalled = false;
     const calls: string[][] = [];
+    const downloads: string[][] = [];
     const dependencies_ = dependencies({
         commandPath: (command) => `/usr/bin/${command}`,
+        download: async (url, file) => {
+            downloads.push([url, file]);
+            writeFileSync(file, "#!/bin/sh\n");
+        },
         fileExists: (file) => isInstalled && file === binary,
         capture: (command, arguments_, environment_) => {
             assert.equal(command, binary);
@@ -104,20 +111,20 @@ test("Antigravity bootstraps once through the official installer and verifies th
         }
     });
     assert.equal(checkAntigravity(options(), dependencies_, environment), 1);
-    assert.equal(installAntigravity(options(), dependencies_, environment), 0);
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0]?.[0], "/usr/bin/curl");
-    assert.equal(calls[0]?.at(-1), "https://antigravity.google/cli/install.sh");
-    assert.equal(calls[1]?.[0], "/usr/bin/bash");
-    assert.equal(calls[1]?.[1], calls[0]?.at(-2));
+    assert.equal(await installAntigravity(options(), dependencies_, environment), 0);
+    assert.deepEqual(
+        downloads.map(([url]) => url),
+        ["https://antigravity.google/cli/install.sh"]
+    );
+    assert.deepEqual(calls, [["/usr/bin/bash", downloads[0]?.[1]]]);
     assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
-    assert.equal(installAntigravity(options(), dependencies_, environment), 0);
-    assert.equal(calls.length, 2, "healthy installations are reused");
-    assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
-    assert.deepEqual(calls[2], [binary, "update"]);
+    assert.equal(await installAntigravity(options(), dependencies_, environment), 0);
+    assert.equal(calls.length, 1, "healthy installations are reused");
+    assert.equal(await installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+    assert.deepEqual(calls[1], [binary, "update"]);
 });
 
-test("Antigravity overrides are operator-owned, and checks and skips never install", () => {
+test("Antigravity overrides are operator-owned, and checks and skips never install", async () => {
     const environment = { HOME: "/home/test", AGY_CLI_PATH: "/custom/agy" };
     const dependencies_ = dependencies({
         fileExists: (file) => file === environment.AGY_CLI_PATH,
@@ -126,23 +133,35 @@ test("Antigravity overrides are operator-owned, and checks and skips never insta
             assert.fail("must not install or update");
         }
     });
-    assert.equal(installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
+    assert.equal(await installAntigravity(options({ updateAntigravity: true }), dependencies_, environment), 0);
     assert.equal(checkAntigravity(options(), dependencies_, environment), 0);
     const absent = dependencies({ run: dependencies_.run });
-    assert.throws(() => installAntigravity(options(), absent, environment), /override is not runnable/);
+    await assert.rejects(installAntigravity(options(), absent, environment), /override is not runnable/);
     assert.equal(checkAntigravity(options(), absent, environment), 1);
-    assert.equal(installAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
+    assert.equal(await installAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
     assert.equal(checkAntigravity(options({ skipAntigravity: true }), absent, environment), 0);
 });
 
-test("Antigravity installer fails closed on download or post-install verification failure", () => {
+test("Antigravity installer fails closed on download or post-install verification failure", async () => {
     const environment = { HOME: "/home/test", PATH: "" };
     const dependencies_ = dependencies({
         commandPath: (command) => `/usr/bin/${command}`,
-        run: () => 1
+        run: () => assert.fail("a failed download must not run the installer")
     });
-    assert.throws(() => installAntigravity(options(), dependencies_, environment), /download failed/);
-    assert.throws(() => installAntigravity(options(), { ...dependencies_, run: () => 0 }, environment), /did not produce a runnable executable/);
+    await assert.rejects(installAntigravity(options(), dependencies_, environment), /installer download failed: no network in tests/);
+    await assert.rejects(
+        installAntigravity(options(), { ...dependencies_, download: async (_url, file) => writeFileSync(file, ""), run: () => 0 }, environment),
+        /did not produce a runnable executable/
+    );
+});
+
+test("downloads refuse any location that is not HTTPS before connecting", async () => {
+    const file = join(tmpdir(), "never-written");
+    await assert.rejects(
+        downloadHttps("http://example.invalid/archive.tar.gz", file, 1000),
+        /refusing a non-HTTPS download location \(http:\/\/example\.invalid\)/u
+    );
+    await assert.rejects(downloadHttps("file:///etc/passwd", file, 1000), /refusing a non-HTTPS download location/u);
 });
 
 /**
@@ -361,31 +380,33 @@ const testRelease: GitHubMcpRelease = {
 /**
 An AutoDev home of its own and an environment that finds nothing elsewhere.
 */
-function withAutodevHome(run: (home: string, environment: NodeJS.ProcessEnv) => void): void {
+async function withAutodevHome(run: (home: string, environment: NodeJS.ProcessEnv) => void | Promise<void>): Promise<void> {
     const home = mkdtempSync(join(tmpdir(), "autodev-github-mcp-home-"));
     try {
-        run(home, { PATH: join(home, "empty"), HOME: home, AUTODEV_HOME: join(home, ".autodev") });
+        await run(home, { PATH: join(home, "empty"), HOME: home, AUTODEV_HOME: join(home, ".autodev") });
     } finally {
         rmSync(home, { recursive: true, force: true });
     }
 }
 
 /**
-Dependencies whose curl writes `archiveBody` to its `--output` file and whose
-tar extracts a runnable `github-mcp-server` unless `extracts` is false.
+Dependencies whose download writes `archiveBody` (or fails when
+`downloadFails`) and whose tar extracts a runnable `github-mcp-server` unless
+`extracts` is false.
 */
-function releaseDependencies(settings: { archiveBody?: string; curlStatus?: number; extracts?: boolean } = {}) {
+function releaseDependencies(settings: { archiveBody?: string; downloadFails?: boolean; extracts?: boolean } = {}) {
     const runs: string[][] = [];
+    const downloads: string[] = [];
     const dependencies_ = dependencies({
-        commandPath: (command) => (command === "curl" || command === "tar" ? `/usr/bin/${command}` : null),
+        commandPath: (command) => (command === "tar" ? `/usr/bin/${command}` : null),
         fileExists: (file) => existsSync(file),
+        download: async (url, file) => {
+            downloads.push(url);
+            if (settings.downloadFails) throw new Error("HTTP 404 from github.com");
+            writeFileSync(file, settings.archiveBody ?? GITHUB_MCP_BODY);
+        },
         run: (command, arguments_) => {
             runs.push([command, ...arguments_]);
-            if (command === "/usr/bin/curl") {
-                if ((settings.curlStatus ?? 0) !== 0) return settings.curlStatus!;
-                writeFileSync(arguments_[arguments_.indexOf("--output") + 1]!, settings.archiveBody ?? GITHUB_MCP_BODY);
-                return 0;
-            }
             if (command === "/usr/bin/tar" && settings.extracts !== false) {
                 const archive = arguments_[1]!;
                 writeFileSync(join(arguments_[3]!, "github-mcp-server"), readFileSync(archive), { mode: 0o755 });
@@ -393,7 +414,7 @@ function releaseDependencies(settings: { archiveBody?: string; curlStatus?: numb
             return 0;
         }
     });
-    return { dependencies: dependencies_, runs };
+    return { dependencies: dependencies_, runs, downloads };
 }
 
 test("the GitHub MCP release pins one version and a SHA-256 digest for every published platform archive", () => {
@@ -409,33 +430,26 @@ test("the GitHub MCP release pins one version and a SHA-256 digest for every pub
     assert.throws(() => githubMcpReleaseAsset("freebsd", "x64"), /publishes no archive for freebsd-x64/u);
 });
 
-test("a missing GitHub MCP server is installed from its pinned official release after its digest verifies", (t) => {
-    withAutodevHome((home, environment) => {
+test("a missing GitHub MCP server is installed from its pinned official release after its digest verifies", async (t) => {
+    await withAutodevHome(async (home, environment) => {
         const stale = join(home, ".autodev", "tools", "github-mcp-server", "1.0.0");
         mkdirSync(stale, { recursive: true });
-        const { dependencies: dependencies_, runs } = releaseDependencies();
+        const { dependencies: dependencies_, runs, downloads } = releaseDependencies();
         captureOutput(t);
-        assert.equal(installGitHubMcpServer(options(), dependencies_, environment, testRelease), 0);
+        assert.equal(await installGitHubMcpServer(options(), dependencies_, environment, testRelease), 0);
         t.mock.restoreAll();
         const target = join(home, ".autodev", "tools", "github-mcp-server", "9.9.9", "github-mcp-server");
         assert.equal(readFileSync(target, "utf8"), GITHUB_MCP_BODY);
         assert.equal(existsSync(stale), false, "an earlier release AutoDev installed is removed");
-        assert.equal(runs[0]?.[0], "/usr/bin/curl");
-        assert.deepEqual(runs[0]?.slice(runs[0].indexOf("--proto"), runs[0].indexOf("--proto") + 4), [
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https"
-        ]);
-        assert.equal(runs[0]?.at(-1), "https://github.com/github/github-mcp-server/releases/download/v9.9.9/github-mcp-server_Linux_x86_64.tar.gz");
-        assert.equal(runs[1]?.[0], "/usr/bin/tar");
-        assert.equal(runs.length, 2);
-        assert.equal(installGitHubMcpServer(options(), releaseDependencies().dependencies, environment, testRelease), 0);
+        assert.deepEqual(downloads, ["https://github.com/github/github-mcp-server/releases/download/v9.9.9/github-mcp-server_Linux_x86_64.tar.gz"]);
+        assert.equal(runs[0]?.[0], "/usr/bin/tar");
+        assert.equal(runs.length, 1);
+        assert.equal(await installGitHubMcpServer(options(), releaseDependencies().dependencies, environment, testRelease), 0);
     });
 });
 
-test("an installed copy on PATH is not adopted in place of the pinned release", (t) => {
-    withAutodevHome((home, environment) => {
+test("an installed copy on PATH is not adopted in place of the pinned release", async (t) => {
+    await withAutodevHome((home, environment) => {
         const bin = join(home, "bin");
         mkdirSync(bin);
         writeFileSync(join(bin, "github-mcp-server"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -446,24 +460,24 @@ test("an installed copy on PATH is not adopted in place of the pinned release", 
     });
 });
 
-test("GitHub MCP server installation fails closed on a failed download, a digest mismatch, missing tools or an empty archive", (t) => {
-    withAutodevHome((home, environment) => {
+test("GitHub MCP server installation fails closed on a failed download, a digest mismatch, missing tools or an empty archive", async (t) => {
+    await withAutodevHome(async (home, environment) => {
         captureOutput(t);
-        assert.throws(
-            () => installGitHubMcpServer(options(), releaseDependencies({ curlStatus: 22 }).dependencies, environment, testRelease),
-            /GitHub MCP server download failed/u
+        await assert.rejects(
+            installGitHubMcpServer(options(), releaseDependencies({ downloadFails: true }).dependencies, environment, testRelease),
+            /GitHub MCP server download failed: HTTP 404 from github\.com/u
         );
-        assert.throws(
-            () => installGitHubMcpServer(options(), releaseDependencies({ archiveBody: "tampered" }).dependencies, environment, testRelease),
+        await assert.rejects(
+            installGitHubMcpServer(options(), releaseDependencies({ archiveBody: "tampered" }).dependencies, environment, testRelease),
             /digest mismatch for github-mcp-server_Linux_x86_64\.tar\.gz/u
         );
-        assert.throws(
-            () => installGitHubMcpServer(options(), releaseDependencies({ extracts: false }).dependencies, environment, testRelease),
+        await assert.rejects(
+            installGitHubMcpServer(options(), releaseDependencies({ extracts: false }).dependencies, environment, testRelease),
             /holds no github-mcp-server/u
         );
-        assert.throws(() => installGitHubMcpServer(options(), dependencies(), environment, testRelease), /requires curl and tar/u);
-        assert.throws(
-            () => installGitHubMcpServer(options(), { ...releaseDependencies().dependencies, arch: "arm64" }, environment, testRelease),
+        await assert.rejects(installGitHubMcpServer(options(), dependencies(), environment, testRelease), /requires tar/u);
+        await assert.rejects(
+            installGitHubMcpServer(options(), { ...releaseDependencies().dependencies, arch: "arm64" }, environment, testRelease),
             /publishes no archive for linux-arm64/u
         );
         t.mock.restoreAll();
@@ -471,8 +485,8 @@ test("GitHub MCP server installation fails closed on a failed download, a digest
     });
 });
 
-test("the GitHub MCP server check reports the pinned release, absence, a broken override and a skip", (t) => {
-    withAutodevHome((home, environment) => {
+test("the GitHub MCP server check reports the pinned release, absence, a broken override and a skip", async (t) => {
+    await withAutodevHome((home, environment) => {
         const lines = captureOutput(t);
         assert.equal(checkGitHubMcpServer(options(), environment), 1);
         const binary = githubMcpInstallPath(environment);
