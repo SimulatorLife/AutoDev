@@ -1,9 +1,9 @@
 diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 --- a/assets/clickhouse-init.sh
 +++ b/assets/clickhouse-init.sh
-@@ -4,6 +4,42 @@
- echo "==================== ClickHouse Initialization ===================="
+@@ -3,6 +3,48 @@
  
+ echo "==================== ClickHouse Initialization ===================="
  
 +# OpenTelemetry metric tables share these columns and data-skipping indexes.
 +metric_columns='    `ResourceAttributes` Map(LowCardinality(String), String) CODEC(ZSTD(1)),
@@ -41,10 +41,16 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 +metric_histogram_metadata_columns='    `Min` Float64 CODEC(ZSTD(1)),
 +    `Max` Float64 CODEC(ZSTD(1)),
 +    `AggregationTemporality` Int32 CODEC(ZSTD(1)),'
++
++metric_table_options='ENGINE = MergeTree
++PARTITION BY toDate(TimeUnix)
++ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
++TTL toDateTime(TimeUnix) + toIntervalHour(730)
++SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1'
+ 
  clickhouse-client --query "CREATE DATABASE IF NOT EXISTS ${CLICKHOUSE_DATABASE}"
  
- echo "✅ Database $CLICKHOUSE_DATABASE created successfully"
-@@ -88,33 +124,11 @@
+@@ -88,178 +130,63 @@
  clickhouse-client --database="${CLICKHOUSE_DATABASE}" --query "
  CREATE TABLE IF NOT EXISTS otel_metrics_gauge
  (
@@ -75,15 +81,21 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 -    INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+-)
+-ENGINE = MergeTree
+-PARTITION BY toDate(TimeUnix)
+-ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+-TTL toDateTime(TimeUnix) + toIntervalHour(730)
+-SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 +${metric_columns}
 +${metric_value_column}
 +${metric_flags_column}
 +${metric_exemplar_columns}
 +${metric_indexes}
- )
- ENGINE = MergeTree
- PARTITION BY toDate(TimeUnix)
-@@ -126,35 +140,13 @@
++)
++${metric_table_options}
+ "
+ 
  clickhouse-client --database="${CLICKHOUSE_DATABASE}" --query "
  CREATE TABLE IF NOT EXISTS otel_metrics_sum
  (
@@ -120,11 +132,17 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 -    INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+-)
+-ENGINE = MergeTree
+-PARTITION BY toDate(TimeUnix)
+-ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+-TTL toDateTime(TimeUnix) + toIntervalHour(730)
+-SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 +${metric_indexes}
- )
- ENGINE = MergeTree
- PARTITION BY toDate(TimeUnix)
-@@ -166,39 +158,15 @@
++)
++${metric_table_options}
+ "
+ 
  clickhouse-client --database="${CLICKHOUSE_DATABASE}" --query "
  CREATE TABLE IF NOT EXISTS otel_metrics_histogram
  (
@@ -162,14 +180,20 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 -    INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+-)
+-ENGINE = MergeTree
+-PARTITION BY toDate(TimeUnix)
+-ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+-TTL toDateTime(TimeUnix) + toIntervalHour(730)
+-SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 +${metric_exemplar_columns}
 +${metric_flags_column}
 +${metric_histogram_metadata_columns}
 +${metric_indexes}
- )
- ENGINE = MergeTree
- PARTITION BY toDate(TimeUnix)
-@@ -210,31 +178,13 @@
++)
++${metric_table_options}
+ "
+ 
  clickhouse-client --database="${CLICKHOUSE_DATABASE}" --query "
  CREATE TABLE IF NOT EXISTS otel_metrics_summary
  (
@@ -199,12 +223,18 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 -    INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+-)
+-ENGINE = MergeTree
+-PARTITION BY toDate(TimeUnix)
+-ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+-TTL toDateTime(TimeUnix) + toIntervalHour(730)
+-SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 +${metric_flags_column}
 +${metric_indexes}
- )
- ENGINE = MergeTree
- PARTITION BY toDate(TimeUnix)
-@@ -246,20 +196,7 @@
++)
++${metric_table_options}
+ "
+ 
  clickhouse-client --database="${CLICKHOUSE_DATABASE}" --query "
  CREATE TABLE IF NOT EXISTS otel_metrics_exponential_histogram
  (
@@ -226,7 +256,7 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
      \`Count\` UInt64 CODEC(Delta(8), ZSTD(1)),
      \`Sum\` Float64 CODEC(ZSTD(1)),
      \`Scale\` Int32 CODEC(ZSTD(1)),
-@@ -268,21 +205,10 @@
+@@ -268,27 +195,12 @@
      \`PositiveBucketCounts\` Array(UInt64) CODEC(ZSTD(1)),
      \`NegativeOffset\` Int32 CODEC(ZSTD(1)),
      \`NegativeBucketCounts\` Array(UInt64) CODEC(ZSTD(1)),
@@ -245,10 +275,18 @@ diff --git a/assets/clickhouse-init.sh b/assets/clickhouse-init.sh
 -    INDEX idx_scope_attr_value mapValues(ScopeAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_key mapKeys(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1,
 -    INDEX idx_attr_value mapValues(Attributes) TYPE bloom_filter(0.01) GRANULARITY 1
+-)
+-ENGINE = MergeTree
+-PARTITION BY toDate(TimeUnix)
+-ORDER BY (ServiceName, MetricName, Attributes, toUnixTimestamp64Nano(TimeUnix))
+-TTL toDateTime(TimeUnix) + toIntervalHour(730)
+-SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 +${metric_exemplar_columns}
 +${metric_flags_column}
 +${metric_histogram_metadata_columns}
 +${metric_indexes}
- )
- ENGINE = MergeTree
- PARTITION BY toDate(TimeUnix)
++)
++${metric_table_options}
+ "
+ 
+ clickhouse-client --database="${CLICKHOUSE_DATABASE}" --query "
