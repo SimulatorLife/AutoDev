@@ -482,14 +482,15 @@ export function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace
 }
 
 /**
-Find the latest substantive validator task failure for one workspace goal incarnation.
+Find the latest validator task that ended without a verdict for one
+workspace goal incarnation.
 */
-export function latestFailedValidatorTask(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord | null {
+export function latestUnsettledValidatorTask(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord | null {
     let latest: XacpxTaskRecord | null = null;
     for (const task of goalTasks(entries, workspace, goalId)) {
         if (
             task.role === "validator" &&
-            task.status === "failed" &&
+            (task.status === "failed" || task.status === "cancelled") &&
             !task.allocationUnavailable &&
             Date.parse(task.updatedAt) >= Date.parse(task.createdAt) &&
             (!latest || Date.parse(task.updatedAt) > Date.parse(latest.updatedAt))
@@ -501,9 +502,30 @@ export function latestFailedValidatorTask(entries: readonly unknown[], workspace
 }
 
 /**
-Record an observed validator failure against the matching active goal.
+How a validator task's settlement is recorded on the goal.
+
+A validator reports; it never fails a task to express a verdict. The task's
+status is the execution's outcome, so a delegation that never started, was
+cancelled, or ended with its outcome uncertain delivered no verdict at all.
+Recording such a settlement as the validator's verdict would state a finding
+the validator never made and would make an infrastructure failure look like
+a failed validation.
 */
-export function recordGoalValidatorFailure(
+export function validatorSettlementOutcome(task: XacpxTaskRecord): "interrupted" | "unavailable" | "unknown" | null {
+    if (task.status === "completed") return null;
+    if (task.status === "cancelled" || task.failureKind === "cancelled" || task.cancelRequestedAt !== undefined) return "interrupted";
+    // The executor refused the configuration or never started: the
+    // validation could not be performed at all.
+    if (task.failureKind === "startup") return "unavailable";
+    // A cleanup, turn or lost-generation failure left the outcome
+    // uncertain, and a record without a kind cannot say more than that.
+    return "unknown";
+}
+
+/**
+Record an observed validator settlement against the matching active goal.
+*/
+export function recordGoalValidatorSettlement(
     goals: WorkspaceControl["goals"],
     scope: ChatgptGoalScope,
     expectedGoalId: string,
@@ -513,20 +535,23 @@ export function recordGoalValidatorFailure(
         taskGoalAttribution(task, expectedGoalId) !== "associated" ||
         task.workspace !== scope.workspace ||
         task.role !== "validator" ||
-        task.status !== "failed" ||
+        (task.status !== "failed" && task.status !== "cancelled") ||
         task.allocationUnavailable ||
         !Number.isFinite(Date.parse(task.createdAt)) ||
         !Number.isFinite(Date.parse(task.updatedAt))
     )
         return;
+    const outcome = validatorSettlementOutcome(task);
+    if (!outcome) return;
+    const reason = outcome === "interrupted" ? "was cancelled" : outcome === "unavailable" ? "never started" : "ended without a verdict";
     goals.recordObservedCheck(scope, {
         expectedGoalId,
         startedAt: new Date(task.createdAt).toISOString(),
         observedAt: new Date(task.updatedAt).toISOString(),
         source: "gateway_xacpx_validator",
         name: `validator:${task.taskId}`,
-        outcome: "failed",
-        detail: `XACPX validator task ${task.taskId} failed.`
+        outcome,
+        detail: `XACPX validator task ${task.taskId} ${reason}.`
     });
 }
 
@@ -752,7 +777,7 @@ export async function didObserveGoalToolChange(
         if (!isFailed && structured && server === MCP_SERVER_XACPX) {
             const task = xacpxTaskRecordSchema.safeParse(structured.task ?? structured);
             if (task.success) {
-                recordGoalValidatorFailure(workspaceControl.goals, goalScope, attempt.expectedGoalId, task.data);
+                recordGoalValidatorSettlement(workspaceControl.goals, goalScope, attempt.expectedGoalId, task.data);
             }
         }
     } catch {

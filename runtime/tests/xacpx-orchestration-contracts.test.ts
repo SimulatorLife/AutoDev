@@ -100,6 +100,14 @@ test("the task record contract refuses an unknown field", () => {
     assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ retryCount: 3 })).success, false);
 });
 
+test("the task record contract accepts a known failure kind and refuses an unknown one", () => {
+    for (const failureKind of ["startup", "cleanup", "turn", "cancelled", "generation_lost"]) {
+        const record = taskRecord({ status: "failed", failureKind });
+        assert.equal(xacpxTaskRecordSchema.safeParse(record).success, true);
+    }
+    assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ status: "failed", failureKind: "timeout" })).success, false);
+});
+
 test("the task event contract refuses an event without a sequence", () => {
     assert.equal(
         xacpxTaskEventSchema.safeParse({

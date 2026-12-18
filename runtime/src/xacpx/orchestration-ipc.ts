@@ -95,6 +95,7 @@ import {
     type XacpxTaskStatus
 } from "./orchestration-contracts.ts";
 import { DISCOVERY_ALLOWED_PEER_RPC_METHODS, PEER_RPC_METHODS, PeerDelegationController } from "./peer-delegation.ts";
+import { delegatedFailureKind } from "./task-failure-kind.ts";
 
 export type {
     XacpxAgentMessageReceipt,
@@ -1026,6 +1027,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     ): string | null => {
         if (cleanupError !== undefined) {
             task.status = "failed";
+            task.failureKind = "cleanup";
             if ("result" in outcome) {
                 task.resultText = outcome.result.outputText;
                 task.summary = "Delegated session cleanup failed";
@@ -1053,6 +1055,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
         if (execution.controller.signal.aborted) {
             task.status = "cancelled";
+            task.failureKind = "cancelled";
             if (task.cancelRequestedAt) {
                 task.cancelCompletedAt = new Date().toISOString();
             }
@@ -1060,6 +1063,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             return null;
         }
         task.status = "failed";
+        task.failureKind = delegatedFailureKind(outcome.error) ?? "turn";
         recordAllocationFailure(task, outcome.error);
         const message = errorMessage(outcome.error);
         // Partial provider output stays in the owner-scoped task result.
@@ -1307,6 +1311,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         for (const task of previous.tasks) {
             if (!isTerminal(task.status)) {
                 task.status = "failed";
+                task.failureKind = "generation_lost";
                 task.summary = "Previous Router generation lost; task outcome is uncertain and was not replayed.";
                 task.updatedAt = now;
                 task.eventSeq += 1;

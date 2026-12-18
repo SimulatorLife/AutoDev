@@ -585,6 +585,9 @@ function observedDependencyClass(measurements: readonly CoverageMeasurement[]): 
     for (const measurement of measurements) {
         const lanes = [...measurement.lanes].sort((left, right) => Number(right.lane === "goal") - Number(left.lane === "goal"));
         for (const lane of lanes) {
+            // A pass that stopped at a budget measured a prefix of the
+            // class, not the class.
+            if (lane.cold.failure !== undefined) continue;
             const bytes = lane.cold.bytesByInputClass.dependencies ?? 0;
             if (bytes > 0) return bytes;
         }
@@ -613,7 +616,7 @@ function describeClosure(measurement: ClosureMeasurement, dependencyClassBytes: 
     if (measurement.unreached.length > 0) {
         const bytes = measurement.unreached.reduce((total, entry) => total + entry.bytes, 0);
         lines.push(`  unreached store packages: ${measurement.unreached.length}, bytes=${bytes}`);
-        for (const entry of measurement.unreached.slice(0, 8)) {
+        for (const entry of measurement.unreached.slice(0, 12)) {
             lines.push(
                 `    ${entry.name}@${entry.version ?? "unknown"}: bytes=${entry.bytes} files=${entry.files} reached=${entry.reachedVersion ?? "none"} declared=${entry.declared} inLockfile=${entry.inLockfile}`
             );
@@ -648,7 +651,8 @@ const coverages: CoverageMeasurement[] = [
 const excludedPaths: string[] = [];
 if (commandId !== null) {
     const approved = approvedCoverage(commandId);
-    for (const entry of approved.coverage?.excluded ?? []) excludedPaths.push(entry.path);
+    const excluded = approved.coverage?.excluded ?? [];
+    for (const entry of excluded) excludedPaths.push(entry.path);
     coverages.push({
         label: approved.label,
         lanes: await measureLanes(approved.coverage),

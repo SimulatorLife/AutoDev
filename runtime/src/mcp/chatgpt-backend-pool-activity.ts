@@ -17,10 +17,10 @@ import {
 } from "../xacpx/orchestration-contracts.ts";
 import {
     goalTasks,
-    latestFailedValidatorTask,
     latestGoalTaskSettlement,
     latestTaskAllocationBlocker,
-    recordGoalValidatorFailure
+    latestUnsettledValidatorTask,
+    recordGoalValidatorSettlement
 } from "./chatgpt-backend-pool-attribution.ts";
 import { loadSharedPoolTelemetry } from "./chatgpt-backend-pool-transport.ts";
 import { createBrowserContinuationCoordinator } from "./chatgpt-browser-continuation.ts";
@@ -346,8 +346,8 @@ export function createScopeActivityInspector(options: ScopeActivityInspectorOpti
         coordinator: string,
         settlement: { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null
     ): Promise<WorkspaceScopeActivity | null> {
-        const latestFailure = latestFailedValidatorTask(tasks, scope.workspace, goal.id);
-        if (latestFailure) recordGoalValidatorFailure(goals, scope, goal.id, latestFailure);
+        const latestUnsettled = latestUnsettledValidatorTask(tasks, scope.workspace, goal.id);
+        if (latestUnsettled) recordGoalValidatorSettlement(goals, scope, goal.id, latestUnsettled);
         reconcileGoalMutationReceipts(goals, scope, goal.id, options.codexHome);
         const role = goal.providerWait?.role;
         if (!role) return null;

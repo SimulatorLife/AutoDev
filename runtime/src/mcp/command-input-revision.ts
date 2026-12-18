@@ -763,6 +763,15 @@ function rememberLinkedDigest(entry, digest) {
 }
 
 async function hashFile(entry) {
+  // A dependency is an installation, not source under edit. Its identity --
+  // path, size, times and inode -- is what the revision observes, so the
+  // installed tree's bytes do not enter the revision at all. Any change to
+  // a dependency's bytes changes its times and inode with them, and the
+  // pass verifies that identity again before it publishes the revision.
+  if (entry.inputClass === "dependencies") {
+    entry.identityObserved = true;
+    return;
+  }
   const cached = cachedFiles.get(entry.file);
   if (cached?.signature === entry.signature && cached.scopes.includes(readScope)) {
     entry.contentDigest = cached.digest;
@@ -897,7 +906,7 @@ try {
     } else if (deniedFile) {
       hash.update("denied-file");
     } else if (regularFile) {
-      hash.update(entry.contentDigest);
+      hash.update(entry.identityObserved ? "dependency-identity" : entry.contentDigest);
     }
   }
   stage = "recheck";

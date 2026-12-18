@@ -2081,7 +2081,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             eventSeq: 1,
             events: []
         };
-        const observeValidator = async (status: "completed" | "failed", task: Record<string, unknown> = validator) => {
+        const observeValidator = async (status: "completed" | "failed" | "cancelled", task: Record<string, unknown> = validator) => {
             writeFileSync(validatorResult, JSON.stringify({ task: { ...task, status } }));
             await delegationClient.callTool({
                 name: "task_get",
@@ -2091,16 +2091,22 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             return (await getGoal()).observedChecks.filter((check: { source: string }) => check.source === "gateway_xacpx_validator");
         };
         assert.deepEqual(await observeValidator("completed"), []);
-        // A failed validator admitted under another goal incarnation, or with
-        // no admission provenance at all, never fails this goal -- even with
-        // the same workspace and the goal's own creation timestamp.
+        // A validator admitted under another goal incarnation, or with no
+        // admission provenance at all, is never recorded against this goal --
+        // even with the same workspace and the goal's own creation timestamp.
         const { provenance: _admitted, ...unattributedValidator } = validator;
         const otherGoalAdmission = admittedUnder(randomUUID());
         assert.deepEqual(await observeValidator("failed", { ...validator, taskId: "other-goal", provenance: otherGoalAdmission }), []);
         assert.deepEqual(await observeValidator("failed", { ...validator, taskId: "no-goal", provenance: admittedUnder(null) }), []);
         assert.deepEqual(await observeValidator("failed", { ...unattributedValidator, taskId: "unattributed" }), []);
-        assert.partialDeepStrictEqual(await observeValidator("failed"), [{ outcome: "failed" }]);
+        // A validator reports; it never fails its task to express a verdict.
+        // A settlement that carried no verdict is recorded as what it was:
+        // an uncertain outcome, a delegation that never started, or a
+        // cancellation.
+        assert.partialDeepStrictEqual(await observeValidator("failed"), [{ outcome: "unknown" }]);
         assert.equal((await observeValidator("failed")).length, 1);
+        assert.partialDeepStrictEqual(await observeValidator("failed", { ...validator, failureKind: "startup" }), [{ outcome: "unavailable" }]);
+        assert.partialDeepStrictEqual(await observeValidator("cancelled", { ...validator, failureKind: "cancelled" }), [{ outcome: "interrupted" }]);
         const reserve = (expectedRevision = 1) => call("request_goal_continuation", { expectedRevision });
 
         for (const [tasks, waitReason] of [
@@ -2475,16 +2481,19 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                     failures
                 }
             });
-        // The goal's own validator failure must be explained, never concealed;
-        // the prior goal's failure is not this goal's to explain.
+        // The goal's own unsettled validator must be explained, never
+        // concealed; the prior goal's settlement is not this goal's to
+        // explain. A failed validator task carried no verdict, so the
+        // outstanding observation is an uncertain outcome, not a failed
+        // validation.
         const unexplained = await requestCompletion(6, "goal-task-evidence-completion", [], []);
         assert.equal(unexplained.isError, true);
-        assert.match(JSON.stringify(unexplained), /Explain every outstanding observed failure[^"]*validator:unpolled-validator failed/u);
+        assert.match(JSON.stringify(unexplained), /Explain every outstanding observed failure[^"]*validator:unpolled-validator unknown/u);
         assert.doesNotMatch(JSON.stringify(unexplained), /validator-from-prior-goal/u);
         const structuredGoal = await call("get_goal", {});
         assert.partialDeepStrictEqual(structuredGoal.structuredContent, {
             status: "set",
-            evidence: { passed: [], pending: [], outstanding: [{ name: "validator:unpolled-validator", outcome: "failed" }] }
+            evidence: { passed: [], pending: [], outstanding: [{ name: "validator:unpolled-validator", outcome: "unknown" }] }
         });
         const failedGoal = await getGoal();
         assert.equal(failedGoal.status, "open");
@@ -2495,7 +2504,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.partialDeepStrictEqual(failedGoal.observedChecks, [
             {
                 name: "validator:unpolled-validator",
-                outcome: "failed"
+                outcome: "unknown"
             }
         ]);
         const other = { "openai/session": "unrelated-goal-task-evidence" };
@@ -2627,7 +2636,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.equal(done.status, "completed");
         assert.partialDeepStrictEqual(done.completion, {
             criteria: [{ basis: "observed", observations: [{ id: rerun!.id, freshness: "fresh" }] }],
-            failures: [{ observation: { name: "validator:unpolled-validator", outcome: "failed" } }]
+            failures: [{ observation: { name: "validator:unpolled-validator", outcome: "unknown" } }]
         });
         assert.notEqual(
             (

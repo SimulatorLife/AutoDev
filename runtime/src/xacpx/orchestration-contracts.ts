@@ -31,6 +31,27 @@ export type XacpxTaskStatus = z.infer<typeof xacpxTaskStatusSchema>;
 
 export const TERMINAL_XACPX_TASK_STATES: ReadonlySet<XacpxTaskStatus> = new Set(["completed", "failed", "cancelled"]);
 
+/**
+Why a delegated task ended the way it did.
+
+A task's status is the execution's outcome, never a verdict the worker
+reached: a delegated agent reports its conclusion in its result, and a
+failed delegation delivered none. The kind names the execution reason, so
+a reader can tell a delegation that never started from one whose outcome
+was left uncertain and from one that was cancelled.
+
+- `startup`: the session never opened, or the executor refused the
+  configuration, before any work was submitted.
+- `cleanup`: the work finished or failed and its session cleanup could
+  not be verified, so the outcome is uncertain.
+- `turn`: the work started and the turn did not finish.
+- `cancelled`: the delegation was cancelled.
+- `generation_lost`: the Router generation that owned the task was lost;
+  the outcome is uncertain and was not replayed.
+*/
+const xacpxTaskFailureKindSchema = z.enum(["startup", "cleanup", "turn", "cancelled", "generation_lost"]);
+export type XacpxTaskFailureKind = z.infer<typeof xacpxTaskFailureKindSchema>;
+
 const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
 
 export const xacpxTaskEventSchema = z
@@ -58,6 +79,11 @@ export const xacpxTaskRecordSchema = z
         role: z.string(),
         task: z.string(),
         status: xacpxTaskStatusSchema,
+        /**
+    The execution reason a failed or cancelled task ended. Absent: the
+    task did not fail, or the record predates this field.
+    */
+        failureKind: xacpxTaskFailureKindSchema.optional(),
         allocationUnavailable: z.literal(true).optional(),
         allocationLimited: z.literal(true).optional(),
         summary: z.string(),

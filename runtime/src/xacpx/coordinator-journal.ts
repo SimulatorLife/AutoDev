@@ -1021,6 +1021,7 @@ function failReconciledTasks(tasks: readonly XacpxTaskRecord[], now: string): Xa
         return {
             ...task,
             status: "failed" as const,
+            failureKind: "generation_lost" as const,
             summary,
             updatedAt: now,
             eventSeq: task.eventSeq + 1,
