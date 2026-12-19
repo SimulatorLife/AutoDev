@@ -29,6 +29,7 @@ import { execa } from "execa";
 
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { parseCliVersion } from "../shared/cli-version.ts";
+import { ProviderRefreshLoop } from "./provider-refresh-loop.ts";
 
 /**
 How long a CLI gets to answer `--version`.
@@ -327,13 +328,11 @@ export class ProviderCliVersionService {
     private readonly providerIds: () => readonly string[];
     private readonly env: NodeJS.ProcessEnv;
     private readonly now: () => Date;
-    private readonly refreshIntervalMs: number;
     private readonly capture: (command: ProviderCliCommand, environment?: NodeJS.ProcessEnv) => Promise<CliVersionCapture>;
     private readonly locate: (provider: string, environment: NodeJS.ProcessEnv) => ProviderCliCommand | null;
     private readonly states = new Map<string, ControlApiProviderCliVersion>();
-    private refreshTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly refreshLoop: ProviderRefreshLoop;
     private refreshInFlight: Promise<void> | null = null;
-    private stopped = false;
     /**
   The signal that stops a probe still running.
 
@@ -347,10 +346,10 @@ export class ProviderCliVersionService {
         this.providerIds = options.providerIds ?? (() => Object.keys(PROVIDER_CLIS));
         this.env = options.env ?? process.env;
         this.now = options.now ?? (() => new Date());
-        this.refreshIntervalMs = options.refreshIntervalMs ?? CLI_VERSION_REFRESH_INTERVAL_MS;
         this.capture =
             options.capture ?? ((command, environment) => captureCliVersion(command, CLI_VERSION_TIMEOUT_MS, environment, this.cancellation.signal));
         this.locate = options.locate ?? ((provider, environment) => providerCliCommand(provider, environment));
+        this.refreshLoop = new ProviderRefreshLoop(() => this.refresh(), options.refreshIntervalMs ?? CLI_VERSION_REFRESH_INTERVAL_MS);
         for (const provider of this.providerIds()) {
             this.states.set(provider, {
                 status: "unavailable",
@@ -442,16 +441,11 @@ export class ProviderCliVersionService {
     }
 
     start(): void {
-        if (this.stopped || this.refreshTimer !== null) return;
-        void this.refresh();
-        this.refreshTimer = setInterval(() => void this.refresh(), this.refreshIntervalMs);
-        this.refreshTimer.unref();
+        this.refreshLoop.start();
     }
 
     stop(): void {
-        this.stopped = true;
-        if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
-        this.refreshTimer = null;
+        this.refreshLoop.stop();
         // Stop the probe that is still running: the CLI it started must not
         // outlive the Runtime that asked it a question.
         this.cancellation.abort();
@@ -478,7 +472,7 @@ export class ProviderCliVersionService {
   the first one's results into the snapshot.
   */
     refresh(): Promise<void> {
-        if (this.stopped) return Promise.resolve();
+        if (this.refreshLoop.isStopped) return Promise.resolve();
         if (this.refreshInFlight) return this.refreshInFlight;
         this.refreshInFlight = (async () => {
             try {

@@ -34,6 +34,7 @@ import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
 import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
+import { ProviderRefreshLoop } from "./provider-refresh-loop.ts";
 
 /**
 The marker `boundedResponseText` puts in an oversized-body error.
@@ -859,13 +860,12 @@ export class ProviderModelDiscoveryService {
     private readonly onSnapshotChanged: (() => void) | undefined;
     private readonly onSignIn: ((provider: string, detail: string | null) => void) | undefined;
     private readonly states = new Map<string, ControlApiProviderModelDiscovery>();
-    private refreshTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly refreshLoop: ProviderRefreshLoop;
     private readonly retryBaseMs: number;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private retryBackoff: IBackoff<unknown> | null = null;
     private refreshInFlight: Promise<void> | null = null;
     private abortController: AbortController | null = null;
-    private stopped = false;
 
     constructor(options: ProviderModelDiscoveryOptions = {}) {
         this.providerIds = options.providerIds ?? (() => ROUTING_POLICY.providerIds());
@@ -875,6 +875,7 @@ export class ProviderModelDiscoveryService {
         this.retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
         this.onSnapshotChanged = options.onSnapshotChanged;
         this.onSignIn = options.onSignIn;
+        this.refreshLoop = new ProviderRefreshLoop(() => this.refresh(), this.refreshIntervalMs);
         for (const provider of this.providerIds()) {
             if (provider === "copilot") {
                 const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
@@ -948,7 +949,7 @@ export class ProviderModelDiscoveryService {
     private scheduleRetry(unconfirmed: number): void {
         if (this.retryTimer !== null) clearTimeout(this.retryTimer);
         this.retryTimer = null;
-        if (unconfirmed === 0 || this.stopped) {
+        if (unconfirmed === 0 || this.refreshLoop.isStopped) {
             this.retryBackoff = null;
             return;
         }
@@ -984,7 +985,7 @@ export class ProviderModelDiscoveryService {
                 const attemptedAt = this.now().toISOString();
                 try {
                     const discovered = await adapter.discover(signal, { isOperatorRequested });
-                    if (this.stopped || signal.aborted) return;
+                    if (this.refreshLoop.isStopped || signal.aborted) return;
                     const ids = new Set<string>();
                     const observedModels = "models" in discovered ? discovered.models : discovered;
                     const models = observedModels.map((model) => {
@@ -1035,7 +1036,7 @@ export class ProviderModelDiscoveryService {
                     });
                     this.persistCurrentState(provider);
                 } catch (error) {
-                    if (this.stopped || signal.aborted) return;
+                    if (this.refreshLoop.isStopped || signal.aborted) return;
                     unconfirmed += 1;
                     this.recordListingFailure(provider, adapter, previous, attemptedAt, error);
                 }
@@ -1099,16 +1100,11 @@ export class ProviderModelDiscoveryService {
     }
 
     start(): void {
-        if (this.stopped || this.refreshTimer !== null) return;
-        void this.refresh();
-        this.refreshTimer = setInterval(() => void this.refresh(), this.refreshIntervalMs);
-        this.refreshTimer.unref();
+        this.refreshLoop.start();
     }
 
     stop(): void {
-        this.stopped = true;
-        if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
-        this.refreshTimer = null;
+        this.refreshLoop.stop();
         if (this.retryTimer !== null) clearTimeout(this.retryTimer);
         this.retryTimer = null;
         this.abortController?.abort();
@@ -1118,7 +1114,7 @@ export class ProviderModelDiscoveryService {
     }
 
     refresh(): Promise<void> {
-        if (this.stopped) return Promise.resolve();
+        if (this.refreshLoop.isStopped) return Promise.resolve();
         if (this.refreshInFlight) return this.refreshInFlight;
         const abortController = new AbortController();
         this.abortController = abortController;
@@ -1140,7 +1136,7 @@ export class ProviderModelDiscoveryService {
   A provider with no listing or declaration returns null.
   */
     async refreshProvider(provider: string): Promise<ControlApiProviderModelDiscovery | null> {
-        if (this.stopped) return null;
+        if (this.refreshLoop.isStopped) return null;
         const state = this.states.get(provider);
         if (state?.status === "declared") return state;
         if (!Object.hasOwn(this.adapters, provider)) return null;

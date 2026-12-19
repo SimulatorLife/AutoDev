@@ -673,6 +673,39 @@ test("a failed listing is retried soon rather than at the next refresh interval"
     didRestoreProviderModelDiscoveryPersistence(null);
 });
 
+test("a stopped discovery service refuses further provider refreshes", async () => {
+    const provider = "antigravity-gemini";
+    const previousPersistence = providerModelDiscoveryPersistenceSnapshot();
+    const previousDiscovered = ROUTING_POLICY.discoveredModels()
+        .filter((model) => model.provider === provider)
+        .map(({ id, displayName, routeability }) => ({ id, displayName, routeability }));
+    didRestoreProviderModelDiscoveryPersistence(null);
+    let attempts = 0;
+    const service = new ProviderModelDiscoveryService({
+        providerIds: () => [provider],
+        adapters: {
+            [provider]: {
+                source: "fixture provider list",
+                discover: async () => {
+                    attempts += 1;
+                    return [];
+                }
+            }
+        }
+    });
+
+    try {
+        service.stop();
+        assert.equal(await service.refreshProvider(provider), null);
+        await service.refresh();
+        assert.equal(attempts, 0);
+    } finally {
+        service.stop();
+        didRestoreProviderModelDiscoveryPersistence(previousPersistence);
+        ROUTING_POLICY.setDiscoveredProviderModels(provider, previousDiscovered);
+    }
+});
+
 test("provider discovery retries exponentially up to the refresh interval and resets after confirmation", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
     didRestoreProviderModelDiscoveryPersistence(null);

@@ -239,3 +239,31 @@ test("version capture forwards the service environment without leaking parent en
     } as NodeJS.ProcessEnv);
     assert.deepEqual(isolatedCapture, { ok: true, version: "2.3.4" });
 });
+
+test("starting the service reads immediately and stopping cancels the active probe", async () => {
+    let probeCount = 0;
+    const service = new ProviderCliVersionService({
+        providerIds: () => ["claude"],
+        now: () => new Date("2026-11-09T12:00:00.000Z"),
+        locate: () => {
+            probeCount += 1;
+            return nodeCommand("claude", "setInterval(() => {}, 1_000)");
+        },
+        refreshIntervalMs: 60_000
+    });
+
+    service.start();
+    service.stop();
+    await service.settled();
+
+    assert.equal(probeCount, 1);
+    assert.deepEqual(service.snapshot().providers[0]?.cli, {
+        status: "unavailable",
+        kind: "not-readable",
+        command: "claude",
+        reason: "Reading the claude CLI's version was cancelled.",
+        lastAttemptAt: "2026-11-09T12:00:00.000Z"
+    });
+    await service.refresh();
+    assert.equal(probeCount, 1);
+});
