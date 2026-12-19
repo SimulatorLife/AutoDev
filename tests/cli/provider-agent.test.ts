@@ -633,6 +633,7 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
         const call = captured[0];
         assert.ok(call);
         assert.ok(call.args.includes("features.shell_tool=false"));
+        assert.ok(call.args.includes("agents.enabled=false"));
         assert.ok(call.args.includes("features.multi_agent=false"));
         assert.ok(call.args.includes('web_search="disabled"'));
         assert.equal(
@@ -757,6 +758,7 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
         const call = calls[0];
         assert.ok(call);
         assert.ok(call.args.includes("features.shell_tool=false"));
+        assert.ok(call.args.includes("agents.enabled=false"));
         assert.ok(call.args.includes("features.multi_agent=false"));
         assert.ok(call.args.includes('web_search="disabled"'));
         assert.equal(
@@ -877,6 +879,7 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
         for (const disabled of ["lsp", "playtest", "codex_app", "unexpected"]) assert.ok(call.args.includes(`mcp_servers.${disabled}.enabled=false`));
         assert.ok(call.args.includes("mcp_servers.playwright.enabled=true"));
         assert.ok(call.args.includes("features.shell_tool=false"));
+        assert.ok(call.args.includes("agents.enabled=false"));
         assert.ok(call.args.includes("features.multi_agent=false"));
         assert.ok(call.args.includes('web_search="disabled"'));
         const toolsArgument = call.args.find((argument) => argument.startsWith("mcp_servers.playwright.enabled_tools="));

@@ -319,6 +319,7 @@ configuration enables.
 */
 const BOUNDED_ROLE_LOCKDOWN = [
     "features.shell_tool=false",
+    "agents.enabled=false",
     "features.multi_agent=false",
     "features.multi_agent_v2=false",
     "features.hooks=false",

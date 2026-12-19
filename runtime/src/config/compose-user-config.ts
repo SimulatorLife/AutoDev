@@ -195,13 +195,6 @@ const RETIRED_ROUTER_VALUES: ReadonlyMap<string, (value: TomlValue) => boolean> 
     ["model_catalog_json", (value) => value === "./codex-model-catalog.json"]
 ]);
 
-/**
-The `[agents]` table was AutoDev's alone -- the portable source replaced it
-on every compose -- and declared Codex-native child roles. Delegation runs
-only through the xacpx MCP, so the table is retired whole.
-*/
-const RETIRED_TABLE_KEYS = new Set(["agents"]);
-
 function isRetiredRouterValue(key: string, value: TomlValue): boolean {
     return RETIRED_ROUTER_VALUES.get(key)?.(value) === true;
 }
@@ -216,7 +209,7 @@ What an existing key the portable source does not declare keeps in the
 composed config; `null` drops it.
 */
 function carriedExistingValue(key: string, value: TomlValue, bundledPlugins: readonly string[]): TomlValue | null {
-    if (REMOVED_PERMISSION_KEYS.has(key) || RETIRED_TABLE_KEYS.has(key) || isRetiredRouterValue(key, value)) return null;
+    if (REMOVED_PERMISSION_KEYS.has(key) || isRetiredRouterValue(key, value)) return null;
     if (key === "model_providers") return withoutRetiredProvider(value);
     if (key === "hooks") return hooksState(value) ?? null;
     if (key === "plugins") {

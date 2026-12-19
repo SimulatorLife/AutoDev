@@ -136,6 +136,7 @@ test("a decision turn runs tool-less on the operator's linked Codex login with n
         assert.equal(arguments_[arguments_.indexOf("--sandbox") + 1], "read-only");
         assert.equal(arguments_[arguments_.indexOf("--model") + 1], "gpt-fixture");
         assert.ok(arguments_.includes("features.shell_tool=false"));
+        assert.ok(arguments_.includes("agents.enabled=false"));
         assert.ok(arguments_.includes("features.multi_agent=false"));
         assert.equal(arguments_.at(-1), "-", "the prompt is read from stdin");
         assert.equal(record.stdin, '{"controls":[]}');

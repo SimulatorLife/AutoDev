@@ -43,6 +43,7 @@ const TOOL_LESS_OVERRIDES = [
     "features.code_mode_host=false",
     "features.memories=false",
     "features.goals=false",
+    "agents.enabled=false",
     "features.multi_agent=false",
     "features.view_image=false",
     "skills.include_instructions=false",

@@ -171,7 +171,7 @@ test("composition drops legacy permission and sandbox keys outside the portable 
 
 test("composition retires the Router's Codex routing and keeps the operator's own model choices", () => {
     const routed = compose(
-        { model_verbosity: "low" },
+        { model_verbosity: "low", agents: { enabled: false } },
         {
             model: "autodev/orchestrator",
             model_provider: "local_model_router",
@@ -190,6 +190,7 @@ test("composition retires the Router's Codex routing and keeps the operator's ow
     );
     assert.deepEqual(routed, {
         model_verbosity: "low",
+        agents: { enabled: false },
         model_providers: { azure: { base_url: "https://example.invalid/openai" } },
         notify: "desktop"
     });
@@ -273,6 +274,16 @@ test("the root config enables exactly the servers the orchestrator subagent gran
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
+});
+
+test("the portable Codex configuration disables Codex-native sub-agents on root threads", () => {
+    // `features.multi_agent = false` alone still leaves Codex's `collaboration`
+    // namespace (`spawn_agent`, ...) and its multi-agent role and mode
+    // instructions on Desktop root threads; only `[agents]` removes them, so
+    // delegation runs through the xacpx MCP alone.
+    const portable = parse(readFileSync(join(import.meta.dirname, "../../config/config.autodev.toml"), "utf8")) as TomlTable;
+    assert.deepEqual({ ...(portable.agents as TomlTable) }, { enabled: false });
+    assert.equal((portable.features as TomlTable).multi_agent_v2, false);
 });
 
 test("no role subagent grants a separate spawn MCP server", () => {

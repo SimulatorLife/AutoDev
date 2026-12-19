@@ -42,6 +42,14 @@ prevent_idle_sleep = true
 personality = true
 image_generation = false
 
+# Codex-native sub-agents stay off on every root thread: delegation runs only
+# through the xacpx MCP. `features.multi_agent = false` alone no longer does
+# this -- Codex still exposes its `collaboration` namespace (`spawn_agent`,
+# `wait_agent`, ...) and its multi-agent role and mode instructions unless the
+# `[agents]` table disables them.
+[agents]
+enabled = false
+
 # Permission policy (`default_permissions`, `approval_policy`,
 # `approvals_reviewer`, `[tools].web_search`) is declared in
 # `.rulesync/permissions.jsonc`, and MCP servers are declared in
