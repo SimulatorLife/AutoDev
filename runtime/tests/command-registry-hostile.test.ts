@@ -117,7 +117,9 @@ test(
             // operating system. The peer answers the same connection without any
             // confinement, so the refusal is the boundary at work and not a host
             // that was never listening.
+            const steeredConnection = once(steered, "connection");
             assert.equal(await connectWithoutSandbox(steeredPort), "connected", "the steered host did not answer the control connection");
+            await steeredConnection;
             assert.equal(steeredConnections, 1, "the control connection did not reach the steered host");
             const scope = {
                 ...scopeFixture(root),
