@@ -96,6 +96,16 @@ test("shared capability selection is not duplicated in project rules or assigned
     assert.match(orchestrator, /delegate bounded independent work/u);
 });
 
+test("the shared baseline directs the root agent to delegate and confines the no-spawn rule to delegated roles", () => {
+    const baseline = read(".rulesync/global/rules/agent-baseline.md");
+    const root = baseline.slice(baseline.indexOf("## Root orchestrator"), baseline.indexOf("## Delegated roles"));
+    assert.match(root, /explicitly asks you to delegate/u);
+    assert.match(root, /Load the `orchestration` skill/u);
+    assert.match(root, /through XACPX/u);
+    assert.doesNotMatch(root, /Do \*not\* spawn/u);
+    assert.match(baseline, /## Delegated roles\n\nThis section does not apply to the root orchestrator\./u);
+});
+
 test("orchestration uses the xacpx delegation contract without provider-native spawning", () => {
     const root = ".rulesync/skills/orchestration/";
     for (const path of [
