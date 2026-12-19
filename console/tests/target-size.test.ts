@@ -37,7 +37,7 @@ test("a link chip is a block box with a 24px minimum", () => {
 
 test("session identity links keep their redacted label and meet the 24px target floor", () => {
     const markup = renderToStaticMarkup(React.createElement(SessionIdentityLink, { sessionId: "sess-1", label: "ses…1" }));
-    assert.match(markup, /href="\/usage\?range=24H&amp;sessionId=sess-1"/u);
+    assert.match(markup, /href="\/usage\?sessionId=sess-1"/u);
     assert.match(markup, /aria-label="Open Usage for session ses…1"/u);
     assert.match(markup, />ses…1<\/a>/u);
     assert.match(markup, /class="[^"]*\binline-flex\b[^"]*\bmin-h-6\b/u);

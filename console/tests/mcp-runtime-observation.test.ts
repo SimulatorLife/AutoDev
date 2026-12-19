@@ -334,7 +334,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.ok(partial.includes('href="/tools/mcp__commands__test"'));
     assert.ok(partial.includes('href="/agents/validator"'));
     assert.ok(partial.includes('href="/workspaces/owner/repository"'));
-    assert.ok(partial.includes('href="/usage?range=24H&amp;sessionId=session-1"'));
+    assert.ok(partial.includes('href="/usage?sessionId=session-1"'));
 
     // Per-server labels stay lower bounds under overflow/uncertainty and never claim 0.
     assert.equal(mcpNativeTasksLabel(runtime, "commands"), "At least 2 active, 2 retained");
@@ -368,7 +368,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         })
     );
     assert.match(visibleText(maskedSessionMarkup), /session: redacted-session/u);
-    assert.equal(maskedSessionMarkup.includes('href="/usage?range=24H&amp;sessionId=session-1"'), false);
+    assert.equal(maskedSessionMarkup.includes('href="/usage?sessionId=session-1"'), false);
 
     const detailHtml = renderToStaticMarkup(
         React.createElement(McpServerNativeTaskActivity, {
@@ -379,7 +379,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.match(detailHtml, /Native Tasks: 2 active, 2 retained/u);
     assert.match(visibleText(detailHtml), /test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
     assert.ok(detailHtml.includes('href="/tools/mcp__commands__test"'));
-    assert.ok(detailHtml.includes('href="/usage?range=24H&amp;sessionId=session-1"'));
+    assert.ok(detailHtml.includes('href="/usage?sessionId=session-1"'));
     assert.doesNotMatch(detailHtml, /href="\/tools\/mcp__lsp__hover"/u);
 
     const otherServerDetail = renderToStaticMarkup(

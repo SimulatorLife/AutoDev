@@ -158,10 +158,12 @@ export function hookEventPath(event: string): string {
 }
 
 /**
-Link a live session to its default historical diagnostics window.
+Link a session to its historical diagnostics. The link names no range, so the
+page opens on the session-scoped default window, which covers all of the
+session's retained usage.
 */
 export function usageSessionEntryHref(sessionId: string): string {
-    return `/usage?range=24H&sessionId=${encodeURIComponent(sessionId)}`;
+    return `/usage?${new URLSearchParams({ sessionId })}`;
 }
 
 /**

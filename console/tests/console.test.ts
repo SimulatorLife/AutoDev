@@ -4129,6 +4129,25 @@ test("the Active sessions URL selection carries no custom bounds", () => {
     assert.equal(isHistoricalUsageSelection({ range: "CUSTOM" }), true);
 });
 
+test("a session, goal or task Usage view with no range opens on its whole retained usage", () => {
+    const now = new Date("2026-10-01T12:00:00.000Z");
+
+    // The fleet views keep their last-day default.
+    assert.equal(usageSelectionFromSearchParameters({}, now).range, "24H");
+
+    // An ID scope with no range opens on the widest historical window.
+    for (const scope of [{ sessionId: "sess-1" }, { goalId: "goal-1" }, { taskId: "task-1" }]) {
+        assert.equal(usageSelectionFromSearchParameters(scope, now).range, "3M");
+        // An unrecognised range falls back to the same scoped default.
+        assert.equal(usageSelectionFromSearchParameters({ ...scope, range: "live" }, now).range, "3M");
+        // A range the operator chose is kept.
+        assert.equal(usageSelectionFromSearchParameters({ ...scope, range: "24H" }, now).range, "24H");
+    }
+
+    // A blank ID is no scope.
+    assert.equal(usageSelectionFromSearchParameters({ sessionId: "  " }, now).range, "24H");
+});
+
 test("an Active sessions read that failed renders unavailable, not an empty scope", () => {
     const unavailable = renderToStaticMarkup(
         React.createElement(UsageView, {

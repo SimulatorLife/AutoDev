@@ -278,15 +278,15 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     const html = renderToStaticMarkup(React.createElement(OverviewSignals, { data: OK_DATA }));
     assert.match(html, /Sessions<\/dt><dd[^>]*>2\+</u);
     assert.doesNotMatch(html, /Active runtime sessions|Identified sessions/u);
-    assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-desktop"/u);
-    assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-chatgpt"/u);
+    assert.match(html, /href="\/usage\?sessionId=session-desktop"/u);
+    assert.match(html, /href="\/usage\?sessionId=session-chatgpt"/u);
     assert.doesNotMatch(html, /Native Tasks/u);
     assert.match(html, /Running agents<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.match(html, /In-flight requests<\/dt><dd[^>]*>0</u);
     assert.match(html, /Some activity has no session ID/u);
     assert.match(html, /Quota exhausted<\/dt><dd[^>]*>1</u);
     assert.match(html, /Ready<\/dt><dd[^>]*>2</u);
-    assert.match(html, /href="\/usage\?range=24H&amp;sessionId=sess-1"/u);
+    assert.match(html, /href="\/usage\?sessionId=sess-1"/u);
     assert.match(html, /aria-label="Open Usage for session ses…1"/u);
     assert.match(html, />ses…1<\/a>/u);
     assert.match(html, /<time[^>]*dateTime="2026-11-19T10:30:00.000Z"/u);
@@ -309,7 +309,7 @@ test("live session navigation and columns have a shared owner outside both featu
     assert.match(columns, /SessionIdentityLink/u);
     assert.match(sessionLink, /usageSessionEntryHref\(sessionId\)/u);
     assert.match(columns, /redactedSessionLabel\(session\.sessionId\)/u);
-    assert.equal(usageSessionEntryHref("native:chatgpt:a/b?c"), "/usage?range=24H&sessionId=native%3Achatgpt%3Aa%2Fb%3Fc");
+    assert.equal(usageSessionEntryHref("native:chatgpt:a/b?c"), "/usage?sessionId=native%3Achatgpt%3Aa%2Fb%3Fc");
 });
 
 test("overview distinguishes an idle runtime from incomplete or unavailable session evidence", () => {

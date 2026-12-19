@@ -21,11 +21,36 @@ import { firstQueryValue, type RawQueryValue } from "../routes.ts";
 
 const VALID_RANGES = new Set<UsageTimeRange>(["24H", "7D", "1M", "3M", "CUSTOM", "ACTIVE_SESSIONS"]);
 
+/**
+The range the fleet-wide Usage views open on when the URL names none.
+*/
+const FLEET_DEFAULT_RANGE = "24H" satisfies UsageTimeRange;
+
+/**
+The range a session, goal or task view opens on when the URL names none.
+
+An operator looking at one session, goal or task wants all of its usage, not
+its last day. The exact-ID endpoints still take a bounded range, so the default
+is the widest historical preset: 90 days, which spans the whole telemetry
+retention (about 30 days). Choosing a narrower range stays available.
+*/
+const SCOPED_DEFAULT_RANGE = "3M" satisfies UsageTimeRange;
+
+/**
+The URL parameters that scope the Usage page to one session, goal or task.
+*/
+const USAGE_ID_SCOPE_PARAMETERS = ["sessionId", "goalId", "taskId"] as const;
+
 export type UsageSearchParameters = Readonly<Record<string, RawQueryValue>>;
+
+function isIdScoped(searchParameters: UsageSearchParameters): boolean {
+    return USAGE_ID_SCOPE_PARAMETERS.some((name) => (firstQueryValue(searchParameters[name]) ?? "").trim().length > 0);
+}
 
 export function usageSelectionFromSearchParameters(searchParameters: UsageSearchParameters, now = new Date()): UsageFilterSelection {
     const rawRange = firstQueryValue(searchParameters.range) ?? "";
-    const range: UsageTimeRange = VALID_RANGES.has(rawRange as UsageTimeRange) ? (rawRange as UsageTimeRange) : "24H";
+    const defaultRange = isIdScoped(searchParameters) ? SCOPED_DEFAULT_RANGE : FLEET_DEFAULT_RANGE;
+    const range: UsageTimeRange = VALID_RANGES.has(rawRange as UsageTimeRange) ? (rawRange as UsageTimeRange) : defaultRange;
     const values: Partial<Record<UsageVariableId, readonly string[]>> = {};
     for (const id of USAGE_VARIABLE_IDS) {
         const raw = searchParameters[id];
