@@ -253,6 +253,29 @@ export interface SessionInvestigation {
 /**
 One thread of a session: the root turn and every subagent under it.
 */
+/**
+The XACPX delegation tools that hand work to another agent.
+*/
+export const XACPX_DELEGATION_TOOLS = ["delegate_request", "delegate_batch", "peer_delegate"] as const;
+
+export type XacpxDelegationTool = (typeof XACPX_DELEGATION_TOOLS)[number];
+
+/**
+What a delegated unit of work is: a coordinator task or a peer request.
+*/
+export type SessionDelegationKind = "task" | "peer";
+
+/**
+One XACPX task or peer request a thread's MCP calls named, as the calls'
+own results recorded it. `status` is the last state a result reported.
+*/
+export interface SessionObservedDelegation {
+    readonly id: string;
+    readonly kind: SessionDelegationKind;
+    readonly role: string | null;
+    readonly status: string | null;
+}
+
 export interface SessionThreadTrace {
     readonly id: string;
     readonly sessionId: string | null;
@@ -277,6 +300,11 @@ export interface SessionThreadTrace {
   Calls by tool; MCP tools are keyed `mcp__<server>__<tool>`.
   */
     readonly tools: Readonly<Record<string, number>>;
+    /**
+  The XACPX tasks and peer requests the thread's own MCP calls created or
+  watched, as their results recorded them. Absent when it observed none.
+  */
+    readonly observedDelegations?: readonly SessionObservedDelegation[];
     readonly toolFailures: readonly SessionToolFailure[];
     readonly anomalies?: SessionThreadAnomalies;
     readonly efficiency?: SessionThreadEfficiency;
@@ -457,6 +485,55 @@ export interface SessionPagedSlice<T> {
 }
 
 /**
+Whether an evidence source covers a measurement. `not_covered` means no
+source recorded it, which is not the same as recording zero.
+*/
+export type SessionEvidenceCoverage = "observed" | "not_covered";
+
+/**
+One task or peer request the orchestrator delegated, with where its state
+came from: the coordinator's own record when it is reachable, otherwise the
+last state the orchestrator's MCP call results reported.
+*/
+export interface SessionDelegationTask {
+    readonly id: string;
+    readonly kind: SessionDelegationKind;
+    readonly role: string | null;
+    readonly status: string | null;
+    /**
+  Whether `status` is a state the task cannot leave.
+  */
+    readonly terminal: boolean;
+    readonly statusSource: "coordinator" | "rollout";
+}
+
+/**
+Whether an orchestrator delegated, and how much of its work it did inline.
+
+The counts are read from the orchestrator's root threads only: a subagent's
+own MCP calls are not the orchestrator's. They are null when no rollout
+covers the session.
+*/
+export interface SessionDelegationSummary {
+    readonly coverage: SessionEvidenceCoverage;
+    /**
+  Calls of `delegate_request`, `delegate_batch` and `peer_delegate`.
+  */
+    readonly delegationCalls: number | null;
+    readonly delegationCallsByTool: Readonly<Record<string, number>>;
+    readonly taskWatchCalls: number | null;
+    /**
+  Every MCP call the orchestrator made, delegation included.
+  */
+    readonly orchestratorMcpCalls: number | null;
+    /**
+  The orchestrator's MCP calls outside the `xacpx` server: work it did itself.
+  */
+    readonly inlineMcpCalls: number | null;
+    readonly tasks: readonly SessionDelegationTask[];
+}
+
+/**
 The session-wide rollups every surface shows first.
 */
 export interface SessionDiagnosticsAggregates {
@@ -499,7 +576,16 @@ export interface SessionDiagnosticsAggregates {
     readonly turnsTotal: number;
     readonly turnsByOutcome: Readonly<Record<string, number>>;
     readonly gapsCount: number;
-    readonly toolCallsTotal: number;
+    /**
+  Whether a rollout covers the session's tool calls. A session observed only
+  through native lifecycle evidence (ChatGPT, MiniMax Code) has no per-call
+  record, so its tool calls are not covered rather than zero.
+  */
+    readonly toolCallsCoverage: SessionEvidenceCoverage;
+    /**
+  Null when `toolCallsCoverage` is `not_covered`.
+  */
+    readonly toolCallsTotal: number | null;
     readonly toolCallsByName: Readonly<Record<string, number>>;
     readonly toolFailuresTotal: number;
     readonly toolFailuresByCategory: Readonly<Record<string, number>>;
@@ -712,6 +798,7 @@ export interface SessionDiagnosticsReport {
   */
     readonly linkedGoalsStatus?: SessionLinkedGoalsStatus;
     readonly changeAttribution?: SessionChangeAttributionReport;
+    readonly delegation: SessionDelegationSummary;
     readonly threads: readonly SessionThreadTrace[];
     readonly router: readonly SessionRouterSummary[];
     readonly logs: readonly SessionLogFileSummary[];
@@ -767,6 +854,22 @@ export interface FleetSessionRow {
     readonly routerFailures: number;
     readonly routerSkipped: Readonly<Record<string, number>>;
     readonly providers: Readonly<Record<string, number>>;
+    readonly delegation: SessionDelegationSummary;
+}
+
+/**
+Delegation across the fleet scan's sessions. A session with no rollout
+coverage contributes to no count.
+*/
+export interface FleetDelegationTotals {
+    readonly sessionsObserved: number;
+    readonly sessionsDelegating: number;
+    readonly delegationCalls: number;
+    readonly taskWatchCalls: number;
+    readonly orchestratorMcpCalls: number;
+    readonly inlineMcpCalls: number;
+    readonly delegatedTasks: number;
+    readonly tasksByStatus: Readonly<Record<string, number>>;
 }
 
 /**
@@ -790,6 +893,7 @@ export interface FleetScanTotals {
         readonly key: string;
         readonly count: number;
     }[];
+    readonly delegation: FleetDelegationTotals;
 }
 
 /**
@@ -1026,6 +1130,43 @@ const sessionThreadItemSchema = z.object({
     threadId: z.string()
 });
 
+const sessionEvidenceCoverageSchema = z.enum(["observed", "not_covered"]);
+const sessionDelegationKindSchema = z.enum(["task", "peer"]);
+
+const sessionObservedDelegationSchema = z.object({
+    id: z.string(),
+    kind: sessionDelegationKindSchema,
+    role: nullableStringSchema,
+    status: nullableStringSchema
+});
+
+const sessionDelegationTaskSchema = z.object({
+    id: z.string(),
+    kind: sessionDelegationKindSchema,
+    role: nullableStringSchema,
+    status: nullableStringSchema,
+    terminal: z.boolean(),
+    statusSource: z.enum(["coordinator", "rollout"])
+});
+
+const sessionDelegationSummarySchema = z
+    .object({
+        coverage: sessionEvidenceCoverageSchema,
+        delegationCalls: nullableCountSchema,
+        delegationCallsByTool: countMapSchema,
+        taskWatchCalls: nullableCountSchema,
+        orchestratorMcpCalls: nullableCountSchema,
+        inlineMcpCalls: nullableCountSchema,
+        tasks: z.array(sessionDelegationTaskSchema)
+    })
+    .superRefine((summary, context) => {
+        const counts = [summary.delegationCalls, summary.taskWatchCalls, summary.orchestratorMcpCalls, summary.inlineMcpCalls];
+        const isCovered = summary.coverage === "observed";
+        if (counts.some((count) => (count === null) === isCovered)) {
+            context.addIssue({ code: "custom", message: "delegation counts must be null exactly when coverage is not_covered" });
+        }
+    });
+
 const sessionThreadTraceSchema = z.object({
     id: z.string(),
     sessionId: nullableStringSchema,
@@ -1044,6 +1185,7 @@ const sessionThreadTraceSchema = z.object({
     turns: z.array(sessionThreadTurnSchema),
     gaps: z.array(sessionThreadGapSchema),
     tools: countMapSchema,
+    observedDelegations: z.array(sessionObservedDelegationSchema).optional(),
     toolFailures: z.array(sessionToolFailureSchema),
     anomalies: sessionThreadAnomaliesSchema.optional(),
     efficiency: sessionThreadEfficiencySchema.optional(),
@@ -1210,7 +1352,8 @@ const sessionDiagnosticsAggregatesSchema = z
         turnsTotal: finiteNumberSchema,
         turnsByOutcome: countMapSchema,
         gapsCount: finiteNumberSchema,
-        toolCallsTotal: finiteNumberSchema,
+        toolCallsCoverage: sessionEvidenceCoverageSchema,
+        toolCallsTotal: nullableFiniteNumberSchema,
         toolCallsByName: countMapSchema,
         toolFailuresTotal: finiteNumberSchema,
         toolFailuresByCategory: countMapSchema,
@@ -1226,6 +1369,12 @@ const sessionDiagnosticsAggregatesSchema = z
         byProvider: providerStatsMapSchema
     })
     .superRefine((aggregates, context) => {
+        if ((aggregates.toolCallsTotal === null) !== (aggregates.toolCallsCoverage === "not_covered")) {
+            context.addIssue({
+                code: "custom",
+                message: "toolCallsTotal must be null exactly when toolCallsCoverage is not_covered"
+            });
+        }
         if (Object.keys(aggregates.skillReadCounts).length !== aggregates.uniqueSkillsRead) {
             context.addIssue({
                 code: "custom",
@@ -1380,6 +1529,7 @@ export const sessionDiagnosticsReportSchema = z.object({
     linkedGoals: z.array(sessionLinkedGoalEvidenceSchema).optional(),
     linkedGoalsStatus: sessionLinkedGoalsStatusSchema.optional(),
     changeAttribution: sessionChangeAttributionReportSchema.optional(),
+    delegation: sessionDelegationSummarySchema,
     threads: z.array(sessionThreadTraceSchema),
     router: z.array(sessionRouterSummarySchema),
     logs: z.array(sessionLogFileSummarySchema),
@@ -1452,7 +1602,19 @@ const fleetSessionRowSchema = z.object({
     routerRequests: finiteNumberSchema,
     routerFailures: finiteNumberSchema,
     routerSkipped: countMapSchema,
-    providers: countMapSchema
+    providers: countMapSchema,
+    delegation: sessionDelegationSummarySchema
+});
+
+const fleetDelegationTotalsSchema = z.object({
+    sessionsObserved: countSchema,
+    sessionsDelegating: countSchema,
+    delegationCalls: countSchema,
+    taskWatchCalls: countSchema,
+    orchestratorMcpCalls: countSchema,
+    inlineMcpCalls: countSchema,
+    delegatedTasks: countSchema,
+    tasksByStatus: countMapSchema
 });
 
 const fleetScanTotalsSchema = z.object({
@@ -1466,7 +1628,8 @@ const fleetScanTotalsSchema = z.object({
     compactions: finiteNumberSchema,
     toolFailuresByCategory: countMapSchema,
     preToolUseReasons: z.array(reasonCountSchema),
-    routerSkippedByReason: z.array(keyCountSchema)
+    routerSkippedByReason: z.array(keyCountSchema),
+    delegation: fleetDelegationTotalsSchema
 });
 
 /**

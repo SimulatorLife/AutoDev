@@ -953,6 +953,38 @@ function contextPromptToolStats(aggregates: SessionDiagnosticsReport["aggregates
 }
 
 /**
+Whether the orchestrator delegated, and how much of its MCP work it did
+inline. Counts the session's rollouts do not cover read as not observed.
+*/
+function delegationStats(delegation: SessionDiagnosticsReport["delegation"]): React.JSX.Element {
+    const terminalTasks = delegation.tasks.filter((task) => task.terminal).length;
+    return React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Delegations",
+            value: count(delegation.delegationCalls),
+            subtitle: "delegate_request, delegate_batch and peer_delegate calls"
+        }),
+        React.createElement(StatCard, {
+            title: "Task watches",
+            value: count(delegation.taskWatchCalls),
+            subtitle: "task_watch calls"
+        }),
+        React.createElement(StatCard, {
+            title: "Orchestrator MCP calls",
+            value: count(delegation.orchestratorMcpCalls),
+            subtitle: `${count(delegation.inlineMcpCalls)} done inline, outside xacpx`
+        }),
+        React.createElement(StatCard, {
+            title: "Delegated tasks",
+            value: count(delegation.tasks.length),
+            subtitle: `${count(terminalTasks)} reached a terminal state`
+        })
+    );
+}
+
+/**
 The URL of a child session's own page.
 
 A child session is an entity of its own, so its link opens the session scope
@@ -1894,6 +1926,7 @@ function renderOverview(
                 ? panel("Router and turns", routerTurnStats(aggregates, spans?.estimatedCostUsd ?? null))
                 : null,
             isNativeWithoutRollouts ? null : panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
+            panel("Delegation", delegationStats(report.delegation)),
             ...renderOverviewCharts(aggregates, isNativeWithoutRollouts),
             isNativeWithoutRollouts
                 ? null

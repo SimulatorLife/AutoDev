@@ -1,8 +1,8 @@
 /**
 The text rendering of the session diagnostics.
 
-The same report is rendered by the Control API's `?format=text` response
-and by `pnpm autodev -- diagnostics`. The repository-only AutoDev MCP reads
+The same report is rendered by the Control API's `?format=text` response.
+The repository-only AutoDev MCP and `autodev operations` read
 the API's canonical JSON report; it does not add another renderer. When the CLI
 and HTTP response each formatted their own copy, they described the same
 session differently -- which is exactly the drift this module removes.
@@ -16,6 +16,7 @@ import {
     classifyToolFailure,
     type FleetSessionRow,
     type HookDenialSummary,
+    type SessionDelegationSummary,
     type SessionDiagnosticsReport,
     type SessionEfficiencySummary,
     type SessionFleetScanResponse,
@@ -400,8 +401,27 @@ function renderStandaloneRouterSection(report: SessionDiagnosticsReport): string
     return lines;
 }
 
+/**
+One line saying whether the orchestrator delegated, or that no rollout covers it.
+*/
+function renderDelegationCounts(delegation: SessionDelegationSummary): string {
+    if (delegation.coverage === "not_covered") return "delegation: orchestrator MCP calls not covered by any rollout";
+    return (
+        `delegation: calls=${delegation.delegationCalls} task_watch=${delegation.taskWatchCalls} ` +
+        `orchestrator-mcp=${delegation.orchestratorMcpCalls} inline-mcp=${delegation.inlineMcpCalls} tasks=${delegation.tasks.length}`
+    );
+}
+
+function renderDelegationSection(delegation: SessionDelegationSummary): string[] {
+    const lines = [renderDelegationCounts(delegation)];
+    for (const task of delegation.tasks) {
+        lines.push(`${INDENT}${task.id} ${task.kind} role=${task.role ?? DASH} status=${task.status ?? DASH} source=${task.statusSource}`);
+    }
+    return lines;
+}
+
 function renderDelegatedLineageSections(report: SessionDiagnosticsReport): string[] {
-    const lines: string[] = [];
+    const lines: string[] = [...renderDelegationSection(report.delegation)];
     if (report.acpPins && report.acpPins.length > 0) {
         lines.push(...renderAcpPinsSection(report.acpPins));
     }
@@ -507,7 +527,8 @@ export function renderFleetSessionRow(row: FleetSessionRow): string {
     return (
         `${INDENT}${row.lastWrite.slice(0, 16)} ${row.id} [${repository}] client=${row.clientSurface ?? DASH} th=${row.threads} tok=${formatCompactNumber(row.totalTokens)} ` +
         `cache=${row.cacheHitPct ?? QUESTION}${PERCENT} drops=${row.cacheDrops} comp=${row.compactions} skills<=${row.maxSkillsLoaded} ` +
-        `fail=${row.toolFailures}${topFail} hooks=${row.preToolUseBlocks} skip=${skipCount} req=${providerSummary || DASH}`
+        `fail=${row.toolFailures}${topFail} hooks=${row.preToolUseBlocks} skip=${skipCount} req=${providerSummary || DASH} ` +
+        `delegations=${row.delegation.delegationCalls ?? DASH} inline-mcp=${row.delegation.inlineMcpCalls ?? DASH}`
     );
 }
 
@@ -536,6 +557,11 @@ export function renderFleetScanReport(report: SessionFleetScanResponse): string 
         .map(([category, count]) => `${category}=${count}`)
         .join(" ");
     if (categorySummary) lines.push(`${INDENT}failures-by-category: ${categorySummary}`);
+    const delegation = totals.delegation;
+    lines.push(
+        `${INDENT}delegation: sessions=${delegation.sessionsDelegating}/${delegation.sessionsObserved} calls=${delegation.delegationCalls} ` +
+            `task_watch=${delegation.taskWatchCalls} orchestrator-mcp=${delegation.orchestratorMcpCalls} inline-mcp=${delegation.inlineMcpCalls} tasks=${delegation.delegatedTasks}`
+    );
     if (totals.routerSkippedByReason.length > 0) {
         lines.push(`${INDENT}router-skipped: ${totals.routerSkippedByReason.map((entry) => `${entry.key}=${entry.count}`).join(" ")}`);
     }

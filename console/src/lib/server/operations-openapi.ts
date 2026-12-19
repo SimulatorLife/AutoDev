@@ -10715,6 +10715,33 @@ export interface operations {
                                     hasMore: boolean;
                                 };
                             };
+                            delegation: {
+                                /**
+                                @enum {string}
+                                */
+                                coverage: "observed" | "not_covered";
+                                delegationCalls: number | null;
+                                delegationCallsByTool: {
+                                    [key: string]: number;
+                                };
+                                taskWatchCalls: number | null;
+                                orchestratorMcpCalls: number | null;
+                                inlineMcpCalls: number | null;
+                                tasks: {
+                                    id: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "task" | "peer";
+                                    role: string | null;
+                                    status: string | null;
+                                    terminal: boolean;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    statusSource: "coordinator" | "rollout";
+                                }[];
+                            };
                             threads: {
                                 id: string;
                                 sessionId: string | null;
@@ -10760,6 +10787,15 @@ export interface operations {
                                 tools: {
                                     [key: string]: number;
                                 };
+                                observedDelegations?: {
+                                    id: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "task" | "peer";
+                                    role: string | null;
+                                    status: string | null;
+                                }[];
                                 toolFailures: {
                                     at: string;
                                     tool: string;
@@ -10990,7 +11026,11 @@ export interface operations {
                                     [key: string]: number;
                                 };
                                 gapsCount: number;
-                                toolCallsTotal: number;
+                                /**
+                                @enum {string}
+                                */
+                                toolCallsCoverage: "observed" | "not_covered";
+                                toolCallsTotal: number | null;
                                 toolCallsByName: {
                                     [key: string]: number;
                                 };
@@ -11311,6 +11351,33 @@ export interface operations {
                                 providers: {
                                     [key: string]: number;
                                 };
+                                delegation: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    coverage: "observed" | "not_covered";
+                                    delegationCalls: number | null;
+                                    delegationCallsByTool: {
+                                        [key: string]: number;
+                                    };
+                                    taskWatchCalls: number | null;
+                                    orchestratorMcpCalls: number | null;
+                                    inlineMcpCalls: number | null;
+                                    tasks: {
+                                        id: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind: "task" | "peer";
+                                        role: string | null;
+                                        status: string | null;
+                                        terminal: boolean;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        statusSource: "coordinator" | "rollout";
+                                    }[];
+                                };
                             }[];
                             recentSessions?: {
                                 id: string;
@@ -11352,6 +11419,18 @@ export interface operations {
                                     key: string;
                                     count: number;
                                 }[];
+                                delegation: {
+                                    sessionsObserved: number;
+                                    sessionsDelegating: number;
+                                    delegationCalls: number;
+                                    taskWatchCalls: number;
+                                    orchestratorMcpCalls: number;
+                                    inlineMcpCalls: number;
+                                    delegatedTasks: number;
+                                    tasksByStatus: {
+                                        [key: string]: number;
+                                    };
+                                };
                             };
                         };
                         meta: {

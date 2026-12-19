@@ -13,20 +13,27 @@ Use `autodev-request-capture` for offline wire-request reproduction. For current
 
 In an authorized AutoDev repository orchestrator session, use the internal `autodev` MCP first. These tools read the existing authenticated Control API and diagnostics engine; they do not maintain a second report parser or store.
 
-- Call `tools.mcp__autodev__list_recent_sessions` when the relevant session ID is unknown.
-- Call `tools.mcp__autodev__get_session_diagnostics` for one session or thread. Start with default summary fields; request `includeFailures`, `includeEfficiency`, `includeItems`, or `includeEvents` only when they answer a specific question.
-- Call `tools.mcp__autodev__scan_recent_sessions` to compare bounded fleet-level outcomes or find related failures.
-- Call `tools.mcp__autodev__list_hook_denials` for permission and PreToolUse denial patterns.
-- Call `tools.mcp__autodev__compare_session_investigations` with before/after session IDs to compare observed investigation metrics. It fetches both reports itself; do not save JSON files and run a local comparison script.
+- Call `list-recent-sessions` when the relevant session ID is unknown.
+- Call `get-session-diagnostics` for one session or thread. Start with default summary fields; request `includeFailures`, `includeEfficiency`, `includeItems`, or `includeEvents` only when they answer a specific question.
+- Call `get-recent-session-scan` to compare bounded fleet-level outcomes or find related failures.
+- Call `list-hook-denials` for permission and PreToolUse denial patterns.
+- Call `get-session-investigation-comparison` with before/after session IDs to compare observed investigation metrics. It fetches both reports itself; do not save JSON files and run a local comparison script.
 
 The Control API contract excludes prompt bodies and credentials. Its deployment version and coverage still matter: distinguish historical Codex records from current pinned ACP sessions and XACPX task lifecycle. Do not assume every provider produces the same records.
 
-If the AutoDev MCP is unavailable, use the Runtime diagnostics CLI against the same engine:
+If the AutoDev MCP is unavailable, run the same operations through the Runtime CLI (`pnpm autodev -- operations ...` from the repository):
 
 ```bash
-pnpm autodev -- diagnostics <id> --efficiency --failures
-pnpm autodev -- diagnostics --recent 10
+autodev operations list-recent-sessions --limit 10
+autodev operations get-recent-session-scan --limit 10
+autodev operations get-session-diagnostics --session-id <id> --include-failures true
 ```
+
+Add `--json` for machine-readable output and `--filter-output <keys>` (for example `delegation,aggregates.toolCallsTotal`) to keep the result bounded.
+
+### Did the orchestrator delegate?
+
+Read `delegation` on the session report, or on each fleet-scan row, with `totals.delegation` for the fleet. It counts the orchestrator's `xacpx` delegation calls (`delegationCalls`, `delegationCallsByTool`), its `task_watch` cycles, all of its MCP calls (`orchestratorMcpCalls`) and the ones outside `xacpx` (`inlineMcpCalls`). It also lists each delegated task with its role, state and `terminal` flag. Prefer `statusSource: "coordinator"` (the XACPX coordinator record) over `"rollout"` (the last state a call result reported). Only root threads count. Codex Desktop MCP calls are read from `item_completed` `McpToolCall` events, so encrypted `exec` cells do not hide them; do not parse rollout files by hand. `coverage: "not_covered"` (and `aggregates.toolCallsCoverage: "not_covered"`, `toolCallsTotal: null`) means no rollout recorded the session's calls, as for native ChatGPT and MiniMax Code sessions: treat that as unknown, not zero.
 
 The former `session-trace.ts` and `investigation-compare.ts` skill scripts now live as AutoDev MCP operations. The remaining scripts are isolated development probes, not normal session-reporting paths: use `mcp-probe.ts`, `rule-loading-probe.ts`, or `git-write-access-probe.ts` only when their specific startup, rule-loading, or write-boundary question requires a controlled throwaway environment.
 

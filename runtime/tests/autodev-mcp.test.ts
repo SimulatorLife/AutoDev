@@ -737,6 +737,15 @@ function emptyDiagnosticsReport(sessionId: string): Record<string, unknown> {
         requestedId: sessionId,
         rootSessionId: null,
         clientSurface: null,
+        delegation: {
+            coverage: "not_covered",
+            delegationCalls: null,
+            delegationCallsByTool: {},
+            taskWatchCalls: null,
+            orchestratorMcpCalls: null,
+            inlineMcpCalls: null,
+            tasks: []
+        },
         threads: [],
         router: [],
         logs: [],
@@ -770,7 +779,8 @@ function emptyDiagnosticsReport(sessionId: string): Record<string, unknown> {
             turnsTotal: 0,
             turnsByOutcome: {},
             gapsCount: 0,
-            toolCallsTotal: 0,
+            toolCallsCoverage: "not_covered",
+            toolCallsTotal: null,
             toolCallsByName: {},
             toolFailuresTotal: 0,
             toolFailuresByCategory: {},
@@ -826,7 +836,17 @@ function diagnosticsResult(query: AutoDevelopmentDiagnosticsQuery): Record<strin
                 compactions: 0,
                 toolFailuresByCategory: {},
                 preToolUseReasons: [],
-                routerSkippedByReason: []
+                routerSkippedByReason: [],
+                delegation: {
+                    sessionsObserved: 0,
+                    sessionsDelegating: 0,
+                    delegationCalls: 0,
+                    taskWatchCalls: 0,
+                    orchestratorMcpCalls: 0,
+                    inlineMcpCalls: 0,
+                    delegatedTasks: 0,
+                    tasksByStatus: {}
+                }
             }
         };
     }

@@ -41,6 +41,7 @@ import {
     workspaceHistoryForNativeChatgpt,
     workspaceLabelForNativeChatgpt
 } from "./chatgpt-bindings.ts";
+import { coordinatorDelegationRecords, observedDelegationIds, summarizeDelegation } from "./delegation.ts";
 import { buildEfficiencySummary, collectLiveDiagnostics, readLogSummaries } from "./live-context.ts";
 import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
 import { findSessionRollouts, readHeadMeta, rolloutRoots } from "./rollout-discovery.ts";
@@ -77,6 +78,7 @@ type ThreadActivityTotals = Pick<
     | "turnsTotal"
     | "turnsByOutcome"
     | "gapsCount"
+    | "toolCallsCoverage"
     | "toolCallsTotal"
     | "toolCallsByName"
     | "toolFailuresTotal"
@@ -143,13 +145,16 @@ function maxOrNull(current: number | null, next: number | null): number | null {
 
 /**
 Turns, gaps, tool calls and tool failures across every thread.
+
+Tool calls are known only from rollouts: a session no rollout covers has its
+tool calls reported as not covered, never as zero.
 */
 function threadActivityTotals(threads: readonly SessionThreadTrace[]): ThreadActivityTotals {
-    const totals: Mutable<ThreadActivityTotals> = {
+    let toolCallsTotal = 0;
+    const totals: Mutable<Omit<ThreadActivityTotals, "toolCallsCoverage" | "toolCallsTotal">> = {
         turnsTotal: 0,
         turnsByOutcome: {},
         gapsCount: 0,
-        toolCallsTotal: 0,
         toolCallsByName: {},
         toolFailuresTotal: 0,
         toolFailuresByCategory: {},
@@ -163,7 +168,7 @@ function threadActivityTotals(threads: readonly SessionThreadTrace[]): ThreadAct
         totals.gapsCount += thread.gaps.length;
         for (const turn of thread.turns) addCount(turnsByOutcome, turn.outcome);
         addCounts(toolCallsByName, thread.tools);
-        for (const count of Object.values(thread.tools)) totals.toolCallsTotal += count;
+        for (const count of Object.values(thread.tools)) toolCallsTotal += count;
         for (const failure of thread.toolFailures) {
             const category = failure.category ?? classifyToolFailure(failure.detail, failure.input);
             addCount(toolFailuresByCategory, category);
@@ -171,7 +176,15 @@ function threadActivityTotals(threads: readonly SessionThreadTrace[]): ThreadAct
             if (category === "pretooluse-hook") totals.preToolUseBlocks += 1;
         }
     }
-    return { ...totals, turnsByOutcome, toolCallsByName, toolFailuresByCategory };
+    const isCovered = threads.length > 0;
+    return {
+        ...totals,
+        turnsByOutcome,
+        toolCallsCoverage: isCovered ? "observed" : "not_covered",
+        toolCallsTotal: isCovered ? toolCallsTotal : null,
+        toolCallsByName,
+        toolFailuresByCategory
+    };
 }
 
 /**
@@ -447,7 +460,8 @@ function resolveLineageSeeds(
     codexHome: string,
     requestedId: string,
     ledgerPins: readonly AcpPinRecord[],
-    chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[]
+    chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[],
+    observedIds: ReadonlySet<string>
 ): ResolvedLineageSeeds {
     const initialSeeds = new Set<string>([requestedId, ...coordinatorSessionsForNativeChatgpt(requestedId, chatgptBindings)]);
     let initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
@@ -468,7 +482,7 @@ function resolveLineageSeeds(
         if (pin.acpSessionId) xacpxSeedIds.add(pin.acpSessionId);
         if (pin.parentSessionId) xacpxSeedIds.add(pin.parentSessionId);
     }
-    const xacpxEvidence = readSessionXacpxEvidence(codexHome, xacpxSeedIds, resolvedNativeParentId);
+    const xacpxEvidence = readSessionXacpxEvidence(codexHome, xacpxSeedIds, resolvedNativeParentId, observedIds);
     for (const coordinator of xacpxEvidence.matchedCoordinatorSessions) {
         initialSeeds.add(coordinator);
         const nativeParent = nativeChatgptSessionForCoordinator(coordinator, chatgptBindings);
@@ -848,24 +862,46 @@ function queryScopedChangeAttribution(input: {
     });
 }
 
+/**
+The session's lineage, its threads, and the coordinator records joined to it.
+
+The rollout's own MCP call results name the tasks and peer requests the
+session delegated, and a coordinator handle need not name the session, so the
+lineage is resolved again with those ids once the threads are read. The second
+pass may discover worker sessions whose rollouts belong to the report; the
+thread traces it repeats are served from the summary cache.
+*/
+function resolveSessionLineage(
+    options: SessionDiagnosticsOptions,
+    ledgerPins: readonly AcpPinRecord[],
+    chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[]
+): ResolvedLineageSeeds & ReturnType<typeof resolveSessionThreads> {
+    const resolveWith = (observedIds: ReadonlySet<string>) => {
+        const lineage = resolveLineageSeeds(options.codexHome, options.id, ledgerPins, chatgptBindings, observedIds);
+        const sessionThreads = resolveSessionThreads({
+            options,
+            taskScope: options.taskScope,
+            initialSeeds: lineage.initialSeeds,
+            initialPins: lineage.initialPins,
+            discoveredChildSessionIds: lineage.xacpxEvidence.discoveredChildSessionIds,
+            ledgerPins
+        });
+        return { ...lineage, ...sessionThreads };
+    };
+    const first = resolveWith(new Set());
+    const observedIds = observedDelegationIds(first.threads);
+    const joinedIds = new Set([
+        ...first.xacpxEvidence.delegatedTasks.map((task) => task.taskId),
+        ...first.xacpxEvidence.peerRequests.map((peer) => peer.requestId)
+    ]);
+    return observedIds.isSubsetOf(joinedIds) ? first : resolveWith(observedIds);
+}
+
 export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsOptions): Promise<SessionDiagnosticsReport> {
     const ledgerPins = readAcpPinLedger(options.codexHome);
     const chatgptBindings = readChatgptWorkspaceBindings(options.codexHome);
-    const { initialSeeds, initialPins, resolvedNativeParentId, xacpxEvidence } = resolveLineageSeeds(
-        options.codexHome,
-        options.id,
-        ledgerPins,
-        chatgptBindings
-    );
+    const { resolvedNativeParentId, xacpxEvidence, threads, acpPins, standalonePins } = resolveSessionLineage(options, ledgerPins, chatgptBindings);
     const taskScope = options.taskScope;
-    const { threads, acpPins, standalonePins } = resolveSessionThreads({
-        options,
-        taskScope,
-        initialSeeds,
-        initialPins,
-        discoveredChildSessionIds: xacpxEvidence.discoveredChildSessionIds,
-        ledgerPins
-    });
     const { delegatedTasks, peerRequests } = resolveDelegationScope(xacpxEvidence, taskScope);
 
     const stamps = [
@@ -954,6 +990,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...(linkedGoals.length > 0 && { linkedGoals }),
         ...(linkedGoalsStatus && { linkedGoalsStatus }),
         changeAttribution,
+        delegation: summarizeDelegation(threads, coordinatorDelegationRecords(delegatedTasks, peerRequests)),
         threads: reportThreads,
         router,
         logs: taskScope === undefined ? readLogSummaries(options.codexHome) : [],

@@ -102,6 +102,15 @@ export function sessionDiagnosticsReport(): Record<string, unknown> {
         requestedId: DIAGNOSTICS_SESSION_ID,
         rootSessionId: DIAGNOSTICS_SESSION_ID,
         clientSurface: "codex_desktop",
+        delegation: {
+            coverage: "observed",
+            delegationCalls: 1,
+            delegationCallsByTool: { delegate_request: 1 },
+            taskWatchCalls: 2,
+            orchestratorMcpCalls: 3,
+            inlineMcpCalls: 0,
+            tasks: [{ id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }]
+        },
         threads: [
             {
                 id: DIAGNOSTICS_ROOT_THREAD_ID,
@@ -323,6 +332,7 @@ export function sessionDiagnosticsReport(): Record<string, unknown> {
             turnsTotal: 2,
             turnsByOutcome: { completed: 2 },
             gapsCount: 0,
+            toolCallsCoverage: "observed",
             toolCallsTotal: 4,
             toolCallsByName: { read_file: 1, spawn_agent: 1 },
             toolFailuresTotal: 1,
@@ -419,7 +429,18 @@ export function fleetScanResponse(): Record<string, unknown> {
                 routerRequests: 1,
                 routerFailures: 0,
                 routerSkipped: { probe_unavailable: 1 },
-                providers: { antigravity: 1, claude: 1 }
+                providers: { antigravity: 1, claude: 1 },
+                delegation: {
+                    coverage: "observed",
+                    delegationCalls: 1,
+                    delegationCallsByTool: { delegate_request: 1 },
+                    taskWatchCalls: 2,
+                    orchestratorMcpCalls: 3,
+                    inlineMcpCalls: 0,
+                    tasks: [
+                        { id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }
+                    ]
+                }
             }
         ],
         totals: {
@@ -433,7 +454,17 @@ export function fleetScanResponse(): Record<string, unknown> {
             compactions: 0,
             toolFailuresByCategory: { "pretooluse-hook": 1 },
             preToolUseReasons: [{ reason: "no secrets", count: 1 }],
-            routerSkippedByReason: [{ key: "probe_unavailable", count: 1 }]
+            routerSkippedByReason: [{ key: "probe_unavailable", count: 1 }],
+            delegation: {
+                sessionsObserved: 1,
+                sessionsDelegating: 1,
+                delegationCalls: 1,
+                taskWatchCalls: 2,
+                orchestratorMcpCalls: 3,
+                inlineMcpCalls: 0,
+                delegatedTasks: 1,
+                tasksByStatus: { completed: 1 }
+            }
         }
     };
 }

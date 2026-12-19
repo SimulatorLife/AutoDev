@@ -5,9 +5,10 @@ linked ChatGPT goals, and browser-observed native turns for session diagnostics.
 Joins ONLY via:
 1. Exact verified coordinator session handles (`chatgpt:...`, `local:...:<session>`),
 2. Cryptographic `provenance.conversation === sha256(conversationKey)` on tasks/peers,
-3. Transitive child worker session handles for nested delegations,
-4. Exact `conversationDigest === sha256(conversationKey)` on retained goal records,
-5. Exact `conversationKey` on content-free browser-observed turn history.
+3. Exact task and peer request ids the session's own MCP call results named,
+4. Transitive child worker session handles for nested delegations,
+5. Exact `conversationDigest === sha256(conversationKey)` on retained goal records,
+6. Exact `conversationKey` on content-free browser-observed turn history.
 
 Never leaks task prompts, outputs, worker handles beyond safe session IDs,
 secrets, or continuation tokens. Fails closed to empty on missing, symlinked,
@@ -202,6 +203,12 @@ function readAllCoordinatorCheckpoints(codexHome: string): ParsedCheckpoint[] {
 
 interface XacpxTraversalState {
     readonly expectedProvenanceConversation: string | null;
+    /**
+    Task and peer request ids the session's own MCP call results named. A
+    coordinator handle need not name the session that delegated through it,
+    so the id is what ties such a record to the session.
+    */
+    readonly observedDelegationIds: ReadonlySet<string>;
     readonly knownSessions: Set<string>;
     readonly matchedCoordinators: Set<string>;
     readonly tasksById: Map<string, SessionDelegatedTaskEvidence>;
@@ -232,10 +239,11 @@ function collectCheckpointEntries<Entry extends { readonly provenanceConversatio
         const isProvenanceMatch =
             state.expectedProvenanceConversation !== null && entry.provenanceConversation === state.expectedProvenanceConversation;
         const child = childSession(entry);
-        const isMatched = isCoordinatorOwned || isProvenanceMatch || (child !== null && state.knownSessions.has(child));
+        const id = entryId(entry);
+        const isMatched =
+            isCoordinatorOwned || isProvenanceMatch || state.observedDelegationIds.has(id) || (child !== null && state.knownSessions.has(child));
         if (!isMatched) continue;
         if (isProvenanceMatch) hasProvenanceMatch = true;
-        const id = entryId(entry);
         if (!targetMap.has(id)) {
             targetMap.set(id, toEvidence(entry));
             hasChanged = true;
@@ -306,11 +314,17 @@ export interface SessionXacpxEvidence {
 /**
 Collect authoritative delegated tasks and peer requests belonging to a session
 (including transitive nested child delegations).
+
+`observedDelegationIds` are the task and peer request ids the session's own
+rollout recorded its MCP calls creating or watching. They match their exact
+records only: the coordinator that holds them is not thereby the session's,
+because one coordinator handle may serve more than one session.
 */
 export function readSessionXacpxEvidence(
     codexHome: string,
     seedIds: ReadonlySet<string>,
-    nativeChatgptSessionId: string | null
+    nativeChatgptSessionId: string | null,
+    observedDelegationIds: ReadonlySet<string>
 ): SessionXacpxEvidence {
     const checkpoints = readAllCoordinatorCheckpoints(codexHome);
     if (checkpoints.length === 0) {
@@ -319,6 +333,7 @@ export function readSessionXacpxEvidence(
     const conversationDigest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
     const state: XacpxTraversalState = {
         expectedProvenanceConversation: conversationDigest ? goalConversationHash(conversationDigest) : null,
+        observedDelegationIds,
         knownSessions: new Set<string>(seedIds),
         matchedCoordinators: new Set<string>(),
         tasksById: new Map<string, SessionDelegatedTaskEvidence>(),
@@ -346,6 +361,26 @@ export function readSessionXacpxEvidence(
         discoveredChildSessionIds: [...state.childSessionIds].sort(compareStrings),
         matchedCoordinatorSessions: [...state.matchedCoordinators].sort(compareStrings)
     };
+}
+
+/**
+The coordinator records of exactly these task and peer request ids, across
+every retained coordinator, for a fleet scan that joins each session's
+observed delegations without resolving each session's lineage.
+*/
+export function readCoordinatorDelegationsById(
+    codexHome: string
+): (ids: ReadonlySet<string>) => Pick<SessionXacpxEvidence, "delegatedTasks" | "peerRequests"> {
+    const tasks = new Map<string, SessionDelegatedTaskEvidence>();
+    const peers = new Map<string, SessionPeerRequestEvidence>();
+    for (const checkpoint of readAllCoordinatorCheckpoints(codexHome)) {
+        for (const { provenanceConversation: _conversation, ...task } of checkpoint.tasks) tasks.set(task.taskId, task);
+        for (const { provenanceConversation: _conversation, ...peer } of checkpoint.peers) peers.set(peer.requestId, peer);
+    }
+    return (ids) => ({
+        delegatedTasks: [...ids].flatMap((id) => tasks.get(id) ?? []),
+        peerRequests: [...ids].flatMap((id) => peers.get(id) ?? [])
+    });
 }
 
 function safeNonnegativeInteger(value: unknown): number | null {

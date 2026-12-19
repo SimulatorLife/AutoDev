@@ -216,7 +216,7 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
     const toolFailureTotal = Object.values(totals.toolFailuresByCategory).reduce((total, value) => total + value, 0);
     const totalsGrid = React.createElement(
         StatGrid,
-        { columns: 4 },
+        { columns: 5 },
         React.createElement(StatCard, {
             title: "Sessions",
             value: count(totals.sessions),
@@ -236,6 +236,11 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
             title: "Tool failures",
             value: count(toolFailureTotal),
             subtitle: `${count(totals.preToolUseReasons.length)} block reason(s)`
+        }),
+        React.createElement(StatCard, {
+            title: "Delegating sessions",
+            value: `${count(totals.delegation.sessionsDelegating)} / ${count(totals.delegation.sessionsObserved)}`,
+            subtitle: `${count(totals.delegation.delegationCalls)} delegations, ${count(totals.delegation.inlineMcpCalls)} inline MCP calls`
         })
     );
     const recentSessionsTable = React.createElement<DataTableProperties<RecentSessionRow>>(DataTable, {

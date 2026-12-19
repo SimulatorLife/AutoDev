@@ -11,9 +11,11 @@ pass over the logs rather than one pass per session.
 import {
     classifyToolFailure,
     compareStrings,
+    type FleetDelegationTotals,
     type FleetScanTotals,
     type FleetSessionRow,
     SESSION_FLEET_SCAN_SCHEMA,
+    type SessionDelegationSummary,
     type SessionFleetScanResponse,
     type SessionRouterSummary,
     type SessionThreadTrace,
@@ -21,10 +23,12 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
-import type { MutableFleetRow } from "./mutable-session-types.ts";
+import { coordinatorDelegationRecords, observedDelegationIds, summarizeDelegation } from "./delegation.ts";
+import type { Mutable, MutableFleetRow } from "./mutable-session-types.ts";
 import { listRecentSessions, mergeNativeRecentSessions, readHeadMeta, rolloutFiles, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, shift, summarizeRouter } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
+import { readCoordinatorDelegationsById } from "./xacpx-evidence.ts";
 
 const COLLATOR = new Intl.Collator();
 const PRETOOLUSE_MARKER = "Command blocked by PreToolUse hook:";
@@ -153,6 +157,29 @@ function accumulateFleetThread(
 }
 
 /**
+Add one session's delegation into the fleet totals. A session no rollout
+covers adds nothing: its delegation is unknown, not absent.
+*/
+function accumulateFleetDelegation(
+    totals: Mutable<FleetDelegationTotals>,
+    tasksByStatus: Record<string, number>,
+    delegation: SessionDelegationSummary
+): void {
+    if (delegation.coverage !== "observed") return;
+    totals.sessionsObserved += 1;
+    if ((delegation.delegationCalls ?? 0) > 0) totals.sessionsDelegating += 1;
+    totals.delegationCalls += delegation.delegationCalls ?? 0;
+    totals.taskWatchCalls += delegation.taskWatchCalls ?? 0;
+    totals.orchestratorMcpCalls += delegation.orchestratorMcpCalls ?? 0;
+    totals.inlineMcpCalls += delegation.inlineMcpCalls ?? 0;
+    totals.delegatedTasks += delegation.tasks.length;
+    for (const task of delegation.tasks) {
+        const status = task.status ?? "unknown";
+        tasksByStatus[status] = (tasksByStatus[status] ?? 0) + 1;
+    }
+}
+
+/**
 How the fleet scan should read.
 */
 export interface FleetScanOptions {
@@ -168,6 +195,7 @@ the newest sessions.
 export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanResponse {
     const recent = listRecentSessions(rolloutRoots(options.codexHome), options.limit);
     const ledgerPins = readAcpPinLedger(options.codexHome);
+    const coordinatorDelegations = readCoordinatorDelegationsById(options.codexHome);
     const bySession = rolloutsForSelectedSessions(options.codexHome, new Set(recent.map((session) => session.id)));
     const tracedBySession = new Map<string, SessionThreadTrace[]>();
     const stamps: string[] = [];
@@ -199,11 +227,25 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
     };
     const preToolReasons = new Map<string, number>();
     const skippedReasons = new Map<string, number>();
+    const delegationTotals: Mutable<FleetDelegationTotals> = {
+        sessionsObserved: 0,
+        sessionsDelegating: 0,
+        delegationCalls: 0,
+        taskWatchCalls: 0,
+        orchestratorMcpCalls: 0,
+        inlineMcpCalls: 0,
+        delegatedTasks: 0,
+        tasksByStatus: {}
+    };
+    const tasksByStatus: Record<string, number> = {};
     const sessionRows: FleetSessionRow[] = [];
 
     for (const session of recent) {
         const traces = tracedBySession.get(session.id) ?? [];
         const rootTrace = traces.find((trace) => trace.parentId === null);
+        const joined = coordinatorDelegations(observedDelegationIds(traces));
+        const delegation = summarizeDelegation(traces, coordinatorDelegationRecords(joined.delegatedTasks, joined.peerRequests));
+        accumulateFleetDelegation(delegationTotals, tasksByStatus, delegation);
         const accumulator: SessionFleetAccumulator = {
             failureCounts: new Map(),
             row: {
@@ -226,7 +268,8 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
                 routerRequests: 0,
                 routerFailures: 0,
                 routerSkipped: {},
-                providers: {}
+                providers: {},
+                delegation
             }
         };
         for (const trace of traces) {
@@ -266,7 +309,8 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
         routerSkippedByReason: [...skippedReasons]
             .sort((a, b) => b[1] - a[1])
             .slice(0, REASON_LIMIT)
-            .map(([key, count]) => ({ key, count }))
+            .map(([key, count]) => ({ key, count })),
+        delegation: { ...delegationTotals, tasksByStatus }
     };
 
     const recentSessions = mergeNativeRecentSessions(recent, options.limit, options.routerLog, options.codexHome);

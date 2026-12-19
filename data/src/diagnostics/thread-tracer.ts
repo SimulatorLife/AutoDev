@@ -23,12 +23,14 @@ import {
     compareStrings,
     isRecord,
     type SessionInvestigation,
+    type SessionObservedDelegation,
     type SessionThreadEfficiency,
     type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
 import { isPathWithin } from "../files/path-containment.ts";
 import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
+import { isMcpToolKey, mcpToolKey, observeXacpxCall } from "./delegation.ts";
 import type { MutableFailure, MutableGap, MutableInvestigation, MutableItem, MutableTurn } from "./mutable-session-types.ts";
 import { parseSessionMetaPayload, type SessionMetaPayload } from "./rollout-discovery.ts";
 
@@ -499,7 +501,19 @@ interface ThreadTraceAccumulator {
     open: Map<string, MutableTurn>;
     items: MutableItem[];
     gaps: MutableGap[];
-    tools: Record<string, number>;
+    /**
+    Calls the response items name: direct calls, and the tools a plaintext
+    code-mode `exec` cell's source calls. MCP calls named there are kept apart
+    in `responseMcpTools`, because the `McpToolCall` items supersede them.
+    */
+    responseTools: Record<string, number>;
+    responseMcpTools: Record<string, number>;
+    /**
+    MCP calls from `item_completed` `McpToolCall` events: one per completed
+    call, whether or not the cell that made it was encrypted.
+    */
+    itemMcpTools: Record<string, number>;
+    observedDelegations: Map<string, SessionObservedDelegation>;
     toolFailures: MutableFailure[];
     callTools: Map<string, string>;
     callInputs: Map<string, string>;
@@ -522,7 +536,10 @@ function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulato
         open: new Map(),
         items: [],
         gaps: [],
-        tools: {},
+        responseTools: {},
+        responseMcpTools: {},
+        itemMcpTools: {},
+        observedDelegations: new Map(),
         toolFailures: [],
         callTools: new Map(),
         callInputs: new Map(),
@@ -784,7 +801,10 @@ function recordToolUsage(
         accumulator.prompt.seenAgentOutput = true;
         recordPromptSkillReads(payload, accumulator);
         const reached = toolsOfCall(payload);
-        for (const tool of reached) accumulator.tools[tool] = (accumulator.tools[tool] ?? 0) + 1;
+        for (const tool of reached) {
+            const counts = isMcpToolKey(tool) ? accumulator.responseMcpTools : accumulator.responseTools;
+            counts[tool] = (counts[tool] ?? 0) + 1;
+        }
         if (typeof payload.call_id !== "string") return;
         accumulator.callTools.set(payload.call_id, reached.join("+"));
         const rawInput = callInputText(payload);
@@ -1062,6 +1082,7 @@ function accumulateTraceRecord(
         incrementCount(accumulator, `event_msg:${payload?.type ?? ""}`);
         recordGapAndItems(record, at, payload, shouldIncludeItems, accumulator);
         recordTurnEvent(record, at, payload, accumulator);
+        recordMcpToolCall(payload, accumulator);
         if (payload) {
             recordTokenEfficiency(payload, accumulator, at, window);
             recordInvestigation(record, at, payload, accumulator);
@@ -1069,6 +1090,28 @@ function accumulateTraceRecord(
         return;
     }
     incrementCount(accumulator, record.type);
+}
+
+/**
+Count one completed MCP call and fold what an `xacpx` call's result names.
+*/
+function recordMcpToolCall(payload: EventMessagePayload | undefined, accumulator: ThreadTraceAccumulator): void {
+    if (payload?.type !== "item_completed" || !isRecord(payload.item)) return;
+    const item = payload.item;
+    if (item.type !== "McpToolCall" || typeof item.server !== "string" || typeof item.tool !== "string") return;
+    const key = mcpToolKey(item.server, item.tool);
+    accumulator.itemMcpTools[key] = (accumulator.itemMcpTools[key] ?? 0) + 1;
+    observeXacpxCall(accumulator.observedDelegations, item);
+}
+
+/**
+The thread's calls by tool. A rollout that records `McpToolCall` items counts
+its MCP calls from them; an older rollout without them counts the MCP calls
+its plaintext `exec` sources name.
+*/
+function threadToolCounts(accumulator: ThreadTraceAccumulator): Record<string, number> {
+    const hasMcpItems = Object.keys(accumulator.itemMcpTools).length > 0;
+    return { ...accumulator.responseTools, ...(hasMcpItems ? accumulator.itemMcpTools : accumulator.responseMcpTools) };
 }
 
 function skillReadSummary(counts: ReadonlyMap<string, number>): {
@@ -1172,7 +1215,8 @@ function buildThreadTrace(
         counts: accumulator.counts,
         turns: accumulator.turns,
         gaps: [...accumulator.gaps].sort((a, b) => b.seconds - a.seconds).slice(0, 5),
-        tools: accumulator.tools,
+        tools: threadToolCounts(accumulator),
+        ...(accumulator.observedDelegations.size > 0 && { observedDelegations: accumulator.observedDelegations.values().toArray() }),
         toolFailures: accumulator.toolFailures,
         ...(accumulator.tagOnlyMessages > 0 && {
             anomalies: {

@@ -60,6 +60,7 @@ function aggregates(): SessionDiagnosticsAggregates {
         turnsTotal: 1,
         turnsByOutcome: { completed: 1 },
         gapsCount: 0,
+        toolCallsCoverage: "observed",
         toolCallsTotal: 1,
         toolCallsByName: { read_file: 1 },
         toolFailuresTotal: 1,
@@ -86,6 +87,15 @@ function report(): SessionDiagnosticsReport {
         requestedId: SESSION_ID,
         rootSessionId: SESSION_ID,
         clientSurface: "codex_desktop",
+        delegation: {
+            coverage: "observed",
+            delegationCalls: 1,
+            delegationCallsByTool: { delegate_request: 1 },
+            taskWatchCalls: 2,
+            orchestratorMcpCalls: 4,
+            inlineMcpCalls: 1,
+            tasks: [{ id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }]
+        },
         threads: [
             {
                 id: THREAD_ID,
@@ -282,7 +292,17 @@ function fleetTotals(): FleetScanTotals {
         compactions: 0,
         toolFailuresByCategory: { "pretooluse-hook": 1 },
         preToolUseReasons: [{ reason: "no secrets", count: 1 }],
-        routerSkippedByReason: [{ key: "probe_unavailable", count: 2 }]
+        routerSkippedByReason: [{ key: "probe_unavailable", count: 2 }],
+        delegation: {
+            sessionsObserved: 1,
+            sessionsDelegating: 1,
+            delegationCalls: 1,
+            taskWatchCalls: 2,
+            orchestratorMcpCalls: 4,
+            inlineMcpCalls: 1,
+            delegatedTasks: 1,
+            tasksByStatus: { completed: 1 }
+        }
     };
 }
 
@@ -311,7 +331,18 @@ function fleetScan(): SessionFleetScanResponse {
                 routerRequests: 1,
                 routerFailures: 0,
                 routerSkipped: { probe_unavailable: 2 },
-                providers: { claude: 1 }
+                providers: { claude: 1 },
+                delegation: {
+                    coverage: "observed",
+                    delegationCalls: 1,
+                    delegationCallsByTool: { delegate_request: 1 },
+                    taskWatchCalls: 2,
+                    orchestratorMcpCalls: 4,
+                    inlineMcpCalls: 1,
+                    tasks: [
+                        { id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }
+                    ]
+                }
             }
         ],
         totals: fleetTotals()
