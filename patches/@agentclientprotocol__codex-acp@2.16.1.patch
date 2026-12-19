@@ -101,7 +101,7 @@ index a0c6624..48431c2 100755
 +          if (managed) {
 +            // Startup notifications alone are not proof of the model's native
 +            // session inventory. Read the actual thread, never the global list.
-+            const expected = getRequestedMcpServerNames(requestedMcpServers);
++            const expected = requestedMcpServers.map((server) => server.name);
 +            let servers;
 +            try {
 +              servers = await this.runWithProcessCheck(() => listMcpServerStatus(this.codexAcpClient, sessionId, true));
