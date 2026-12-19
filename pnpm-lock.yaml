@@ -234,12 +234,12 @@ overrides:
 packageExtensionsChecksum: sha256-lR2Dxg0dLv5UeR9AobJ0ZSvxsdf444cGi6I/fFCiHBY=
 
 patchedDependencies:
-  '@agentclientprotocol/codex-acp@2.14.1': 6406622b9aa3b9b2c16ae77f23c4bce1348ff0e92118cf5eab073b70e4fdb482
+  '@agentclientprotocol/codex-acp@2.16.1': 091c8e2a2cc702acd3a95103d50e7de0aeb1c97ba88c5f3352fcae964693ec55
   '@ganglion/xacpx@0.24.10': 0677aa46078c40295b22c5dfae3a94c47fcdeece7f4ddd4de65fc8fe67ca02ec
   '@jackwener/opencli@2.1.0': d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
-  supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
+  supergateway@4.5.0: 6570459152dee7e2e1a40dcf5cfa0fe9a91fe13c4ea27711d83d3adc043b4be0
   zod@3.25.76: cb9e5439444816fe787af573a161ccd944a7fc2fe530929493bae426c567139e
 
 importers:
@@ -484,8 +484,8 @@ importers:
         specifier: 0.117.1
         version: 0.117.1(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
-        specifier: 2.14.1
-        version: 2.14.1(patch_hash=6406622b9aa3b9b2c16ae77f23c4bce1348ff0e92118cf5eab073b70e4fdb482)(@modelcontextprotocol/server@2.4.0)
+        specifier: 2.16.1
+        version: 2.16.1(patch_hash=091c8e2a2cc702acd3a95103d50e7de0aeb1c97ba88c5f3352fcae964693ec55)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/sdk':
         specifier: 2.15.0
         version: 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
@@ -517,8 +517,8 @@ importers:
         specifier: ^2.4.3
         version: 2.4.3
       '@openai/codex':
-        specifier: 0.177.4
-        version: 0.177.4
+        specifier: 0.178.0
+        version: 0.178.0
       '@opentelemetry/api':
         specifier: 'catalog:'
         version: 1.10.0
@@ -592,8 +592,8 @@ importers:
         specifier: 'catalog:'
         version: 1.9.1
       supergateway:
-        specifier: 4.4.0
-        version: 4.4.0(patch_hash=c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856)(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)
+        specifier: 4.5.0
+        version: 4.5.0(patch_hash=6570459152dee7e2e1a40dcf5cfa0fe9a91fe13c4ea27711d83d3adc043b4be0)(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)
       typescript:
         specifier: catalog:typescript-api
         version: 6.0.3
@@ -642,8 +642,8 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@agentclientprotocol/codex-acp@2.14.1':
-    resolution: {integrity: sha512-EMERhUTjDFSj1w/yt5f/dp3uSri+cn0qmrPpGE0ez5dDjdmDUouqGYKDJBcWwAcD1NXJ0CG4wspCilLct+hxuw==}
+  '@agentclientprotocol/codex-acp@2.16.1':
+    resolution: {integrity: sha512-N37j29uZeTTd56RZEIkAAMUy8ptRGstpopBOQAg6dVdlJcdp2DLsNSfa+SUw4EFcalQhJg75ZOOxd8xjvpn7uw==}
     hasBin: true
 
   '@agentclientprotocol/sdk@1.9.0':
@@ -1990,43 +1990,43 @@ packages:
   '@octokit/types@18.0.0':
     resolution: {integrity: sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA==}
 
-  '@openai/codex@0.177.4':
-    resolution: {integrity: sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==}
+  '@openai/codex@0.178.0':
+    resolution: {integrity: sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==}
     engines: {node: '>=16'}
     hasBin: true
 
-  '@openai/codex@0.177.4-darwin-arm64':
-    resolution: {integrity: sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==}
+  '@openai/codex@0.178.0-darwin-arm64':
+    resolution: {integrity: sha512-q28a5045JXJ76XC+YkT/YdBg3Ua9VkycXxhK2YEO41FeTWoFA/Vypsd2xpfp6//+k8oQp9c+Enhkb0IesB0yQg==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [darwin]
 
-  '@openai/codex@0.177.4-darwin-x64':
-    resolution: {integrity: sha512-bOV0V5q7fUYrZngA2WTbhifGigA1OR4ihub5oBkiokG8uBtoeBoZm7cg4icYQPhqpcB/tuR2doKMa9xZKSFpuQ==}
+  '@openai/codex@0.178.0-darwin-x64':
+    resolution: {integrity: sha512-mJ/DMpC5UqlqcO44b0x50dNb674Ml4UZA44b5CmqqCm+PFcHUdQLkwprXF/moj+6H0MFapPKN4DX6eF3kE65sA==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [darwin]
 
-  '@openai/codex@0.177.4-linux-arm64':
-    resolution: {integrity: sha512-vjnkpPe0ZsQRgJSin3gjQ7pxkwXwjNKl6JCVna1aATurelz76ezktRGvjhkZY+T8GK/bGsjFiBgVAtOXt1nM1Q==}
+  '@openai/codex@0.178.0-linux-arm64':
+    resolution: {integrity: sha512-gWK0bE5DGVbjihSwp/gC60ihEdEx+Sdyth1mR8xojzFkLIjG24qP+5wKHPCm18/yYvudQKiey0z9KxC+ZsY5kQ==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [linux]
 
-  '@openai/codex@0.177.4-linux-x64':
-    resolution: {integrity: sha512-DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw==}
+  '@openai/codex@0.178.0-linux-x64':
+    resolution: {integrity: sha512-B/+rnXGqC65TJO29PE38R2W/q+fdUe3l/+EMtStML5l2+0RHWO++8U2nOYMz26CYIeXO4b/m6eQluGbi9Upb+g==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [linux]
 
-  '@openai/codex@0.177.4-win32-arm64':
-    resolution: {integrity: sha512-c4edkyME8PO+dq1lz5W9KsEqjcnGG3YpOS/lHKqgw0G9N9YMiRkAxHGlXVcA8xpVyl1rO3hYeLrN4vDWHNdAhg==}
+  '@openai/codex@0.178.0-win32-arm64':
+    resolution: {integrity: sha512-Jjm78BUZa0emHO1MzFsmj/8M+rsmyUWcBvBJwILosu0CIqCZ894YyxEAI7Z/8a7Eebd1RgUgLJ8yNPoKOhfxCA==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [win32]
 
-  '@openai/codex@0.177.4-win32-x64':
-    resolution: {integrity: sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==}
+  '@openai/codex@0.178.0-win32-x64':
+    resolution: {integrity: sha512-/U9I4O4fMDw6NHxvFhgtWnE0LVnQHIOz/dE8ktVFCH/K6dE/3AeDTa2/02KJ9/Itle7zxIyTjYepypJJmLnzAg==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
@@ -5978,8 +5978,8 @@ packages:
     resolution: {integrity: sha512-WHkws2ZflZe41zj6AolvvmaTrWds/VuyeYr9iPVv/oQeaIoVxMKaushfFWpOGDT+GuBrM/sVqF8KUCYQlSSTdQ==}
     engines: {node: '>=18'}
 
-  supergateway@4.4.0:
-    resolution: {integrity: sha512-KTCBdUq8W4EHA2Ll8L96XtngpaLqdc1V70BH11dkUD4EcT63hlv/NBjSSyxshH8QxC03vpSufT8rCTSNV3B9uQ==}
+  supergateway@4.5.0:
+    resolution: {integrity: sha512-p28e6tuQA2zYOxeJHl8D8pjLfmaC8CrhERSO+Bx5q5t41QUH6rLqTWGGPlxeZvSmx6vbJDPJYpQEBf4v/Yz3aA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -6455,10 +6455,10 @@ snapshots:
       - '@modelcontextprotocol/sdk'
       - '@modelcontextprotocol/server'
 
-  '@agentclientprotocol/codex-acp@2.14.1(patch_hash=6406622b9aa3b9b2c16ae77f23c4bce1348ff0e92118cf5eab073b70e4fdb482)(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/codex-acp@2.16.1(patch_hash=091c8e2a2cc702acd3a95103d50e7de0aeb1c97ba88c5f3352fcae964693ec55)(@modelcontextprotocol/server@2.4.0)':
     dependencies:
-      '@agentclientprotocol/sdk': 2.14.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
-      '@openai/codex': 0.177.4
+      '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+      '@openai/codex': 0.178.0
       cross-spawn: 7.1.2
       diff: 9.0.0
       open: 11.0.4
@@ -7626,31 +7626,31 @@ snapshots:
     dependencies:
       '@octokit/openapi-types': 29.0.1
 
-  '@openai/codex@0.177.4':
+  '@openai/codex@0.178.0':
     optionalDependencies:
-      '@openai/codex-darwin-arm64': '@openai/codex@0.177.4-darwin-arm64'
-      '@openai/codex-darwin-x64': '@openai/codex@0.177.4-darwin-x64'
-      '@openai/codex-linux-arm64': '@openai/codex@0.177.4-linux-arm64'
-      '@openai/codex-linux-x64': '@openai/codex@0.177.4-linux-x64'
-      '@openai/codex-win32-arm64': '@openai/codex@0.177.4-win32-arm64'
-      '@openai/codex-win32-x64': '@openai/codex@0.177.4-win32-x64'
+      '@openai/codex-darwin-arm64': '@openai/codex@0.178.0-darwin-arm64'
+      '@openai/codex-darwin-x64': '@openai/codex@0.178.0-darwin-x64'
+      '@openai/codex-linux-arm64': '@openai/codex@0.178.0-linux-arm64'
+      '@openai/codex-linux-x64': '@openai/codex@0.178.0-linux-x64'
+      '@openai/codex-win32-arm64': '@openai/codex@0.178.0-win32-arm64'
+      '@openai/codex-win32-x64': '@openai/codex@0.178.0-win32-x64'
 
-  '@openai/codex@0.177.4-darwin-arm64':
+  '@openai/codex@0.178.0-darwin-arm64':
     optional: true
 
-  '@openai/codex@0.177.4-darwin-x64':
+  '@openai/codex@0.178.0-darwin-x64':
     optional: true
 
-  '@openai/codex@0.177.4-linux-arm64':
+  '@openai/codex@0.178.0-linux-arm64':
     optional: true
 
-  '@openai/codex@0.177.4-linux-x64':
+  '@openai/codex@0.178.0-linux-x64':
     optional: true
 
-  '@openai/codex@0.177.4-win32-arm64':
+  '@openai/codex@0.178.0-win32-arm64':
     optional: true
 
-  '@openai/codex@0.177.4-win32-x64':
+  '@openai/codex@0.178.0-win32-x64':
     optional: true
 
   '@openclaw/fs-safe-android-arm64@0.29.0':
@@ -11730,7 +11730,7 @@ snapshots:
       make-asynchronous: 1.1.0
       time-span: 5.1.0
 
-  supergateway@4.4.0(patch_hash=c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856)(@cfworker/json-schema@4.1.8)(supports-color@7.2.0):
+  supergateway@4.5.0(patch_hash=6570459152dee7e2e1a40dcf5cfa0fe9a91fe13c4ea27711d83d3adc043b4be0)(@cfworker/json-schema@4.1.8)(supports-color@7.2.0):
     dependencies:
       '@modelcontextprotocol/client': 2.4.0
       '@modelcontextprotocol/node': 2.1.2(@modelcontextprotocol/server@2.4.0)
@@ -11740,6 +11740,7 @@ snapshots:
       cors: 2.8.6
       cross-spawn: 7.1.2
       express: 4.22.3(supports-color@7.2.0)
+      jose: 6.2.19
       jsonc-parser: 3.3.1
       uuid: 11.1.1
       ws: 8.23.1

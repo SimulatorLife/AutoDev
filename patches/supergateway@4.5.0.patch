@@ -1,28 +1,33 @@
 diff --git a/dist/lib/combinedCatalog.js b/dist/lib/combinedCatalog.js
-index 459837ed14f465db36d58da07c0f4fd1ab6b56df..09c994039e008f384b34ed54d347f3bd076ffdfc 100644
+index f61338a..66858a0 100644
 --- a/dist/lib/combinedCatalog.js
 +++ b/dist/lib/combinedCatalog.js
-@@ -12,16 +12,18 @@ export class CombinedCatalog {
-     logger;
+@@ -14,6 +14,7 @@ export class CombinedCatalog {
      warned;
      live;
+     denied;
 +    taskBackend;
      tables = new Map();
      constructor(entry, logger, 
      /** The clashes already warned about, for every session of the entry. */
-     warned, 
+@@ -21,12 +22,15 @@ export class CombinedCatalog {
      /** The servers still there. */
--    live) {
-+    live, taskBackend) {
+     live, 
+     /** Those left out until the session's user signs in to them. */
+-    denied) {
++    denied, 
++    /** The one member that owns this session's tasks, if any. */
++    taskBackend) {
          this.entry = entry;
          this.logger = logger;
          this.warned = warned;
          this.live = live;
+         this.denied = denied;
 +        this.taskBackend = taskBackend;
      }
      /** What the session knew is no longer so: the next call looks again. */
      forget() {
-@@ -56,7 +58,14 @@ export class CombinedCatalog {
+@@ -61,7 +65,14 @@ export class CombinedCatalog {
              return [];
          })));
          const owners = new Map();
@@ -39,7 +44,7 @@ index 459837ed14f465db36d58da07c0f4fd1ab6b56df..09c994039e008f384b34ed54d347f3bd
              if (typeof id !== 'string')
                  return true;
 diff --git a/dist/lib/combinedPeer.js b/dist/lib/combinedPeer.js
-index 19d18e8bfce60a9062473aebe895ef1ea355c6cb..63488666d9ed70bf3433e039bb08e29c822198e0 100644
+index 5d2c5fc..ed4dc74 100644
 --- a/dist/lib/combinedPeer.js
 +++ b/dist/lib/combinedPeer.js
 @@ -3,7 +3,7 @@ import { ClientRequests } from './combinedClientRequests.js';
@@ -65,8 +70,8 @@ index 19d18e8bfce60a9062473aebe895ef1ea355c6cb..63488666d9ed70bf3433e039bb08e29c
          this.owner = owner;
          this.logger = logger;
          this.servers = new CombinedServers(entry, members, logger, (backend) => this.ownerOf(backend));
--        this.catalog = new CombinedCatalog(entry, logger, warned, () => this.servers.live());
-+        this.catalog = new CombinedCatalog(entry, logger, warned, () => this.servers.live(), () => this.taskBackend);
+-        this.catalog = new CombinedCatalog(entry, logger, warned, () => this.servers.live(), () => this.servers.denied());
++        this.catalog = new CombinedCatalog(entry, logger, warned, () => this.servers.live(), () => this.servers.denied(), () => this.taskBackend);
      }
      get gone() {
          return this.ended;
@@ -107,7 +112,7 @@ index 19d18e8bfce60a9062473aebe895ef1ea355c6cb..63488666d9ed70bf3433e039bb08e29c
              this.initialized = true;
              return this.asOneServer(version);
          }
-@@ -193,7 +217,10 @@ class Combined {
+@@ -198,7 +222,10 @@ class Combined {
              protocolVersion: version,
              capabilities: this.servers
                  .live()
@@ -119,7 +124,7 @@ index 19d18e8bfce60a9062473aebe895ef1ea355c6cb..63488666d9ed70bf3433e039bb08e29c
              serverInfo: {
                  name: 'supergateway',
                  title: this.entry,
-@@ -273,6 +300,8 @@ class Combined {
+@@ -278,6 +305,8 @@ class Combined {
              });
              return;
          }
@@ -129,10 +134,10 @@ index 19d18e8bfce60a9062473aebe895ef1ea355c6cb..63488666d9ed70bf3433e039bb08e29c
          if (LIST_CHANGED.test(method))
              this.catalog.forget();
 diff --git a/dist/lib/combinedServers.js b/dist/lib/combinedServers.js
-index 1eae3daec2ee3ca46eedf8ef5f4a00e95fa7795f..08da40676d76ce8301a656eb6199eeb7163976af 100644
+index 5ae70c3..13798e5 100644
 --- a/dist/lib/combinedServers.js
 +++ b/dist/lib/combinedServers.js
-@@ -75,8 +75,6 @@ export class CombinedServers {
+@@ -82,8 +82,6 @@ export class CombinedServers {
              backend.capabilities = isObject(result.capabilities)
                  ? result.capabilities
                  : {};

@@ -2,10 +2,11 @@
 # followed by a source-code indentation tab, which the outer diff checker sees
 # as a space-before-tab error even though it is required patch syntax.
 patches/openlit/*.patch whitespace=-space-before-tab
-# The pnpm dependency patch carries blank diff-context lines, which unified
-# patch syntax writes as a single space; the outer checker reads that as
-# trailing whitespace.
-patches/@jackwener__opencli@*.patch whitespace=-trailing-space
+# pnpm dependency patches reproduce upstream lines byte for byte: a blank
+# diff-context line is a single space in unified patch syntax, and context
+# lines keep any trailing whitespace upstream's own code has. The outer
+# checker reads both as trailing whitespace.
+patches/*.patch whitespace=-trailing-space
 # Bash scripts must retain LF even in Windows checkouts for execution and ShellCheck.
 *.sh text eol=lf
 console/src/lib/server/operations-openapi.ts text eol=lf

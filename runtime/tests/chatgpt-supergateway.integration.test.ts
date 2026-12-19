@@ -4427,7 +4427,11 @@ test(
         try {
             mkdirSync(workspace);
             mkdirSync(codexHome, { mode: 0o700 });
-            // This fixture uses CI's installed pnpm; it tests command routing and deadlines, not package-manager bootstrap.
+            // This fixture tests command routing and deadlines, not package-manager
+            // bootstrap. A pnpm workspace manifest selects the pnpm-node profile
+            // and runs the host's installed pnpm; a `packageManager` pin would make
+            // pnpm fetch that exact version instead.
+            writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages: []\n");
             writeFileSync(
                 path.join(workspace, "package.json"),
                 JSON.stringify({
@@ -4538,6 +4542,12 @@ test(
                 return client;
             };
             const [primary, inspector] = await Promise.all([connect(), connect()]);
+            // The profile command is only listed when the workspace's profile and
+            // its executable resolve on this host; say so rather than "Unknown tool".
+            assert.ok(
+                (await primary.listTools()).tools.some((tool) => tool.name === "commands__test"),
+                "the pnpm-node profile's test command is not listed; is pnpm installed in $PNPM_HOME?"
+            );
             const callPrimary = inConversation(primary, "command-deadline-conv");
             const callInspector = inConversation(inspector, "command-deadline-conv");
             // An ungated run's hosted outcome: its result, or -- on a host too
