@@ -485,7 +485,7 @@ importers:
         version: 0.117.1(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.16.1
-        version: 2.16.1(patch_hash=091c8e2a2cc702acd3a95103d50e7de0aeb1c97ba88c5f3352fcae964693ec55)(@modelcontextprotocol/server@2.4.0)
+        version: 2.16.1(patch_hash=13d522d359271841de318c632f62ad533d6bd8c0a5089b4223a37c74dff15f87)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/sdk':
         specifier: 2.15.0
         version: 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
@@ -6455,7 +6455,7 @@ snapshots:
       - '@modelcontextprotocol/sdk'
       - '@modelcontextprotocol/server'
 
-  '@agentclientprotocol/codex-acp@2.16.1(patch_hash=091c8e2a2cc702acd3a95103d50e7de0aeb1c97ba88c5f3352fcae964693ec55)(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/codex-acp@2.16.1(patch_hash=13d522d359271841de318c632f62ad533d6bd8c0a5089b4223a37c74dff15f87)(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@openai/codex': 0.178.0
