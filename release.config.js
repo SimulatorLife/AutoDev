@@ -1,3 +1,5 @@
+import { formatReleaseBody, MAX_GITHUB_RELEASE_BODY_LENGTH } from "./release-gate.js";
+
 const patchReleaseTypes = ["fix", "perf", "refactor", "style", "test", "build", "ci", "chore", "revert"];
 
 const conventionalCommitsPreset = {
@@ -16,6 +18,20 @@ const conventionalCommitsPreset = {
     ],
     formatNoteTitle: (_context, title) => (title.toUpperCase().startsWith("BREAKING") ? "Breaking" : title)
 };
+
+// The GitHub plugin accepts a Lodash template; embed the shared formatter so release recovery and publishing use the same bound.
+const githubReleaseBodyTemplate = [
+    "<% const body = (",
+    formatReleaseBody.toString(),
+    ')(nextRelease.notes || "", {',
+    "firstRelease: !lastRelease.gitTag && !lastRelease.gitHead,",
+    "repositoryUrl: options.repositoryUrl,",
+    "tag: nextRelease.gitTag,",
+    "version: nextRelease.version",
+    "},",
+    String(MAX_GITHUB_RELEASE_BODY_LENGTH),
+    "); %><%= body %>"
+].join("");
 
 export default {
     branches: ["main"],
@@ -59,7 +75,8 @@ export default {
             {
                 successComment: false,
                 failComment: false,
-                releasedLabels: false
+                releasedLabels: false,
+                releaseBodyTemplate: githubReleaseBodyTemplate
             }
         ]
     ]

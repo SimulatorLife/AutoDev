@@ -8,6 +8,32 @@ const VERSION_TAG = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 const RELEASE_SUBJECT = "chore(release): ";
 const RELEASE_BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com";
 
+export const MAX_GITHUB_RELEASE_BODY_LENGTH = 100_000;
+
+export function formatReleaseBody(notes, context, maxLength) {
+    const { firstRelease, repositoryUrl, tag, version } = context;
+    const repositoryWebUrl = repositoryUrl
+        .replace(/^git@([^:]+):/u, "https://$1/")
+        .replace(/^ssh:\/\/git@/u, "https://")
+        .replace(/\.git$/u, "");
+    const historyUrl = repositoryWebUrl + "/commits/" + encodeURIComponent(tag);
+    const body = firstRelease ? `Initial AutoDev release ${version}. See the [full commit history](${historyUrl}).` : notes;
+    const notice = [
+        "",
+        "",
+        "> Generated release notes exceeded GitHub's 125,000-character release description limit and were shortened.",
+        `> See the [full commit history](${historyUrl}).`
+    ].join("\n");
+
+    if (body.length <= maxLength) return body;
+    if (maxLength <= notice.length) return notice.slice(0, maxLength);
+
+    const excerpt = body.slice(0, maxLength - notice.length);
+    const lineBoundary = excerpt.lastIndexOf("\n");
+    const completeLines = lineBoundary > 0 ? excerpt.slice(0, lineBoundary) : excerpt;
+    return completeLines + notice;
+}
+
 function manifestAt(git, sha) {
     return JSON.parse(git(["show", sha + ":package.json"]));
 }
@@ -67,7 +93,7 @@ function passedGates(gh, sha, report) {
 Repair a missing GitHub release before calculating another version. Never
 create or move a Git tag here: semantic-release is the sole version authority.
 */
-function reconcileLatestTag(git, gh, report, head) {
+function reconcileLatestTag(git, gh, report, head, repositoryUrl) {
     const tag = git(["tag", "--merged", head, "--list", "v*", "--sort=-version:refname"])
         .split("\n")
         .find((candidate) => VERSION_TAG.test(candidate));
@@ -88,18 +114,26 @@ function reconcileLatestTag(git, gh, report, head) {
     if (!published.includes(tag)) {
         const source = validatedSource(git, sha);
         if (!passedGates(gh, source, report)) throw new Error("Cannot recover unvalidated release tag " + tag);
-        const args = ["release", "create", tag, "--verify-tag", "--title", tag];
         const notes = source === sha ? "" : git(["show", "-s", "--format=%b", sha]);
-        if (notes === "") gh([...args, "--generate-notes"]);
-        else gh([...args, "--notes-file", "-"], notes);
+        const body = formatReleaseBody(
+            notes,
+            {
+                firstRelease: source === sha,
+                repositoryUrl,
+                tag,
+                version: tag.slice(1)
+            },
+            MAX_GITHUB_RELEASE_BODY_LENGTH
+        );
+        gh(["release", "create", tag, "--verify-tag", "--title", tag, "--notes-file", "-"], body);
         report("Recovered missing GitHub release " + tag);
     }
     return sha;
 }
 
-export function checkRelease({ git, gh, report }) {
+export function checkRelease({ git, gh, report, repositoryUrl }) {
     const head = git(["rev-parse", "HEAD"]);
-    if (reconcileLatestTag(git, gh, report, head) === head) {
+    if (reconcileLatestTag(git, gh, report, head, repositoryUrl) === head) {
         report("The current main commit is already released.");
         return false;
     }
@@ -115,7 +149,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const ready = checkRelease({
         git: (args) => run("git", args),
         gh: (args, input) => run("gh", args, input),
-        report
+        report,
+        repositoryUrl: (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/$/u, "") + "/" + process.env.GITHUB_REPOSITORY + ".git"
     });
     appendFileSync(process.env.GITHUB_OUTPUT, "ready=" + ready + "\n");
 }

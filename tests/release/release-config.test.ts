@@ -10,6 +10,10 @@ import { pathToFileURL } from "node:url";
 
 import rootPackage from "../../package.json" with { type: "json" };
 
+const { MAX_GITHUB_RELEASE_BODY_LENGTH } = (await import(new URL("../../release-gate.js", import.meta.url).href)) as {
+    MAX_GITHUB_RELEASE_BODY_LENGTH: number;
+};
+
 type ReleaseConfig = {
     tagFormat: string;
     plugins: readonly (readonly [string, Record<string, unknown>])[];
@@ -19,6 +23,7 @@ const { default: releaseConfig } = (await import(new URL("../../release.config.j
     default: ReleaseConfig;
 };
 const semanticReleaseRequire = createRequire(import.meta.resolve("semantic-release"));
+const githubPluginRequire = createRequire(semanticReleaseRequire.resolve("@semantic-release/github"));
 const analyzerModuleUrl = pathToFileURL(semanticReleaseRequire.resolve("@semantic-release/commit-analyzer"));
 const { analyzeCommits } = await import(analyzerModuleUrl.href);
 
@@ -169,6 +174,7 @@ test("release gate requires exact successful push checks and safely recovers inc
             git: (arguments_: string[]) => string;
             gh: (arguments_: string[], input?: string) => string;
             report: (message: string) => void;
+            repositoryUrl: string;
         }) => boolean;
     };
     const repository = await mkdtemp(path.join(tmpdir(), "autodev-release-gate-"));
@@ -208,7 +214,8 @@ test("release gate requires exact successful push checks and safely recovers inc
                 published.add(tag);
                 return "";
             },
-            report: () => undefined
+            report: () => undefined,
+            repositoryUrl: "https://github.com/SimulatorLife/AutoDev.git"
         });
 
     assert.equal(canRelease(), false);
@@ -218,7 +225,10 @@ test("release gate requires exact successful push checks and safely recovers inc
     git(repository, "tag", "v1.0.0");
     assert.equal(canRelease(), false);
     assert.equal(creations.length, 1);
-    assert.ok(creations[0]?.args.includes("--generate-notes"));
+    assert.ok(creations[0]?.args.includes("--notes-file"));
+    assert.equal(creations[0]?.args.includes("--generate-notes"), false);
+    assert.ok(creations[0]?.input?.startsWith("Initial AutoDev release 1.0.0."));
+    assert.ok((creations[0]?.input?.length ?? Infinity) <= MAX_GITHUB_RELEASE_BODY_LENGTH);
     assert.equal(canRelease(), false);
     assert.equal(creations.length, 1);
 
@@ -311,6 +321,52 @@ test("release workflow requires a successful Gates push workflow for the current
     assert.ok(workflow.includes("run: node release-gate.js"));
     assert.ok(workflow.includes("git rev-parse origin/main"));
     assert.ok(workflow.includes("GITHUB_STEP_SUMMARY"));
+});
+
+test("GitHub release descriptions summarize the initial history and stay below the API limit", async () => {
+    const { template } = (await import(pathToFileURL(githubPluginRequire.resolve("lodash-es")).href)) as {
+        template: (
+            source: string
+        ) => (context: {
+            lastRelease: { gitHead?: string; gitTag?: string };
+            nextRelease: { gitTag: string; notes: string; version: string };
+            options: { repositoryUrl: string };
+        }) => string;
+    };
+    const releaseBodyTemplate = pluginOptions("@semantic-release/github").releaseBodyTemplate;
+    assert.equal(typeof releaseBodyTemplate, "string");
+    const render = template(releaseBodyTemplate as string);
+    const repositoryUrl = "https://github.com/SimulatorLife/AutoDev.git";
+    const historyUrl = "https://github.com/SimulatorLife/AutoDev/commits/v1.0.0";
+    const historicalNotes = "- feat: historical change\n".repeat(20_000);
+
+    const initialBody = render({
+        lastRelease: {},
+        nextRelease: { gitTag: "v1.0.0", notes: historicalNotes, version: "1.0.0" },
+        options: { repositoryUrl }
+    });
+    assert.ok(initialBody.length <= MAX_GITHUB_RELEASE_BODY_LENGTH);
+    assert.equal(initialBody, "Initial AutoDev release 1.0.0. See the [full commit history](" + historyUrl + ").");
+
+    const ordinaryNotes = "## 1.0.1\n\n- fix: correct runtime\n";
+    assert.equal(
+        render({
+            lastRelease: { gitHead: "previous", gitTag: "v1.0.0" },
+            nextRelease: { gitTag: "v1.0.1", notes: ordinaryNotes, version: "1.0.1" },
+            options: { repositoryUrl }
+        }),
+        ordinaryNotes
+    );
+
+    const oversizedNotes = "- fix: bounded change\n".repeat(20_000);
+    const boundedBody = render({
+        lastRelease: { gitHead: "previous", gitTag: "v1.0.0" },
+        nextRelease: { gitTag: "v1.0.1", notes: oversizedNotes, version: "1.0.1" },
+        options: { repositoryUrl }
+    });
+    assert.ok(boundedBody.length <= MAX_GITHUB_RELEASE_BODY_LENGTH);
+    assert.match(boundedBody, /release notes exceeded GitHub's 125,000-character release description limit/u);
+    assert.ok(boundedBody.includes("https://github.com/SimulatorLife/AutoDev/commits/v1.0.1"));
 });
 
 test("release config writes only the root version and creates a quiet GitHub release", () => {
