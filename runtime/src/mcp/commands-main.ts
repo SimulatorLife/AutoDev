@@ -2,10 +2,10 @@
 The Commands MCP server's stdio entry point.
 
 The server runs as one process per admitted role/workspace scope. It reads
-the *approved* catalogue -- the operator's copy, materialized outside every
-workspace -- and never the workspace's own declaration, because an agent
-that can edit the declaration could otherwise widen its own grants. When
-the approved catalogue cannot be established, the server refuses to start.
+the *installed* catalogue -- the copy the installer materializes outside every
+workspace -- and never the workspace's own declaration, so a live edit to the
+checkout takes effect only through an install. When the installed catalogue
+cannot be established, the server refuses to start.
 */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -37,7 +37,7 @@ import { hasModeBits } from "@simulatorlife/autodev-core";
 import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { defaultWorkspaceCommandScriptsApprovalRoot, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
-import { autodevHome, autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
+import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
@@ -91,9 +91,9 @@ The registry dependency installation is pointed at.
 const COMMANDS_REGISTRY_ENV = "AUTODEV_COMMAND_REGISTRY";
 
 /**
-The approved catalogue's file name inside the Runtime's config directory.
+The installed catalogue's file name inside the Runtime's config directory.
 */
-export const APPROVED_CATALOGUE_FILE = "commands.json";
+export const COMMAND_CATALOGUE_FILE = "commands.json";
 
 class CommandsAdmissionError extends Error {
     constructor(message: string) {
@@ -103,7 +103,7 @@ class CommandsAdmissionError extends Error {
 }
 
 /**
-The path the approved catalogue is read from.
+The path the installed catalogue is read from.
 
 It lives with the Runtime's own configuration -- the installed tree's
 config directory -- and never inside a workspace. The check is explicit
@@ -111,24 +111,24 @@ rather than implied: when AutoDev itself is the workspace, the checkout's
 copy of the catalogue is editable by the very agent it authorizes, and the
 only safe answer is to refuse.
 */
-export function approvedCataloguePath(moduleDirectory: string, workspace: string): string {
+export function installedCataloguePath(moduleDirectory: string, workspace: string): string {
     const root = resolveRuntimeSourceRoot(moduleDirectory);
     const configDirectory = path.join(root, "config");
     // Both paths are compared in their physical form: a symlinked spelling of
     // the same directory is the same directory, and a spelling that hides it
     // must not be able to slip past the check.
     if (lstatSync(configDirectory).isSymbolicLink()) {
-        throw new CommandsAdmissionError("The approved command catalogue directory must not be a symbolic link.");
+        throw new CommandsAdmissionError("The installed command catalogue directory must not be a symbolic link.");
     }
     const catalogueDirectory = realpathSync(configDirectory);
-    const catalogue = path.join(catalogueDirectory, APPROVED_CATALOGUE_FILE);
+    const catalogue = path.join(catalogueDirectory, COMMAND_CATALOGUE_FILE);
     // Resolve the file too, not just its parent. A link to an editable
-    // catalogue must never be treated as an approved installed revision.
+    // catalogue must never be treated as the installed revision.
     let resolvedCatalogue: string;
     try {
         resolvedCatalogue = realpathSync(catalogue);
     } catch {
-        throw new CommandsAdmissionError("The approved command catalogue is unavailable.");
+        throw new CommandsAdmissionError("The installed command catalogue is unavailable.");
     }
     let workspaceRoot: string;
     try {
@@ -138,11 +138,11 @@ export function approvedCataloguePath(moduleDirectory: string, workspace: string
     }
     if (isPathWithin(workspaceRoot, catalogue) || isPathWithin(workspaceRoot, resolvedCatalogue)) {
         throw new CommandsAdmissionError(
-            "The approved command catalogue resolves inside the authorized workspace; an agent that can edit it would be editing its own authority. Install the Runtime and run the command surface from the installed configuration."
+            "The installed command catalogue resolves inside the authorized workspace; an agent that can edit it would be editing its own authority. Install the Runtime and run the command surface from the installed configuration."
         );
     }
     if (resolvedCatalogue !== catalogue) {
-        throw new CommandsAdmissionError("The approved command catalogue must not be a symbolic link.");
+        throw new CommandsAdmissionError("The installed command catalogue must not be a symbolic link.");
     }
     return catalogue;
 }
@@ -158,14 +158,14 @@ function isSameRegularFile(left: ReturnType<typeof fstatSync>, right: NonNullabl
     return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
 }
 
-export function readApprovedCatalogue(cataloguePath: string): string {
+export function readInstalledCatalogue(cataloguePath: string): string {
     if (lstatSync(path.dirname(cataloguePath)).isSymbolicLink()) {
-        throw new CommandsAdmissionError("The approved command catalogue directory must not be a symbolic link.");
+        throw new CommandsAdmissionError("The installed command catalogue directory must not be a symbolic link.");
     }
     // O_NOFOLLOW is not implemented on Windows. Check the leaf itself and
     // compare its identity with the opened descriptor on every platform.
     const before = lstatSync(cataloguePath);
-    if (!before.isFile()) throw new CommandsAdmissionError("The approved command catalogue is not a protected regular file.");
+    if (!before.isFile()) throw new CommandsAdmissionError("The installed command catalogue is not a protected regular file.");
     const descriptor = openSync(cataloguePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
         const stat = fstatSync(descriptor);
@@ -177,10 +177,10 @@ export function readApprovedCatalogue(cataloguePath: string): string {
             hasModeBits(stat.mode, 0o022, process.platform) ||
             (process.getuid && stat.uid !== process.getuid())
         ) {
-            throw new CommandsAdmissionError("The approved command catalogue is not a protected regular file.");
+            throw new CommandsAdmissionError("The installed command catalogue is not a protected regular file.");
         }
         if (stat.size > MAX_CATALOGUE_BYTES) {
-            throw new CommandsAdmissionError("The approved command catalogue exceeds its size limit.");
+            throw new CommandsAdmissionError("The installed command catalogue exceeds its size limit.");
         }
         // Bound reads even if the file grows between fstat and read.
         const buffer = Buffer.alloc(Math.min(stat.size + 1, MAX_CATALOGUE_BYTES + 1));
@@ -191,7 +191,7 @@ export function readApprovedCatalogue(cataloguePath: string): string {
             bytes += count;
         }
         if (bytes !== stat.size) {
-            throw new CommandsAdmissionError("The approved command catalogue changed during read.");
+            throw new CommandsAdmissionError("The installed command catalogue changed during read.");
         }
         return buffer.toString("utf8", 0, bytes);
     } finally {
@@ -200,25 +200,25 @@ export function readApprovedCatalogue(cataloguePath: string): string {
 }
 
 /**
-The digest of the approved catalogue, which is what revocation is judged on.
+The digest of the installed catalogue, which is what revocation is judged on.
 */
 export function catalogueDigest(content: string): string {
     return `sha256:${createHash("sha256").update(content).digest("hex")}`;
 }
 
 /**
-A revocation check bound to one approved catalogue revision.
+A revocation check bound to one installed catalogue revision.
 
-The approved catalogue is re-read on every check. Replacement or removal
+The installed catalogue is re-read on every check. Replacement or removal
 revokes this grant permanently once observed. The command server checks
 active executions periodically as well as at lifecycle requests.
 */
-export function createApprovedCatalogueGrant(cataloguePath: string): {
+export function createInstalledCatalogueGrant(cataloguePath: string): {
     readonly digest: string;
     readonly catalogue: CommandCatalogue;
     isAuthorized(): boolean;
 } {
-    const content = readApprovedCatalogue(cataloguePath);
+    const content = readInstalledCatalogue(cataloguePath);
     const digest = catalogueDigest(content);
     const catalogue = parseCommandCatalogueText(content);
     let isRevoked = false;
@@ -228,7 +228,7 @@ export function createApprovedCatalogueGrant(cataloguePath: string): {
         isAuthorized(): boolean {
             if (!isRevoked) {
                 try {
-                    isRevoked = catalogueDigest(readApprovedCatalogue(cataloguePath)) !== digest;
+                    isRevoked = catalogueDigest(readInstalledCatalogue(cataloguePath)) !== digest;
                 } catch {
                     isRevoked = true;
                 }
@@ -1342,7 +1342,7 @@ export interface ResolvedCommandsScope {
 Resolve everything the server needs from trusted context alone.
 
 Every value here comes from the Runtime's own configuration, the Runtime's
-own environment and the operator's approved catalogue. Nothing is taken
+own environment and the installed catalogue. Nothing is taken
 from the workspace, and nothing is taken from the MCP request.
 */
 export function resolveCommandRecoveryScope(
@@ -1366,7 +1366,7 @@ export function resolveCommandRecoveryScope(
     if (!workspaceIdentity.isDirectory()) {
         throw new CommandsAdmissionError("The Commands MCP workspace is not a directory.");
     }
-    const approved = createApprovedCatalogueGrant(approvedCataloguePath(options.moduleDirectory, workspace));
+    const installed = createInstalledCatalogueGrant(installedCataloguePath(options.moduleDirectory, workspace));
     const runDirectory = ensureCommandRunDirectory(autodevRunDirectory(environment, home), workspace);
     const runIdentity = commandDirectoryIdentity(runDirectory, false);
     const workspaceKey = commandWorkspaceKey(workspace);
@@ -1375,10 +1375,10 @@ export function resolveCommandRecoveryScope(
     return {
         role,
         workspace,
-        catalogue: approved.catalogue,
-        digest: approved.digest,
+        catalogue: installed.catalogue,
+        digest: installed.digest,
         isAuthorized() {
-            if (!approved.isAuthorized() || !isSameDirectory(runDirectory, runIdentity) || !isSameDirectory(taskDirectory, taskIdentity, true)) {
+            if (!installed.isAuthorized() || !isSameDirectory(runDirectory, runIdentity) || !isSameDirectory(taskDirectory, taskIdentity, true)) {
                 return false;
             }
             try {
@@ -1446,14 +1446,9 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         commitIdentityEnv: gitCommitIdentityEnvironment({ role }),
         hostHome: home,
         ...(environment.PATH && { hostSearchPath: environment.PATH }),
-        // Neither approved catalogue copy and no Workspaces approval may be
-        // rewritten by a host install, inside its approved roots or not.
-        protectedHostPaths: [
-            path.join(autodevHome(environment, home), "config", APPROVED_CATALOGUE_FILE),
-            path.join(codexHome, "config", APPROVED_CATALOGUE_FILE),
-            path.join(codexHome, "workspaces"),
-            dependencyStateRoot
-        ]
+        // No Workspaces approval may be rewritten by a host install, inside
+        // its approved roots or not.
+        protectedHostPaths: [path.join(codexHome, "workspaces"), dependencyStateRoot]
     };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
     const cacheIdentity = commandDirectoryIdentity(scope.cache, true);

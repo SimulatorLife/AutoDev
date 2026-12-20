@@ -8,11 +8,13 @@ import { resetOperationHistoryForTests } from "../src/control-api/operation-audi
 import { readPromptDetail } from "../src/control-api/prompt-catalog.ts";
 import { readSkillContent } from "../src/control-api/skill-catalog.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
+import { userSkillDirectories } from "../src/platform/user-level-skills.ts";
 
 const SKILL_NAME = "release-checklist";
 const SKILL_PATH = `.rulesync/skills/${SKILL_NAME}/SKILL.md`;
 const ORIGINAL_SOURCE = `---
 name: release-checklist
+targets: []
 description: Steps for cutting a release.
 ---
 
@@ -20,21 +22,24 @@ description: Steps for cutting a release.
 
 Check the release.
 `;
+const REPOSITORY_SOURCE = ORIGINAL_SOURCE.replace("targets: []\n", "");
 
-function harness(options: { readonly installed?: boolean; readonly projectCopy?: string } = {}) {
+function harness(options: { readonly installed?: boolean; readonly projectCopy?: string; readonly repositoryScoped?: boolean } = {}) {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-skill-content-"));
     const repositoryRoot = path.join(root, "repo");
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
     const skillPath = path.join(repositoryRoot, SKILL_PATH);
     mkdirSync(path.dirname(skillPath), { recursive: true });
-    writeFileSync(skillPath, ORIGINAL_SOURCE, "utf8");
+    writeFileSync(skillPath, options.repositoryScoped ? REPOSITORY_SOURCE : ORIGINAL_SOURCE, "utf8");
 
-    // The installer links the canonical source into the user's skills directory.
+    // The installer links user-level skills into every canonical user directory.
     if (options.installed !== false) {
-        const installed = path.join(home, ".agents", "skills", SKILL_NAME);
-        mkdirSync(path.dirname(installed), { recursive: true });
-        symlinkSync(path.dirname(skillPath), installed, "dir");
+        for (const directory of userSkillDirectories(home)) {
+            const installed = path.join(directory, SKILL_NAME);
+            mkdirSync(path.dirname(installed), { recursive: true });
+            symlinkSync(path.dirname(skillPath), installed, "dir");
+        }
     }
     // A repository-scoped skill is generated into the repository's own skills directory.
     if (options.projectCopy !== undefined) {
@@ -142,10 +147,26 @@ test("the skill reader reports the Runtime's observation of the canonical source
     }
 });
 
+test("a user-level skill is observed only when every user directory has its canonical link", () => {
+    resetOperationHistoryForTests();
+    const h = harness();
+    try {
+        const claudeLink = path.join(userSkillDirectories(h.home)[1]!, SKILL_NAME);
+        rmSync(claudeLink);
+        const result = h.readSkill();
+        assert.equal(result.status, "found");
+        if (result.status !== "found") return;
+        assert.equal(result.content.reconciliation.status.convergence, "not-observed");
+        assert.equal(result.content.reconciliation.status.observedGeneration, null);
+    } finally {
+        h.restore();
+    }
+});
+
 test("a repository-scoped skill is observed when its generated copy carries the canonical body", () => {
     resetOperationHistoryForTests();
     const convergence = (projectCopy: string) => {
-        const h = harness({ installed: false, projectCopy });
+        const h = harness({ installed: false, projectCopy, repositoryScoped: true });
         try {
             const result = h.readSkill();
             assert.equal(result.status, "found");

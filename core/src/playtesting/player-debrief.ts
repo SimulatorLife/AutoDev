@@ -299,7 +299,6 @@ export function assertPlaytestPlayerDebrief(value: unknown): asserts value is Pl
 Enforce report-author/mode provenance and resolve refs against stored frames.
 */
 export function assertPlaytestPlayerDebriefForEpisode(input: {
-    readonly executionMode: string;
     readonly policyId: string;
     readonly episodeStatus: string;
     readonly playerDebrief: PlaytestPlayerDebriefV1;
@@ -311,50 +310,30 @@ export function assertPlaytestPlayerDebriefForEpisode(input: {
     }[];
 }): void {
     assertPlaytestPlayerDebrief(input.playerDebrief);
-    assertDebriefStatusMatchesEpisode(input.playerDebrief, input.executionMode, input.episodeStatus, input.policyId);
+    assertDebriefStatusMatchesEpisode(input.playerDebrief, input.episodeStatus, input.policyId);
     const evidence = playerDebriefEvidence(input.playerDebrief);
     for (const reference of evidence) {
         assertStoredPlayerFrame(reference, input.frames);
     }
 }
 
-function assertDebriefStatusMatchesEpisode(report: PlaytestPlayerDebriefV1, executionMode: string, episodeStatus: string, policyId: string): void {
+function assertDebriefStatusMatchesEpisode(report: PlaytestPlayerDebriefV1, episodeStatus: string, policyId: string): void {
     switch (report.status) {
-        case "absent": {
-            return;
-        }
-        case PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS: {
-            if (executionMode !== "adapter-accelerated" && executionMode !== "scripted-regression") {
-                throw new TypeError("Player debrief not-applicable status requires a non-reflective policy.");
-            }
+        case "absent":
+        case PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS:
+        case "unavailable": {
             return;
         }
         case "pending": {
-            if (
-                executionMode !== "autonomous-visual" ||
-                policyId !== "smart-direct" ||
-                (episodeStatus !== "assigned" && episodeStatus !== "started")
-            ) {
+            if (policyId !== "smart-direct" || (episodeStatus !== "assigned" && episodeStatus !== "started")) {
                 throw new TypeError("Pending player debrief status requires an active Smart-direct visual episode.");
-            }
-            return;
-        }
-        case "unavailable": {
-            if (executionMode !== "autonomous-visual" && executionMode !== "legacy-unknown") {
-                throw new TypeError("Unavailable player debrief status requires a reflective or unknown episode.");
             }
             return;
         }
         case "partial":
         case "complete": {
-            if (executionMode !== "autonomous-visual") {
-                throw new TypeError("Player-authored reports require an autonomous visual episode.");
-            }
             if (report.source.policyId !== policyId) {
                 throw new TypeError("Player debrief policy identity does not match its episode.");
-            }
-            if (policyId !== "smart-direct" && report.source.authorRole === "player") {
-                throw new TypeError("Player authorship requires the approved Smart-direct policy.");
             }
             if (report.status === "complete" && (episodeStatus === "assigned" || episodeStatus === "started")) {
                 throw new TypeError("A complete player debrief requires a terminal visual episode.");

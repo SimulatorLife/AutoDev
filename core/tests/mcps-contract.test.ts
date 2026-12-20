@@ -16,11 +16,10 @@ import {
     controlApiMcpRuntimeResponseSchema,
     controlApiMcpServerPatchRequestSchema,
     controlApiMcpsResponseSchema,
-    type mcpApprovedCatalogueSchema,
     type mcpServerTransportSchema,
     type mcpTargetOverrideSchema
 } from "../src/control-api/mcps.ts";
-import type { McpServerApprovedCatalogue, McpServerTransport, McpTargetOverride } from "../src/mcps/types.ts";
+import type { McpServerTransport, McpTargetOverride } from "../src/mcps/types.ts";
 
 const RECONCILIATION = {
     status: {
@@ -39,12 +38,11 @@ type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] exte
 
 const MCP_RESOURCE_SCHEMA_TYPE_PARITY: [
     AreMutuallyAssignable<McpServerTransport, z.infer<typeof mcpServerTransportSchema>>,
-    AreMutuallyAssignable<McpTargetOverride, z.infer<typeof mcpTargetOverrideSchema>>,
-    AreMutuallyAssignable<McpServerApprovedCatalogue, z.infer<typeof mcpApprovedCatalogueSchema>>
-] = [true, true, true];
+    AreMutuallyAssignable<McpTargetOverride, z.infer<typeof mcpTargetOverrideSchema>>
+] = [true, true];
 
 test("MCP resource types exactly match their canonical Control API schemas", () => {
-    assert.deepEqual(MCP_RESOURCE_SCHEMA_TYPE_PARITY, [true, true, true]);
+    assert.deepEqual(MCP_RESOURCE_SCHEMA_TYPE_PARITY, [true, true]);
 });
 
 test("goal progress evaluation has one bounded persisted and operator-view contract", () => {

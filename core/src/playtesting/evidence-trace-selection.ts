@@ -19,7 +19,7 @@ import {
     type PlaytestOmittedEvidenceWindow
 } from "./artifacts.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
-import type { PlaytestEvidenceLocator } from "./protocol.ts";
+import type { PlaytestEvidenceLocator } from "./evidence-locator.ts";
 
 export const PLAYTEST_EVIDENCE_PACKET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 export const MAX_EVIDENCE_PACKET_WINDOWS = 32;

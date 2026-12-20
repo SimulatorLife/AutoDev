@@ -17,7 +17,7 @@ measurement filled. Both lanes are measured because they carry different
 budgets: the command lane may inspect fewer entries and bytes than the goal
 lane, so a checkout that fits one does not fit the other.
 
-`--command` measures the coverage an approved command actually observes,
+`--command` measures the coverage a catalogued command actually observes,
 next to the same workspace observed without a coverage descriptor. The
 difference between the two is what a command's own exclusions are worth.
 
@@ -232,9 +232,9 @@ function measureLanes(coverage: Coverage): Promise<LaneMeasurement[]> {
 }
 
 /**
-The coverage an approved command observes, as the catalogue declares it.
+The coverage a catalogued command observes, as the catalogue declares it.
 */
-function approvedCoverage(commandId: string): { label: string; coverage: Coverage } {
+function catalogueCoverage(commandId: string): { label: string; coverage: Coverage } {
     const catalogue = parseCommandCatalogueText(readFileSync(path.join(REPOSITORY_ROOT, "config", "commands.json"), "utf8"));
     const profiles = Object.entries(catalogue.profiles ?? {});
     const found =
@@ -243,7 +243,7 @@ function approvedCoverage(commandId: string): { label: string; coverage: Coverag
                   .map(([profile, commands]) => ({ definition: commands[commandId], origin: `profile ${profile}` }))
                   .find((entry) => entry.definition !== undefined)
             : { definition: catalogue.commands[commandId], origin: "catalogue" };
-    if (!found?.definition) throw new Error(`The approved catalogue has no command "${commandId}".`);
+    if (!found?.definition) throw new Error(`The catalogue has no command "${commandId}".`);
     const coverage = commandInputCoverage(found.definition, [], []);
     return {
         label: `command ${commandId} of the ${found.origin} (excluded=${coverage?.excluded.length ?? 0}, isolated=${coverage?.excluded.filter((entry) => entry.kind === "isolated").length ?? 0})`,
@@ -650,13 +650,13 @@ const coverages: CoverageMeasurement[] = [
 ];
 const excludedPaths: string[] = [];
 if (commandId !== null) {
-    const approved = approvedCoverage(commandId);
-    const excluded = approved.coverage?.excluded ?? [];
+    const catalogued = catalogueCoverage(commandId);
+    const excluded = catalogued.coverage?.excluded ?? [];
     for (const entry of excluded) excludedPaths.push(entry.path);
     coverages.push({
-        label: approved.label,
-        lanes: await measureLanes(approved.coverage),
-        steadyState: await measureSteadyState(approved.coverage)
+        label: catalogued.label,
+        lanes: await measureLanes(catalogued.coverage),
+        steadyState: await measureSteadyState(catalogued.coverage)
     });
 }
 const closure = measureClosure(workspace, excludedPaths);

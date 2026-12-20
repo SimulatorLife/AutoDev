@@ -16,6 +16,7 @@ import { checkChatgptBrowserBridgeReadiness } from "../mcp/chatgpt-browser-turns
 import type { OpencliBrowserBridgeIncompatibility } from "../shared/opencli-bridge-readiness.ts";
 import { CHATGPT_TUNNEL_API_KEY_ENV, type ChatgptTunnelMode } from "./chatgpt-tunnel-install.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
+import { installCommandCatalogue } from "./command-catalogue-install.ts";
 import {
     installAntigravity,
     installCocoIndex,
@@ -52,8 +53,7 @@ export const installCommandOptionsSchema = z
         materializeOnly: z.boolean().default(false),
         rotateIngressSecret: z.boolean().default(false),
         enableChatgptTunnel: z.boolean().default(false),
-        disableChatgptTunnel: z.boolean().default(false),
-        approveCommandCatalogue: z.string().trim().min(1).optional()
+        disableChatgptTunnel: z.boolean().default(false)
     })
     .superRefine((options, context) => {
         if (options.enableChatgptTunnel && options.disableChatgptTunnel) {
@@ -65,11 +65,7 @@ export const installCommandOptionsSchema = z
         }
         if (
             options.check &&
-            (options.materializeOnly ||
-                options.rotateIngressSecret ||
-                options.enableChatgptTunnel ||
-                options.disableChatgptTunnel ||
-                options.approveCommandCatalogue !== undefined)
+            (options.materializeOnly || options.rotateIngressSecret || options.enableChatgptTunnel || options.disableChatgptTunnel)
         ) {
             context.addIssue({
                 code: "custom",
@@ -100,16 +96,14 @@ interface InstallFlags {
     materializeOnly: boolean;
     rotateIngressSecret: boolean;
     chatgptTunnel: ChatgptTunnelMode;
-    approveCommandCatalogue?: string;
 }
 
 function installFlags(options: InstallCommandOptions): InstallFlags {
-    const { materializeOnly, rotateIngressSecret, enableChatgptTunnel, disableChatgptTunnel, approveCommandCatalogue } = options;
+    const { materializeOnly, rotateIngressSecret, enableChatgptTunnel, disableChatgptTunnel } = options;
     return {
         materializeOnly,
         rotateIngressSecret,
-        chatgptTunnel: enableChatgptTunnel ? "enable" : disableChatgptTunnel ? "disable" : "reconcile",
-        ...(approveCommandCatalogue !== undefined && { approveCommandCatalogue })
+        chatgptTunnel: enableChatgptTunnel ? "enable" : disableChatgptTunnel ? "disable" : "reconcile"
     };
 }
 
@@ -196,8 +190,7 @@ export async function runInstallCommand(options: InstallCommandOptions, override
             home,
             codexHome,
             materializeOnly: flags.materializeOnly,
-            codexMcpSource: projection.source,
-            approvedCommandCatalogue: flags.approveCommandCatalogue
+            codexMcpSource: projection.source
         });
         if (flags.materializeOnly) {
             writeErrorLine("Materialized AutoDev integration without restarting services.");
@@ -238,6 +231,10 @@ installation later (the Commands broker, after a `run_script` install).
 export async function activateMaterializedInstallation(paths: InstallationPaths): Promise<void> {
     const { repositoryRoot, home, codexHome } = paths;
     const environment = { AUTODEV_REPO_ROOT: repositoryRoot, CODEX_HOME: codexHome, HOME: home };
+    // The checkout's command catalogue goes live with the services that serve
+    // it: the AutoDev home for provider sessions, the Codex home for the
+    // gateway, whose reconcile below reviews the installed revision.
+    installCommandCatalogue(repositoryRoot, [codexHome, autodevHome(process.env, home)]);
     // Reconcile using the materialized release, not the editable checkout:
     // its isolated orchestration IPC, gateway and vendor launcher must all
     // qualify the same installed Runtime and dependency generation.

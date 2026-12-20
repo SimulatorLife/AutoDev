@@ -58,7 +58,7 @@ If you are running on Linux, inside an isolated environment, or want to install 
 ### 3. Install Runtime & Initialize Persistent Consumer Config
 
 ```bash
-pnpm run install:autodev -- --approve-command-catalogue="$CATALOGUE_DIGEST"
+pnpm run install:autodev
 ```
 
 Expected result:
@@ -131,7 +131,7 @@ Consumer settings live outside the AutoDev git checkout under `$AUTODEV_HOME/con
 | Registered Workspaces             | `$AUTODEV_HOME/config/workspaces.json` (`autodev-workspaces-v1`) | `id` (`owner/repo` or `local/<slug>`), `baseBranch`, `enabled`, `agentRoles`, optional `kind` (`github` \| `local`), `localPath`, `commandProfile`, `validationProfile`, `visibility`                                                                             | `config/workspaces.json` (ships empty: `workspaces: []`)                                                                       |
 | Scheduler Weights & Managed Jobs  | `$AUTODEV_HOME/config/weights.json`                              | Agent weights/cadence, repository weights, prompt weights, `jobs` enablement                                                                                                                                                                                      | `.github/workflows/weights.json` (jobs disabled, `repositories: []`)                                                           |
 | CI Validation Profiles            | `$AUTODEV_HOME/config/validation-profiles.json`                  | Reusable `profiles` (`pnpm-monorepo`, `pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`) and per-repo `repositories` overrides                                                                                                                     | `.github/ci/validation-profiles.json`                                                                                          |
-| Approved Commands Catalogue       | `$AUTODEV_HOME/config/commands.json`                             | Operator-approved top-level universal `git_*` commands plus `profiles` overlays (SHA-256 approved via `--approve-command-catalogue`)                                                                                                                              | Proposal in `config/commands.json` (never auto-approved)                                                                       |
+| Installed Commands Catalogue      | `$AUTODEV_HOME/config/commands.json`                             | Top-level universal `git_*` commands plus `profiles` overlays, installed from the checkout on every install                                                                                                                                                       | `config/commands.json`                                                                                                         |
 
 ### Resolution Precedence
 
@@ -177,16 +177,15 @@ Bind the Control API and Console `/github` view to your automation repository by
 
 - **Upgrading AutoDev**:
     1. Pull updated AutoDev sources (`git pull`) and sync dependencies (`pnpm install --frozen-lockfile`).
-    2. Re-run `pnpm run install:autodev` (passing `--approve-command-catalogue=<sha256>` if [`config/commands.json`](config/commands.json) changed).
+    2. Re-run `pnpm run install:autodev`; it installs the current [`config/commands.json`](config/commands.json).
     3. Your `~/.autodev/config/consumer.json`, `workspaces.json`, `weights.json`, and `validation-profiles.json` are **never overwritten** on upgrade.
     4. Legacy `$CODEX_HOME/mcp-gateway/external-workspace-roots.json` entries are automatically consolidated into `consumer.json` (`discovery.roots`) during materialization.
 
 ## Troubleshooting
 
-- **`Command catalogue revision ... is not approved`**: Review changes in [`config/commands.json`](config/commands.json), compute its SHA-256 digest (`shasum -a 256 config/commands.json`), and re-run `pnpm run install:autodev -- --approve-command-catalogue=<digest>`.
 - **Install stops on missing macOS Keychain secret**: Store the reported key with `node runtime/src/platform/install-state.ts keychain set <SECRET_NAME>`, or set `AUTODEV_DISABLE_KEYCHAIN=1` when using environment/local-only configuration.
 - **`Workspace selection is ambiguous` for short project name**: Two registered/discovered repos under different owners share the same directory name (for example `alice/app` and `acme-org/app`). Pass the full `owner/name` identifier or exact directory path.
-- **Drift or service mismatch**: Run `scripts/install.sh --check` and `pnpm autodev -- config validate` to diagnose stale projections, unapproved catalogues, or malformed JSON/config files without mutating host state.
+- **Drift or service mismatch**: Run `scripts/install.sh --check` and `pnpm autodev -- config validate` to diagnose stale projections, a drifted command catalogue, or malformed JSON/config files without mutating host state.
 
 ---
 

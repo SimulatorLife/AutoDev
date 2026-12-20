@@ -1,15 +1,14 @@
 /**
 Host integration helpers invoked after core runtime tree materialization:
-LaunchAgent rendering, command catalogue approval, MiniMax Code profile
+LaunchAgent rendering, MiniMax Code profile
 reconciliation, and Claude Code native telemetry enrollment.
 */
 import path from "node:path";
 
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { claudeCodeHeadersHelperCommand, reconcileClaudeCodeTelemetry } from "./claude-code-telemetry.ts";
-import { applyCommandCatalogueApproval, pendingCommandCatalogueMessage } from "./command-catalogue-approval.ts";
 import { type LaunchAgentPaths, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { reconcileMcodeProfiles } from "./mcode-profile.ts";
 
@@ -24,26 +23,6 @@ export function renderLaunchAgentsFor(paths: LaunchAgentPaths, labels: readonly 
             path.join(paths.home, "Library", "LaunchAgents", `${label}.plist`),
             values
         );
-}
-
-/**
-Install the approved command catalogue in every Runtime home that runs a
-Commands MCP: the AutoDev home serves provider sessions, the Codex home the
-ChatGPT gateway. It lives beside the execution contract, in the Runtime's own
-configuration, outside every workspace. The checkout's copy is only a
-proposal: it replaces the approved one only when the operator approved exactly
-that revision (`command-catalogue-approval.ts`).
-*/
-export function approveCommandCatalogue(
-    options: { readonly repositoryRoot: string; readonly approvedCommandCatalogue?: string | undefined },
-    runtimeHomes: readonly string[]
-): void {
-    const pending = Array.from(new Set(runtimeHomes.map((home) => path.resolve(home))), (home) =>
-        applyCommandCatalogueApproval(options.repositoryRoot, home, {
-            approvedDigest: options.approvedCommandCatalogue
-        })
-    ).filter((approval) => approval.state === "pending");
-    for (const approval of pending) writeErrorLine(pendingCommandCatalogueMessage(approval));
 }
 
 /**

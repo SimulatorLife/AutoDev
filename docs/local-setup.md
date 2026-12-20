@@ -74,19 +74,16 @@ values, and `scripts/install.sh` continues normally when no `.env` file exists.
 Never commit `.env` (already ignored via `.gitignore`), log its credentials, or
 expose `.env` files through external MCP tools.
 
-The Commands MCP serves only the operator-approved command catalogue of the
-Runtime home it runs from: `$AUTODEV_HOME/config/commands.json` for provider
-sessions and `$CODEX_HOME/config/commands.json` for the ChatGPT gateway, which
-leaves Commands out until one is approved. The checkout's `config/commands.json` is a
-proposal: when it differs from the approved copy, the installer leaves the
-approved copy unchanged and prints the proposed revision's digest, and
-`bash scripts/install.sh --check` reports it as pending. After reviewing the
-catalogue, approve exactly that revision on the command line (never through
-`.env`, which a workspace agent can write):
-
-```bash
-bash scripts/install.sh --approve-command-catalogue=sha256:<digest>
-```
+The Commands MCP serves the command catalogue installed in the Runtime home it
+runs from: `$AUTODEV_HOME/config/commands.json` for provider sessions and
+`$CODEX_HOME/config/commands.json` for the ChatGPT gateway, which leaves
+Commands out until one is installed. Every install copies the checkout's
+`config/commands.json` into both homes when the installation is activated,
+beside the gateway reconcile and service restart, with no separate approval
+step; an agent-run `install:autodev` does the same through its post-settle
+activation. An invalid catalogue fails the install. Until the next install, a
+live edit to the checkout's catalogue changes nothing, and
+`bash scripts/install.sh --check` reports the installed copy as drifted.
 
 The Commands backend supports native MCP tasks for commands that outlive a
 request, provided the client and gateway negotiate and route the task lifecycle.
@@ -127,21 +124,17 @@ is not a pass. This is a loopback listing check only, not full lifecycle or
 tunnel acceptance. See [Commands migration](commands-mcp-migration.md#13-open-decisions-and-known-blockers).
 
 Verifying the Commands surface after an install uses the existing Control API
-reads, not a separate dashboard. `get-mcp-catalog` carries the Commands
-backend's own entry with the approval state of each Runtime home -- `approved`,
-`pending`, `unavailable` or `unknown`, with both digests -- while
-`get-mcp-applied` carries the applied projection and
-`get-mcp-runtime` carries what the Runtime observed. The Console's MCP
-detail renders the same approval state per home.
+reads, not a separate dashboard: `get-mcp-catalog` carries the Commands
+backend's declaration, `get-mcp-applied` the applied projection and
+`get-mcp-runtime` what the Runtime observed.
 
 Two failures are worth recognising in the gateway's log. `Commands MCP
-unavailable -- no approved command catalogue in <home>` means the backend has
-no approved copy in that Runtime home and refused to start; approve the
-revision as above. `The approved command catalogue resolves inside the
-authorized workspace` means the approved copy was found inside the workspace
-being served, which would let an agent edit its own authority; the backend
-refuses to start and the approved copy must be installed outside the
-workspace. A command that cannot reach the network is expected to fail:
+unavailable -- no installed command catalogue in <home>` means the backend has
+no installed copy in that Runtime home and refused to start; run the installer.
+`The installed command catalogue resolves inside the authorized workspace`
+means the copy was found inside the workspace being served, which would let a
+live edit change the running grant; the backend refuses to start and runs only
+from the installed Runtime. A command that cannot reach the network is expected to fail:
 dependency installation goes through the backend's own loopback registry proxy,
 and every other command runs with the network denied.
 

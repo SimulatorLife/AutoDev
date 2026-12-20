@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import type { PlaytestJsonValue } from "./protocol-types.ts";
+/**
+JSON-compatible game state. Core validates finite values and the 64-level limit
+with `playtestJsonValueSchema` before these values cross API boundaries.
+*/
+export type PlaytestJsonValue = null | boolean | number | string | readonly PlaytestJsonValue[] | { readonly [key: string]: PlaytestJsonValue };
 
 const MAX_JSON_VALUE_DEPTH = 64;
 

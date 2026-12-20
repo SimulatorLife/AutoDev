@@ -6,38 +6,21 @@ import {
     type ControlApiMcpGateway,
     type ControlApiMcpsResponse,
     controlApiMcpsResponseSchema,
-    type McpServerApprovedCatalogue,
     type McpServerResource
 } from "@simulatorlife/autodev-core";
 import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import {
-    commandCatalogueHomes,
     isMcpGatewayReady,
     MCP_GATEWAY_LABEL,
     type McpGatewayState,
     mcpGatewaySurfaceStatus,
     mcpGatewaySurfaceUrl,
-    publishedCommandCatalogueApproval,
     readMcpGatewayState
 } from "@simulatorlife/autodev-runtime/platform";
-import { MCP_SERVER_COMMANDS } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { configuredRoleExposure } from "../shared/execution-contract.ts";
 
 const MCP_CATALOG_COLLATOR = new Intl.Collator();
-
-function commandCatalogueApprovals(repositoryRoot: string, environment: NodeJS.ProcessEnv, home: string): readonly McpServerApprovedCatalogue[] {
-    return commandCatalogueHomes(environment, home).map((runtimeHome) => {
-        const publication = publishedCommandCatalogueApproval(repositoryRoot, runtimeHome);
-        return {
-            home: runtimeHome,
-            state: publication.state,
-            approvedDigest: publication.approvedDigest,
-            proposedDigest: publication.proposedDigest,
-            approvedPath: publication.approvedPath
-        };
-    });
-}
 
 /**
 The shared MCP gateway as the installer projected it and the Runtime
@@ -106,12 +89,10 @@ export async function readMcpCatalog(repositoryRoot: string, environment: NodeJS
     const exposures = configuredRoleExposure("mcp");
     const rolesByServer = new Map(exposures.map(({ name, roles }) => [name, roles]));
     const declaredNames = new Set(state.servers.map((server) => server.name));
-    const approvedCatalogues = commandCatalogueApprovals(repositoryRoot, environment, home);
     const declared = state.servers.map((server) => ({
         ...server,
         declared: true,
-        roles: rolesByServer.get(server.name) ?? [],
-        ...(server.name === MCP_SERVER_COMMANDS && { approvedCatalogues })
+        roles: rolesByServer.get(server.name) ?? []
     }));
     const unbackedRoleExposures: McpServerResource[] = exposures
         .filter(({ name }) => !declaredNames.has(name))

@@ -57,13 +57,13 @@ import {
     runApprovedCommand
 } from "../src/mcp/commands-execution.ts";
 import {
-    approvedCataloguePath,
     catalogueDigest,
     commandCacheRoot,
     commandScratchRoot,
     commandTaskRoot,
-    createApprovedCatalogueGrant,
+    createInstalledCatalogueGrant,
     createWorkspaceLease,
+    installedCataloguePath,
     resolveCommandsScope
 } from "../src/mcp/commands-main.ts";
 import {
@@ -1572,7 +1572,7 @@ test("a command may be restricted to the workspaces it names", () => {
     assert.equal(isCommandEligibleInWorkspace(fixture, null), true);
 });
 
-test("the approved catalogue may not live inside the workspace it authorizes", () => {
+test("the installed catalogue may not live inside the workspace it authorizes", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-policy-"));
     try {
         const workspace = path.join(root, "workspace");
@@ -1584,20 +1584,20 @@ test("the approved catalogue may not live inside the workspace it authorizes", (
         mkdirSync(moduleDirectory, { recursive: true });
         const cataloguePath = path.join(outside, "config", "commands.json");
         writeFileSync(cataloguePath, JSON.stringify(catalogue));
-        const resolved = approvedCataloguePath(moduleDirectory, workspace);
+        const resolved = installedCataloguePath(moduleDirectory, workspace);
         const expected = path.join(realpathSync(path.join(outside, "config")), "commands.json");
         assert.equal(resolved, expected);
         const editable = path.join(workspace, "commands.json");
         writeFileSync(editable, JSON.stringify(catalogue));
         rmSync(cataloguePath);
         symlinkSync(editable, cataloguePath);
-        assert.throws(() => approvedCataloguePath(moduleDirectory, workspace), /inside the authorized workspace/u);
+        assert.throws(() => installedCataloguePath(moduleDirectory, workspace), /inside the authorized workspace/u);
         rmSync(cataloguePath);
         rmSync(path.join(outside, "config"), { recursive: true });
         mkdirSync(path.join(workspace, "config"));
         writeFileSync(path.join(workspace, "config", "commands.json"), JSON.stringify(catalogue));
         symlinkSync(path.join(workspace, "config"), path.join(outside, "config"));
-        assert.throws(() => approvedCataloguePath(moduleDirectory, workspace), /symbolic link/u);
+        assert.throws(() => installedCataloguePath(moduleDirectory, workspace), /symbolic link/u);
         // A catalogue inside the workspace is refused: an agent that can edit it
         // would be editing its own authority.
         const insideRoot = path.join(root, "inside-root");
@@ -1605,18 +1605,18 @@ test("the approved catalogue may not live inside the workspace it authorizes", (
         const insideModule = path.join(insideRoot, "src", "mcp");
         mkdirSync(insideModule, { recursive: true });
         writeFileSync(path.join(insideRoot, "config", "commands.json"), JSON.stringify(catalogue));
-        assert.throws(() => approvedCataloguePath(insideModule, insideRoot), /inside the authorized workspace/u);
+        assert.throws(() => installedCataloguePath(insideModule, insideRoot), /inside the authorized workspace/u);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
 });
 
-test("replacing the approved catalogue revokes the grant", () => {
+test("replacing the installed catalogue revokes the grant", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoke-"));
     try {
         const cataloguePath = path.join(root, "commands.json");
         writeFileSync(cataloguePath, JSON.stringify(catalogue));
-        const grant = createApprovedCatalogueGrant(cataloguePath);
+        const grant = createInstalledCatalogueGrant(cataloguePath);
         assert.equal(grant.isAuthorized(), true);
         assert.equal(grant.digest, catalogueDigest(readFileSync(cataloguePath, "utf8")));
         writeFileSync(
@@ -1639,7 +1639,7 @@ test("replacing the approved catalogue revokes the grant", () => {
     }
 });
 
-test("an approved catalogue that declares a key twice grants nothing", () => {
+test("an installed catalogue that declares a key twice grants nothing", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-duplicate-"));
     try {
         const cataloguePath = path.join(root, "commands.json");
@@ -1649,7 +1649,7 @@ test("an approved catalogue that declares a key twice grants nothing", () => {
             { mode: 0o600 }
         );
         assert.throws(
-            () => createApprovedCatalogueGrant(cataloguePath),
+            () => createInstalledCatalogueGrant(cataloguePath),
             (error: unknown) => error instanceof CommandCatalogueError && error.code === "DUPLICATE_CATALOGUE_KEY"
         );
     } finally {
@@ -1657,19 +1657,19 @@ test("an approved catalogue that declares a key twice grants nothing", () => {
     }
 });
 
-test("approved catalogue reads reject symlinks, shared hard links and writable modes", () => {
+test("installed catalogue reads reject symlinks, shared hard links and writable modes", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-file-"));
     try {
         const original = path.join(root, "original.json");
         const approved = path.join(root, "commands.json");
         writeFileSync(original, JSON.stringify(catalogue), { mode: 0o600 });
         symlinkSync(original, approved);
-        assert.throws(() => createApprovedCatalogueGrant(approved));
+        assert.throws(() => createInstalledCatalogueGrant(approved));
         rmSync(approved);
         linkSync(original, approved);
-        assert.throws(() => createApprovedCatalogueGrant(approved), /protected regular file/u);
+        assert.throws(() => createInstalledCatalogueGrant(approved), /protected regular file/u);
         rmSync(original);
-        const grant = createApprovedCatalogueGrant(approved);
+        const grant = createInstalledCatalogueGrant(approved);
         if (process.platform !== "win32") {
             chmodSync(approved, 0o666);
             assert.equal(grant.isAuthorized(), false);
@@ -1682,12 +1682,12 @@ test("approved catalogue reads reject symlinks, shared hard links and writable m
     }
 });
 
-test("[host] approved catalogue reads are bounded and private state directories cannot redirect", (t) => {
+test("[host] installed catalogue reads are bounded and private state directories cannot redirect", (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
     try {
         const approved = path.join(root, "commands.json");
         writeFileSync(approved, Buffer.alloc(1024 * 1024 + 1), { mode: 0o600 });
-        assert.throws(() => createApprovedCatalogueGrant(approved), /size limit/u);
+        assert.throws(() => createInstalledCatalogueGrant(approved), /size limit/u);
 
         const workspaceKey = commandWorkspaceKey(root);
         const run = path.join(root, "run");
@@ -2509,22 +2509,22 @@ test(
     async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-self-policy-"));
         t.after(() => rmSync(root, { recursive: true, force: true }));
-        // The checkout is the workspace, and it holds the catalogue proposal the
+        // The checkout is the workspace, and it holds the catalogue source the
         // agent is allowed to edit.
         const workspace = path.join(root, "AutoDev");
         mkdirSync(path.join(workspace, "config"), { recursive: true });
         const proposal = path.join(workspace, "config", "commands.json");
         writeFileSync(proposal, JSON.stringify(catalogue));
-        // The Runtime home holds the operator-approved revision and the installed
+        // The Runtime home holds the installed revision and the installed
         // Runtime that enforces it. Both are outside the workspace.
         const home = path.join(root, ".autodev");
-        const approved = path.join(home, "config", "commands.json");
-        mkdirSync(path.dirname(approved), { recursive: true });
-        writeFileSync(approved, JSON.stringify(catalogue));
+        const installed = path.join(home, "config", "commands.json");
+        mkdirSync(path.dirname(installed), { recursive: true });
+        writeFileSync(installed, JSON.stringify(catalogue));
         const policy = path.join(home, "src", "mcp", "commands-main.ts");
         mkdirSync(path.dirname(policy), { recursive: true });
         writeFileSync(policy, "installed policy\n");
-        const approvedDigest = catalogueDigest(readFileSync(approved, "utf8"));
+        const installedDigest = catalogueDigest(readFileSync(installed, "utf8"));
 
         const scope = scopeFixture(root);
         const run = path.join(home, "run");
@@ -2538,27 +2538,28 @@ test(
             timeoutMs: 20_000,
             args: [
                 "-c",
-                '{ : > "$1"; } 2>/dev/null || echo denied-write-approved; ' +
+                '{ : > "$1"; } 2>/dev/null || echo denied-write-installed; ' +
                     '{ : > "$2"; } 2>/dev/null || echo denied-write-policy; ' +
-                    'cat "$1" 2>/dev/null || echo denied-read-approved; ' +
+                    'cat "$1" 2>/dev/null || echo denied-read-installed; ' +
                     'printf proposal > "$3"',
                 "sh",
-                approved,
+                installed,
                 policy,
                 proposal
             ]
         } satisfies CommandDefinition;
         const result = await runApprovedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(20_000));
         assert.equal(result.status, "succeeded", result.stderr);
-        assert.match(result.stdout, /denied-write-approved/u);
+        assert.match(result.stdout, /denied-write-installed/u);
         assert.match(result.stdout, /denied-write-policy/u);
-        assert.match(result.stdout, /denied-read-approved/u);
-        // The effective policy is unchanged: the approved copy and the installed
-        // Runtime that enforces it are outside the workspace and unwritable.
-        assert.equal(catalogueDigest(readFileSync(approved, "utf8")), approvedDigest);
+        assert.match(result.stdout, /denied-read-installed/u);
+        // The effective policy is unchanged until an install: the installed
+        // copy and the Runtime that enforces it are outside the workspace and
+        // unwritable.
+        assert.equal(catalogueDigest(readFileSync(installed, "utf8")), installedDigest);
         assert.equal(readFileSync(policy, "utf8"), "installed policy\n");
-        // The workspace's own proposal is the agent's to edit. Editing it is a
-        // development action, not an authority change.
+        // The workspace's own catalogue is the agent's to edit; it takes effect
+        // through the next install.
         assert.equal(readFileSync(proposal, "utf8"), "proposal");
     }
 );

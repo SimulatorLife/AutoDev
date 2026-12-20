@@ -2,13 +2,10 @@
 The provider-neutral decision contract for a visual playtest episode.
 
 A visual episode asks one question: given what is on screen, what should
-happen next? Two backends answer it today. The Smart-directed route asks
-the AutoDev Model Router for one action. The local OneJev route asks a
-TypeSafe System One checkpoint to score a finite list of candidate
-actions and pick one.
+happen next? The Smart-directed route asks the AutoDev Model Router for
+one action from a finite list of candidate actions.
 
-The two are different services with different capabilities, so the
-contract states what a backend *can* say and records a capability it
+The contract states what a backend *can* say and records a capability it
 cannot say as `not-supported` rather than as a field that is quietly
 absent. A backend that reports no confidence is a backend whose
 confidence is `not-supported`; it is never a backend whose confidence is
@@ -26,14 +23,11 @@ import type { PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY_V
 /**
 The decision backends a visual episode may be launched with.
 */
-export const PLAYTESTS_VISUAL_POLICY_IDS = ["smart-direct", "onejev-local"] as const;
+export const PLAYTESTS_VISUAL_POLICY_IDS = ["smart-direct"] as const;
 
 /**
-A visual episode's decision backend.
-
-`smart-direct` is the AutoDev Model Router route. `onejev-local` is a
-OneJev checkpoint served by the `qev` server on the operator's own
-machine.
+A visual episode's decision backend: `smart-direct` is the AutoDev Model
+Router route.
 */
 export type PlaytestVisualPolicyId = (typeof PLAYTESTS_VISUAL_POLICY_IDS)[number];
 
@@ -74,7 +68,7 @@ The history is a bounded textual summary, not the recorded objects. A
 decision backend reads it to know what the episode has already tried;
 the recorded action and observation objects stay in the Runtime, where
 the evidence that cites them lives. Sending a whole observation to a
-small local model would spend its context on facts no decision needs.
+model would spend its context on facts no decision needs.
 */
 export interface PlaytestVisualHistoryEntry {
     readonly step: number;

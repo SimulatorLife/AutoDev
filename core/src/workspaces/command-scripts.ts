@@ -66,11 +66,6 @@ character is never `-`, so a name can never be read as an option.
 */
 const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/u;
 const HOST_ROOT_SEGMENT_PATTERN = /^[A-Za-z0-9._ -]{1,128}$/u;
-/**
-Installer flags only the operator may pass: approving the command catalogue
-is the operator's decision, never a script argument an agent can trigger.
-*/
-const OPERATOR_ONLY_ARGUMENTS = ["--approve-command-catalogue"] as const;
 
 /**
 One script entry, normalized: every optional field has its effective value,
@@ -128,10 +123,6 @@ function parseFixedArguments(value: unknown, name: string): readonly string[] {
     for (const argument of value) {
         if (typeof argument !== "string" || argument.length === 0 || argument.length > MAX_SCRIPT_ARG_LENGTH || hasControlCharacters(argument)) {
             throw new TypeError(`${name}.args must contain only bounded, non-empty strings without control characters.`);
-        }
-        if (OPERATOR_ONLY_ARGUMENTS.some((flag) => argument === flag || argument.startsWith(`${flag}=`))) {
-            const flag = argument.includes("=") ? argument.slice(0, argument.indexOf("=")) : argument;
-            throw new TypeError(`${name}.args must not pass ${flag}; only the operator approves the command catalogue.`);
         }
     }
     return value as readonly string[];

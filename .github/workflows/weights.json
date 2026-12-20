@@ -6,7 +6,7 @@
             "jobId": "plan-and-dispatch",
             "name": "Weighted Prompt Planner",
             "description": "Plans and dispatches weighted prompt runs across eligible repositories on the shared scheduler tick.",
-            "enabled": false
+            "enabled": true
         },
         {
             "id": "target-automerge:plan",
@@ -22,41 +22,57 @@
             "name": "copilot",
             "weight": 0,
             "cadenceTicks": 4,
-            "category": ["code", "merging", "regressions"]
+            "category": [
+                "code",
+                "merging",
+                "regressions"
+            ]
         },
         {
             "name": "codex",
             "weight": 1,
             "cadenceTicks": 2,
-            "category": ["code"],
+            "category": [
+                "code"
+            ],
             "minComplexity": 3
         },
         {
             "name": "qwen",
             "weight": 0,
             "cadenceTicks": 2,
-            "category": ["code"],
+            "category": [
+                "code"
+            ],
             "maxComplexity": 2
         },
         {
             "name": "gemini",
             "weight": 0,
             "cadenceTicks": 4,
-            "category": ["code"],
+            "category": [
+                "code"
+            ],
             "maxComplexity": 2
         },
         {
             "name": "mini-max",
             "weight": 5,
             "cadenceTicks": 1,
-            "category": ["code"],
+            "category": [
+                "code"
+            ],
             "maxComplexity": 2
         },
         {
             "name": "claude",
             "weight": 2,
             "cadenceTicks": 2,
-            "category": ["code", "merging", "regressions"],
+            "category": [
+                "code",
+                "merging",
+                "regressions"
+            ],
             "minComplexity": 2
         }
     ],

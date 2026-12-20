@@ -13,7 +13,6 @@ repository.
 */
 import { isRecord } from "../shared/object-guards.ts";
 import { parseWorkspaceCommandsSection, type WorkspaceCommandsSection } from "./command-scripts.ts";
-import { parseWorkspacePlaytestSection, type WorkspacePlaytestSection } from "./playtest-section.ts";
 
 export const WORKSPACE_CONFIG_FILE = "autodev.jsonc";
 export const WORKSPACE_CONFIG_SCHEMA = "autodev-workspace-config-v1" as const;
@@ -25,10 +24,9 @@ export const MAX_WORKSPACE_CONFIG_BYTES = 1024 * 1024;
 export interface WorkspaceConfig {
     readonly schema: typeof WORKSPACE_CONFIG_SCHEMA;
     readonly commands: WorkspaceCommandsSection | null;
-    readonly playtest: WorkspacePlaytestSection | null;
 }
 
-const SECTIONS = ["commands", "playtest"] as const;
+const SECTIONS = ["commands"] as const;
 
 /**
 Validate a parsed `autodev.jsonc` object. Unknown sections are refused so a
@@ -44,7 +42,6 @@ export function parseWorkspaceConfig(value: unknown): WorkspaceConfig {
     }
     return {
         schema: WORKSPACE_CONFIG_SCHEMA,
-        commands: value.commands === undefined ? null : parseWorkspaceCommandsSection(value.commands),
-        playtest: value.playtest === undefined ? null : parseWorkspacePlaytestSection(value.playtest)
+        commands: value.commands === undefined ? null : parseWorkspaceCommandsSection(value.commands)
     };
 }

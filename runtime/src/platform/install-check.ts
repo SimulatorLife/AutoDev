@@ -29,7 +29,7 @@ import {
     checkAntigravityCli,
     checkClaudeCodeTelemetry,
     checkClaudeDesktopMcp,
-    checkCommandCatalogueApproval,
+    checkCommandCatalogue,
     checkDependencies,
     checkManagedToolchain,
     checkMcodeProfile,
@@ -70,7 +70,7 @@ import { doesRuntimeFileMatch, doesRuntimeLinkMatch, doesSkillLinkMatch, runRule
 import { stalePaths } from "./runtime-reconciliation.ts";
 import { currentRuntimeSourceGeneration, RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
-import { resolveUserLevelSkillSource, userLevelSkills } from "./user-level-skills.ts";
+import { resolveUserLevelSkillSource, userLevelSkills, userSkillDirectories } from "./user-level-skills.ts";
 
 export interface InstallCheckOptions {
     readonly repositoryRoot?: string;
@@ -226,10 +226,25 @@ function resolveRunInstallPaths(overrides: InstallCheckOptions): RunInstallPaths
         home,
         codexHome,
         hooks: path.join(codexHome, "hooks"),
-        userSkills: path.join(home, ".agents", "skills"),
+        userSkills: userSkillDirectories(home),
         rules: path.join(codexHome, "rules"),
         prompts: path.join(codexHome, "prompts")
     };
+}
+
+export function checkUserLevelSkillLinks(skillsRoot: string, userSkills: readonly string[], failures: { value: number }): void {
+    const userLevel = userLevelSkills(skillsRoot);
+    for (const name of userLevel) {
+        for (const userSkillsDirectory of userSkills) {
+            const target = path.join(userSkillsDirectory, name);
+            check(
+                `skill link ${target}`,
+                doesSkillLinkMatch(resolveUserLevelSkillSource(skillsRoot, name), target),
+                failures
+            );
+        }
+    }
+    for (const stale of staleUserSkillLinks(skillsRoot, userSkills, userLevel)) check(`no stale skill link ${stale}`, false, failures);
 }
 
 function checkRulesAndSkills(
@@ -239,15 +254,7 @@ function checkRulesAndSkills(
 ): void {
     for (const name of RULES)
         check(`rule file ${name}`, doesRuntimeFileMatch(permissionsProjection.rulesSource, path.join(paths.rules, name)), failures);
-    const skillsRoot = path.join(paths.repositoryRoot, ".rulesync/skills");
-    const userLevel = userLevelSkills(skillsRoot);
-    for (const name of userLevel)
-        check(
-            `skill link ${path.join(paths.userSkills, name)}`,
-            doesSkillLinkMatch(resolveUserLevelSkillSource(skillsRoot, name), path.join(paths.userSkills, name)),
-            failures
-        );
-    for (const stale of staleUserSkillLinks(skillsRoot, paths.userSkills, userLevel)) check(`no stale skill link ${stale}`, false, failures);
+    checkUserLevelSkillLinks(path.join(paths.repositoryRoot, ".rulesync/skills"), paths.userSkills, failures);
 }
 
 /**
@@ -704,7 +711,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkObsoleteSkillPaths(paths, failures);
         checkAntigravityCli(paths, failures);
         checkMcodeProfile(paths, failures);
-        checkCommandCatalogueApproval(paths, failures);
+        checkCommandCatalogue(paths, failures);
         checkGitExcludes(paths, failures);
         checkGlobalExcludes(paths, failures);
         checkDependencies(paths, failures);

@@ -7,7 +7,8 @@ import { readRuleSyncSubagents } from "@simulatorlife/autodev-data/rulesync-suba
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
-The canonical skills the installer links into `$HOME/.agents/skills`.
+The canonical skills the installer links into `$HOME/.agents/skills` and
+`$HOME/.claude/skills`.
 
 A skill's own Rulesync frontmatter decides its reach, so the set is read
 from the canonical source rather than kept as a second hand-written list
@@ -20,6 +21,10 @@ local tools from the user level. Curated external skills enabled by any
 role subagent in the sibling `subagents/` directory are also linked at
 user level, since their upstream `SKILL.md` is locked by integrity hash.
 */
+export function userSkillDirectories(home: string): readonly string[] {
+    return [path.join(home, ".agents", "skills"), path.join(home, ".claude", "skills")];
+}
+
 const CURATED_SKILLS_DIR = ".curated";
 
 export function resolveUserLevelSkillSource(skillsRoot: string, name: string): string {

@@ -95,30 +95,30 @@ launchd services and the live provider surfaces still carry the previous state.
 
 ### What exists now
 
-- `config/commands.json` is the **proposed** catalogue and the single source
-  of truth for executable/argv definitions. The installer copies it beside the
+- `config/commands.json` is the catalogue's source and the single source of
+  truth for executable/argv definitions. Every install copies it beside the
   execution contract in each Runtime home that runs a Commands MCP
   (`$AUTODEV_HOME/config/commands.json` for provider sessions,
-  `$CODEX_HOME/config/commands.json` for the ChatGPT gateway) only when the
-  operator approved that exact revision on the installer's command line
-  (`--approve-command-catalogue=sha256:<digest>`, never from `.env`; see
-  `runtime/src/platform/command-catalogue-approval.ts`); a changed checkout
-  catalogue is reported as pending by the installer and `install-check` and
-  never approved by a reinstall. The approved copy is never read from a
-  workspace. Until `$CODEX_HOME` holds an approved copy, the ChatGPT gateway
+  `$CODEX_HOME/config/commands.json` for the ChatGPT gateway) when the
+  installation is activated, beside the gateway reconcile and service restart
+  (`runtime/src/platform/command-catalogue-install.ts`). There is no approval
+  step: AutoDev installs its own catalogue changes, including through an
+  agent-run `install:autodev`. `install-check` reports an installed copy that
+  differs from the checkout as drift. The installed copy is never read from a
+  workspace. Until `$CODEX_HOME` holds an installed copy, the ChatGPT gateway
   leaves the Commands backend out (the installer says so) instead of failing
-  its preflight; the approved revision is part of the gateway's policy digest,
-  so approving one re-reviews the grants. Gateway backends run from the
+  its preflight; the installed revision is part of the gateway's policy
+  digest, so installing a new one re-reviews the grants. Gateway backends run from the
   installed `$CODEX_HOME/src` generation, never from the checkout the
   installer was started from.
   `runtime/src/mcp/commands-catalogue.ts` validates it: bounded fixed
   executable and argv, at most 64 definitions, narrowly typed string
   parameters, and no parameter that no argument uses or argument that names no
-  parameter. Every reading of a catalogue file -- the approved copy the
-  backend serves and the proposal the installer offers for approval -- goes
+  parameter. Every reading of a catalogue file -- the installed copy the
+  backend serves and the checkout's copy the installer installs -- goes
   through `parseCommandCatalogueText`, which also refuses a key declared twice
   in one object: `JSON.parse` silently keeps the last of two equal keys, so the
-  definition an operator reviewed could otherwise differ from the one granted.
+  definition a reader sees could otherwise differ from the one granted.
 - A parameter replaces a **whole** argument element and is never spliced into
   one. `git_commit` declares `args: ["commit", "-m", "{message}"]` with a
   `message` parameter bounded to 1..500 characters; the value reaches `git` as
@@ -476,7 +476,7 @@ pnpm exec node --import ./tests/support/isolate-autodev-state.ts --test \
 ```
 
 Result: 75 tests, 75 pass, 0 skipped, on macOS with the real `sandbox-exec`.
-Also run: `tests/platform/command-catalogue-approval.test.ts` (7 pass),
+Also run: `tests/platform/command-catalogue-install.test.ts`,
 `runtime/tests/execution-contract-render.test.ts` (2 pass), and
 `node runtime/src/cli/autodev.ts render contract --output config/execution-contract.json --check`
 (no drift; orchestrator and worker hold the eight commands, validator holds
@@ -488,7 +488,7 @@ the evidence.
 
 | Criterion | Gap found | Fix and evidence |
 | --- | --- | --- |
-| Valid/invalid catalogue, **duplicate names** -> actionable rejection | `JSON.parse` silently kept the last of two equal keys in both the backend's approved-catalogue read and the installer's approval read, so a reviewed definition could differ from the granted one | `parseCommandCatalogueText` rejects any key declared twice in one object (`DUPLICATE_CATALOGUE_KEY`), used by `commands-main.ts` and `command-catalogue-approval.ts`. Tests: "a catalogue that declares one key twice is rejected, not silently resolved", "an approved catalogue that declares a key twice grants nothing", "a proposal that declares a command twice is never offered for approval" |
+| Valid/invalid catalogue, **duplicate names** -> actionable rejection | `JSON.parse` silently kept the last of two equal keys in both the backend's approved-catalogue read and the installer's approval read, so a reviewed definition could differ from the granted one | `parseCommandCatalogueText` rejects any key declared twice in one object (`DUPLICATE_CATALOGUE_KEY`), used by `commands-main.ts` and `command-catalogue-install.ts`. Tests: "a catalogue that declares one key twice is rejected, not silently resolved", "an installed catalogue that declares a key twice grants nothing", "a checkout catalogue that declares a command twice is never installed" |
 | Exit codes and **startup failure** -> truthful distinct outcomes; missing executables distinguishable from infrastructure errors | An executable that vanished after admission was reported as a generic `infrastructure_error` | `prepareCommand` raises `CommandExecutableUnavailableError`; the result is `startup_failure` with `exitCode: null`. Test: "an approved executable that disappeared is a startup failure, not a command that ran" |
 | Native task status semantics | A non-succeeded command made a `failed` task whose result did not set `isError`, so the result and the task disagreed | Non-succeeded results carry `isError: true`. Test: "a command that fails is a failed task, and never a completed one" |
 | Excess output/expired retention -> bounded storage, **secure cleanup** | A backend that died between writing and renaming a record left a `.tmp` file holding a result body forever | Reconciliation removes temporary records whose writer process is gone and keeps a live writer's. Test: "a partial record a dead backend left behind is removed, a live writer's is kept" |
@@ -1255,10 +1255,10 @@ Profiles name meaning-based operations. A repository's own installer, deploy or 
 }
 ```
 
-- **Declaration and approval.** Core validates the section: at most 16 scripts, fixed arguments only, and `--approve-command-catalogue` is refused. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. Operators approve or revoke through the canonical Incur operation: `autodev operations manage-workspace-command-scripts --action approve --workspace-id <owner/repo> [--checkout-path <checkout>]` or `autodev operations manage-workspace-command-scripts --action revoke --workspace-id <owner/repo>`. Approval replaces the exact declared set after checking package.json defines each script. Approvals live owner-only under `$CODEX_HOME/workspaces/command-script-approvals`, one per workspace.
+- **Declaration and approval.** Core validates the section: at most 16 scripts and fixed arguments only. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. Operators approve or revoke through the canonical Incur operation: `autodev operations manage-workspace-command-scripts --action approve --workspace-id <owner/repo> [--checkout-path <checkout>]` or `autodev operations manage-workspace-command-scripts --action revoke --workspace-id <owner/repo>`. Approval replaces the exact declared set after checking package.json defines each script. Approvals live owner-only under `$CODEX_HOME/workspaces/command-script-approvals`, one per workspace.
 - **Exposure.** Each profile with a script runner (`autodev`/`pnpm-node`: `pnpm run <script> <args>`; `npm-node`: `npm run <script> -- <args>`; `python-uv`: `uv run <script> <args>`) declares it as `run_script`. The runner is never a tool of its own. The broker synthesizes one definition per approved script: the runner's argv, then the script's fixed arguments, with its class and timeout, run exclusively. It registers `run_script` only when the role holds it (the orchestrator, by default) and at least one declared script equals its approval. Before launch, every call checks the current declaration and approval again. A script whose definition changed since admission is refused as pending approval.
-- **`host_install` confinement.** The command runs with the operator's `HOME`, the operator's global Git configuration and the broker's search path appended to its own. Its Seatbelt profile allows writes only to the resolved roots (plus the usual workspace, scratch and cache), host-wide reads and process execution (installs build from Xcode, the system Python and native addons), and network only to the registry proxy. It still denies the `.ssh`, `.aws`, `.gnupg` and `.config/gh` secrets and writes to both approved command catalogues and `$CODEX_HOME/workspaces`. The `.env`/`.codex`/`.autodev` denies are lifted only inside the roots and the workspace, which an installer projects from.
-- **Deferred activation.** The installer's restart would end the broker that supervises it, so an agent-run AutoDev install passes `--materialize-only`. After a `host_install` with `postSettle: "service_restart"` settles successfully with verified cleanup, the broker spawns `runtime/src/platform/install-activation.ts` detached. That waits 5 s so the result is recorded first, then runs the same activation as a full install: gateway reconcile, service restart, gateway/XACPX readiness and the ChatGPT browser-bridge report. Activation logs to `install-activation.log` in the Commands run directory. A failed or cancelled install activates nothing. A materialization whose checkout changed the command catalogue leaves the approved copy untouched, and its output names the digest for the operator to approve.
+- **`host_install` confinement.** The command runs with the operator's `HOME`, the operator's global Git configuration and the broker's search path appended to its own. Its Seatbelt profile allows writes only to the resolved roots (plus the usual workspace, scratch and cache), host-wide reads and process execution (installs build from Xcode, the system Python and native addons), and network only to the registry proxy. It still denies the `.ssh`, `.aws`, `.gnupg` and `.config/gh` secrets and writes to `$CODEX_HOME/workspaces`. The `.env`/`.codex`/`.autodev` denies are lifted only inside the roots and the workspace, which an installer projects from.
+- **Deferred activation.** The installer's restart would end the broker that supervises it, so an agent-run AutoDev install passes `--materialize-only`. After a `host_install` with `postSettle: "service_restart"` settles successfully with verified cleanup, the broker spawns `runtime/src/platform/install-activation.ts` detached. That waits 5 s so the result is recorded first, then runs the same activation as a full install: gateway reconcile, service restart, gateway/XACPX readiness and the ChatGPT browser-bridge report. Activation logs to `install-activation.log` in the Commands run directory. A failed or cancelled install activates nothing. Activation installs the checkout's command catalogue into both Runtime homes before the gateway reconcile, so a changed catalogue goes live with the restart, after the install command has settled, and never revokes the session that ran it.
 - **Scoped canonical commands.** A generic profile cannot scope a repository's own checks: it does not know the tool behind `pnpm test`, arguments forwarded through a script that chains several tools reach only the last one, and behind a literal `--` (which `pnpm run` forwards verbatim) Vitest ignores the file filter and runs the whole suite (observed 2026-12-19: a one-file run through `pnpm run test:unit -- <file>` ran the full suite for over three minutes; `vitest run <file>` took 0.4 s). A workspace therefore declares the script that scopes a canonical command in the same `commands.scripts` entry: `"scope": { "command": "test", "testNamePatternOption": "--test-name-pattern=" }`. `command` is one of `test`, `lint`, `lint_fix`, `format_check` and `format_fix`, at most one script per command; `testNamePatternOption` is the tool's `--name=` option and only `test` takes it. Once the operator approves that exact entry, and where the profile's command declares no selectors of its own (AutoDev's own profile scopes through `check:scoped`), the command gains the shared `paths` selector and, with a pattern option, `testNamePattern`. A scoped call runs the runner, the script and its fixed arguments, then each selected path as `./<path>` and the pattern as `<option><value>`; an unscoped call runs the profile's command unchanged. The scoped form keeps the command's execution class (the script must declare that class) and timeout, and runs through the profile's runner for every role that holds the command, whether or not it holds `run_script`. Each scoped call re-checks the declaration and approval; if the script changed, scoped calls are refused as pending approval while unscoped calls still run.
 - **Qualified:** the real `pnpm run install:autodev --materialize-only` completes under this confinement against an isolated home, producing the same home layout as an unconfined run. Host-lane tests prove writes stay inside the roots and away from protected paths and `.ssh`, and that the dispatch, change refusal and post-settle record work.
 
@@ -1418,7 +1418,7 @@ Use synthetic fixtures for unit tests and independent canonical-source validatio
 | Add/change argv or arbitrary execution input | Denied |
 | Traversal, symlink or mount escape | Denied |
 | Replace launcher/executable or edit effective policy | Denied; no self-escalation on reload |
-| Workspace is AutoDev's own checkout | The approved catalogue and the installed Runtime stay unreadable and unwritable; the checkout's own proposal stays editable and changes nothing |
+| Workspace is AutoDev's own checkout | The installed catalogue and the installed Runtime stay unreadable and unwritable to ordinary commands; the checkout's own catalogue stays editable and takes effect through the next install |
 | Read SSH/cloud/API secrets, unrelated repo or protected env | Denied |
 | Write outside workspace/approved scratch | Denied |
 | Access unauthorized network or host IPC | Denied |
@@ -1516,10 +1516,10 @@ answers them.
   cache are writable; the only network entitlement is the registry proxy's
   own loopback port.
 - The self-workspace case is proven the same way: a command whose workspace
-  is AutoDev's own checkout cannot write or read the approved catalogue or
+  is AutoDev's own checkout cannot write or read the installed catalogue or
   the installed Runtime in the Runtime home, while the checkout's own
-  proposal stays editable. The effective policy is the approved copy in the
-  Runtime home, never the agent-editable proposal.
+  catalogue stays editable. The effective policy is the installed copy in the
+  Runtime home, which changes only through an install.
 - The writable caches are isolated per workspace: the same workspace under
   another spelling shares its cache, and a different workspace never does, so
   a dependency store in one cannot poison another.
@@ -1995,7 +1995,7 @@ still needs the deployed services.
   whole production gateway, backend and command sandbox configuration.
 - The exact catalogue location/schema, initial grants, execution budgets and
   network policy are decided in the implementation: the catalogue is
-  `config/commands.json` in the checkout and the approved copy is
+  `config/commands.json` in the checkout and the installed copy is
   `<Runtime home>/config/commands.json`; the grants come from the canonical
   role contract; the budgets are the catalogue's own `timeoutMs` and
   concurrency classes; and the network policy is the registry proxy's single
@@ -2006,35 +2006,30 @@ still needs the deployed services.
 This case is designed for, not left to chance, and it is enforced rather
 than documented:
 
-- **The proposal is not the authority.** `config/commands.json` in the
-  checkout is a proposal, and it is editable by the very agent it
-  authorizes. The Commands MCP only ever reads the approved copy in the
-  Runtime home (`runtime/src/mcp/commands-main.ts`,
-  `approvedCataloguePath`), and it refuses to start when that copy would
-  live inside the workspace it serves -- including through a symlinked
-  spelling of the directory or the file.
-- **Approval is an operator act.** The approved copy changes only when the
-  installer is given the exact digest of the revision it is about to apply
-  (`--approve-command-catalogue=sha256:<digest>`,
-  `runtime/src/platform/command-catalogue-approval.ts`). The approval is
-  never read from the environment, so a workspace agent cannot mint one; a
-  reinstall or a reconciliation never approves a changed catalogue on its
-  own. A checkout that proposes a revision nobody approved is published as
-  `pending`, with both digests.
-- **The effective policy is outside the workspace and unwritable from it.**
-  The installed Runtime and the approved catalogue live in the Runtime home,
-  and the Seatbelt profile denies reads and writes there except for the two
-  private writable roots. A command confined in AutoDev's own checkout can
-  edit its own proposal but cannot write, read or replace the approved
-  catalogue or the installed Runtime that enforces it; the real-OS test
+- **The checkout is the source, the install is the switch.**
+  `config/commands.json` in the checkout is editable by the agent it
+  authorizes, and that is intended: AutoDev develops itself. The Commands
+  MCP only ever reads the installed copy in the Runtime home
+  (`runtime/src/mcp/commands-main.ts`, `installedCataloguePath`), and it
+  refuses to start when that copy would live inside the workspace it serves
+  -- including through a symlinked spelling of the directory or the file --
+  so a live edit never changes a running grant.
+- **Installing is not gated.** Every install, including an agent-run
+  `install:autodev`, installs the checkout's catalogue at activation
+  (`runtime/src/platform/command-catalogue-install.ts`); there is no
+  approval digest or operator-only flag.
+- **The effective policy is outside the workspace.**
+  The installed Runtime and the installed catalogue live in the Runtime home,
+  and the Seatbelt profile denies ordinary commands reads and writes there
+  except for the two private writable roots. A command confined in AutoDev's
+  own checkout can edit the checkout's catalogue but cannot write, read or
+  replace the installed catalogue or the installed Runtime; the real-OS test
   "a command in AutoDev's own checkout cannot change the effective policy"
   proves exactly that against the real sandbox.
-- **What stays the operator's.** The installer itself runs from the
-  checkout, so an agent that edits the Runtime's source changes what the
-  _next_ operator-run install would install. This boundary makes that
-  change visible and explicit at install time; it does not make unreviewed
-  installer code trustworthy, and it does not pretend that source in a
-  workspace is reviewed.
+- **What an install means.** The installer runs from the checkout, so an
+  agent that edits the Runtime's source or catalogue changes what the next
+  install installs. The installed copy only separates a live edit from an
+  installed revision; it is not a review of the checkout's source.
 
 Until these gates pass, the command capability is proposed, not production-ready.
 

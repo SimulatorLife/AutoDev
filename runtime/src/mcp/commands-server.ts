@@ -234,7 +234,7 @@ export interface CommandsServerGrant {
   */
     readonly taskDirectory: string;
     /**
-  Recheck the operator-approved revision and trusted session grant.
+  Recheck the installed catalogue revision and trusted session grant.
   */
     readonly isAuthorized: () => boolean;
     /**
@@ -539,7 +539,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             taskStore: store,
             // Declared up front so `tools/list` is served even when the grant
             // resolves to no launchable command (for example a role whose
-            // commands are not yet in the approved catalogue): an empty
+            // commands are not yet in the installed catalogue): an empty
             // grant lists no tools rather than failing as an unknown method.
             capabilities: {
                 tools: {},

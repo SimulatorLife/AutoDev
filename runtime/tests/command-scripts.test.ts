@@ -259,14 +259,14 @@ test("only selected paths may be passed ./-relative ahead of an end-of-options m
     );
 });
 
-test("a host install profile grants its roots, keeps host secrets denied and protects the approval files", () => {
+test("a host install profile grants its roots, keeps host secrets denied and protects the approval stores", () => {
     const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"], {
-        hostRoots: ["/home/.autodev"],
-        protectedHostPaths: ["/home/.autodev/config/commands.json"]
+        hostRoots: ["/home/.codex"],
+        protectedHostPaths: ["/home/.codex/workspaces"]
     });
     const writeRule = profile.split("\n").find((line) => line.startsWith("(allow file-write*"))!;
-    assert.match(writeRule, /\(subpath "\/home\/\.autodev"\)/u);
-    assert.match(profile, /\(deny file-write\* \(subpath "\/home\/\.autodev\/config\/commands\.json"\)\)/u);
+    assert.match(writeRule, /\(subpath "\/home\/\.codex"\)/u);
+    assert.match(profile, /\(deny file-write\* \(subpath "\/home\/\.codex\/workspaces"\)\)/u);
     assert.match(profile, /\\\.ssh\|\\\.aws/u);
     // An install builds from the host toolchain: host-wide reads and exec.
     assert.match(profile, /^\(allow file-read\*\)$/mu);

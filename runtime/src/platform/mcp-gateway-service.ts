@@ -419,7 +419,7 @@ export interface McpGatewayDependencies {
     supergateway(sourceRoot: string): string;
     backend: typeof externalMcpBackend;
     hasSecret?(name: string, environment: NodeJS.ProcessEnv): boolean;
-    // The approved command catalogue digest installed in a Runtime home.
+    // The digest of the command catalogue installed in a Runtime home.
     commandCatalogue?(runtimeHome: string): string | null;
     discoverTools?(
         server: string,

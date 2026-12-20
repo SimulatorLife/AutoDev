@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { ConfigRepository, readConsumerConfig } from "@simulatorlife/autodev-data";
 
 import { resolveCommandsScope } from "../runtime/src/mcp/commands-main.ts";
-import { applyCommandCatalogueApproval } from "../runtime/src/platform/command-catalogue-approval.ts";
+import { installCommandCatalogue } from "../runtime/src/platform/command-catalogue-install.ts";
 import { reconcileConsumerConfigHome } from "../runtime/src/platform/install-materializer.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -81,14 +81,14 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
     try {
         process.env.AUTODEV_DISABLE_KEYCHAIN = "1";
         process.env.AUTODEV_HOME = autodevHome;
-        const approvedDigest = `sha256:${createHash("sha256")
+        const checkoutDigest = `sha256:${createHash("sha256")
             .update(readFileSync(path.join(repositoryRoot, "config", "commands.json"), "utf8"))
             .digest("hex")}`;
 
-        // 1. Clean installation materializes safe empty defaults and approves reviewed commands catalogue.
+        // 1. Clean installation materializes safe empty defaults and installs the commands catalogue.
         reconcileConsumerConfigHome({ home, codexHome, autodevHome });
-        const approval = applyCommandCatalogueApproval(repositoryRoot, autodevHome, { approvedDigest });
-        assert.equal(approval.state, "approved");
+        const [installed] = installCommandCatalogue(repositoryRoot, [autodevHome]);
+        assert.equal(installed?.digest, checkoutDigest);
 
         const initialConsumer = readConsumerConfig({ environment: { AUTODEV_HOME: autodevHome }, home });
         assert.equal(initialConsumer.status, "valid");
@@ -178,7 +178,7 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
         assert.equal(validated.status, 0, validated.stderr);
         assert.equal((JSON.parse(validated.stdout) as { ok: boolean }).ok, true);
 
-        // 3. Commands MCP isolation per consumer workspace profile against approved installed catalogue.
+        // 3. Commands MCP isolation per consumer workspace profile against the installed catalogue.
         const runtimeMcpDirectory = path.join(autodevHome, "src", "mcp");
         mkdirSync(runtimeMcpDirectory, { recursive: true });
         const acmeScope = resolveCommandsScope({

@@ -12573,16 +12573,6 @@ export interface operations {
                                 defaultToolsApprovalMode?: string;
                                 declared: boolean;
                                 readonly roles: unknown[];
-                                readonly approvedCatalogues?: {
-                                    home: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    state: "approved" | "pending" | "unavailable" | "unknown";
-                                    approvedDigest: string | null;
-                                    proposedDigest: string | null;
-                                    approvedPath: string;
-                                }[];
                             }[];
                             readonly gateway: {
                                 label: string;
@@ -32106,7 +32096,6 @@ export interface operations {
                     @default false
                     */
                     disableChatgptTunnel?: boolean;
-                    approveCommandCatalogue?: string;
                 };
             };
         };

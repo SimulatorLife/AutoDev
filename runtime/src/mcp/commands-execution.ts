@@ -125,8 +125,8 @@ export interface ApprovedCommandScope {
     readonly hostSearchPath?: string;
     /**
   Host files a `host_install` command may never write even inside its
-  approved roots: the approved command catalogue copies and the Workspaces
-  approval stores, so an install cannot widen its own grant.
+  approved roots: the Workspaces approval stores, so an install cannot
+  approve its own workspace scripts.
   */
     readonly protectedHostPaths?: readonly string[];
 }

@@ -15,10 +15,11 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { catalogueDigest } from "../mcp/commands-main.ts";
 import { antigravitySkillsStatus, missingAntigravityPermissions } from "./antigravity-settings.ts";
 import { claudeCodeHeadersHelperCommand, claudeCodeTelemetryDrift } from "./claude-code-telemetry.ts";
 import { claudeDesktopMcpCheck } from "./claude-desktop-mcp.ts";
-import { commandCatalogueApproval, pendingCommandCatalogueMessage } from "./command-catalogue-approval.ts";
+import { installedCommandCatalogueDigest, installedCommandCataloguePath, readCheckoutCommandCatalogue } from "./command-catalogue-install.ts";
 import {
     checkAntigravity,
     checkCocoIndex,
@@ -36,7 +37,7 @@ export interface RunInstallPaths {
     home: string;
     codexHome: string;
     hooks: string;
-    userSkills: string;
+    userSkills: readonly string[];
     rules: string;
     prompts: string;
 }
@@ -117,20 +118,25 @@ export function checkAntigravityCli(paths: RunInstallPaths, failures: { value: n
 }
 
 /**
-The Commands MCP serves only the operator-approved catalogue. A checkout
-that proposes another revision is pending approval, not drift the installer
-may silently repair.
+The Commands MCP serves the catalogue installed in each Runtime home. One that
+differs from the checkout's is drift the next install repairs.
 */
-export function checkCommandCatalogueApproval(paths: RunInstallPaths, failures: { value: number }): void {
+export function checkCommandCatalogue(paths: RunInstallPaths, failures: { value: number }): void {
+    let checkout: string;
+    try {
+        checkout = catalogueDigest(readCheckoutCommandCatalogue(paths.repositoryRoot));
+    } catch (error) {
+        writeLine(`invalid checkout command catalogue: ${errorMessage(error)}`);
+        failures.value = 1;
+        return;
+    }
     const homes = new Set([path.resolve(paths.codexHome), path.resolve(autodevHome(process.env, paths.home))]);
     for (const home of homes) {
-        const approval = commandCatalogueApproval(paths.repositoryRoot, home);
-        if (approval.state === "approved") {
-            writeLine(`ok approved command catalogue ${approval.proposedDigest} in ${approval.approvedPath}`);
-            continue;
-        }
-        writeLine(`pending ${pendingCommandCatalogueMessage(approval)}`);
-        failures.value = 1;
+        check(
+            `command catalogue ${checkout} in ${installedCommandCataloguePath(home)}`,
+            installedCommandCatalogueDigest(home) === checkout,
+            failures
+        );
     }
 }
 

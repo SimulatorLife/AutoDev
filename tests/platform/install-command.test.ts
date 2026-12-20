@@ -6,7 +6,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { installedCommandCataloguePath } from "@simulatorlife/autodev-runtime/platform/command-catalogue-install";
 import {
+    activateMaterializedInstallation,
     installCommandOptionsSchema,
     qualifiedBrowserBridgeRemediation,
     runInstallCommand
@@ -426,3 +428,63 @@ test("the install refuses a missing Runtime dependency before it touches install
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+/**
+Activation, not materialization, puts the command catalogue live, and it does
+so before the gateway reconcile reads the installed revision. A `run_script`
+install materializes while the Commands broker supervises it; installing the
+catalogue then would revoke the very session running the install. The fixture
+home has no materialized Runtime, so the reconcile step fails to resolve its
+runner: everything activation did before that step is what this observes.
+*/
+function withActivationFixture(run: (paths: { checkout: string; home: string; codexHome: string; autodevHome: string }) => Promise<void>) {
+    return async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-install-activation-"));
+        const checkout = path.join(root, "checkout");
+        const home = path.join(root, "home");
+        const codexHome = path.join(home, ".codex");
+        const autodevHome = path.join(home, ".autodev");
+        mkdirSync(path.join(checkout, "config"), { recursive: true });
+        copyFileSync(path.join(repositoryRoot, "config", "commands.json"), path.join(checkout, "config", "commands.json"));
+        const previousAutodevHome = process.env.AUTODEV_HOME;
+        process.env.AUTODEV_HOME = autodevHome;
+        try {
+            await run({ checkout, home, codexHome, autodevHome });
+        } finally {
+            if (previousAutodevHome === undefined) delete process.env.AUTODEV_HOME;
+            else process.env.AUTODEV_HOME = previousAutodevHome;
+            rmSync(root, { recursive: true, force: true });
+        }
+    };
+}
+
+test(
+    "activation installs the checkout's command catalogue in both Runtime homes before the gateway reconcile",
+    withActivationFixture(async ({ checkout, home, codexHome, autodevHome }) => {
+        await assert.rejects(activateMaterializedInstallation({ repositoryRoot: checkout, home, codexHome }), { code: "ENOENT" });
+        const checkoutCatalogue = readFileSync(path.join(checkout, "config", "commands.json"));
+        for (const runtimeHome of [codexHome, autodevHome]) {
+            assert.deepEqual(readFileSync(installedCommandCataloguePath(runtimeHome)), checkoutCatalogue, runtimeHome);
+        }
+    })
+);
+
+test(
+    "activation refuses an invalid checkout catalogue before it reconciles anything or touches the installed copy",
+    withActivationFixture(async ({ checkout, home, codexHome, autodevHome }) => {
+        const installed = installedCommandCataloguePath(codexHome);
+        mkdirSync(path.dirname(installed), { recursive: true });
+        writeFileSync(installed, "previous revision", { mode: 0o644 });
+        writeFileSync(
+            path.join(checkout, "config", "commands.json"),
+            JSON.stringify({ version: 1, commands: { x: { executable: "sh", shell: true } } })
+        );
+        await assert.rejects(activateMaterializedInstallation({ repositoryRoot: checkout, home, codexHome }), (error: NodeJS.ErrnoException) => {
+            // Not the reconcile's missing runner: activation stopped first.
+            assert.notEqual(error.code, "ENOENT");
+            return true;
+        });
+        assert.equal(readFileSync(installed, "utf8"), "previous revision");
+        assert.equal(existsSync(installedCommandCataloguePath(autodevHome)), false);
+    })
+);

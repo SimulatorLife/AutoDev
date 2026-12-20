@@ -6,7 +6,6 @@ import type {
     externalWorkspaceAdmissionsStatusSchema,
     externalWorkspaceBindingViewSchema,
     externalWorkspaceRevocationInputSchema,
-    mcpApprovedCatalogueSchema,
     mcpServerTransportSchema,
     mcpTargetOverrideSchema,
     pendingExternalWorkspaceRequestSchema
@@ -68,34 +67,11 @@ export interface McpServerDefinition {
 }
 
 /**
-The operator-approved catalogue one Runtime home serves.
-
-A backend whose commands are catalogued has two copies of the catalogue: the
-proposal in the checkout and the approved copy outside every workspace. The
-approved copy is the one the backend serves, so its approval state is the
-operator's answer to "which revision is live?".
-
-The states are four because the two reads are independent. An installed copy
-with no proposal to compare it against is not pending approval; it is
-approved by nobody and known to be running.
-*/
-export type McpServerApprovedCatalogue = z.infer<typeof mcpApprovedCatalogueSchema>;
-
-/**
 Combined canonical declaration and generated role-exposure projection.
 */
 export interface McpServerResource extends McpServerDefinition {
     readonly declared: boolean;
     readonly roles: readonly AgentRole[];
-    /**
-  The operator-approved catalogues this backend serves, one per Runtime home.
-  
-  Absent for a backend with no catalogued commands: the declaration says
-  nothing about approvals, so the field is absent rather than empty, and a
-  reader does not have to tell "no approval exists" from "no approval was
-  read".
-  */
-    readonly approvedCatalogues?: readonly McpServerApprovedCatalogue[] | undefined;
 }
 
 /**

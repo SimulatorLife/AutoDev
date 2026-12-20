@@ -4651,68 +4651,6 @@ test("McpsView reports an observation of nothing as nothing, not as an unavailab
     assert.match(markup, />0</);
 });
 
-test("McpDetailView states which approved catalogue revision each Runtime home serves", () => {
-    const server: McpServerResource = {
-        name: "commands",
-        enabled: true,
-        transport: "stdio",
-        targetOverrides: [],
-        declared: true,
-        roles: ["worker"],
-        approvedCatalogues: [
-            {
-                home: "/home/operator/.autodev",
-                state: "approved",
-                approvedDigest: "a".repeat(64),
-                proposedDigest: "a".repeat(64),
-                approvedPath: "/home/operator/.autodev/config/commands.json"
-            },
-            {
-                home: "/home/operator/.codex",
-                state: "pending",
-                approvedDigest: "b".repeat(64),
-                proposedDigest: "c".repeat(64),
-                approvedPath: "/home/operator/.codex/config/commands.json"
-            }
-        ]
-    };
-    const markup = renderToStaticMarkup(
-        React.createElement(McpDetailView, {
-            revision: "b".repeat(64),
-            sourceValidity: true,
-            runtime: NO_MCP_OBSERVATIONS,
-            applied: null,
-            configuredTools: null,
-            server,
-            activeTab: "configuration"
-        })
-    );
-    // The approval is the operator's answer to "which revision is live?", and
-    // the two homes are two different answers.
-    assert.match(markup, /Approved command catalogue/);
-    assert.match(markup, /data-mcp-approved-catalogue="approved"/);
-    assert.match(markup, /data-mcp-approved-catalogue="pending"/);
-    assert.match(markup, /Approved/);
-    assert.match(markup, /Pending approval/);
-    assert.match(markup, /\/home\/operator\/\.autodev/);
-    assert.match(markup, /Approved revision: aaaaaaaaaaaa/);
-    assert.match(markup, /Proposed revision: cccccccccccc/);
-
-    // A backend with no catalogued commands carries no approval section at all.
-    const withoutCatalogue = renderToStaticMarkup(
-        React.createElement(McpDetailView, {
-            revision: "b".repeat(64),
-            sourceValidity: true,
-            runtime: NO_MCP_OBSERVATIONS,
-            applied: null,
-            configuredTools: null,
-            server: { ...server, approvedCatalogues: undefined },
-            activeTab: "configuration"
-        })
-    );
-    assert.doesNotMatch(withoutCatalogue, /Approved command catalogue/);
-});
-
 test("McpDetailView combines canonical desired state with unknown runtime health", () => {
     const server: McpServerResource = {
         name: "context7",

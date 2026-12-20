@@ -1,5 +1,5 @@
 /**
-The canonical, operator-approved command catalogue.
+The canonical command catalogue.
 
 A catalogue entry says *what* may run; it never says *who* may run it. The
 role, workspace and session grants live in the canonical execution contract
@@ -436,8 +436,7 @@ const commandDefinitionSchema = z
         /**
     The home-relative directories a `host_install` command may read and
     write, besides its workspace. Every other host path stays denied, and
-    the Workspaces approval stores and the approved command catalogue are
-    denied even inside these roots.
+    the Workspaces approval stores are denied even inside these roots.
     */
         hostWriteRoots: z.array(homeRelativeRootSchema).min(1).max(16).optional(),
         /**
@@ -897,7 +896,8 @@ function declaredJsonKey(text: string, index: number, token: string, keys: Set<s
 /**
 Parse a catalogue's text: valid JSON, no key declared twice in any object,
 and a valid catalogue. This is the only reading of a catalogue file, for the
-approved copy the backend serves and for the proposal offered for approval.
+installed copy the backend serves and for the checkout's copy the installer
+installs.
 */
 export function parseCommandCatalogueText(text: string): CommandCatalogue {
     let parsed: unknown;

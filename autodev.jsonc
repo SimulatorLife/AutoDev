@@ -21,10 +21,10 @@
             // installer writes across the home directory (its runtime homes,
             // agent rules and skills, launch agents, Claude/Gemini/Copilot
             // configuration and the global Git ignore), so it is granted the
-            // whole home; ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, the approved
-            // command catalogues and the Workspaces approvals stay denied.
-            // After it succeeds, the broker reconciles the gateway and restarts
-            // the managed services.
+            // whole home; ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh and the
+            // Workspaces approvals stay denied. After it succeeds, the broker
+            // installs the checkout's command catalogue, reconciles the gateway
+            // and restarts the managed services.
             "install:autodev": {
                 "description": "Materialize this checkout as the live AutoDev installation, then restart its services.",
                 "args": ["--materialize-only"],

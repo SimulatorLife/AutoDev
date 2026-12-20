@@ -55,8 +55,7 @@ test("only host_install may write host roots or run a post-settle action, and it
     assert.deepEqual(config({ install: { ...install, hostWriteRoots: ["."] } }).commands?.scripts.install?.hostWriteRoots, ["."]);
 });
 
-test("a script can never pass the operator's catalogue approval, and names cannot be options", () => {
-    assert.throws(() => config({ install: { ...install, args: ["--approve-command-catalogue=sha256:abc"] } }), /only the operator approves/u);
+test("script names cannot be options, and entries carry no unknown fields", () => {
     assert.throws(() => config({ "-rf": { description: "x" } }), /not a valid manifest script name/u);
     assert.throws(() => config({ build: { description: "x", shell: true } }), /unknown field: shell/u);
 });

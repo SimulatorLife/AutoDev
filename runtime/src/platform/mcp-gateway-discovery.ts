@@ -35,7 +35,7 @@ import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
-import { approvedCommandCataloguePath, installedCommandCatalogueDigest } from "./command-catalogue-approval.ts";
+import { installedCommandCatalogueDigest, installedCommandCataloguePath } from "./command-catalogue-install.ts";
 import {
     canReuseReviewedPolicy,
     computePolicyDigest,
@@ -354,9 +354,9 @@ export async function resolveReviewedFromRoleContract(
 }> {
     const hasSecret =
         dependencies.hasSecret ?? ((name: string, currentEnvironment: NodeJS.ProcessEnv) => Boolean(readRuntimeSecret(name, currentEnvironment)));
-    // The Commands backend serves only the operator-approved catalogue of the
-    // Runtime home it runs from, and refuses to start without one. Its revision
-    // is part of the reviewed policy, so approving one re-reviews the grants.
+    // The Commands backend serves only the installed catalogue of the Runtime
+    // home it runs from, and refuses to start without one. Its revision is part
+    // of the reviewed policy, so installing a new one re-reviews the grants.
     const commandCatalogue = (dependencies.commandCatalogue ?? installedCommandCatalogueDigest)(paths.codexHome);
     const policyFile = canonicalPolicyPath(paths);
     const rawPolicy = readCanonicalPolicyRaw(paths);
@@ -444,7 +444,7 @@ export async function resolveReviewedFromRoleContract(
     }
     if (commandCatalogue === null && roleAllowedServers.has(MCP_SERVER_COMMANDS) && catalogue[MCP_SERVER_COMMANDS] !== undefined)
         writeErrorLine(
-            `MCP gateway (${role}): Commands MCP unavailable -- no approved command catalogue in ${approvedCommandCataloguePath(paths.codexHome)}.`
+            `MCP gateway (${role}): Commands MCP unavailable -- no installed command catalogue in ${installedCommandCataloguePath(paths.codexHome)}.`
         );
 
     const resolvedEntries = await Promise.all(

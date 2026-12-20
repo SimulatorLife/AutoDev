@@ -1672,43 +1672,43 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.equal(events.length, count);
         assert.equal(privateRead(stateFile), unchanged);
 
-        // The Commands MCP refuses to start without an approved catalogue in
-        // the Runtime home it runs from, so until the operator approves one it
-        // is left out of the gateway rather than failing its preflight. An
-        // approval is a policy input: it re-reviews the grants.
-        const approvedHomes: string[] = [];
-        const approved = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
+        // The Commands MCP refuses to start without an installed catalogue in
+        // the Runtime home it runs from, so until one is installed it is left
+        // out of the gateway rather than failing its preflight. The installed
+        // revision is a policy input: installing one re-reviews the grants.
+        const installedHomes: string[] = [];
+        const installed = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
             ...gatewayDependencies,
             commandCatalogue: (runtimeHome) => {
-                approvedHomes.push(runtimeHome);
-                return "sha256:approved-fixture";
+                installedHomes.push(runtimeHome);
+                return "sha256:installed-fixture";
             }
         });
-        assert.deepEqual([...new Set(approvedHomes)], [codexHome]);
-        assert.notEqual(approved.policyDigest, first.policyDigest);
+        assert.deepEqual([...new Set(installedHomes)], [codexHome]);
+        assert.notEqual(installed.policyDigest, first.policyDigest);
         // Replacing the running gateway first drains the commands it runs:
         // stopping it would cancel them.
         const replaced = events.slice(count);
         const drainIndex = replaced.indexOf("drain 123");
         const stopIndex = replaced.indexOf(`stop ${MCP_GATEWAY_LABEL}`);
         assert.ok(drainIndex !== -1 && drainIndex < stopIndex, replaced.join(", "));
-        // Once approved, the gateway grants the orchestrator role's canonical
+        // Once installed, the gateway grants the orchestrator role's canonical
         // Commands tools exactly as the execution contract declares them.
-        assert.deepEqual(approved.grants.commands, roleContract("orchestrator").mcpTools?.commands);
+        assert.deepEqual(installed.grants.commands, roleContract("orchestrator").mcpTools?.commands);
         // The new generation replaces the old one.
         assert.ok(!existsSync(path.join(directory, first.generation)));
 
-        // While the checkout proposes a catalogue revision the operator has not
-        // approved, the role contract can name commands the approved revision
-        // lacks. The gateway grants only what the Commands backend serves, so
-        // its preflight matches the backend instead of failing the install.
-        const pending = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
+        // While an older catalogue revision is installed, the role contract can
+        // name commands the installed revision lacks. The gateway grants only
+        // what the Commands backend serves, so its preflight matches the
+        // backend instead of failing the install.
+        const older = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
             ...gatewayDependencies,
-            commandCatalogue: () => "sha256:previously-approved-fixture",
+            commandCatalogue: () => "sha256:older-installed-fixture",
             discoverTools: async (server, ...rest) =>
                 server === "commands" ? ["git_status", "test", "not_in_role_contract"] : gatewayDependencies.discoverTools!(server, ...rest)
         });
-        assert.deepEqual(pending.grants.commands, ["git_status", "test"]);
+        assert.deepEqual(older.grants.commands, ["git_status", "test"]);
 
         // Switching to the `smart` role (googleDeveloperKnowledge and playwright,
         // no xacpx) with GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY available admits the
@@ -1913,7 +1913,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         const commandRoles = new Set<string>();
         const dependencies: McpGatewayDependencies = {
             ...gatewayDeps,
-            commandCatalogue: () => "sha256:approved-fixture",
+            commandCatalogue: () => "sha256:installed-fixture",
             discoverTools: async (server, ...rest) => {
                 if (server === "xacpx") {
                     xacpxDiscoveries += 1;

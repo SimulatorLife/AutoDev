@@ -104,16 +104,6 @@ export const mcpTargetOverrideSchema = z
     })
     .readonly();
 
-export const mcpApprovedCatalogueSchema = z
-    .object({
-        home: z.string(),
-        state: z.enum(["approved", "pending", "unavailable", "unknown"]),
-        approvedDigest: z.string().nullable(),
-        proposedDigest: z.string().nullable(),
-        approvedPath: z.string()
-    })
-    .readonly();
-
 export const mcpServerTransportSchema = z.enum(["stdio", "http", "unknown"]);
 
 export const controlApiMcpServerRowSchema = z
@@ -129,8 +119,7 @@ export const controlApiMcpServerRowSchema = z
         cwd: z.string().exactOptional(),
         defaultToolsApprovalMode: z.string().exactOptional(),
         declared: z.boolean(),
-        roles: z.array(agentRoleSchema).readonly(),
-        approvedCatalogues: z.array(mcpApprovedCatalogueSchema).readonly().optional()
+        roles: z.array(agentRoleSchema).readonly()
     })
     .readonly();
 

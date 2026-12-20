@@ -15,9 +15,14 @@ See docs/playtesting-measurement-contract.md#7-human-labels-and-change-sensitivi
 
 import { compareStrings } from "../shared/sorting.ts";
 import { type HumanPlaytestStudy } from "./artifacts.ts";
-import { aggregateMiniPxiEnj, type MiniPxiEnjResponseEvent } from "./evaluators.ts";
 import type { HumanStudyResponse, PlaytestPxiConstructId } from "./human-study-import.ts";
-import { type PlaytestMissingReason, PLAYTESTS_MEASUREMENT_VERSION } from "./types.ts";
+import {
+    type PlaytestMiniPxiCategory,
+    type PlaytestMissingReason,
+    PLAYTESTS_MINIPXI_CATEGORIES,
+    PLAYTESTS_MINIPXI_ENJ_MAX,
+    PLAYTESTS_MINIPXI_ENJ_MIN
+} from "./types.ts";
 
 /**
 Minimum retained-participant count a human-study summary may disclose unsuppressed.
@@ -80,25 +85,60 @@ export interface HumanStudyPairedArmBuildIds {
     readonly b: string;
 }
 
+/**
+Preserve the official native miniPXI response category without rescaling.
+*/
+export function categorizeMiniPxiEnjValue(value: number): PlaytestMiniPxiCategory {
+    if (!Number.isSafeInteger(value) || value < PLAYTESTS_MINIPXI_ENJ_MIN || value > PLAYTESTS_MINIPXI_ENJ_MAX) {
+        throw new TypeError("miniPXI ENJ response must be an integer in [-3,3].");
+    }
+    return value as PlaytestMiniPxiCategory;
+}
+
+/**
+Mean of valid native ENJ responses (-3..+3), respondent count, missing
+count/reasons and category distribution, in the native Likert unit; never
+rescaled into another category scale.
+*/
+function aggregateMiniPxiEnj(itemId: string, responses: readonly HumanStudyResponse[]): HumanStudyItemAggregate {
+    const categoryCounts = Object.fromEntries(PLAYTESTS_MINIPXI_CATEGORIES.map((category) => [category, 0])) as Record<
+        PlaytestMiniPxiCategory,
+        number
+    >;
+    let sum = 0;
+    let respondentCount = 0;
+    let missingCount = 0;
+    const missingReasons: PlaytestMissingReason[] = [];
+    const seen = new Set<string>();
+    for (const response of responses) {
+        if (seen.has(response.pseudonymousParticipantId)) {
+            throw new TypeError(`Duplicate miniPXI ENJ response for respondent "${response.pseudonymousParticipantId}".`);
+        }
+        seen.add(response.pseudonymousParticipantId);
+        if (response.nativeValue === null) {
+            missingCount += 1;
+            missingReasons.push(response.missingReason ?? "missing-ENJ");
+            continue;
+        }
+        const category = categorizeMiniPxiEnjValue(response.nativeValue);
+        sum += response.nativeValue;
+        respondentCount += 1;
+        categoryCounts[category] += 1;
+    }
+    return {
+        itemId,
+        mean: respondentCount === 0 ? null : sum / respondentCount,
+        respondentCount,
+        missingCount,
+        categoryCounts,
+        unit: "native-Likert-minus3-plus3",
+        missingReasons
+    };
+}
+
 function aggregateHumanStudyItem(itemId: string, responses: readonly HumanStudyResponse[]): HumanStudyItemAggregate {
     if (itemId === "ENJ" && responses[0]?.instrument === "miniPXI") {
-        const events: MiniPxiEnjResponseEvent[] = responses.map((response) => ({
-            respondentId: response.pseudonymousParticipantId,
-            nativeValue: response.nativeValue,
-            ...(response.missingReason !== undefined && {
-                missingReason: response.missingReason
-            })
-        }));
-        const result = aggregateMiniPxiEnj("n/a", PLAYTESTS_MEASUREMENT_VERSION, events);
-        return {
-            itemId,
-            mean: result.mean,
-            respondentCount: result.respondentCount,
-            missingCount: result.missingCount,
-            categoryCounts: result.categoryCounts,
-            unit: result.unit,
-            missingReasons: result.missingReasons
-        };
+        return aggregateMiniPxiEnj(itemId, responses);
     }
     const categoryCounts: Record<string, number> = {};
     const missingReasons: PlaytestMissingReason[] = [];

@@ -3,7 +3,7 @@ The Commands MCP, driven as a client sees it.
 
 The unit suite proves the catalogue, the confinement and the admission
 rules. This suite starts the real server over stdio, with the real
-approved catalogue and the real role contract, and proves that a client
+installed catalogue and the real role contract, and proves that a client
 can discover the commands its role holds, run one, and read the result --
 through an ordinary call and through the native task lifecycle.
 */
@@ -428,7 +428,7 @@ test(
 );
 
 test(
-    "the server refuses to start when the approved catalogue is inside the workspace",
+    "the server refuses to start when the installed catalogue is inside the workspace",
     {
         skip: process.platform !== "darwin"
     },

@@ -16,7 +16,7 @@ import {
     type WorkspaceVisualPlaytestInput,
     type WorkspaceVisualPlaytestTargetApproval
 } from "../workspaces/visual-playtesting-contract.ts";
-import type { PlaytestArtifactReference } from "./protocol-types.ts";
+import type { PlaytestArtifactReference } from "./evidence-locator.ts";
 
 export const PLAYTEST_VISUAL_OBSERVATION_SCHEMA = "autodev-playtest-visual-observation-v1" as const;
 export const PLAYTEST_VISUAL_ACTION_SCHEMA = "autodev-playtest-visual-action-v1" as const;

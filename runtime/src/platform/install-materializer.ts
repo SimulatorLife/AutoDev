@@ -38,13 +38,9 @@ import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
 import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
+import { readCheckoutCommandCatalogue } from "./command-catalogue-install.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
-import {
-    applyClaudeCodeTelemetryIfInstalled,
-    applyMcodeProfiles,
-    approveCommandCatalogue,
-    renderLaunchAgentsFor
-} from "./install-host-integrations.ts";
+import { applyClaudeCodeTelemetryIfInstalled, applyMcodeProfiles, renderLaunchAgentsFor } from "./install-host-integrations.ts";
 import { publishRuntimeSourceTree } from "./install-runtime-closure.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { runtimeDependencyClosure } from "./runtime-dependency-closure.ts";
@@ -67,7 +63,7 @@ import {
 import { readRuntimePackageManifest, renderRuntimeMirrorPackage } from "./runtime-mirror-package.ts";
 import { resolveRuntimeModuleClosure } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
-import { resolveUserLevelSkillSource, userLevelSkills } from "./user-level-skills.ts";
+import { resolveUserLevelSkillSource, userLevelSkills, userSkillDirectories } from "./user-level-skills.ts";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
 
@@ -259,12 +255,6 @@ interface MaterializeOptions {
     autodevHome?: string;
     materializeOnly: boolean;
     codexMcpSource: string;
-    /**
-  The command catalogue digest the operator approved on the installer's
-  command line, never from the environment (which loads the checkout's
-  `.env`).
-  */
-    approvedCommandCatalogue?: string | undefined;
 }
 
 function isCommandAvailable(command: string): boolean {
@@ -611,7 +601,7 @@ function removeCheckoutNodeModulesLink(codexHome: string): void {
     if (isSymlink(link)) unlinkSync(link);
 }
 
-function replaceSkillSymlinks(codexHome: string, skillsRoot: string, userSkills: string): void {
+export function replaceSkillSymlinks(codexHome: string, skillsRoot: string, userSkills: readonly string[]): void {
     const names = userLevelSkills(skillsRoot);
     removeStalePaths(staleUserSkillLinks(skillsRoot, userSkills, names), OBSOLETE_RUNTIME_PATH_REASON);
     for (const name of names) {
@@ -620,28 +610,32 @@ function replaceSkillSymlinks(codexHome: string, skillsRoot: string, userSkills:
             if (doesFileExist(filePath) && !isSymlink(filePath)) throw new Error(`refusing to replace obsolete non-symlink skill path: ${filePath}`);
             if (isSymlink(filePath)) unlinkSync(filePath);
         }
-        linkSkillSource(resolveUserLevelSkillSource(skillsRoot, name), path.join(userSkills, name));
+        for (const userSkillsDirectory of userSkills) {
+            linkSkillSource(resolveUserLevelSkillSource(skillsRoot, name), path.join(userSkillsDirectory, name));
+        }
     }
 }
 
 /**
-Links in the user's skills directory that point into the canonical source
-at a skill that is no longer user-level (deleted, or now repository-only).
-A link to anything else is the user's own and is left alone.
+Links in user skill directories that point into the canonical source at a
+skill that is no longer user-level (deleted, or now repository-only). A link
+to anything else is the user's own and is left alone.
 */
-export function staleUserSkillLinks(skillsRoot: string, userSkills: string, userLevel: readonly string[]): string[] {
-    if (!doesFileExist(userSkills)) return [];
+export function staleUserSkillLinks(skillsRoot: string, userSkills: readonly string[], userLevel: readonly string[]): string[] {
     const keep = new Set(userLevel);
     const canonicalParent = path.resolve(skillsRoot);
     const curatedParent = path.resolve(skillsRoot, ".curated");
-    return readdirSync(userSkills)
-        .filter((name) => !keep.has(name))
-        .map((name) => path.join(userSkills, name))
-        .filter((filePath) => {
-            if (!isSymlink(filePath)) return false;
-            const targetParent = path.dirname(path.resolve(path.dirname(filePath), readlinkSync(filePath)));
-            return targetParent === canonicalParent || targetParent === curatedParent;
-        });
+    return userSkills.flatMap((userSkillsDirectory) => {
+        if (!doesFileExist(userSkillsDirectory)) return [];
+        return readdirSync(userSkillsDirectory)
+            .filter((name) => !keep.has(name))
+            .map((name) => path.join(userSkillsDirectory, name))
+            .filter((filePath) => {
+                if (!isSymlink(filePath)) return false;
+                const targetParent = path.dirname(path.resolve(path.dirname(filePath), readlinkSync(filePath)));
+                return targetParent === canonicalParent || targetParent === curatedParent;
+            });
+    });
 }
 
 /**
@@ -649,16 +643,14 @@ Whether the runtime has this skill installed from this canonical source, and
 when that install was written; null when it is not installed from it.
 
 A skill is not projected into the runtime the way a command is: the
-installer links the canonical source into the user's skills directory, so
+installer links the canonical source into the user's skill directories, so
 the runtime reads the canonical source itself rather than a copy of it.
-That makes the link the runtime's observation of the skill -- when the link
-holds this source, the runtime is running exactly this canonical source,
-and when it does not, the runtime's skill is something else or is not
-installed at all.
 
-A repository-scoped skill is the exception: RuleSync generates it into the
-repository's own `.agents/skills` as a copy with rewritten frontmatter, so it
-is installed from this source when that copy carries the canonical body.
+For a user-level skill, the Control API reports it installed only when every
+directory returned by `userSkillDirectories()` has a matching canonical link.
+A partial install cannot hide a missing client projection. A
+repository-scoped skill is observed from RuleSync's generated copy in the
+repository's own `.agents/skills` when that copy carries the canonical body.
 
 The layout of the skills directories is this module's to answer, so the
 Control API asks it rather than repeating the paths.
@@ -668,11 +660,16 @@ export function installedSkillMatch(arguments_: {
     readonly home: string;
     readonly name: string;
 }): { readonly writtenAt: string } | null {
-    const canonical = resolveUserLevelSkillSource(path.join(arguments_.repositoryRoot, ".rulesync", "skills"), arguments_.name);
-    const link = path.join(arguments_.home, ".agents", "skills", arguments_.name);
-    // The install's write time is when the link or the generated copy was laid
-    // down: the link's own time, not its target's.
-    if (doesSkillLinkMatch(canonical, link)) return writtenAt(() => lstatSync(link).mtime);
+    const skillsRoot = path.join(arguments_.repositoryRoot, ".rulesync", "skills");
+    const canonical = resolveUserLevelSkillSource(skillsRoot, arguments_.name);
+    const userLevel = userLevelSkills(skillsRoot).includes(arguments_.name);
+    const userLinks = userSkillDirectories(arguments_.home).map((directory) => path.join(directory, arguments_.name));
+    // The install's write time is when the links or generated copy were laid
+    // down: the first matching link's own time, not its target's.
+    if (userLevel) {
+        if (!userLinks.every((link) => doesSkillLinkMatch(canonical, link))) return null;
+        return writtenAt(() => lstatSync(userLinks[0]!).mtime);
+    }
     const copy = path.join(arguments_.repositoryRoot, ".agents", "skills", arguments_.name);
     if (doesSkillBodyMatch(canonical, copy)) return writtenAt(() => statSync(path.join(copy, "SKILL.md")).mtime);
     return null;
@@ -1192,7 +1189,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
     const hooks = path.join(options.codexHome, "hooks"),
         rules = path.join(options.codexHome, "rules"),
         prompts = path.join(options.codexHome, "prompts"),
-        userSkills = path.join(options.home, ".agents", "skills"),
+        userSkills = userSkillDirectories(options.home),
         skillsRoot = path.join(options.repositoryRoot, ".rulesync", "skills");
     const launchd = new LaunchdClient();
     bootoutObsoleteLaunchLabels(launchd);
@@ -1264,7 +1261,9 @@ export function materializeInstallation(options: MaterializeOptions): void {
         autodevHome,
         environment: consumerEnvironment
     });
-    approveCommandCatalogue(options, [options.codexHome, autodevHome]);
+    // The catalogue goes live at activation, beside the service restart
+    // (`command-catalogue-install.ts`); an invalid one fails the install here.
+    readCheckoutCommandCatalogue(options.repositoryRoot);
     // The MiniMax Code provider and the model-API providers MiniMax Code hosts
     // run against profiles in the AutoDev home, wherever that home is, so the
     // profiles are materialized either way. The operator's standalone profile

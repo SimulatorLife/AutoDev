@@ -38,8 +38,8 @@ import {
     PLAYTEST_PLAYER_FOCUS_OUTCOMES,
     type PlaytestPlayerDebriefV1
 } from "./player-debrief.ts";
-import { playtestEvidenceLocatorSchema } from "./protocol.ts";
-import type { PlaytestArtifactReference } from "./protocol-types.ts";
+import { playtestEvidenceLocatorSchema } from "./evidence-locator.ts";
+import type { PlaytestArtifactReference } from "./evidence-locator.ts";
 import {
     type PlaytestNumericResult,
     type PlaytestProvenance,

@@ -24,8 +24,8 @@ import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-e
 import { playtestEpisodeSchema, playtestNumericResultSchema, playtestProvenanceSchema } from "../playtesting/episode-schema.ts";
 import { PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "../playtesting/finding-identity.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
-import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
-import type { PlaytestArtifactReference } from "../playtesting/protocol-types.ts";
+import { playtestEvidenceLocatorSchema } from "../playtesting/evidence-locator.ts";
+import type { PlaytestArtifactReference } from "../playtesting/evidence-locator.ts";
 import {
     PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     type PlaytestComparison,
