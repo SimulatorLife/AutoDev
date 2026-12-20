@@ -26,6 +26,7 @@ export function fixtureTaskLookup(taskId: string | null): DelegatedTaskLookup {
             endedAt: "2026-12-03T12:01:00.000Z",
             durationMs: 60_000,
             sharedWorker: false,
+            failureKind: null,
             events: [
                 { seq: 1, at: "2026-12-03T12:00:00.000Z", type: "created", status: "running" },
                 { seq: 2, at: "2026-12-03T12:01:00.000Z", type: "status_changed", status: "completed" }

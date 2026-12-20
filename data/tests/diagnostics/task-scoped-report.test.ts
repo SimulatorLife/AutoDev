@@ -162,7 +162,8 @@ const TASK_SCOPE = {
     workerSession: WORKER,
     startedAt: "2026-09-18T21:29:00.000Z",
     endedAt: "2026-09-18T21:31:00.000Z",
-    sharedWorker: true
+    sharedWorker: true,
+    failureKind: null
 };
 
 test("a task's report answers for the task's window of its worker session", async () => {

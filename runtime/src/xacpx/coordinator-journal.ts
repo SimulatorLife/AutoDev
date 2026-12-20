@@ -872,6 +872,7 @@ function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][numbe
         endedAt: end.endedAt,
         durationMs: end.durationMs,
         sharedWorker: isSharedWorker,
+        failureKind: task.status === "failed" ? (task.failureKind ?? null) : null,
         events
     };
 }

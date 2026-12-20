@@ -845,7 +845,8 @@ function diagnosticsResult(query: AutoDevelopmentDiagnosticsQuery): Record<strin
                     orchestratorMcpCalls: 0,
                     inlineMcpCalls: 0,
                     delegatedTasks: 0,
-                    tasksByStatus: {}
+                    tasksByStatus: {},
+                    failedTasksByKind: {}
                 }
             }
         };

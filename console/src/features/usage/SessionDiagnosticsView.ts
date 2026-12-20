@@ -32,6 +32,7 @@ import {
     type SessionThreadItem,
     type SessionThreadPromptOverhead,
     type SessionThreadTrace,
+    type TaskFailureKind,
     TOOL_FAILURE_CATEGORIES,
     type ToolFailureCategory,
     type UsageCustomRange,
@@ -563,6 +564,17 @@ is never shown the same fact twice under two labels. A task-scoped page
 always has the task's record: the route resolves the task before it
 renders, so the panel is what states the scope.
 */
+/**
+Why a delegated task failed, as the coordinator classified it.
+*/
+const TASK_FAILURE_KIND_LABELS: Readonly<Record<TaskFailureKind, string>> = {
+    startup: "executor never started",
+    cleanup: "cleanup unverified",
+    turn: "turn did not finish",
+    cancelled: "cancelled",
+    generation_lost: "Router generation lost"
+};
+
 function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnosticsViewState): React.JSX.Element {
     const sessionHrefFor = (sessionId: string): string => usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });
     const goalValue = task.goalId
@@ -584,7 +596,9 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
     );
     const endedValue = task.endedAt === null ? NOT_OBSERVED_VALUE : React.createElement(InstantDisplay, { value: task.endedAt, label: "Ended" });
     const durationValue = task.durationMs === null ? NOT_OBSERVED_VALUE : formatDurationMs(task.durationMs);
-    const statusValue = task.status.replaceAll("_", " ");
+    const statusValue = task.failureKind
+        ? `${task.status.replaceAll("_", " ")} (${TASK_FAILURE_KIND_LABELS[task.failureKind]})`
+        : task.status.replaceAll("_", " ");
     const eventsValue = String(task.events.length);
     const startedValue = React.createElement(InstantDisplay, { value: task.createdAt, label: "Started" });
     // The role is a named agent with its own page, and the workspace is a

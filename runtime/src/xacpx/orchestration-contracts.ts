@@ -13,6 +13,7 @@ them, so a producer that violates the contract fails at the persistence
 boundary instead of silently writing an unreadable journal.
 */
 
+import { TASK_FAILURE_KINDS, type TaskFailureKind } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { xacpxTaskProvenanceSchema } from "../shared/execution-context.ts";
@@ -49,8 +50,8 @@ was left uncertain and from one that was cancelled.
 - `generation_lost`: the Router generation that owned the task was lost;
   the outcome is uncertain and was not replayed.
 */
-const xacpxTaskFailureKindSchema = z.enum(["startup", "cleanup", "turn", "cancelled", "generation_lost"]);
-export type XacpxTaskFailureKind = z.infer<typeof xacpxTaskFailureKindSchema>;
+const xacpxTaskFailureKindSchema = z.enum(TASK_FAILURE_KINDS);
+export type XacpxTaskFailureKind = TaskFailureKind;
 
 const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
 

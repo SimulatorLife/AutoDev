@@ -127,14 +127,16 @@ function delegationFixture(): DelegationFixture {
     ];
     writeFileSync(rollout, `${lines.join("\n")}\n`);
 
-    // The coordinator holds the explorer and validator tasks; the implementer
+    // The coordinator holds the explorer and validator tasks, and classified
+    // the validator's failure as a startup failure; the implementer
     // task's record is not retained, so its state comes from the rollout.
     // The coordinator also holds a task another session delegated.
     const name = createHash("sha256").update(COORDINATOR).digest("hex");
     const journal = path.join(home, "run", "xacpx-coordinators", name);
     mkdirSync(journal, { recursive: true, mode: 0o700 });
-    const record = (taskId: string, role: string, status: string, workerSession: string) => ({
+    const record = (taskId: string, role: string, status: string, workerSession: string, failureKind?: string) => ({
         taskId,
+        ...(failureKind && { failureKind }),
         coordinatorSession: COORDINATOR,
         workerSession,
         workspace: "/tmp/repo",
@@ -152,7 +154,7 @@ function delegationFixture(): DelegationFixture {
             workspaceRoot: "/tmp/repo",
             tasks: [
                 record("task-explorer-001", "explorer", "completed", "child-explorer-0001"),
-                record("task-validator-002", "validator", "completed", "child-validator-0002"),
+                record("task-validator-002", "validator", "failed", "child-validator-0002", "startup"),
                 record("task-other-session-009", "explorer", "running", "child-explorer-0009")
             ],
             groups: [],
@@ -220,9 +222,33 @@ test("a session report counts delegations and joins the coordinator's task recor
             orchestratorMcpCalls: 7,
             inlineMcpCalls: 2,
             tasks: [
-                { id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" },
-                { id: "task-validator-002", kind: "task", role: "validator", status: "completed", terminal: true, statusSource: "coordinator" },
-                { id: "task-implementer-003", kind: "task", role: "implementer", status: "failed", terminal: true, statusSource: "rollout" }
+                {
+                    id: "task-explorer-001",
+                    kind: "task",
+                    role: "explorer",
+                    status: "completed",
+                    terminal: true,
+                    statusSource: "coordinator",
+                    failureKind: null
+                },
+                {
+                    id: "task-validator-002",
+                    kind: "task",
+                    role: "validator",
+                    status: "failed",
+                    terminal: true,
+                    statusSource: "coordinator",
+                    failureKind: "startup"
+                },
+                {
+                    id: "task-implementer-003",
+                    kind: "task",
+                    role: "implementer",
+                    status: "failed",
+                    terminal: true,
+                    statusSource: "rollout",
+                    failureKind: null
+                }
             ]
         });
         // The coordinator handle names no session, so its other session's task
@@ -270,7 +296,7 @@ test("the fleet scan carries each session's delegation and the fleet's totals", 
             row?.delegation.tasks.map((task) => [task.id, task.status, task.statusSource]),
             [
                 ["task-explorer-001", "completed", "coordinator"],
-                ["task-validator-002", "completed", "coordinator"],
+                ["task-validator-002", "failed", "coordinator"],
                 ["task-implementer-003", "failed", "rollout"]
             ]
         );
@@ -282,7 +308,9 @@ test("the fleet scan carries each session's delegation and the fleet's totals", 
             orchestratorMcpCalls: 7,
             inlineMcpCalls: 2,
             delegatedTasks: 3,
-            tasksByStatus: { completed: 2, failed: 1 }
+            tasksByStatus: { completed: 1, failed: 2 },
+            // The implementer's failure has no coordinator record to classify it.
+            failedTasksByKind: { startup: 1, unknown: 1 }
         });
     } finally {
         fixture.cleanup();

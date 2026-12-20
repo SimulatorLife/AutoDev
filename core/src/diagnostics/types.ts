@@ -21,6 +21,7 @@ import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
 import { type SessionChangeAttributionReport, sessionChangeAttributionReportSchema } from "./change-attribution.ts";
 import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
+import { TASK_FAILURE_KINDS, type TaskFailureKind } from "./task-diagnostics.ts";
 
 /**
 The Codex `model_provider` id of AutoDev's router. A Codex root no longer
@@ -505,6 +506,10 @@ export interface SessionDelegationTask {
   */
     readonly terminal: boolean;
     readonly statusSource: "coordinator" | "rollout";
+    /**
+  Why a failed task failed, from its coordinator record; `null` otherwise.
+  */
+    readonly failureKind: TaskFailureKind | null;
 }
 
 /**
@@ -657,6 +662,7 @@ export interface SessionDelegatedTaskEvidence {
     readonly provenanceRecorded?: boolean;
     readonly allocationUnavailable?: boolean;
     readonly allocationLimited?: boolean;
+    readonly failureKind?: TaskFailureKind;
 }
 
 /**
@@ -870,6 +876,11 @@ export interface FleetDelegationTotals {
     readonly inlineMcpCalls: number;
     readonly delegatedTasks: number;
     readonly tasksByStatus: Readonly<Record<string, number>>;
+    /**
+  Failed tasks by their failure kind; `unknown` counts a failure no
+  coordinator record classified.
+  */
+    readonly failedTasksByKind: Readonly<Record<string, number>>;
 }
 
 /**
@@ -1146,7 +1157,8 @@ const sessionDelegationTaskSchema = z.object({
     role: nullableStringSchema,
     status: nullableStringSchema,
     terminal: z.boolean(),
-    statusSource: z.enum(["coordinator", "rollout"])
+    statusSource: z.enum(["coordinator", "rollout"]),
+    failureKind: z.enum(TASK_FAILURE_KINDS).nullable()
 });
 
 const sessionDelegationSummarySchema = z
@@ -1428,7 +1440,8 @@ const sessionDelegatedTaskEvidenceSchema = z.object({
     goalId: nullableStringSchema,
     provenanceRecorded: z.boolean().optional(),
     allocationUnavailable: z.boolean().optional(),
-    allocationLimited: z.boolean().optional()
+    allocationLimited: z.boolean().optional(),
+    failureKind: z.enum(TASK_FAILURE_KINDS).optional()
 });
 
 const sessionPeerRequestEvidenceSchema = z.object({
@@ -1614,7 +1627,8 @@ const fleetDelegationTotalsSchema = z.object({
     orchestratorMcpCalls: countSchema,
     inlineMcpCalls: countSchema,
     delegatedTasks: countSchema,
-    tasksByStatus: countMapSchema
+    tasksByStatus: countMapSchema,
+    failedTasksByKind: countMapSchema
 });
 
 const fleetScanTotalsSchema = z.object({

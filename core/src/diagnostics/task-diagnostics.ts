@@ -31,6 +31,16 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 /**
 The states a task cannot leave.
 */
+/**
+Why a delegated task failed: its executor never started (`startup`), its
+cleanup could not be verified (`cleanup`), the turn ran and did not finish
+(`turn`), it was cancelled, or its Router generation was lost. A fixed label,
+never provider text.
+*/
+export const TASK_FAILURE_KINDS = ["startup", "cleanup", "turn", "cancelled", "generation_lost"] as const;
+
+export type TaskFailureKind = (typeof TASK_FAILURE_KINDS)[number];
+
 export const TERMINAL_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["completed", "failed", "cancelled"]);
 
 /**
@@ -92,6 +102,11 @@ export interface DelegatedTaskEvidence {
   be scoped to the task's window rather than read as the whole session.
   */
     readonly sharedWorker: boolean;
+    /**
+  Why the task failed, as the coordinator classified it. `null` for a task
+  that has not failed or whose record predates the classification.
+  */
+    readonly failureKind: TaskFailureKind | null;
     readonly events: readonly TaskLifecycleEvent[];
 }
 
@@ -131,6 +146,7 @@ export const delegatedTaskSchema = z
         endedAt: z.string().datetime().nullable(),
         durationMs: z.number().int().nonnegative().nullable(),
         sharedWorker: z.boolean(),
+        failureKind: z.enum(TASK_FAILURE_KINDS).nullable(),
         events: z.array(taskLifecycleEventSchema)
     })
     .strict();

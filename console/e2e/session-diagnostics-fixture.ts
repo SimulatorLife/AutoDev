@@ -109,7 +109,17 @@ export function sessionDiagnosticsReport(): Record<string, unknown> {
             taskWatchCalls: 2,
             orchestratorMcpCalls: 3,
             inlineMcpCalls: 0,
-            tasks: [{ id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }]
+            tasks: [
+                {
+                    id: "task-explorer-001",
+                    kind: "task",
+                    role: "explorer",
+                    status: "completed",
+                    terminal: true,
+                    statusSource: "coordinator",
+                    failureKind: null
+                }
+            ]
         },
         threads: [
             {
@@ -438,7 +448,15 @@ export function fleetScanResponse(): Record<string, unknown> {
                     orchestratorMcpCalls: 3,
                     inlineMcpCalls: 0,
                     tasks: [
-                        { id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }
+                        {
+                            id: "task-explorer-001",
+                            kind: "task",
+                            role: "explorer",
+                            status: "completed",
+                            terminal: true,
+                            statusSource: "coordinator",
+                            failureKind: null
+                        }
                     ]
                 }
             }
@@ -463,7 +481,8 @@ export function fleetScanResponse(): Record<string, unknown> {
                 orchestratorMcpCalls: 3,
                 inlineMcpCalls: 0,
                 delegatedTasks: 1,
-                tasksByStatus: { completed: 1 }
+                tasksByStatus: { completed: 1 },
+                failedTasksByKind: {}
             }
         }
     };

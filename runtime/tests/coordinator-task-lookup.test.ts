@@ -35,7 +35,12 @@ function fixture(): Fixture {
     };
 }
 
-function saveJournal(f: Fixture, session: string, taskIds: readonly string[]): void {
+function saveJournal(
+    f: Fixture,
+    session: string,
+    taskIds: readonly string[],
+    outcome?: { readonly status: "failed"; readonly failureKind: "startup" }
+): void {
     const journal = openXacpxCoordinatorJournal(f.root, session, f.workspace);
     try {
         journal.save({
@@ -56,7 +61,7 @@ function saveJournal(f: Fixture, session: string, taskIds: readonly string[]): v
                 targetAgent: "codex",
                 role: "worker",
                 task: "PRIVATE PROMPT",
-                status: "running" as const,
+                ...(outcome ?? { status: "running" as const }),
                 summary: "PRIVATE SUMMARY",
                 resultText: "PRIVATE OUTPUT",
                 createdAt: "2026-12-01T00:00:00.000Z",
@@ -118,6 +123,7 @@ test("task lookup resolves a unique retained task, exposing its lineage and life
                 // worker session, so the session's evidence is not this task's
                 // evidence on its own.
                 sharedWorker: true,
+                failureKind: null,
                 events: []
             }
         });
@@ -230,6 +236,23 @@ test("task lookup route validates the identifier shape and method", async () => 
         }
         assert.equal((await route(f.codexHome, `taskId=${TASK}`, "POST")).statusCode, 405);
         assert.deepEqual(responseBody(await route(f.codexHome, `taskId=${TASK}`))?.data, { status: "unresolved" });
+    } finally {
+        f.cleanup();
+    }
+});
+
+test("task lookup reports why a retained task failed as its fixed failure kind, never its provider text", async () => {
+    const f = fixture();
+    try {
+        saveJournal(f, "coord-a", [TASK], { status: "failed", failureKind: "startup" });
+        const result = lookupCoordinatorTask(f.root, TASK);
+        assert.equal(result.status, "resolved");
+        const task = delegatedTaskLookupSchema.parse(result);
+        assert.equal(task.status === "resolved" && task.task.failureKind, "startup");
+        const response = await route(f.codexHome, `taskId=${TASK}`);
+        assert.equal(response.statusCode, 200);
+        assert.match(response.body, /"failureKind":"startup"/u);
+        assert.doesNotMatch(response.body, /PRIVATE/u);
     } finally {
         f.cleanup();
     }

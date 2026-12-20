@@ -53,6 +53,7 @@ import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.
 import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
+import { delegatedFailureKind } from "../src/xacpx/task-failure-kind.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -3735,4 +3736,49 @@ test("XACPX ACP turns update providerTelemetry, reset failure streaks, and prese
         COOLDOWNS.clear(targetProvider);
         Object.assign(providerState(targetProvider), savedState);
     }
+});
+
+test("a managed executor bind that fails is a startup failure: no executor launches and the admission settles", async () => {
+    const policy = seedTestDiscoveredModels(
+        new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, { environment: {} })
+    );
+    for (const provider of policy.providerIds()) policy.setProviderEnabled(provider, provider === "claude");
+    policy.setProviderAssignment("claude", "subagent", { priority: 1, model: "claude-opus-5-5" });
+    COOLDOWNS.clear("claude");
+    const released: boolean[] = [];
+    policy.setManagedTurnAdmission({
+        hasEligibleRoleCapacity: async () => true,
+        acquire: async () => null,
+        bindExecutor: async () => {
+            throw new Error('Shared state RPC "bind_managed_executor" timed out');
+        },
+        release: async (_id, isSettled) => {
+            released.push(isSettled);
+        }
+    });
+    let launches = 0;
+    const manager = new XacpxSessionManager({
+        policy,
+        acpTransportFactory: async () => {
+            launches += 1;
+            throw new Error("an unbound executor must never launch");
+        }
+    });
+    await assert.rejects(
+        manager.executeTurn({
+            sessionId: "sess-bind-timeout",
+            role: "explorer",
+            cwd: REPO_ROOT,
+            systemPrompt: "Explorer prompt",
+            promptOrTask: "work"
+        }),
+        (failure: unknown) => {
+            assert.equal(delegatedFailureKind(failure), "startup");
+            assert.match(String((failure as Error).cause), /bind_managed_executor/u);
+            return true;
+        }
+    );
+    assert.equal(launches, 0);
+    assert.deepEqual(released, [true], "nothing ran, so the admission is released as settled");
+    await manager.closeAllSessions();
 });

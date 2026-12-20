@@ -24,6 +24,7 @@ import {
     AllocationAttemptRejected,
     type Candidate,
     type ExcludedCandidates,
+    type ManagedExecutorBinding,
     ManagedTurnAdmissionDenied,
     type ManagedTurnLease,
     NO_EXCLUDED_CANDIDATES,
@@ -80,7 +81,13 @@ import {
 import { delegatedWorkspaceRoot, validateDelegatedRole, validateDelegatedWorkspace } from "./acp-permissions.ts";
 import { closeLiveAcpSession, connectLiveAcpSession, defaultAcpTransportFactory, disposeAcpClient } from "./acp-session-connect.ts";
 import type { AcpCompactionUpdate } from "./compaction.ts";
-import { ACP_EXECUTOR_SETTLED, appendExecutorDiagnostic, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
+import {
+    ACP_EXECUTOR_SETTLED,
+    appendExecutorDiagnostic,
+    type ExecutorAttribution,
+    ExecutorStartFailure,
+    type ExecutorTicket
+} from "./executor-supervisor.ts";
 import {
     buildOpencliDispatchPlan,
     executeOpencliAdmittedTurn,
@@ -568,7 +575,14 @@ export class XacpxSessionManager {
         if (existing && !existing.executorId && lease.bindExecutor) {
             throw new Error("Persistent ACP executor has no managed settlement identity.");
         }
-        const binding = await lease.bindExecutor?.(existing?.executorId);
+        let binding: ManagedExecutorBinding | undefined;
+        try {
+            binding = await lease.bindExecutor?.(existing?.executorId);
+        } catch (error) {
+            // No executor runs before its settlement identity is bound, so a
+            // failed bind is a turn that never started.
+            throw new ExecutorStartFailure("Managed executor binding failed before the executor started.", { cause: error });
+        }
         if (existing) return existing;
 
         this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");

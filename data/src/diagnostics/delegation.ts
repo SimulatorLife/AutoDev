@@ -210,7 +210,8 @@ function delegationTask(
             role: task.role,
             status: task.status,
             terminal: isTerminalStatus("task", task.status),
-            statusSource: "coordinator"
+            statusSource: "coordinator",
+            failureKind: task.failureKind ?? null
         };
     }
     const peer = records.peers.get(id);
@@ -221,7 +222,8 @@ function delegationTask(
             role: peer.targetAlias,
             status: peer.status,
             terminal: isTerminalStatus("peer", peer.status),
-            statusSource: "coordinator"
+            statusSource: "coordinator",
+            failureKind: null
         };
     }
     if (!observed) return null;
@@ -231,7 +233,8 @@ function delegationTask(
         role: observed.role,
         status: observed.status,
         terminal: isTerminalStatus(observed.kind, observed.status),
-        statusSource: "rollout"
+        statusSource: "rollout",
+        failureKind: null
     };
 }
 

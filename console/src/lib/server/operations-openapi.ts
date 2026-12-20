@@ -10460,6 +10460,10 @@ export interface operations {
                                 provenanceRecorded?: boolean;
                                 allocationUnavailable?: boolean;
                                 allocationLimited?: boolean;
+                                /**
+                                @enum {string}
+                                */
+                                failureKind?: "startup" | "cleanup" | "turn" | "cancelled" | "generation_lost";
                             }[];
                             peerRequests?: {
                                 requestId: string;
@@ -10740,6 +10744,7 @@ export interface operations {
                                     @enum {string}
                                     */
                                     statusSource: "coordinator" | "rollout";
+                                    failureKind: ("startup" | "cleanup" | "turn" | "cancelled" | "generation_lost") | null;
                                 }[];
                             };
                             threads: {
@@ -11376,6 +11381,7 @@ export interface operations {
                                         @enum {string}
                                         */
                                         statusSource: "coordinator" | "rollout";
+                                        failureKind: ("startup" | "cleanup" | "turn" | "cancelled" | "generation_lost") | null;
                                     }[];
                                 };
                             }[];
@@ -11428,6 +11434,9 @@ export interface operations {
                                     inlineMcpCalls: number;
                                     delegatedTasks: number;
                                     tasksByStatus: {
+                                        [key: string]: number;
+                                    };
+                                    failedTasksByKind: {
                                         [key: string]: number;
                                     };
                                 };
@@ -11846,6 +11855,7 @@ export interface operations {
                                       endedAt: string | null;
                                       durationMs: number | null;
                                       sharedWorker: boolean;
+                                      failureKind: ("startup" | "cleanup" | "turn" | "cancelled" | "generation_lost") | null;
                                       events: {
                                           seq: number;
                                           /**

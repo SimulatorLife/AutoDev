@@ -31,7 +31,9 @@ import {
     type SessionLinkedGoalEvidence,
     type SessionLinkedGoalsStatus,
     type SessionLinkedGoalVerificationChecks,
-    type SessionPeerRequestEvidence
+    type SessionPeerRequestEvidence,
+    TASK_FAILURE_KINDS,
+    type TaskFailureKind
 } from "@simulatorlife/autodev-core";
 
 import { chatgptDigestFromNativeSessionId } from "./chatgpt-bindings.ts";
@@ -102,6 +104,10 @@ interface ParsedCheckpoint {
     readonly peers: readonly (SessionPeerRequestEvidence & { readonly provenanceConversation: string | null })[];
 }
 
+function isTaskFailureKind(value: unknown): value is TaskFailureKind {
+    return (TASK_FAILURE_KINDS as readonly unknown[]).includes(value);
+}
+
 function parseCheckpointTask(
     item: unknown,
     coordinatorSession: string,
@@ -130,6 +136,7 @@ function parseCheckpointTask(
         ...(isRecord(item.provenance) && { provenanceRecorded: true }),
         ...(item.allocationUnavailable === true && { allocationUnavailable: true }),
         ...(item.allocationLimited === true && { allocationLimited: true }),
+        ...(status === "failed" && isTaskFailureKind(item.failureKind) && { failureKind: item.failureKind }),
         provenanceConversation: provenance.conversation
     };
 }

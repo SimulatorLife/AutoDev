@@ -94,7 +94,17 @@ function report(): SessionDiagnosticsReport {
             taskWatchCalls: 2,
             orchestratorMcpCalls: 4,
             inlineMcpCalls: 1,
-            tasks: [{ id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }]
+            tasks: [
+                {
+                    id: "task-explorer-001",
+                    kind: "task",
+                    role: "explorer",
+                    status: "completed",
+                    terminal: true,
+                    statusSource: "coordinator",
+                    failureKind: null
+                }
+            ]
         },
         threads: [
             {
@@ -301,7 +311,8 @@ function fleetTotals(): FleetScanTotals {
             orchestratorMcpCalls: 4,
             inlineMcpCalls: 1,
             delegatedTasks: 1,
-            tasksByStatus: { completed: 1 }
+            tasksByStatus: { completed: 1 },
+            failedTasksByKind: {}
         }
     };
 }
@@ -340,7 +351,15 @@ function fleetScan(): SessionFleetScanResponse {
                     orchestratorMcpCalls: 4,
                     inlineMcpCalls: 1,
                     tasks: [
-                        { id: "task-explorer-001", kind: "task", role: "explorer", status: "completed", terminal: true, statusSource: "coordinator" }
+                        {
+                            id: "task-explorer-001",
+                            kind: "task",
+                            role: "explorer",
+                            status: "completed",
+                            terminal: true,
+                            statusSource: "coordinator",
+                            failureKind: null
+                        }
                     ]
                 }
             }

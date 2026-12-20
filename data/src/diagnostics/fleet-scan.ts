@@ -162,7 +162,7 @@ covers adds nothing: its delegation is unknown, not absent.
 */
 function accumulateFleetDelegation(
     totals: Mutable<FleetDelegationTotals>,
-    tasksByStatus: Record<string, number>,
+    counts: { readonly tasksByStatus: Record<string, number>; readonly failedTasksByKind: Record<string, number> },
     delegation: SessionDelegationSummary
 ): void {
     if (delegation.coverage !== "observed") return;
@@ -175,7 +175,10 @@ function accumulateFleetDelegation(
     totals.delegatedTasks += delegation.tasks.length;
     for (const task of delegation.tasks) {
         const status = task.status ?? "unknown";
-        tasksByStatus[status] = (tasksByStatus[status] ?? 0) + 1;
+        counts.tasksByStatus[status] = (counts.tasksByStatus[status] ?? 0) + 1;
+        if (status !== "failed") continue;
+        const kind = task.failureKind ?? "unknown";
+        counts.failedTasksByKind[kind] = (counts.failedTasksByKind[kind] ?? 0) + 1;
     }
 }
 
@@ -235,9 +238,10 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
         orchestratorMcpCalls: 0,
         inlineMcpCalls: 0,
         delegatedTasks: 0,
-        tasksByStatus: {}
+        tasksByStatus: {},
+        failedTasksByKind: {}
     };
-    const tasksByStatus: Record<string, number> = {};
+    const taskCounts = { tasksByStatus: {} as Record<string, number>, failedTasksByKind: {} as Record<string, number> };
     const sessionRows: FleetSessionRow[] = [];
 
     for (const session of recent) {
@@ -245,7 +249,7 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
         const rootTrace = traces.find((trace) => trace.parentId === null);
         const joined = coordinatorDelegations(observedDelegationIds(traces));
         const delegation = summarizeDelegation(traces, coordinatorDelegationRecords(joined.delegatedTasks, joined.peerRequests));
-        accumulateFleetDelegation(delegationTotals, tasksByStatus, delegation);
+        accumulateFleetDelegation(delegationTotals, taskCounts, delegation);
         const accumulator: SessionFleetAccumulator = {
             failureCounts: new Map(),
             row: {
@@ -310,7 +314,7 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
             .sort((a, b) => b[1] - a[1])
             .slice(0, REASON_LIMIT)
             .map(([key, count]) => ({ key, count })),
-        delegation: { ...delegationTotals, tasksByStatus }
+        delegation: { ...delegationTotals, ...taskCounts }
     };
 
     const recentSessions = mergeNativeRecentSessions(recent, options.limit, options.routerLog, options.codexHome);
