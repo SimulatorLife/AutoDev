@@ -30,6 +30,11 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Setup AutoDev runtime dependencies
+        uses: ./.github/actions/setup-autodev-source
+        with:
+          filter: "@simulatorlife/autodev-runtime..."
+
       - name: Collect and publish metrics
         uses: actions/github-script@v8
         env:

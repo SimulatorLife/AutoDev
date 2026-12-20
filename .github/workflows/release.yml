@@ -42,8 +42,6 @@ jobs:
               uses: actions/setup-node@v6
               with:
                   node-version-file: .node-version
-                  cache: pnpm
-                  cache-dependency-path: pnpm-lock.yaml
 
             - name: Confirm release eligibility and recover interrupted publication
               id: release-gate

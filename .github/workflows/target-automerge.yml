@@ -38,6 +38,9 @@ jobs:
       - name: Checkout AutoDev policy
         uses: actions/checkout@v6
 
+      - name: Setup AutoDev source dependencies
+        uses: ./.github/actions/setup-autodev-source
+
       - name: Plan target PRs
         id: plan
         uses: actions/github-script@v8

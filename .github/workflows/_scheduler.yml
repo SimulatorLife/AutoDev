@@ -20,6 +20,9 @@ jobs:
       - name: Checkout AutoDev policy
         uses: actions/checkout@v6
 
+      - name: Setup AutoDev source dependencies
+        uses: ./.github/actions/setup-autodev-source
+
       - name: Load scheduling policy and Workspace registry
         id: cfg
         shell: bash

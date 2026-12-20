@@ -74,13 +74,11 @@ jobs:
           path: .autodev
           fetch-depth: 1
 
-      # The catalog owner is TypeScript, so the Node that runs it has to be
-      # able to strip types. The runner's default Node is not a promise; the
-      # repository's own .node-version is.
-      - name: Setup AutoDev Node
-        uses: actions/setup-node@v6
+      # Install the catalog owner's package dependency closure before using its CLI.
+      - name: Setup AutoDev source dependencies
+        uses: ./.autodev/.github/actions/setup-autodev-source
         with:
-          node-version-file: .autodev/.node-version
+          working-directory: .autodev
 
       - name: Validate target workspace against canonical catalog
         shell: bash

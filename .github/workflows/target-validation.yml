@@ -40,6 +40,9 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Setup AutoDev source dependencies
+        uses: ./.github/actions/setup-autodev-source
+
       - name: Resolve current target PR head
         id: resolve
         uses: actions/github-script@v8
@@ -82,6 +85,11 @@ jobs:
         with:
           path: .autodev
           fetch-depth: 1
+
+      - name: Setup AutoDev source dependencies
+        uses: ./.autodev/.github/actions/setup-autodev-source
+        with:
+          working-directory: .autodev
 
       - name: Stage target validation profile
         id: profile

@@ -34,6 +34,9 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Setup AutoDev source dependencies
+        uses: ./.github/actions/setup-autodev-source
+
       - name: Close empty stale target PRs
         uses: actions/github-script@v8
         env:

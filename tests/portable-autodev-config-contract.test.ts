@@ -20,7 +20,7 @@ const FIXTURE_PATH = fileURLToPath(new URL("fixtures/contracts/portable-autodev-
 const PORTABLE_PATH = fileURLToPath(new URL("../config/config.autodev.toml", import.meta.url));
 
 const EXPECTED_SCHEMA = "autodev-portable-autodev-config-v1";
-const EXPECTED_SECTIONS = Object.freeze(["otel", "analytics", "features", "skills", "shell_environment_policy", "plugins"]);
+const EXPECTED_SECTIONS = Object.freeze(["otel", "analytics", "features", "agents", "skills", "shell_environment_policy", "plugins"]);
 const EXPECTED_SKILLS = Object.freeze([
     "lsp-mcp-server",
     "ccc",
@@ -123,7 +123,7 @@ test("portable Codex subprocess policy filters credential-bearing environment na
     assert.equal(policy.filters?.["*PASSWORD*"], "exclude");
 });
 
-test("six required sections are present and shaped", async () => {
+test("required sections are present and shaped", async () => {
     const fixture = await readFixture();
     const portable = loadPortable();
 
@@ -135,7 +135,7 @@ test("six required sections are present and shaped", async () => {
         assert.deepEqual(portable[section], fixture.sectionShapes[section], `section ${section} drifted from the contract fixture`);
     }
 
-    // Exactly six top-level sections are pinned by the contract; any new
+    // Every top-level section except hooks is pinned by the contract; any new
     // section on the source must either be added to the fixture or surface
     // here as drift.
     const sourceTopLevelSections = new Set(EXPECTED_SECTIONS);
@@ -152,8 +152,10 @@ test("Codex runs on its own provider and models, with no native child agents", (
     // or base URL here would send every Codex turn to an endpoint that no
     // longer exists. Delegation runs only through the xacpx MCP, so Codex's
     // native child agents stay off.
-    for (const key of ["model", "model_provider", "model_providers", "openai_base_url", "model_catalog_json", "agents"])
+    for (const key of ["model", "model_provider", "model_providers", "openai_base_url", "model_catalog_json"])
         assert.ok(!Object.hasOwn(portable, key), `portable source declares ${key}`);
+    const agents = portable.agents as Record<string, unknown>;
+    assert.deepEqual(agents, { enabled: false }, "Codex-native child agents must stay disabled");
     const features = portable.features as Record<string, unknown>;
     assert.equal(features.multi_agent, false);
     assert.equal(features.multi_agent_v2, false);

@@ -1,0 +1,32 @@
+name: Setup AutoDev source dependencies
+description: Set up the checked-out AutoDev toolchain and install one workspace dependency closure
+inputs:
+  working-directory:
+    description: AutoDev checkout root relative to the GitHub workspace
+    required: false
+    default: .
+  filter:
+    description: pnpm workspace filter whose dependency closure the workflow uses
+    required: false
+    default: "@simulatorlife/autodev-data..."
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        package_json_file: ${{ inputs.working-directory }}/package.json
+
+    - name: Setup Node
+      uses: actions/setup-node@v6
+      with:
+        node-version-file: ${{ inputs.working-directory }}/.node-version
+        cache: pnpm
+        cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
+
+    - name: Install AutoDev workspace dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        AUTODEV_PNPM_FILTER: ${{ inputs.filter }}
+      run: pnpm install --frozen-lockfile --filter "$AUTODEV_PNPM_FILTER"

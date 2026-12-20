@@ -31,6 +31,30 @@ call included, which cannot happen while that call is still running.
 export const WORKSPACE_SCRIPT_POST_SETTLE_ACTIONS = ["service_restart"] as const;
 export type WorkspaceScriptPostSettleAction = (typeof WORKSPACE_SCRIPT_POST_SETTLE_ACTIONS)[number];
 
+/**
+The canonical commands a workspace script may implement for scoped calls:
+the operations whose scope is a set of files the tool itself accepts.
+*/
+export const WORKSPACE_SCOPABLE_COMMANDS = ["test", "lint", "lint_fix", "format_check", "format_fix"] as const;
+export type WorkspaceScopableCommand = (typeof WORKSPACE_SCOPABLE_COMMANDS)[number];
+
+/**
+A script that runs one canonical command on the files a call selects. A
+generic profile cannot scope a repository's own checks: it does not know the
+tool behind `pnpm test`, and arguments forwarded through a script that chains
+several tools reach only the last one (or, behind a literal `--`, none: Vitest
+then ignores the filter and runs the whole suite). A script the repository
+declares for the purpose names a tool that takes the selected files as
+trailing arguments; `testNamePatternOption` is that tool's `--name=` option
+for a test-name filter.
+*/
+export interface WorkspaceScriptScope {
+    readonly command: WorkspaceScopableCommand;
+    readonly testNamePatternOption: string | null;
+}
+
+const TEST_NAME_PATTERN_OPTION_PATTERN = /^--[a-z][a-z0-9-]{0,63}=$/u;
+
 export const MAX_WORKSPACE_SCRIPTS = 16;
 export const MAX_WORKSPACE_SCRIPT_TIMEOUT_MS = 900_000;
 const MAX_SCRIPT_ARGS = 32;
@@ -59,6 +83,7 @@ export interface WorkspaceScriptEntry {
     readonly hostWriteRoots: readonly string[];
     readonly postSettle: WorkspaceScriptPostSettleAction | null;
     readonly timeoutMs: number | null;
+    readonly scope: WorkspaceScriptScope | null;
 }
 
 export interface WorkspaceCommandsSection {
@@ -112,12 +137,29 @@ function parseFixedArguments(value: unknown, name: string): readonly string[] {
     return value as readonly string[];
 }
 
+function parseScriptScope(value: unknown, name: string): WorkspaceScriptScope {
+    if (!isRecord(value)) throw new TypeError(`${name}.scope must be an object.`);
+    assertOnlyKeys(value, ["command", "testNamePatternOption"], `${name}.scope`);
+    const command = value.command;
+    if (typeof command !== "string" || !(WORKSPACE_SCOPABLE_COMMANDS as readonly string[]).includes(command)) {
+        throw new TypeError(`${name}.scope.command must be one of ${WORKSPACE_SCOPABLE_COMMANDS.join(", ")}.`);
+    }
+    const option = value.testNamePatternOption;
+    if (option !== undefined) {
+        if (command !== "test") throw new TypeError(`${name}.scope.testNamePatternOption is valid only for the test command.`);
+        if (typeof option !== "string" || !TEST_NAME_PATTERN_OPTION_PATTERN.test(option)) {
+            throw new TypeError(`${name}.scope.testNamePatternOption must be a "--name=" option prefix such as "--test-name-pattern=".`);
+        }
+    }
+    return { command: command as WorkspaceScopableCommand, testNamePatternOption: option ?? null };
+}
+
 /**
 Validate and normalize one declared or approved script entry.
 */
 export function parseWorkspaceScriptEntry(value: unknown, name: string): WorkspaceScriptEntry {
     if (!isRecord(value)) throw new TypeError(`${name} must be an object.`);
-    assertOnlyKeys(value, ["description", "args", "executionClass", "hostWriteRoots", "postSettle", "timeoutMs"], name);
+    assertOnlyKeys(value, ["description", "args", "executionClass", "hostWriteRoots", "postSettle", "timeoutMs", "scope"], name);
     const description = value.description;
     if (typeof description !== "string" || description.trim().length === 0 || description.length > 300 || hasControlCharacters(description)) {
         throw new TypeError(`${name}.description must be a non-empty single-line string of at most 300 characters.`);
@@ -162,13 +204,19 @@ export function parseWorkspaceScriptEntry(value: unknown, name: string): Workspa
         }
         timeoutMs = value.timeoutMs as number;
     }
+    let scope: WorkspaceScriptScope | null = null;
+    if (value.scope !== undefined) {
+        if (isHostInstall) throw new TypeError(`${name}.scope is not valid for the host_install class.`);
+        scope = parseScriptScope(value.scope, name);
+    }
     return {
         description,
         args: parseFixedArguments(value.args, name),
         executionClass: executionClass as WorkspaceScriptExecutionClass,
         hostWriteRoots,
         postSettle,
-        timeoutMs
+        timeoutMs,
+        scope
     };
 }
 
@@ -183,7 +231,13 @@ export function serializeWorkspaceScriptEntry(entry: WorkspaceScriptEntry): Reco
         executionClass: entry.executionClass,
         ...(entry.hostWriteRoots.length > 0 && { hostWriteRoots: entry.hostWriteRoots }),
         ...(entry.postSettle !== null && { postSettle: entry.postSettle }),
-        ...(entry.timeoutMs !== null && { timeoutMs: entry.timeoutMs })
+        ...(entry.timeoutMs !== null && { timeoutMs: entry.timeoutMs }),
+        ...(entry.scope !== null && {
+            scope: {
+                command: entry.scope.command,
+                ...(entry.scope.testNamePatternOption !== null && { testNamePatternOption: entry.scope.testNamePatternOption })
+            }
+        })
     };
 }
 
@@ -205,6 +259,9 @@ function parseScripts(value: unknown, name: string): Readonly<Record<string, Wor
         if (!isWorkspaceScriptName(scriptName)) throw new TypeError(`${name} key "${scriptName}" is not a valid manifest script name.`);
         scripts[scriptName] = parseWorkspaceScriptEntry(value[scriptName], `${name}.${scriptName}`);
     }
+    const scoped = Object.values(scripts).flatMap((entry) => (entry.scope ? [entry.scope.command] : []));
+    const repeated = scoped.find((command, index) => scoped.indexOf(command) !== index);
+    if (repeated !== undefined) throw new TypeError(`${name} may declare at most one script scoping ${repeated}.`);
     return scripts;
 }
 
@@ -241,6 +298,8 @@ export function areWorkspaceScriptEntriesEqual(left: WorkspaceScriptEntry, right
         left.executionClass === right.executionClass &&
         left.postSettle === right.postSettle &&
         left.timeoutMs === right.timeoutMs &&
+        left.scope?.command === right.scope?.command &&
+        left.scope?.testNamePatternOption === right.scope?.testNamePatternOption &&
         left.args.length === right.args.length &&
         left.args.every((argument, index) => argument === right.args[index]) &&
         left.hostWriteRoots.length === right.hostWriteRoots.length &&

@@ -46,7 +46,7 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 ### 1. Delivery field in the workspace catalog
 
 - `core/src/workspaces/types.ts`: add `WORKSPACE_DELIVERY_MODES` and `WorkspaceDelivery`, and add `delivery` to `WorkspaceEntry`.
-- `data/src/config/workspace-catalog.ts` (stays free of imports):
+- `data/src/config/workspace-catalog.ts` is the canonical owner. Workflows install its workspace dependency closure before importing it:
   - make the field required in `readWorkspaceEntry`;
   - accept it in the update path (`WorkspaceCatalogUpdate`, `WorkspaceCatalogField`, `changedFields`);
   - update the header doc.

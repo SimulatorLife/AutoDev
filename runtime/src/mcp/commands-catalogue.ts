@@ -199,7 +199,9 @@ One element of an argument template:
 - `{ each, prefix?, suffix? }`: one element per selected value of a selector or a
   string option (none when it is absent). Literal prefixes and suffixes stay in
   the same argument; without a `--name=` prefix the values are positional and
-  must follow an end-of-options `--`;
+  must follow an end-of-options `--`, except selected paths with the `./`
+  prefix, which no tool reads as an option (for tools such as Vitest that
+  treat everything after `--` as something other than a file filter);
 - `{ when, equals?, args, otherwise? }`: `args` when any named option or
   selector is present (a boolean is present when true; with `equals`, the
   single named enum option must have that value), else `otherwise`.
@@ -213,6 +215,7 @@ type CommandArgumentTemplate =
           readonly args: readonly CommandArgumentTemplate[];
           readonly otherwise?: readonly CommandArgumentTemplate[] | undefined;
       };
+const RELATIVE_PATH_PREFIX = "./";
 const optionPrefixPattern = /^--[a-z][a-z0-9-]{0,63}=[A-Za-z0-9_./-]{0,64}$/u;
 const argumentSuffixPattern = /^[A-Za-z0-9_.-]{1,32}$/u;
 const referenceName = z.union([parameterName, z.enum(COMMAND_SELECTOR_NAMES)]);
@@ -221,7 +224,7 @@ const argumentTemplateSchema: z.ZodType<CommandArgumentTemplate> = z.lazy(() =>
         argvElement,
         z.strictObject({
             each: referenceName,
-            prefix: z.string().regex(optionPrefixPattern).optional(),
+            prefix: z.union([z.string().regex(optionPrefixPattern), z.literal(RELATIVE_PATH_PREFIX)]).optional(),
             suffix: z.string().regex(argumentSuffixPattern).optional()
         }),
         z.strictObject({
@@ -653,6 +656,8 @@ function checkEachTemplate(
         check.issues.push({ path: where, message: `Argument expands undeclared or boolean "${template.each}"` });
     } else if (template.each === "paths" && check.selectors.paths?.toWorkspaces) {
         check.issues.push({ path: where, message: "Paths resolved to workspaces are passed as workspaces" });
+    } else if (template.prefix === RELATIVE_PATH_PREFIX && template.each !== "paths") {
+        check.issues.push({ path: where, message: `Only selected paths take the "${RELATIVE_PATH_PREFIX}" prefix` });
     } else if (!isAfterEnd && template.prefix === undefined) {
         check.issues.push({ path: where, message: "Positional values must follow an end-of-options '--'" });
     }

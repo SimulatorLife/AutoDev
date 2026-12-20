@@ -36,9 +36,10 @@ The rules are:
 Every string is normalised by trimming it, so two readers cannot disagree
 about the *value* of a workspace even when they agree about its validity.
 
-The module is deliberately free of imports beyond Node's own: the CI runs
-it straight out of a checkout of this repository, where no package is
-installed.
+This source module imports `@simulatorlife/autodev-core`; its local atomic-write
+helper also imports `write-file-atomic`. Workflows that load this file from a
+checkout use the shared AutoDev source setup action to install the exact
+workspace dependency closure before importing the catalog.
 */
 
 /**
