@@ -577,6 +577,10 @@ Still published and no longer fed: the per-skill exposure and error counts on th
 
 **Cutover remains open:** Standalone native enrollment (including `~/.minimax/mcp.json`), canonical projection reconciliation across all clients, native telemetry coverage and live parity/security tests remain required. Do not reuse the current fixed external role/workspace gateway grant as a general-purpose standalone client credential or claim complete provider isolation from endpoint validation alone. The existing direct ACP path is still transitional; removal must accompany the functioning authenticated replacement, not an unsandboxed or direct fallback in the target. No desktop integration, service restart, native profile mutation or runtime acceptance was performed.
 
+## Zero-setup Playtesting — pending
+
+The [Playtesting target](playtesting-target-state.md) is now zero-setup: the `playtester` agent discovers how to run a game from the repository's own declarations, Runtime launches it in a game-session sandbox, and the agent plays it through episode-bound, recorded browser tools. The current code still runs the earlier design: adapter-accelerated batches read the workspace `autodev.jsonc` `playtest` section through the generic stdio adapter, autonomous-visual runs attach only to an operator-approved, already-running URL and decide through Runtime-owned decision policies (Smart-direct, local OneJev), and approval is split between the workspace playtest approval and per-target visual approvals. Nothing of the zero-setup launch path, game-session tool surface or agent-driven episode exists yet. The remove/build inventory and gates Z0–Z5 are in the [implementation plan](playtesting-target-state-implementation.md#gap-remove); the tracked work item is in [TODO](TODO.md).
+
 ## Installer Node runtime selection
 
 `autodev check`, installer apply, and `install.sh --check` use the same root `engines.node` range. Apply checks it before changing host state. Managed LaunchAgents pin a verified executable, preferring the native architecture. The MCP gateway and ChatGPT tunnel verify their installed Node selection as part of drift detection.
