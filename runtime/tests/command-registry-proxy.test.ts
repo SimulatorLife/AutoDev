@@ -9,6 +9,7 @@ import {
     REGISTRY_PROXY_UPSTREAM_DEADLINE_MS,
     startRegistryProxy
 } from "../src/mcp/commands-registry-proxy.ts";
+import { requestThroughRegistryProxy } from "./support/registry-proxy-request.ts";
 
 test("registry proxy keeps the client idle timeout beyond its upstream deadline", async (t) => {
     assert.ok(REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS > REGISTRY_PROXY_UPSTREAM_DEADLINE_MS);
@@ -29,9 +30,8 @@ test("registry proxy keeps the client idle timeout beyond its upstream deadline"
     t.after(() => proxy.close());
 
     const setTimeout = t.mock.method(ServerResponse.prototype, "setTimeout");
-    const response = await fetch(`${proxy.endpoint}/pkg`);
+    const response = await requestThroughRegistryProxy(proxy.endpoint, "/pkg");
     assert.equal(response.status, 200);
-    await response.arrayBuffer();
 
     assert.deepEqual(
         setTimeout.mock.calls.map((call) => call.arguments[0]),

@@ -359,7 +359,14 @@ admission callback also checks the original directory identity, revoking
 a scope when its physical root is replaced. This closes alias-key
 duplication, not all overlapping-workspace or path-replacement races.
 Dependency installation requires an exact root HTTP IPv4-loopback registry
-endpoint. Ordinary request cancellation propagates through the native SDK
+proxy endpoint. The package manager is configured with the fixed registry
+identity `http://registry.autodev.invalid/` and reaches it through that
+endpoint as its HTTP proxy; the proxy serves only absolute-form requests
+for that identity and rewrites tarball URLs to it. pnpm keys its metadata
+cache by registry URL, so when the proxy's per-start port was the registry
+URL each start cached a full copy of every packument (55 copies, about
+13 GB, in one workspace's command cache on 2026-12-19) and none was reused.
+Ordinary request cancellation propagates through the native SDK
 request signal to the existing process abort controller.
 
 Command execution spans reuse the MCP telemetry initializer and OTLP
@@ -394,7 +401,7 @@ layout; execution under the host Seatbelt remains to be verified.
 
 The registry proxy now rewrites only package metadata's `dist.tarball`
 fields (including version records) whose URL has the exact approved
-registry origin and allowed tarball path. Other metadata is preserved.
+registry origin and allowed tarball path, to the registry identity. Other metadata is preserved.
 Caller header values are not forwarded, malformed JSON is rejected, and
 listener connections, header/request timeouts and response inactivity
 are bounded. This does not qualify the outer gateway network policy or

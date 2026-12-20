@@ -32,7 +32,7 @@ import {
     isPackageRegistryRequired
 } from "./commands-catalogue.ts";
 import { type GitHubPushTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
-import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
+import { REGISTRY_IDENTITY_ORIGIN, REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 const BEARER_AUTHORIZATION_PATTERN = /^Bearer [A-Za-z0-9_-]{40,}$/u;
@@ -938,15 +938,21 @@ install download that version and run it instead, because the operator
 approved an executable, not whatever it fetches at install time. That is
 pnpm's own setting, so it is written in the executable's namespace alone.
 */
-function packageManagerEnvironment(executable: string, registry: string | undefined): Record<string, string> {
+function packageManagerEnvironment(executable: string, proxy: string | undefined): Record<string, string> {
     const namespaces = [...new Set(["npm_config_", `${executable}_config_`])];
     const settings: Record<string, string> = {
         update_notifier: "false",
         fund: "false",
         audit: "false"
     };
-    if (registry) {
-        settings.registry = registry;
+    if (proxy) {
+        // A registry identity that never changes, reached through the
+        // approved loopback proxy: package managers key their metadata
+        // caches by registry URL, so the proxy's per-start port must not be
+        // part of it.
+        settings.registry = `${REGISTRY_IDENTITY_ORIGIN}/`;
+        settings.proxy = proxy;
+        settings.noproxy = "";
         // The proxy refuses requests beyond its own limit as busy; pnpm's
         // default concurrency is higher, so a cold install would fail.
         settings.network_concurrency = String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS);

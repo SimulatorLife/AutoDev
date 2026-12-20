@@ -13,6 +13,15 @@ process is the only thing that speaks to the registry. It forwards package
 metadata and tarballs for the approved registry, refuses every other path,
 forwards no credentials, and rewrites the tarball URLs in the metadata so
 the child keeps resolving them through the proxy.
+
+The child is pointed at a registry identity that never changes,
+`http://registry.autodev.invalid/` (the `.invalid` domain never resolves),
+and reaches it through this proxy as its HTTP proxy, so every request
+arrives here in absolute form. The proxy's own port changes on every start;
+were it the registry URL, pnpm -- which keys its metadata cache by registry
+URL -- would cache a full copy of every packument per port (observed
+2026-12-19: 55 such copies, about 13 GB, in one workspace's command cache)
+and never reuse one.
 */
 import { createServer, type IncomingMessage, request as httpRequest, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -59,6 +68,12 @@ kind's byte limit allows.
 */
 const RESPONSE_EXCEEDS_LIMIT = "registry response exceeds limit";
 
+/**
+The registry origin the confined child is configured with. Only the proxy
+serves it.
+*/
+export const REGISTRY_IDENTITY_ORIGIN = "http://registry.autodev.invalid";
+
 export interface RegistryProxyOptions {
     /**
   The registry the proxy is allowed to reach.
@@ -72,7 +87,7 @@ export interface RegistryProxyOptions {
 
 export interface RegistryProxy {
     /**
-  The registry URL the confined child is pointed at.
+  The proxy's loopback URL: the confined child's HTTP proxy.
   */
     readonly endpoint: string;
     /**
@@ -141,15 +156,15 @@ export function classifyRegistryPath(pathname: string): "metadata" | "tarball" |
 }
 
 /**
-Rewrite the registry's own tarball URLs to point back at the proxy.
+Rewrite the registry's own tarball URLs to the registry identity.
 
 The metadata npm serves names the tarball with an absolute URL on the
 registry. A confined child may not reach that host, so the URLs are
-rewritten to the proxy's own loopback endpoint before the body leaves.
+rewritten to the identity the child reaches through the proxy, the same on
+every start, before the body leaves.
 */
-export function rewriteRegistryUrls(body: string, registry: string, endpoint: string): string {
+export function rewriteRegistryUrls(body: string, registry: string): string {
     const origin = new URL(registry).origin;
-    const proxy = new URL(endpoint).origin;
     const metadata: unknown = JSON.parse(body);
     const rewrite = (value: unknown): void => {
         const distribution = asRecord(asRecord(value)?.dist);
@@ -168,7 +183,7 @@ export function rewriteRegistryUrls(body: string, registry: string, endpoint: st
             !target.hash &&
             classifyRegistryPath(target.pathname) === "tarball"
         ) {
-            distribution.tarball = proxy + target.pathname;
+            distribution.tarball = REGISTRY_IDENTITY_ORIGIN + target.pathname;
         }
     };
     rewrite(metadata);
@@ -195,7 +210,7 @@ function relay(
     options: {
         readonly origin: URL;
         readonly secure: boolean;
-        readonly endpoint: string;
+
         readonly registry: string;
         readonly pathname: string;
         readonly kind: "metadata" | "tarball";
@@ -271,9 +286,7 @@ function relay(
                 if (response.destroyed || response.writableEnded) return;
                 try {
                     const raw = Buffer.concat(chunks);
-                    const body = contentType.includes("json")
-                        ? Buffer.from(rewriteRegistryUrls(raw.toString("utf8"), options.registry, options.endpoint))
-                        : raw;
+                    const body = contentType.includes("json") ? Buffer.from(rewriteRegistryUrls(raw.toString("utf8"), options.registry)) : raw;
                     if (body.length > limit) {
                         fail(response, 502, RESPONSE_EXCEEDS_LIMIT);
                         return;
@@ -316,7 +329,10 @@ export async function startRegistryProxy(options: RegistryProxyOptions): Promise
             response.end(JSON.stringify({ error: "method not allowed" }));
             return;
         }
-        const pathname = client.url ?? "/";
+        // Only absolute-form requests for the registry identity are served;
+        // the path is taken verbatim, never re-parsed or decoded.
+        const target = client.url ?? "";
+        const pathname = target.startsWith(`${REGISTRY_IDENTITY_ORIGIN}/`) ? target.slice(REGISTRY_IDENTITY_ORIGIN.length) : "";
         const kind = classifyRegistryPath(pathname);
         if (!kind || client.headers["transfer-encoding"] || Number(client.headers["content-length"] ?? 0) !== 0) {
             response.writeHead(404, { "content-type": "application/json" });
@@ -336,13 +352,9 @@ export async function startRegistryProxy(options: RegistryProxyOptions): Promise
         // beyond the upstream deadline so a slow metadata response is not cut off
         // while the proxy is still receiving it.
         response.setTimeout(REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS, () => response.destroy());
-        const address = server.address();
-        const port = typeof address === "object" && address ? address.port : 0;
-        const endpoint = `http://127.0.0.1:${port}`;
         relay(client, response, {
             origin,
             secure,
-            endpoint,
             registry,
             pathname,
             kind

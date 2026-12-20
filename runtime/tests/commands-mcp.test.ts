@@ -68,6 +68,7 @@ import {
 } from "../src/mcp/commands-main.ts";
 import {
     classifyRegistryPath,
+    REGISTRY_IDENTITY_ORIGIN,
     REGISTRY_PROXY_MAX_ACTIVE_REQUESTS,
     rewriteRegistryUrls,
     startRegistryProxy
@@ -83,6 +84,7 @@ import { findExecutable } from "../src/shared/executable-path.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { pnpmHome } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
+import { requestThroughRegistryProxy } from "./support/registry-proxy-request.ts";
 
 /**
 A lease that records no command and does nothing when it is released.
@@ -2161,7 +2163,12 @@ test(
                 ...fixture,
                 executionClass: "dependency_install"
             });
-            assert.equal(prepared.env.npm_config_registry, "http://127.0.0.1:5555");
+            // The registry identity never names the proxy's per-start port: the
+            // package manager reaches it through the proxy, so its metadata
+            // cache key stays the same across proxy restarts.
+            assert.equal(prepared.env.npm_config_registry, `${REGISTRY_IDENTITY_ORIGIN}/`);
+            assert.equal(prepared.env.npm_config_proxy, "http://127.0.0.1:5555");
+            assert.equal(prepared.env.npm_config_noproxy, "");
             // The package manager never asks for more than the proxy relays at once.
             assert.equal(prepared.env.npm_config_network_concurrency, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
             assert.equal(prepared.env.npm_config_maxsockets, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
@@ -2329,15 +2336,10 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
     assert.equal(classifyRegistryPath("/-/ping"), null);
     assert.equal(classifyRegistryPath("/-/npm/v1/security/audits"), null);
     assert.equal(classifyRegistryPath("//evil.example/"), null);
-    const rewritten = rewriteRegistryUrls(
-        '{"dist":{"tarball":"https://registry.npmjs.org/pnpm/-/pnpm-1.0.0.tgz"}}',
-        "https://registry.npmjs.org",
-        "http://127.0.0.1:9999"
-    );
-    assert.match(rewritten, /http:\/\/127\.0\.0\.1:9999\/pnpm\/-\/pnpm-1\.0\.0\.tgz/u);
+    const rewritten = rewriteRegistryUrls('{"dist":{"tarball":"https://registry.npmjs.org/pnpm/-/pnpm-1.0.0.tgz"}}', "https://registry.npmjs.org");
+    assert.ok(rewritten.includes(`${REGISTRY_IDENTITY_ORIGIN}/pnpm/-/pnpm-1.0.0.tgz`), rewritten);
     assert.doesNotMatch(rewritten, /registry\.npmjs\.org/u);
     const registry = "https://registry.npmjs.org";
-    const endpoint = "http://127.0.0.1:9999";
     const metadata = {
         description: registry,
         versions: {
@@ -2351,11 +2353,11 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
         }
     };
     const serializedMetadata = JSON.stringify(metadata);
-    assert.deepEqual(JSON.parse(rewriteRegistryUrls(serializedMetadata, registry, endpoint)), {
+    assert.deepEqual(JSON.parse(rewriteRegistryUrls(serializedMetadata, registry)), {
         ...metadata,
         versions: {
             ...metadata.versions,
-            "1.0.0": { dist: { tarball: endpoint + "/pnpm/-/pnpm-1.0.0.tgz" } }
+            "1.0.0": { dist: { tarball: REGISTRY_IDENTITY_ORIGIN + "/pnpm/-/pnpm-1.0.0.tgz" } }
         }
     });
 });
@@ -2395,21 +2397,23 @@ test("registry proxy relays scoped packages and refuses unapproved request forms
     try {
         const proxy = await startRegistryProxy({ registry: origin });
         try {
-            const metadata = await fetch(proxy.endpoint + "/@scope%2fname", {
-                headers: { accept: "private-caller-header" }
-            });
+            const metadata = await requestThroughRegistryProxy(proxy.endpoint, "/@scope%2fname", { accept: "private-caller-header" });
             assert.equal(metadata.status, 200);
-            const body = (await metadata.json()) as { dist: { tarball: string } };
-            assert.equal(body.dist.tarball, proxy.endpoint + "/@scope/name/-/name-1.tgz");
-            const tarball = await fetch(body.dist.tarball);
+            const body = metadata.json<{ dist: { tarball: string } }>();
+            assert.equal(body.dist.tarball, REGISTRY_IDENTITY_ORIGIN + "/@scope/name/-/name-1.tgz");
+            const tarball = await requestThroughRegistryProxy(proxy.endpoint, body.dist.tarball);
             assert.equal(tarball.status, 200);
-            assert.deepEqual(new Uint8Array(await tarball.arrayBuffer()), new Uint8Array([1, 2, 3]));
-            const redirect = await fetch(proxy.endpoint + "/redirect");
+            assert.deepEqual(new Uint8Array(tarball.body), new Uint8Array([1, 2, 3]));
+            const redirect = await requestThroughRegistryProxy(proxy.endpoint, "/redirect");
             assert.equal(redirect.status, 502);
-            const forbidden = await fetch(proxy.endpoint + "/pnpm?secret=fixture");
+            const forbidden = await requestThroughRegistryProxy(proxy.endpoint, "/pnpm?secret=fixture");
             assert.equal(forbidden.status, 404);
-            const invalid = await fetch(proxy.endpoint + "/invalid");
+            const invalid = await requestThroughRegistryProxy(proxy.endpoint, "/invalid");
             assert.equal(invalid.status, 502);
+            // Only the registry identity is served: an origin-form path on the
+            // proxy itself, or another absolute origin, is refused unforwarded.
+            assert.equal((await fetch(proxy.endpoint + "/@scope%2fname")).status, 404);
+            assert.equal((await requestThroughRegistryProxy(proxy.endpoint, "https://registry.npmjs.org/@scope%2fname")).status, 404);
             assert.deepEqual(requests, ["/@scope%2fname", "/@scope/name/-/name-1.tgz", "/redirect", "/invalid"]);
             assert.equal(accepts[0], "application/vnd.npm.install-v1+json, application/json");
             assert.equal(accepts[1], "application/octet-stream");

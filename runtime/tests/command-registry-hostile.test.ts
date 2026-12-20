@@ -23,8 +23,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
+import { REGISTRY_IDENTITY_ORIGIN, startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { connectThroughSandbox, connectWithoutSandbox, hasSandbox, scopeFixture } from "./support/confined-network.ts";
+import { requestThroughRegistryProxy } from "./support/registry-proxy-request.ts";
 
 interface UpstreamRequest {
     readonly url: string;
@@ -88,18 +89,18 @@ test(
 
         const proxy = await startRegistryProxy({ registry: registryOrigin });
         try {
-            const metadata = await fetch(`${proxy.endpoint}/pkg`);
+            const metadata = await requestThroughRegistryProxy(proxy.endpoint, "/pkg");
             assert.equal(metadata.status, 200);
-            const body = (await metadata.json()) as {
+            const body = metadata.json<{
                 versions: Record<string, { dist: { tarball: string } }>;
-            };
+            }>();
 
             // The body really does name a host of the registry's choosing: the
             // child would follow it, which is what makes the next steps a proof
             // rather than a formality.
             const steeredTarball = body.versions["1.0.0"]!.dist.tarball;
             assert.equal(steeredTarball, `http://127.0.0.1:${steeredPort}/pkg/-/pkg-1.0.0.tgz`);
-            assert.notEqual(steeredTarball, proxy.endpoint + "/pkg/-/pkg-1.0.0.tgz");
+            assert.notEqual(steeredTarball, `${REGISTRY_IDENTITY_ORIGIN}/pkg/-/pkg-1.0.0.tgz`);
 
             // The proxy did not turn the credentialed URL into one of its own, so
             // the credential never enters a URL the proxy serves.
