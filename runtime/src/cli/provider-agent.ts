@@ -8,6 +8,7 @@ import path from "node:path";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import type { RoleMcpGrant, RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { parseTomlFile, type TomlTable, type TomlValue } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -20,7 +21,6 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { roleSubagent, roleSubagents } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import type { ExecutorLaunch } from "../shared/executor-launch.ts";

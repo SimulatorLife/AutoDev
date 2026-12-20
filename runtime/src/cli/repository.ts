@@ -1,7 +1,7 @@
 import path from "node:path";
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 

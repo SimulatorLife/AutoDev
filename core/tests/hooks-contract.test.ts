@@ -10,7 +10,8 @@ import {
     controlApiHooksResponseSchema,
     type hookActionSchema,
     type hookDeclarationOriginSchema,
-    hookEventSchema
+    hookEventSchema,
+    hookGenerationHashInput
 } from "../src/control-api/hooks.ts";
 import { HOOK_EVENTS, type HookAction, type HookDeclarationOrigin, type HookEvent } from "../src/hooks/types.ts";
 
@@ -94,4 +95,88 @@ test("hook domain types match their canonical Control API schemas", () => {
     assert.deepEqual(HOOK_TYPE_PARITY, [true, true, true]);
     assert.deepEqual(HOOK_EVENTS, hookEventSchema.options);
     assert.equal(hookEventSchema.safeParse("unknownEvent").success, false);
+});
+
+test("the hook generation input is order-independent and moves with the hook data", () => {
+    const baseline = hookGenerationHashInput([
+        {
+            event: "preToolUse",
+            actions: [
+                { type: "command", command: "node check.mjs", matcher: "Bash" },
+                { type: "command", command: "node audit.mjs" }
+            ]
+        },
+        { event: "sessionStart", actions: [{ type: "command", command: "node start.mjs" }] }
+    ]);
+
+    assert.equal(
+        baseline,
+        '[{"event":"preToolUse","actions":[{"type":"command","command":"node check.mjs","matcher":"Bash","statusMessage":null},{"type":"command","command":"node audit.mjs","matcher":null,"statusMessage":null}]},{"event":"sessionStart","actions":[{"type":"command","command":"node start.mjs","matcher":null,"statusMessage":null}]}]'
+    );
+
+    // The applied projection groups its actions by matcher, so the order the
+    // two sides of the comparison arrive in is not the order they were
+    // declared in. A generation that moved with that order would report drift
+    // where there is none.
+    assert.equal(
+        hookGenerationHashInput([
+            {
+                event: "sessionStart",
+                actions: [{ type: "command", command: "node start.mjs" }]
+            },
+            {
+                event: "preToolUse",
+                actions: [
+                    { type: "command", command: "node audit.mjs" },
+                    { type: "command", command: "node check.mjs", matcher: "Bash" }
+                ]
+            }
+        ]),
+        baseline
+    );
+
+    // A changed command is a changed configuration, so it must change the
+    // generation rather than keep answering for the previous one.
+    assert.notEqual(
+        hookGenerationHashInput([
+            {
+                event: "preToolUse",
+                actions: [
+                    { type: "command", command: "node changed.mjs", matcher: "Bash" },
+                    { type: "command", command: "node audit.mjs" }
+                ]
+            },
+            { event: "sessionStart", actions: [{ type: "command", command: "node start.mjs" }] }
+        ]),
+        baseline
+    );
+
+    // The matcher and the status message are part of what the projection
+    // runs, so a change to either is a change to the configuration.
+    assert.notEqual(
+        hookGenerationHashInput([
+            {
+                event: "preToolUse",
+                actions: [
+                    { type: "command", command: "node check.mjs", matcher: "Write" },
+                    { type: "command", command: "node audit.mjs" }
+                ]
+            },
+            { event: "sessionStart", actions: [{ type: "command", command: "node start.mjs" }] }
+        ]),
+        baseline
+    );
+    assert.notEqual(
+        hookGenerationHashInput([
+            {
+                event: "preToolUse",
+                actions: [
+                    { type: "command", command: "node check.mjs", matcher: "Bash", statusMessage: "guarded" },
+                    { type: "command", command: "node audit.mjs" }
+                ]
+            },
+            { event: "sessionStart", actions: [{ type: "command", command: "node start.mjs" }] }
+        ]),
+        baseline
+    );
 });

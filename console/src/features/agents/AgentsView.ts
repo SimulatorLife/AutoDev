@@ -6,7 +6,6 @@ import { StatCard } from "../../components/cards/StatCard.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
@@ -15,7 +14,9 @@ import { Chip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, AGENTS_PATH, mcpDetailHref, skillDetailHref } from "../../lib/routes.ts";
-import { liveAgentCountValue } from "../live-agent-count.ts";
+import { LiveActiveAgentsStatCard } from "../runtime-live/LiveActiveAgentsStatCard.ts";
+import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
+import { LiveRuntimeCounter, LiveRuntimeLifecycleBadge } from "../runtime-live/LiveRuntimeValue.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
@@ -52,8 +53,13 @@ export function AgentsView({
     const convergedAgents = agents.filter((agent) => agent.convergence === "converged").length;
     const convergenceObserved = agents.length > 0 && agents.every((agent) => agent.convergence !== NOT_OBSERVED_STATUS);
 
-    const inFlightCount = runtime === undefined ? NOT_OBSERVED_VALUE : runtime.inFlightRequestCount;
     const emptyMessage = agentEmptyMessage(executionContractObserved);
+    // The runtime was read or it was not: an unread runtime has no in-flight
+    // count to show, and a read one always has a number, so the card's own
+    // not-observed treatment is decided here rather than inside the live
+    // value.
+    const inFlightRequestsValue =
+        runtime === undefined ? NOT_OBSERVED_VALUE : React.createElement(LiveRuntimeCounter, { field: "inFlightRequests", initialRuntime: runtime });
 
     const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [
         {
@@ -89,7 +95,11 @@ export function AgentsView({
                             "data-live-agent-role": agent.role
                         },
                         "Active instances: ",
-                        liveAgentCountValue(runtime?.liveAgents, "byRole", agent.role)
+                        React.createElement(LiveAgentCount, {
+                            dimension: "byRole",
+                            countKey: agent.role,
+                            initialLiveAgents: runtime?.liveAgents
+                        })
                     ),
                     React.createElement(AgentEnablementControl, {
                         role: agent.role,
@@ -280,7 +290,6 @@ export function AgentsView({
     return React.createElement(
         PageBody,
         { feature: "agents" },
-        React.createElement(LiveCountRefresh),
         controlFailed ? React.createElement(ControlFailureNotice, { refusal: controlRefusal }) : null,
         React.createElement(
             StatGrid,
@@ -297,17 +306,10 @@ export function AgentsView({
             }),
             React.createElement(StatCard, {
                 title: "In-Flight Requests",
-                value: inFlightCount,
+                value: inFlightRequestsValue,
                 subtitle: runtime === undefined ? NOT_OBSERVED_VALUE : "Active router turns"
             }),
-            React.createElement(StatCard, {
-                title: "Active Agent Instances",
-                value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_VALUE : runtime.liveAgents.count,
-                subtitle:
-                    runtime?.liveAgents === undefined || runtime.liveAgents === null
-                        ? "No live activity source"
-                        : "Runtime live sessions and subagents"
-            })
+            React.createElement(LiveActiveAgentsStatCard, { initialLiveAgents: runtime?.liveAgents })
         ),
         React.createElement(
             "section",
@@ -387,13 +389,14 @@ function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Elemen
                 label: "Lifecycle State",
                 valueClassName: null
             },
-            React.createElement(StatusBadge, {
+            React.createElement(LiveRuntimeLifecycleBadge, {
                 // Draining is a state in its own right, not a flavour of
                 // "not ready", and it is already the badge's own word. Handing
-                // the badge the raw `lifecycle.state` instead made this the one
+                // the badge the raw lifecycle state instead made this the one
                 // row on the page that spelled the vocabulary differently from
                 // every other badge on it.
-                status: runtime.lifecycle.state === "draining" ? "pending" : "ready"
+                variant: "state",
+                initialRuntime: runtime
             })
         ),
         // Draining is an operational state of its own: the router stops
@@ -402,12 +405,13 @@ function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Elemen
         React.createElement(
             DetailValue,
             { label: "Draining", valueClassName: null },
-            React.createElement(StatusBadge, {
-                status: runtime.lifecycle.draining ? "pending" : "ready",
-                label: runtime.lifecycle.draining ? "Draining" : "Not draining"
-            })
+            React.createElement(LiveRuntimeLifecycleBadge, { variant: "draining", initialRuntime: runtime })
         ),
-        React.createElement(DetailValue, { label: "In-Flight Requests" }, String(runtime.inFlightRequestCount)),
+        React.createElement(
+            DetailValue,
+            { label: "In-Flight Requests" },
+            React.createElement(LiveRuntimeCounter, { field: "inFlightRequests", initialRuntime: runtime })
+        ),
         React.createElement(
             DetailValue,
             {
@@ -420,9 +424,21 @@ function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Elemen
                 returnTo: AGENTS_PATH
             })
         ),
-        React.createElement(DetailValue, { label: "Active Subagent Threads" }, observed(runtime.concurrency.activeSubagentThreads)),
-        React.createElement(DetailValue, { label: "Active Sessions" }, observed(runtime.concurrency.activeSessions)),
-        React.createElement(DetailValue, { label: "Total Denials" }, observed(runtime.concurrency.denials)),
+        React.createElement(
+            DetailValue,
+            { label: "Active Subagent Threads" },
+            React.createElement(LiveRuntimeCounter, { field: "activeSubagentThreads", initialRuntime: runtime })
+        ),
+        React.createElement(
+            DetailValue,
+            { label: "Active Sessions" },
+            React.createElement(LiveRuntimeCounter, { field: "activeSessions", initialRuntime: runtime })
+        ),
+        React.createElement(
+            DetailValue,
+            { label: "Total Denials" },
+            React.createElement(LiveRuntimeCounter, { field: "totalDenials", initialRuntime: runtime })
+        ),
         React.createElement(
             DetailValue,
             {
@@ -435,15 +451,6 @@ function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Elemen
                 : (runtime.concurrency.lastDenial.reason ?? NOT_OBSERVED_VALUE)
         )
     );
-}
-
-/**
-Render one observed counter. An absent counter is not a zero: the Runtime
-omits a field it has no evidence for, and printing `0` there would claim an
-observed idle state that was never measured.
-*/
-function observed(value: number | undefined): string {
-    return value === undefined ? NOT_OBSERVED_LABEL : String(value);
 }
 
 /**

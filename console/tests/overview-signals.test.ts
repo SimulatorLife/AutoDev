@@ -518,9 +518,11 @@ test("readOverview keeps failed and thrown sources unavailable, not zero", async
     assert.equal(data.qualification.status, "unavailable");
 });
 
-test("Overview page mounts LiveCountRefresh for five-second visible polling", () => {
+test("Overview page mounts the shared live projection provider", () => {
+    // The Overview carries the fleet scan and twenty-four hour Usage
+    // aggregation, so the live Runtime state has its own shared poll owner.
     const pageSource = readFileSync(new URL("../app/overview/page.tsx", import.meta.url), "utf8");
-    assert.match(pageSource, /LiveCountRefresh/u);
+    assert.match(pageSource, /RuntimeLiveProjectionProvider/u, "the live Runtime state has one projection owner");
 });
 
 test("qualification distinguishes all recorded verdicts, stale generations and missing evidence", () => {

@@ -33,13 +33,13 @@ import {
     type NativeTaskStatus,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
+import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { z } from "zod";
 
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { isProcessAlive } from "../shared/subprocess.ts";
 
 const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v5";
 

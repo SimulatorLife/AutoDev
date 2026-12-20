@@ -6,6 +6,7 @@ import type { ControlApiMcpRuntimeEvidence, ControlApiMcpRuntimeResponse, Recove
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { McpsView } from "../src/features/mcps/McpsView.ts";
 import { RecoveryBlockersPanel } from "../src/features/mcps/RecoveryBlockersPanel.ts";
 import {
     McpCommandSchedulerEvidence,
@@ -404,11 +405,10 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         assert.doesNotMatch(html, /Working \(last reported\)<\/dt>/u);
     }
     const view = readFileSync(new URL("../src/features/mcps/McpsView.ts", import.meta.url), "utf8");
-    assert.match(view, /React\.createElement\(McpNativeTaskEvidence, \{ runtime \}\)/u);
-    assert.match(view, /React\.createElement\(McpServerNativeTasks,/u);
+    assert.match(view, /React\.createElement\(McpLiveNativeTaskEvidence, \{ runtime \}\)/u);
     const detailView = readFileSync(new URL("../src/features/mcps/McpDetailView.ts", import.meta.url), "utf8");
-    assert.match(detailView, /React\.createElement\(McpServerNativeTasks,/u);
-    assert.match(detailView, /React\.createElement\(McpServerNativeTaskActivity,/u);
+    assert.match(detailView, /React\.createElement\(McpLiveServerNativeTasks,/u);
+    assert.match(detailView, /React\.createElement\(McpLiveServerNativeTaskActivity,/u);
 });
 
 test("command scheduler evidence keeps execution and subscriber counts distinct", async () => {
@@ -442,13 +442,27 @@ test("command scheduler evidence keeps execution and subscriber counts distinct"
     assert.match(html, /Joined requests<\/dt><dd[^>]*>5<\/dd>/u);
     assert.match(render(RUNTIME_PUBLISHED), /Not observed/u);
     const view = readFileSync(new URL("../src/features/mcps/McpsView.ts", import.meta.url), "utf8");
-    assert.match(view, /React\.createElement\(McpCommandSchedulerEvidence, \{ runtime \}\)/u);
+    assert.match(view, /React\.createElement\(McpLiveCommandSchedulerEvidence, \{ runtime \}\)/u);
 });
 
-test("MCP list and detail views mount LiveCountRefresh for five-second visible polling", () => {
-    for (const relativePath of ["../src/features/mcps/McpsView.ts", "../src/features/mcps/McpDetailView.ts"]) {
+test("an invalid MCP source has one reason and a concise empty state", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(McpsView, {
+            servers: [],
+            runtime: null,
+            sourceValidity: false,
+            validationIssues: []
+        })
+    );
+
+    assert.match(html, /no MCP configuration was projected/u);
+    assert.match(html, /No servers to show\./u);
+});
+
+test("MCP list and detail pages mount the shared gateway live-poll provider", () => {
+    for (const relativePath of ["../app/mcps/page.tsx", "../app/mcps/[name]/page.tsx"]) {
         const source = readFileSync(new URL(relativePath, import.meta.url), "utf8");
-        assert.match(source, /React\.createElement\(LiveCountRefresh\)/u);
+        assert.match(source, /React\.createElement\(\s*McpLiveProjectionProvider/u);
     }
 });
 

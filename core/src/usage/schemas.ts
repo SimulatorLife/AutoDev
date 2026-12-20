@@ -195,16 +195,6 @@ const usageMetricsDataSchema = z.strictObject({
     contextCompactionsUnsupportedFilters: z.array(z.enum(["provider", "skill"])),
     contextCompactionsBreakdownsPartial: z.boolean(),
     gitChanges: usageGitChangeMetricsSchema,
-    providerHops: nullableNumberSchema,
-    providerHopRatePercent: nullableNumberSchema,
-    providerHopsOverTime: z.array(timeBucketCountSchema).nullable(),
-    providerHopsByRoute: z.array(breakdownCountSchema).nullable(),
-    providerHopsByProvider: z.array(breakdownCountSchema).nullable(),
-    providerHopsByRole: z.array(breakdownCountSchema).nullable(),
-    providerHopsByWorkspace: z.array(breakdownCountSchema).nullable(),
-    providerHopsByReason: z.array(breakdownCountSchema).nullable(),
-    providerHopsUnsupportedFilters: z.array(z.enum(["provider", "model", "skill"])),
-    providerHopsBreakdownsPartial: z.boolean(),
     skillEventsByEvent: z.array(skillEventCountSchema).nullable(),
     requestsByRole: z.array(roleCountSchema).nullable(),
     requestsByModel: z.array(modelCountSchema).nullable(),
@@ -413,11 +403,7 @@ const usageSessionSpanSchema = z.strictObject({
     outputTokens: z.number().int().nonnegative().nullable(),
     cacheReadInputTokens: z.number().int().nonnegative().nullable(),
     costUsd: z.number().nonnegative().nullable(),
-    compactionProvider: usageSessionLabelSchema.nullable(),
-    hopRoute: usageSessionLabelSchema.nullable(),
-    hopFrom: usageSessionLabelSchema.nullable(),
-    hopTo: usageSessionLabelSchema.nullable(),
-    hopReason: usageSessionLabelSchema.nullable()
+    compactionProvider: usageSessionLabelSchema.nullable()
 });
 const usageSessionToolCallRowSchema = z
     .strictObject({

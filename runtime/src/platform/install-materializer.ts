@@ -25,6 +25,7 @@ import {
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { writeExecutionContractToFile } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -35,7 +36,6 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
 import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";

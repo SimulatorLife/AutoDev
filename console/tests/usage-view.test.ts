@@ -101,16 +101,6 @@ const observedMetrics: UsageMetricsData = {
     contextCompactionsByModel: [{ name: "gpt-6-luna", count: 3 }],
     contextCompactionsByAgent: [{ name: "orchestrator", count: 3 }],
     contextCompactionsByProvider: [{ name: "anthropic", count: 3 }],
-    providerHops: 3,
-    providerHopRatePercent: 6,
-    providerHopsOverTime: [{ bucket: "2026-11-09 09:00", count: 2 }],
-    providerHopsByRoute: [{ name: "anthropic → openai", count: 3 }],
-    providerHopsByProvider: [{ name: "openai", count: 3 }],
-    providerHopsByRole: [{ name: "worker", count: 3 }],
-    providerHopsByWorkspace: [{ name: "autodev", count: 3 }],
-    providerHopsByReason: [{ name: "fallback", count: 3 }],
-    providerHopsUnsupportedFilters: [],
-    providerHopsBreakdownsPartial: false,
     contextCompactionsUnsupportedFilters: [],
     contextCompactionsBreakdownsPartial: false,
     gitChanges: {
@@ -320,32 +310,10 @@ test("Active Sessions does not present an historical session query", () => {
     assert.doesNotMatch(markup, /data-feature="usage-session-lookup"/u);
 });
 
-test("Usage shows provider hops with both providers, the reason and where they happened", () => {
-    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
-
-    assert.match(markup, /Provider Hops/u);
-    assert.match(markup, /Hops per Request/u);
-    assert.match(markup, /Provider Hops Over Time/u);
-    assert.match(markup, /<time dateTime="2026-11-09T09:00:00Z">2026-11-09 09:00:00 UTC<\/time>/u);
-    assert.match(markup, /Provider Hops by Route/u);
-    const byRoute = markup.slice(markup.indexOf("Provider Hops by Route"), markup.indexOf("Provider Hops by Reason"));
-    const routeText = byRoute.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
-    assert.match(routeText, /anthropic → openai/u);
-    assert.ok(byRoute.includes('href="/providers/anthropic"'));
-    assert.ok(byRoute.includes('href="/providers/openai"'));
-    assert.match(markup, /Provider Hops by Reason/u);
-    assert.match(markup, /fallback/u);
-    assert.match(markup, /Provider Hops by Provider/u);
-    assert.match(markup, /Provider Hops by Workspace/u);
-    assert.match(markup, /Provider Hops by Agent Role/u);
-});
-
 test("Usage links entity labels to canonical details and leaves short workspace names unlinked", () => {
     const metrics: UsageMetricsData = {
         ...observedMetrics,
         contextCompactionsByWorkspace: [{ name: "SimulatorLife/FixtureGame", count: 3 }],
-        providerHopsByWorkspace: [{ name: "SimulatorLife/FixtureGame", count: 3 }],
-        providerHopsByRole: [{ name: "orchestrator", count: 3 }],
         requestsByRole: [{ role: "orchestrator", count: 42 }],
         gitChanges: {
             ...observedMetrics.gitChanges,
@@ -364,30 +332,6 @@ test("Usage links entity labels to canonical details and leaves short workspace 
     assert.ok(!markup.includes('href="/workspaces/autodev'));
 });
 
-test("Usage labels hops without source workspace attribution explicitly", () => {
-    const metrics: UsageMetricsData = {
-        ...observedMetrics,
-        providerHopsByWorkspace: [{ name: "", count: 236 }]
-    };
-    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
-
-    assert.match(markup, /Not attributed/u);
-    assert.match(markup, /Provider hops by workspace/u);
-    assert.match(markup, /Provider Hops by Workspace/u);
-    assert.match(markup, /236/u);
-});
-
-test("Usage says when provider hops cannot answer the selected filters", () => {
-    const metrics: UsageMetricsData = {
-        ...observedMetrics,
-        providerHopsUnsupportedFilters: ["provider"]
-    };
-    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
-
-    assert.match(markup, /data-provider-hop-scope="not-applicable"/u);
-    assert.match(markup, /Provider hop data is unavailable for the selected provider filter/u);
-});
-
 test("a panel whose signal cannot answer the selection is not reported as unobserved", () => {
     // The source observed the signal; the selected filter is what rules it
     // out. Reporting that as "not observed" tells the reader a capture is
@@ -395,15 +339,6 @@ test("a panel whose signal cannot answer the selection is not reported as unobse
     // mistaken for a broken one.
     const metrics: UsageMetricsData = {
         ...observedMetrics,
-        providerHops: null,
-        providerHopRatePercent: null,
-        providerHopsOverTime: null,
-        providerHopsByRoute: null,
-        providerHopsByProvider: null,
-        providerHopsByRole: null,
-        providerHopsByWorkspace: null,
-        providerHopsByReason: null,
-        providerHopsUnsupportedFilters: ["provider"],
         contextCompactions: null,
         contextCompactionRatePercent: null,
         contextCompactionsOverTime: null,
@@ -417,7 +352,6 @@ test("a panel whose signal cannot answer the selection is not reported as unobse
 
     assert.doesNotMatch(markup, /breakdown not observed/u);
     assert.doesNotMatch(markup, /data not observed/u);
-    assert.match(markup, /Provider hop agent-role breakdown is unavailable for the selected provider filter/u);
     assert.match(markup, /Agent-role compaction breakdown is unavailable for the selected provider filter/u);
     assert.match(markup, /Requested-model compaction breakdown is unavailable for the selected provider filter/u);
     // The counts are ruled out by the selection, not missing from the source.
@@ -437,22 +371,10 @@ test("a signal the Runtime does not publish says so, and why", () => {
         contextCompactionsByModel: null,
         contextCompactionsByAgent: null,
         contextCompactionsByProvider: null,
-        providerHops: null,
-        providerHopRatePercent: null,
-        providerHopsOverTime: null,
-        providerHopsByRoute: null,
-        providerHopsByProvider: null,
-        providerHopsByRole: null,
-        providerHopsByWorkspace: null,
-        providerHopsByReason: null,
         unobservedSignals: [
             {
                 signal: "context-compaction",
                 reason: "A context compaction happens inside the agent that owns the context."
-            },
-            {
-                signal: "provider-hop",
-                reason: "A session is pinned to one provider for its whole life."
             }
         ]
     };
@@ -460,8 +382,6 @@ test("a signal the Runtime does not publish says so, and why", () => {
 
     assert.match(markup, /data-observation-signal="context-compaction"/u);
     assert.match(markup, /Context compaction data is not observed in this deployment: A context compaction happens inside the agent/u);
-    assert.match(markup, /data-observation-signal="provider-hop"/u);
-    assert.match(markup, /Provider hop data is not observed in this deployment: A session is pinned to one provider/u);
     // The zero the aggregate carries is never rendered as a count.
     assert.doesNotMatch(markup, />3</u);
 });
@@ -471,19 +391,12 @@ test("an unobserved signal is still reported as unobserved", () => {
     // borrow the wording that belongs to a filter the signal cannot answer.
     const metrics: UsageMetricsData = {
         ...observedMetrics,
-        providerHops: null,
-        providerHopRatePercent: null,
-        providerHopsOverTime: null,
-        providerHopsByRoute: null,
-        providerHopsByProvider: null,
-        providerHopsByRole: null,
-        providerHopsByWorkspace: null,
-        providerHopsByReason: null,
-        providerHopsUnsupportedFilters: []
+        contextCompactionsByAgent: null,
+        contextCompactionsUnsupportedFilters: []
     };
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
-    assert.match(markup, /Provider hop agent-role breakdown not observed/u);
+    assert.match(markup, /Agent-role compaction breakdown not observed/u);
 });
 
 test("unobserved Git status alone does not make the Usage page look observed", () => {
@@ -510,16 +423,6 @@ test("unobserved Git status alone does not make the Usage page look observed", (
         contextCompactionsByModel: null,
         contextCompactionsByAgent: null,
         contextCompactionsByProvider: null,
-        providerHops: null,
-        providerHopRatePercent: null,
-        providerHopsOverTime: null,
-        providerHopsByRoute: null,
-        providerHopsByProvider: null,
-        providerHopsByRole: null,
-        providerHopsByWorkspace: null,
-        providerHopsByReason: null,
-        providerHopsUnsupportedFilters: [],
-        providerHopsBreakdownsPartial: false,
         skillEventsByEvent: null,
         requestsByRole: null,
         requestsByModel: null,
@@ -694,16 +597,6 @@ test("UsageView fails compaction widgets closed for unsupported provider and ski
                 contextCompactionsByModel: null,
                 contextCompactionsByAgent: null,
                 contextCompactionsByProvider: null,
-                providerHops: null,
-                providerHopRatePercent: null,
-                providerHopsOverTime: null,
-                providerHopsByRoute: null,
-                providerHopsByProvider: null,
-                providerHopsByRole: null,
-                providerHopsByWorkspace: null,
-                providerHopsByReason: null,
-                providerHopsUnsupportedFilters: [],
-                providerHopsBreakdownsPartial: false,
                 contextCompactionsUnsupportedFilters: ["provider", "skill"]
             },
             selection
@@ -746,16 +639,6 @@ test("UsageView shows the bounded recent-attempt table and preserves filters whe
                 contextCompactionsByModel: null,
                 contextCompactionsByAgent: null,
                 contextCompactionsByProvider: null,
-                providerHops: null,
-                providerHopRatePercent: null,
-                providerHopsOverTime: null,
-                providerHopsByRoute: null,
-                providerHopsByProvider: null,
-                providerHopsByRole: null,
-                providerHopsByWorkspace: null,
-                providerHopsByReason: null,
-                providerHopsUnsupportedFilters: [],
-                providerHopsBreakdownsPartial: false,
                 contextCompactionsUnsupportedFilters: ["provider", "skill"]
             },
             traceList,
@@ -824,7 +707,7 @@ test("UsageView distinguishes unavailable and inapplicable recent attempts from 
         })
     );
     assert.match(unavailable, /Recent provider attempts were not observed/);
-    assert.doesNotMatch(unavailable, /No provider attempts were observed/);
+    assert.doesNotMatch(unavailable, /No attempts were observed/);
 
     const notApplicable = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -834,7 +717,22 @@ test("UsageView distinguishes unavailable and inapplicable recent attempts from 
         })
     );
     assert.match(notApplicable, /cannot safely attribute provider attempts to a skill/);
-    assert.doesNotMatch(notApplicable, /No provider attempts were observed/);
+    assert.doesNotMatch(notApplicable, /No attempts were observed/);
+
+    const emptyTraceList: UsageTraceList = {
+        kind: "observed",
+        partial: false,
+        attempts: []
+    };
+    const empty = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: observedMetrics,
+            traceList: emptyTraceList,
+            selection
+        })
+    );
+    assert.match(empty, /Recent provider attempts/u);
+    assert.match(empty, /No attempts were observed\./u);
 });
 
 test("UsageView keeps aggregate metrics visible when a selected trace is unavailable", () => {

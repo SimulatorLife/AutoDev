@@ -30,9 +30,9 @@ import {
     type WorkspacePlaytestBuild
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { type CommandOptions, runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 import { errorMessage } from "../shared/error-message.ts";
-import { type CommandOptions, runCheckedCommandSync } from "../shared/subprocess.ts";
 import type { PlaytestAdapterExit, PlaytestAdapterStreams } from "./adapter-client.ts";
 import { type ApprovedPlaytestDefinition, loadApprovedPlaytestDefinition } from "./approved-config.ts";
 

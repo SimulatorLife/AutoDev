@@ -224,15 +224,14 @@ test("an empty narrowed list says the query excluded everything", () => {
     const markup = renderTools({ query: "nothing here" });
 
     assert.match(markup, /No tool entries found matching the current criteria\./u);
-    // Not "no tool entries are configured": the catalogue holds three of them,
-    // and the query is what removed them.
-    assert.doesNotMatch(markup, /No tool entries are configured\./u);
+    // The catalogue holds three entries; the query is what removed them.
+    assert.doesNotMatch(markup, /No tools are configured\./u);
 });
 
 test("an empty catalogue still says the catalogue is empty", () => {
     const markup = renderTools({}, []);
 
-    assert.match(markup, /No tool entries are configured\./u);
+    assert.match(markup, /No tools are configured\./u);
 });
 
 test("an entry's address carries the list's state", () => {

@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { runtimeLiveProjectionFromRead } from "../../../../src/components/runtime-live/runtime-live-projection.ts";
+import { RuntimeLiveProjectionProvider } from "../../../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/config.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
@@ -14,6 +16,7 @@ import {
     fetchWorkspaces,
     fetchWorkspaceVisualPlaytestTargets
 } from "../../../../src/lib/server/control-api.ts";
+import { readRuntimeLiveProjection } from "../../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -53,10 +56,11 @@ export default async function WorkspaceDetailPage({
     // aggregation that answers a question about one cell rather than about the
     // page, and it is the most expensive read the Console makes; the browser
     // reads it and the cell fills in when it answers.
-    const [workspacesResult, approvalResult, visualTargetsResult] = await Promise.all([
+    const [workspacesResult, approvalResult, visualTargetsResult, liveProjectionResult] = await Promise.all([
         fetchWorkspaces(config),
         fetchWorkspacePlaytestApproval(id, config),
-        fetchWorkspaceVisualPlaytestTargets(id, config)
+        fetchWorkspaceVisualPlaytestTargets(id, config),
+        readRuntimeLiveProjection(config)
     ]);
 
     if (workspacesResult.kind !== "ok") {
@@ -89,34 +93,39 @@ export default async function WorkspaceDetailPage({
     // operator's edit is not silently paired with a catalog it never saw.
     const basedOn = editorBaseRevisionFromQuery(query.based);
     const saveOutcome = workspaceSaveOutcomeFromQuery(query.save);
+    const detailView = React.createElement(WorkspaceDetailView, {
+        workspace,
+        approval: approvalResult.kind === "ok" ? approvalResult.data.approval : null,
+        approvalUnavailable:
+            approvalResult.kind === "ok"
+                ? undefined
+                : {
+                      code: controlApiFailureCode(approvalResult),
+                      message: approvalResult.message
+                  },
+        visualTargets: visualTargetsResult.kind === "ok" ? visualTargetsResult.data.targets : null,
+        visualTargetsUnavailable:
+            visualTargetsResult.kind === "ok"
+                ? undefined
+                : {
+                      code: controlApiFailureCode(visualTargetsResult),
+                      message: visualTargetsResult.message
+                  },
+        controlFailed: isControlFailure(query.control),
+        refusal: readControlRefusal(query.refusal),
+        revision: basedOn ?? workspacesResult.data.revision,
+        catalogStatus: workspacesResult.data.catalogStatus,
+        reconciliation: workspacesResult.data.reconciliation,
+        ...(saveOutcome !== undefined && { saveOutcome })
+    });
 
     return React.createElement(
         ConsolePageShell,
         { section, breadcrumbs: [{ label: section, href: "/workspaces" }, { label: workspace.id }] },
-        React.createElement(WorkspaceDetailView, {
-            workspace,
-            approval: approvalResult.kind === "ok" ? approvalResult.data.approval : null,
-            approvalUnavailable:
-                approvalResult.kind === "ok"
-                    ? undefined
-                    : {
-                          code: controlApiFailureCode(approvalResult),
-                          message: approvalResult.message
-                      },
-            visualTargets: visualTargetsResult.kind === "ok" ? visualTargetsResult.data.targets : null,
-            visualTargetsUnavailable:
-                visualTargetsResult.kind === "ok"
-                    ? undefined
-                    : {
-                          code: controlApiFailureCode(visualTargetsResult),
-                          message: visualTargetsResult.message
-                      },
-            controlFailed: isControlFailure(query.control),
-            refusal: readControlRefusal(query.refusal),
-            revision: basedOn ?? workspacesResult.data.revision,
-            catalogStatus: workspacesResult.data.catalogStatus,
-            reconciliation: workspacesResult.data.reconciliation,
-            ...(saveOutcome !== undefined && { saveOutcome })
-        })
+        React.createElement(
+            RuntimeLiveProjectionProvider,
+            { initial: liveProjectionResult.kind === "ok" ? runtimeLiveProjectionFromRead(liveProjectionResult.read) : undefined },
+            detailView
+        )
     );
 }

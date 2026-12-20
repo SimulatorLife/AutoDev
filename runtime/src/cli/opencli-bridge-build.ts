@@ -10,11 +10,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
+import { commandFailureMessage, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { commandFailureMessage, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
 import { opencliBridgePatchFileName, pinnedOpencliVersion } from "./opencli-version.ts";

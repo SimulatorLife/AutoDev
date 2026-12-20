@@ -11,6 +11,7 @@ import {
     type ControlApiProviderModelsResponse,
     isRecord
 } from "@simulatorlife/autodev-core";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { reconcileMcodeModelApiModels } from "@simulatorlife/autodev-runtime/platform";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -27,7 +28,6 @@ import {
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { ExponentialBackoff, type IBackoff, noJitterGenerator } from "cockatiel";
-import { execa } from "execa";
 
 import type { ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
@@ -322,37 +322,32 @@ export function createAntigravityModelDiscoveryAdapters(
 }
 
 /**
-Run the `agy models` listing once. Execa owns the subprocess lifecycle
-(deadline, output bound, cancellation, termination); this function only
-translates its result into the discovery contract.
+Run the `agy models` listing once through the shared subprocess runner.
+This function translates its result into the discovery contract.
 */
 async function listAgyModels(environment: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]> {
     const cancelled = (): Error => new Error("provider model discovery was cancelled");
     if (signal.aborted) throw cancelled();
-    const result = await execa(resolveAgyBinary(environment), ["models"], {
+    const result = await runCommand(resolveAgyBinary(environment), ["models"], {
         cwd: environment.AUTODEV_REPO_ROOT?.trim() || process.cwd(),
         env: environment,
-        extendEnv: false,
         stdio: ["ignore", "pipe", "ignore"],
         encoding: "buffer",
-        maxBuffer: { stdout: MAX_AGY_OUTPUT_BYTES },
-        timeout: timeoutMs,
-        cancelSignal: signal,
-        forceKillAfterDelay: 250,
-        reject: false
+        maxOutput: { stdout: MAX_AGY_OUTPUT_BYTES },
+        timeoutMs,
+        signal,
+        killGraceMs: 250
     });
-    if (result.isCanceled) throw cancelled();
-    if (result.timedOut) throw new Error("agy model discovery timed out");
-    if (result.isMaxBuffer) {
+    if (result.failure === "cancelled") throw cancelled();
+    if (result.failure === "timeout") throw new Error("agy model discovery timed out");
+    if (result.failure === "output_limit") {
         throw new Error("agy model list exceeded the response bound");
     }
-    if (result.exitCode === undefined && !result.isTerminated) {
-        throw new Error("agy models could not be started");
+    if (result.failure === "start") throw new Error("agy models could not be started");
+    if (result.status !== 0) {
+        throw new Error("agy models exited with status " + String(result.status));
     }
-    if (result.exitCode !== 0) {
-        throw new Error("agy models exited with status " + String(result.exitCode ?? null));
-    }
-    return parseAntigravityModelList(Buffer.from(result.stdout).toString("utf8"));
+    return parseAntigravityModelList(result.stdout);
 }
 
 async function boundedResponseText(response: Response, limitBytes: number): Promise<string> {

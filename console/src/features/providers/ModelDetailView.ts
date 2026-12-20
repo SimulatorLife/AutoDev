@@ -9,7 +9,6 @@ import React from "react";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
@@ -17,7 +16,7 @@ import { ConvergenceBadge } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath } from "../../lib/routes.ts";
-import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { ModelToggle } from "./ModelToggle.ts";
 import { providerModelAvailability, type ProviderModelDiscoveryState } from "./provider-model-discovery.ts";
 import { ProviderModelAvailabilityBadge } from "./ProviderModelAvailabilityBadge.ts";
@@ -113,20 +112,17 @@ export function ModelDetailView({ model, provider, modelDiscovery, runtime, cont
     const activeAgentsValue = React.createElement(
         DetailValue,
         { label: "Active agents" },
-        React.createElement(
-            "span",
-            {
-                title: liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
-            },
-            liveAgentCountValue(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`)
-        )
+        React.createElement(LiveAgentCount, {
+            dimension: "byModel",
+            countKey: `${model.provider}/${model.id}`,
+            initialLiveAgents: runtime?.liveAgents
+        })
     );
     const providerRolesValue = React.createElement(DetailValue, { label: "Provider roles" }, React.createElement(ProviderRoleState, { provider }));
     const routingGrid = React.createElement(DetailGrid, { columns: 2 }, providerValue, tiersValue, activeAgentsValue, providerRolesValue);
     return React.createElement(
         PageBody,
         { feature: "model-detail" },
-        React.createElement(LiveCountRefresh),
         React.createElement("section", { className: DETAIL_PANEL_CLASS }, modelHeader),
         controlFailed ? React.createElement(ControlFailureNotice) : null,
         React.createElement(

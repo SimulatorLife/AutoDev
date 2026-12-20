@@ -32,7 +32,7 @@ import { type CommandDefinition, parseCommandDefinition } from "./commands-catal
 
 export const RUN_SCRIPT_COMMAND_ID = "run_script";
 const SCRIPT_PARAMETER = "script";
-export const TEST_NAME_PATTERN_PARAMETER = "testNamePattern";
+const TEST_NAME_PATTERN_PARAMETER = "testNamePattern";
 
 /**
 The runner's `script` option, which every script definition narrows to one

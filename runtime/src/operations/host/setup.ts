@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { consumerConfigSchema, workspaceCatalogEntrySchema } from "@simulatorlife/autodev-core";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import {
     composeUserConfigDriftMessage,
     composeUserConfigResultSchema,
@@ -15,7 +16,6 @@ import {
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { Cli, z } from "incur";
 
 import { importConfigBundle, initializeConfig, readConfigStatus, updateConfigSetting, validateConfig } from "../../cli/config.ts";

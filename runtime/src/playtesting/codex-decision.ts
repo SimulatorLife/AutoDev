@@ -17,10 +17,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
+import { type CommandFailure, runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { hasCodexLogin, linkCodexLogin, operatorCodexHome } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
-import { type CommandFailure, runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import type { ManagedExecutorBinding } from "../router/routing.ts";
 import { rejectAfter } from "../shared/bounded-wait.ts";
@@ -28,6 +28,7 @@ import type { ExecutorLaunch } from "../shared/executor-launch.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 
 const CATALOG_FILE = "decision-model-catalog.json";
+const CODEX_DECISION_FAILED_MESSAGE = "The Codex decision turn failed.";
 const KILL_GRACE_MS = 2000;
 /**
 Codex settings that would otherwise put tools, connectors or memory into the
@@ -222,7 +223,7 @@ export function parseCodexDecisionEvents(stream: string): CodexDecisionResult {
         }
         if (!isRecord(event)) continue;
         if (event.type === "turn.failed") {
-            throw new CodexDecisionError("failed", "The Codex decision turn failed.");
+            throw new CodexDecisionError("failed", CODEX_DECISION_FAILED_MESSAGE);
         }
         if (event.type === "item.completed" && isRecord(event.item) && event.item.type === "agent_message" && typeof event.item.text === "string") {
             text = event.item.text;
@@ -253,10 +254,11 @@ How each way a decision turn's Codex run can end without an answer is
 reported: an exit status (`exit`) or the runner's reason there is none.
 */
 const CODEX_RUN_FAILURES: Readonly<Record<CommandFailure | "exit", readonly [CodexDecisionFailure, string]>> = {
-    exit: ["failed", "The Codex decision turn failed."],
-    timeout: ["failed", "The Codex decision turn failed."],
+    exit: ["failed", CODEX_DECISION_FAILED_MESSAGE],
+    timeout: ["failed", CODEX_DECISION_FAILED_MESSAGE],
     cancelled: ["aborted", "The decision was aborted."],
     output_limit: ["too-large", "The Codex decision turn exceeded its output bound."],
+    signal: ["failed", CODEX_DECISION_FAILED_MESSAGE],
     start: ["unavailable", "The Codex CLI could not be started."]
 };
 

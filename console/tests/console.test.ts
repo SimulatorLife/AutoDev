@@ -3926,16 +3926,6 @@ test("Usage role and provider breakdowns use distinct semantic chart series", ()
         contextCompactionsByModel: [{ name: "gpt-6-luna", count: 1 }],
         contextCompactionsByAgent: [{ name: "orchestrator", count: 1 }],
         contextCompactionsByProvider: [{ name: "anthropic", count: 1 }],
-        providerHops: 2,
-        providerHopRatePercent: 4,
-        providerHopsOverTime: [{ bucket: "2026-11-09 09:00", count: 2 }],
-        providerHopsByRoute: [{ name: "anthropic → openai", count: 2 }],
-        providerHopsByProvider: [{ name: "openai", count: 2 }],
-        providerHopsByRole: [{ name: "worker", count: 2 }],
-        providerHopsByWorkspace: [{ name: "autodev", count: 2 }],
-        providerHopsByReason: [{ name: "fallback", count: 2 }],
-        providerHopsUnsupportedFilters: [],
-        providerHopsBreakdownsPartial: false,
         contextCompactionsUnsupportedFilters: [],
         contextCompactionsBreakdownsPartial: false,
         gitChanges: UNOBSERVED_GIT_CHANGES,
@@ -4019,16 +4009,6 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
                 contextCompactionsByModel: [],
                 contextCompactionsByAgent: [],
                 contextCompactionsByProvider: [],
-                providerHops: 0,
-                providerHopRatePercent: 0,
-                providerHopsOverTime: [],
-                providerHopsByRoute: [],
-                providerHopsByProvider: [],
-                providerHopsByRole: [],
-                providerHopsByWorkspace: [],
-                providerHopsByReason: [],
-                providerHopsUnsupportedFilters: [],
-                providerHopsBreakdownsPartial: false,
                 contextCompactionsUnsupportedFilters: [],
                 contextCompactionsBreakdownsPartial: false,
                 gitChanges: UNOBSERVED_GIT_CHANGES,
@@ -4495,16 +4475,6 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
                 contextCompactionsByModel: null,
                 contextCompactionsByAgent: null,
                 contextCompactionsByProvider: null,
-                providerHops: null,
-                providerHopRatePercent: null,
-                providerHopsOverTime: null,
-                providerHopsByRoute: null,
-                providerHopsByProvider: null,
-                providerHopsByRole: null,
-                providerHopsByWorkspace: null,
-                providerHopsByReason: null,
-                providerHopsUnsupportedFilters: [],
-                providerHopsBreakdownsPartial: false,
                 contextCompactionsUnsupportedFilters: [],
                 contextCompactionsBreakdownsPartial: false,
                 gitChanges: UNOBSERVED_GIT_CHANGES,
@@ -10760,7 +10730,7 @@ test("AgentsView shows read-only provider summaries that link to Providers", () 
     assert.match(markup, /data-section="configured-agents"/);
     assert.match(markup, /data-section="runtime-health"/);
     assert.match(markup, /router-uuid-test/);
-    assert.match(markup, /Active instances: 1/);
+    assert.match(markup, /Active instances: <span[^>]*data-live-count-state="observed"[^>]*>1</);
     assert.match(markup, /data-agent-providers="orchestrator"/);
     assert.match(markup, /href="\/providers\/codex"/);
     // codex is disabled for the orchestrator role the agent runs as. The summary
@@ -16476,8 +16446,12 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Owns same-origin form navigation so filters and mutations do not reload the document."
         ],
         [
-            join("src", "components", "navigation", "LiveCountRefresh.ts"),
-            "Requests five-second live-count refreshes through the shared router owner without moving data fetching client-side."
+            join("src", "components", "mcp-live", "McpLiveProjectionProvider.ts"),
+            "Owns the shared five-second gateway-observation poll for MCP surfaces, keeping the last confirmed observation when a read fails."
+        ],
+        [
+            join("src", "features", "mcps", "mcp-live-evidence.ts"),
+            "Renders MCP live evidence from the shared gateway projection while keeping polling and endpoint reads in their shared owners."
         ],
         [join("src", "components", "navigation", "AppNav.ts"), "Persists the interactive sidebar preference without moving page data client-side."],
         [join("src", "components", "layout", "AppShell.ts"), "Keeps the shared Console frame and active section visible while route data streams."],
@@ -16613,6 +16587,30 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "features", "workspaces", "WorkspaceRequestTelemetry.ts"),
             "Reads the workspace request breakdown once for the whole table from the Console's own Usage route; the workspaces page's own reads stay server-owned."
+        ],
+        [
+            join("src", "components", "runtime-live", "RuntimeLiveProjectionProvider.ts"),
+            "Owns the shared five-second live-projection poll for one surface: it reads the Console's own live-projection endpoint while the page is visible, keeps the last observed projection when a read fails, and never drives the router."
+        ],
+        [
+            join("src", "features", "runtime-live", "LiveAgentCount.ts"),
+            "Shows one live agent count from the shared live projection, and marks a retained count stale rather than presenting it as current."
+        ],
+        [
+            join("src", "features", "runtime-live", "LiveActiveAgentsStatCard.ts"),
+            "Shows the Runtime's live agent-instance count from the shared live projection."
+        ],
+        [
+            join("src", "features", "runtime-live", "LiveRuntimeValue.ts"),
+            "Shows the Runtime's live concurrency counters and lifecycle from the shared live projection."
+        ],
+        [
+            join("src", "features", "overview", "LiveActivitySignals.ts"),
+            "Renders the Runtime's live activity from the shared live projection, so the Overview's live signals move without re-rendering the route that also carries the fleet scan and the twenty-four hour Usage read."
+        ],
+        [
+            join("src", "features", "workspaces", "LiveWorkspaceAvailabilityBadge.ts"),
+            "Shows one workspace's runtime availability from the shared live projection, so the badge moves without a route refresh."
         ]
     ]);
     const approvedServerHandlerModules = new Map<string, string>();

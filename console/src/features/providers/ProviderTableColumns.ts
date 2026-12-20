@@ -7,7 +7,7 @@ import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { type DataTableFeatures } from "../../components/tables/DataTable.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS, MONO_ID_LINK_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath, providersPath } from "../../lib/routes.ts";
-import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { ModelToggle } from "./ModelToggle.ts";
 import { type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import { type ProviderModelDiscoveryState, type ProviderModelRow } from "./provider-model-discovery.ts";
@@ -156,14 +156,14 @@ export function providerColumns(
             id: "activeAgents",
             header: "Active Agents",
             cell: ({ row: { original: provider } }) =>
-                React.createElement(
-                    "span",
-                    {
-                        className: NUMERIC_VALUE_CLASS,
-                        "data-live-agent-provider": provider.id
-                    },
-                    liveAgentCountValue(liveAgents, "byProvider", provider.id)
-                ),
+                React.createElement(LiveAgentCount, {
+                    dimension: "byProvider",
+                    countKey: provider.id,
+                    className: NUMERIC_VALUE_CLASS,
+                    marker: "provider",
+                    markerValue: provider.id,
+                    initialLiveAgents: liveAgents
+                }),
             meta: {
                 // The header needs 106px on one line, and the cell adds 32px of shared
                 // inset, so 138px is the floor. At 118 the header wrapped to two lines,
@@ -172,8 +172,7 @@ export function providerColumns(
                 // own name, which the shared table contract forbids. The margin over
                 // the floor matches the other columns', so a system font with different
                 // metrics does not put the header back on two lines.
-                weight: 139,
-                cellTitle: (provider) => liveAgentRoleBreakdown(liveAgents, "byProviderRole", provider.id)
+                weight: 139
             }
         },
         {
@@ -295,17 +294,16 @@ export function modelActiveAgentsColumn(liveAgents: ControlApiLiveAgentCounts | 
         id: "activeAgents",
         header: "Active Agents",
         cell: ({ row: { original: model } }) =>
-            React.createElement(
-                "span",
-                {
-                    className: NUMERIC_VALUE_CLASS,
-                    "data-live-agent-model": model.id
-                },
-                liveAgentCountValue(liveAgents, "byModel", `${model.provider}/${model.id}`)
-            ),
+            React.createElement(LiveAgentCount, {
+                dimension: "byModel",
+                countKey: `${model.provider}/${model.id}`,
+                className: NUMERIC_VALUE_CLASS,
+                marker: "model",
+                markerValue: model.id,
+                initialLiveAgents: liveAgents
+            }),
         meta: {
-            weight: 112,
-            cellTitle: (model) => liveAgentRoleBreakdown(liveAgents, "byModelRole", `${model.provider}/${model.id}`)
+            weight: 112
         }
     };
 }

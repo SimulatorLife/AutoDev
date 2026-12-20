@@ -1,17 +1,20 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import type { WorkspaceEntry } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository } from "../config/config-repository.ts";
 import { loadEffectiveConsumerConfig } from "../config/consumer-config.ts";
 import { atomicWriteSync } from "../files/atomic-write.ts";
+import { runCheckedCommand } from "../subprocess.ts";
 
-const execFileAsync = promisify(execFile);
+/**
+The most output the in-container sync may write on one stream: its answer is
+one small JSON line, so a larger reply is a runaway, not an answer.
+*/
+const SYNC_MAX_OUTPUT = 1024 * 1024;
 const INSTALL_CACHE_SCHEMA = "autodev-install-cache-v1";
 
 interface CachedWorkspaceSyncRecord {
@@ -364,7 +367,10 @@ export async function syncWorkspaceCatalogue(options: SyncWorkspacesOptions = {}
         }
     }
 
-    const { stdout } = await execFileAsync("docker", ["exec", containerName, "node", "-e", script], { encoding: "utf8" });
+    const stdout = await runCheckedCommand("docker", ["exec", containerName, "node", "-e", script], {
+        encoding: "buffer",
+        maxOutput: SYNC_MAX_OUTPUT
+    });
 
     const parsed = JSON.parse(stdout.trim()) as {
         organisation?: string;

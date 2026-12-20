@@ -22,8 +22,8 @@
         "cockatiel": "catalog:",
         "next": "16.5.1",
         "openapi-fetch": "0.17.0",
-        "react": "19.3.1",
-        "react-dom": "19.3.1",
+        "react": "catalog:",
+        "react-dom": "catalog:",
         "react-markdown": "10.1.0"
     },
     "devDependencies": {

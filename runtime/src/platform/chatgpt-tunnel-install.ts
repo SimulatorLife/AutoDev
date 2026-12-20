@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import satisfies from "semver/functions/satisfies.js";
 import { isMap, parseDocument, Scalar } from "yaml";
@@ -23,7 +24,6 @@ import { type ChatgptTunnelMutation, chatgptTunnelMutationSchema, type ChatgptTu
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
 import { didDeleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";
-import { runCheckedCommandSync, runCommandSync } from "../shared/subprocess.ts";
 import { homebrewInvocation } from "./dependencies.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent } from "./macos/launchagent.ts";
 import { didWaitForMcpGateway, superviseChild } from "./mcp-gateway-daemon.ts";

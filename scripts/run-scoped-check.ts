@@ -24,9 +24,10 @@ Never invokes a shell. Every value is re-validated here as a second line of
 defense: the runner refuses anything that is not a safe path inside the
 repository or an option it declares.
 */
-import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 const REPO_ROOT = realpathSync(path.resolve(import.meta.dirname, ".."));
 const PRELOAD = path.join(REPO_ROOT, "runtime", "tests", "support", "isolate-autodev-state.ts");
@@ -149,16 +150,16 @@ function parseArguments(raw: readonly string[]): Selection {
 }
 
 function run(command: string, arguments_: readonly string[], cwd = REPO_ROOT): number {
-    const child = spawnSync(command, arguments_, {
+    const result = runCommandSync(command, arguments_, {
         cwd,
         stdio: "inherit",
-        shell: false,
         // The tools below are shell shims that resolve `node` from PATH, so the
         // directory of the Node binary running this runner goes first.
         env: { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}` }
     });
-    if (child.error) throw child.error;
-    return child.status ?? 1;
+    if (result.status !== null) return result.status;
+    if (result.failure === "signal") return 1;
+    throw result.error ?? new Error(`${command} did not exit`);
 }
 
 /**

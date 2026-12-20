@@ -6,6 +6,7 @@ import path from "node:path";
 import type { ConsumerLanguageServer } from "@simulatorlife/autodev-core";
 import { loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
     GITHUB_MCP_RELEASE,
@@ -20,7 +21,6 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { type KeychainDependencies, readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { resolveSkillRoots } from "@simulatorlife/autodev-runtime/shared/skill-reads";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import {
     MCP_FILESYSTEM_READ_ONLY_ENV,
     MCP_FILESYSTEM_WORKSPACE_ONLY_ENV,

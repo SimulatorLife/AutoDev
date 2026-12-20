@@ -6,12 +6,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { runCommand, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
 import { findRuntimePackageDirectory } from "../shared/executables.ts";
 import { isReadOnlyRole } from "../shared/execution-contract.ts";
 import { resolveSkillRoots } from "../shared/skill-reads.ts";
-import { runCommand, runCommandSync } from "../shared/subprocess.ts";
 import {
     MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,

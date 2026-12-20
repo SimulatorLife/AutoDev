@@ -17,6 +17,7 @@ import {
     type UsageOperationResponse
 } from "@simulatorlife/autodev-core";
 
+import { type RuntimeLiveProjection, runtimeLiveProjectionFromRead } from "../../src/components/runtime-live/runtime-live-projection.ts";
 import type {
     OverviewData,
     OverviewFailures,
@@ -35,7 +36,7 @@ import {
     fetchRuntime,
     fetchUsageOperation
 } from "../../src/lib/server/control-api.ts";
-import { activeSessionsFromRuntime } from "../../src/lib/server/usage-active-sessions.ts";
+import { runtimeLiveReadFromRuntime } from "../../src/lib/server/runtime-live-projection.ts";
 
 /**
 How many of the newest sessions the failure scan reads.
@@ -153,16 +154,20 @@ const DEFAULT_OVERVIEW_READERS: OverviewReaders = {
 Read every Overview source once, in parallel.
 */
 export async function readOverview(config: ControlApiConfig | null, readers: OverviewReaders = DEFAULT_OVERVIEW_READERS): Promise<OverviewData> {
-    const [liveActivity, providers, failures, telemetry, qualification] = await Promise.all([
-        settle<OverviewLiveActivity>(async () => {
+    const [runtimeOutcome, providers, failures, telemetry, qualification] = await Promise.all([
+        settle<{ readonly liveActivity: OverviewLiveActivity; readonly projection: RuntimeLiveProjection }>(async () => {
             if (config === null) return notConfigured();
             const result = await readers.runtime(config);
             if (result.kind !== "ok") return controlFailure(result);
+            const projection = runtimeLiveProjectionFromRead(runtimeLiveReadFromRuntime(result.data));
             return {
                 status: "ok",
                 data: {
-                    activeSessions: activeSessionsFromRuntime(result.data),
-                    liveAgents: result.data.liveAgents
+                    liveActivity: {
+                        activeSessions: projection.activeSessions,
+                        liveAgents: projection.runtime.liveAgents
+                    },
+                    projection
                 }
             };
         }),
@@ -206,5 +211,8 @@ export async function readOverview(config: ControlApiConfig | null, readers: Ove
             return result.kind === "ok" ? { status: "ok", data: result.data } : controlFailure(result);
         })
     ]);
-    return { liveActivity, providers, failures, telemetry, qualification };
+    const liveActivity: OverviewRead<OverviewLiveActivity> =
+        runtimeOutcome.status === "ok" ? { status: "ok", data: runtimeOutcome.data.liveActivity } : runtimeOutcome;
+    const liveProjection = runtimeOutcome.status === "ok" ? runtimeOutcome.data.projection : undefined;
+    return { liveActivity, liveProjection, providers, failures, telemetry, qualification };
 }

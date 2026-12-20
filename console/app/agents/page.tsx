@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { runtimeLiveProjectionFromRead } from "../../src/components/runtime-live/runtime-live-projection.ts";
+import { RuntimeLiveProjectionProvider } from "../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { AgentsView } from "../../src/features/agents/AgentsView.ts";
 import { isControlFailure, readControlRefusal } from "../../src/lib/control-failure.ts";
 import { controlApiFailureCode, fetchAgents, fetchProviders, fetchRuntime } from "../../src/lib/server/control-api.ts";
+import { runtimeLiveReadFromResult } from "../../src/lib/server/runtime-live-projection.ts";
 import { agentsFromControlApi } from "../../src/lib/server/views.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
@@ -48,6 +51,19 @@ export default async function AgentsPage({
     const query = queryRaw ?? {};
     const providers = providersResult.kind === "ok" ? providersResult.data : undefined;
     const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : undefined;
+    // The live counts on this page are the Runtime's live projection, and the
+    // browser polls that projection from here rather than asking the router to
+    // re-render the whole route every five seconds.
+    const liveRead = runtimeLiveReadFromResult(runtimeResult);
+    const liveProjection = liveRead === undefined ? undefined : runtimeLiveProjectionFromRead(liveRead);
+    const agentsView = React.createElement(AgentsView, {
+        agents,
+        providers,
+        runtime,
+        executionContractObserved: agentsResult.data.executionContractObserved,
+        controlFailed: isControlFailure(query.control),
+        controlRefusal: readControlRefusal(query.refusal)
+    });
 
     return React.createElement(
         ConsolePageShell,
@@ -63,13 +79,6 @@ export default async function AgentsPage({
                 counts: { Agents: agents.length }
             })
         },
-        React.createElement(AgentsView, {
-            agents,
-            providers,
-            runtime,
-            executionContractObserved: agentsResult.data.executionContractObserved,
-            controlFailed: isControlFailure(query.control),
-            controlRefusal: readControlRefusal(query.refusal)
-        })
+        React.createElement(RuntimeLiveProjectionProvider, { initial: liveProjection }, agentsView)
     );
 }

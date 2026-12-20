@@ -47,11 +47,7 @@ function sessionSpan(index: number) {
         outputTokens: null,
         cacheReadInputTokens: null,
         costUsd: null,
-        compactionProvider: null,
-        hopRoute: null,
-        hopFrom: null,
-        hopTo: null,
-        hopReason: null
+        compactionProvider: null
     };
 }
 
@@ -289,51 +285,6 @@ const partialPayload = {
             xAxis: "g0",
             yAxis: "commits"
         }),
-        makeWidget("provider-hops", {
-            observed: true,
-            rows: [{ hops: "3" }],
-            valuePath: "0.hops"
-        }),
-        makeWidget("provider-hops-over-time", {
-            observed: true,
-            rows: [
-                { label: "10/06 00:00", count: "1" },
-                { label: "10/07 00:00", count: "2" }
-            ],
-            xAxis: "label",
-            yAxis: "count"
-        }),
-        makeWidget("provider-hops-by-route", {
-            observed: true,
-            rows: [{ g0: "anthropic → openai", hops: "3" }],
-            xAxis: "g0",
-            yAxis: "hops"
-        }),
-        makeWidget("provider-hops-by-provider", {
-            observed: true,
-            rows: [{ g0: "openai", hops: "3" }],
-            xAxis: "g0",
-            yAxis: "hops"
-        }),
-        makeWidget("provider-hops-by-role", {
-            observed: true,
-            rows: [{ g0: "worker", hops: "3" }],
-            xAxis: "g0",
-            yAxis: "hops"
-        }),
-        makeWidget("provider-hops-by-workspace", {
-            observed: true,
-            rows: [{ g0: "repo-a", hops: "3" }],
-            xAxis: "g0",
-            yAxis: "hops"
-        }),
-        makeWidget("provider-hops-by-reason", {
-            observed: true,
-            partial: true,
-            rows: [{ g0: "fallback", hops: "3" }],
-            xAxis: "g0",
-            yAxis: "hops"
-        }),
         makeWidget("agent-launches-root-stages", {
             observed: true,
             rows: [
@@ -458,19 +409,6 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
     assert.deepEqual(result.data.metrics.contextCompactionsByProvider, [{ name: "anthropic", count: 3 }]);
     assert.deepEqual(result.data.metrics.contextCompactionsUnsupportedFilters, []);
     assert.equal(result.data.metrics.contextCompactionsBreakdownsPartial, true);
-    assert.equal(result.data.metrics.providerHops, 3);
-    assert.equal(result.data.metrics.providerHopRatePercent, 25);
-    assert.deepEqual(result.data.metrics.providerHopsOverTime, [
-        { bucket: "10/06 00:00", count: 1 },
-        { bucket: "10/07 00:00", count: 2 }
-    ]);
-    assert.deepEqual(result.data.metrics.providerHopsByRoute, [{ name: "anthropic → openai", count: 3 }]);
-    assert.deepEqual(result.data.metrics.providerHopsByProvider, [{ name: "openai", count: 3 }]);
-    assert.deepEqual(result.data.metrics.providerHopsByRole, [{ name: "worker", count: 3 }]);
-    assert.deepEqual(result.data.metrics.providerHopsByWorkspace, [{ name: "repo-a", count: 3 }]);
-    assert.deepEqual(result.data.metrics.providerHopsByReason, [{ name: "fallback", count: 3 }]);
-    assert.deepEqual(result.data.metrics.providerHopsUnsupportedFilters, []);
-    assert.equal(result.data.metrics.providerHopsBreakdownsPartial, true);
     // The per-server breakdown carries the server and the role each call
     // was admitted under. A call with no verified role belongs to no role
     // that can be named, so its role is an absence rather than a placeholder.
@@ -660,29 +598,6 @@ test("OpenLITUsageClient keeps a compaction with no published provider out of ev
     ]);
 });
 
-test("provider hops preserve an unattributed workspace bucket", async () => {
-    const payload = structuredClone(partialPayload);
-    const widget = payload.widgets.find((candidate) => candidate.key === "provider-hops-by-workspace");
-    assert.ok(widget);
-    widget.rows = [
-        { g0: "repo-a", hops: "2" },
-        { g0: "", hops: "1" }
-    ];
-
-    const client = new OpenLITUsageClient({
-        baseUrl: "http://openlit.local",
-        serviceToken: "secret",
-        fetchImpl: async () => response(payload)
-    });
-    const result = await client.query({ range: "7D", values: {} });
-    assert.equal(result.kind, "ok");
-    if (result.kind !== "ok") return;
-    assert.deepEqual(result.data.metrics.providerHopsByWorkspace, [
-        { name: "repo-a", count: 2 },
-        { name: "", count: 1 }
-    ]);
-});
-
 test("OpenLITUsageClient reports a truncated workspace breakdown as partial", async () => {
     // The source's row limit truncated the breakdown, so a workspace missing
     // from it is not reported rather than measured at zero.
@@ -780,18 +695,6 @@ test("OpenLITUsageClient does not claim compaction metrics for provider or skill
     assert.equal(result.data.metrics.contextCompactionsByModel, null);
     assert.equal(result.data.metrics.contextCompactionsByAgent, null);
     assert.deepEqual(result.data.metrics.contextCompactionsUnsupportedFilters, ["provider", "skill"]);
-    // A hop is recorded on the logical request that observed it, and that
-    // request carries neither a provider nor a skill, so a selection on either
-    // of them cannot describe hops.
-    assert.equal(result.data.metrics.providerHops, null);
-    assert.equal(result.data.metrics.providerHopRatePercent, null);
-    assert.equal(result.data.metrics.providerHopsOverTime, null);
-    assert.equal(result.data.metrics.providerHopsByRoute, null);
-    assert.equal(result.data.metrics.providerHopsByProvider, null);
-    assert.equal(result.data.metrics.providerHopsByRole, null);
-    assert.equal(result.data.metrics.providerHopsByWorkspace, null);
-    assert.equal(result.data.metrics.providerHopsByReason, null);
-    assert.deepEqual(result.data.metrics.providerHopsUnsupportedFilters, ["provider", "skill"]);
     assert.deepEqual(result.data.metrics.gitChanges, {
         status: "not-applicable",
         notApplicableReason: "unsupported-filter",
@@ -1410,7 +1313,7 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             requestUrl = String(input);
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v5",
+                schema: "autodev-openlit-session-usage-v6",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
@@ -1440,11 +1343,7 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
                         outputTokens: 3,
                         cacheReadInputTokens: 4,
                         costUsd: 0.001,
-                        compactionProvider: "claude",
-                        hopRoute: null,
-                        hopFrom: null,
-                        hopTo: null,
-                        hopReason: null
+                        compactionProvider: "claude"
                     }
                 ]
             });
@@ -1477,7 +1376,6 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
     assert.equal(result.data.spans[0]?.conversationId, "codex-thread-123");
     assert.equal(result.data.spans[0]?.toolName, "workspace__set_goal");
     assert.equal(result.data.spans[0]?.goalId, "45ea1579-ef8a-4706-a3d9-b251e65fccd3");
-    assert.equal(result.data.spans[0]?.hopRoute, null);
     assert.equal(Object.hasOwn(result.data, "sessionId"), false);
     assert.equal(result.data.total, 438);
     assert.equal(result.data.limit, 50);
@@ -1492,7 +1390,7 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v5",
+                schema: "autodev-openlit-session-usage-v6",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
@@ -1526,7 +1424,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
         fetchImpl: async (_input, init) => {
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v5",
+                schema: "autodev-openlit-session-usage-v6",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
@@ -1565,7 +1463,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
 test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", async () => {
     const sessionId = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     const valid = {
-        schema: "autodev-openlit-session-usage-v5",
+        schema: "autodev-openlit-session-usage-v6",
         toolCalls: { status: "observed", partial: false, rows: [] },
         skillReads: { status: "observed", partial: false, rows: [] },
         status: "observed",
@@ -1633,7 +1531,7 @@ test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", a
 
 test("OpenLITUsageClient reads the session-wide tool-call and skill-read breakdowns", async () => {
     const body = {
-        schema: "autodev-openlit-session-usage-v5",
+        schema: "autodev-openlit-session-usage-v6",
         status: "observed",
         partial: false,
         total: 1,
@@ -1712,7 +1610,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v5",
+                schema: "autodev-openlit-session-usage-v6",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
@@ -1739,7 +1637,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         fetchImpl: async () =>
             response(
                 {
-                    schema: "autodev-openlit-session-usage-v5",
+                    schema: "autodev-openlit-session-usage-v6",
                     toolCalls: { status: "observed", partial: false, rows: [] },
                     skillReads: { status: "observed", partial: false, rows: [] },
                     status: "unavailable",

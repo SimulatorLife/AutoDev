@@ -15,10 +15,10 @@ import {
     MAX_COMMIT_FILES_PER_RECORD,
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import { type GitCommitActor, gitCommitActorFromEmail } from "../shared/git-commit-identity.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
-import { runCommand } from "../shared/subprocess.ts";
 
 const GIT_TIMEOUT_MS = 10_000;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/iu;

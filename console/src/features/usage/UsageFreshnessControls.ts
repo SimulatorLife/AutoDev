@@ -7,7 +7,7 @@ import { Button } from "../../components/forms/Button.ts";
 import { Icon } from "../../components/icons/Icon.ts";
 import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { FILTER_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { LIVE_COUNT_REFRESH_EVENT, shouldRefreshLiveCounts } from "../../components/navigation/live-count-refresh.ts";
+import { requestRouteRefresh, shouldRefreshRoute } from "../../components/navigation/route-refresh.ts";
 import { ResourceUnavailable } from "../../components/status/ResourceUnavailable.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -173,8 +173,7 @@ function renderPendingRead(failure: RefreshFailure | null): React.JSX.Element {
 }
 
 function requestPageRefresh(): void {
-    if (globalThis.window === undefined) return;
-    globalThis.window.dispatchEvent(new Event(LIVE_COUNT_REFRESH_EVENT));
+    requestRouteRefresh();
 }
 
 /**
@@ -270,7 +269,7 @@ export function UsageFreshnessControls({
                 setIsStale(false);
                 setFailure(null);
                 setScheduledDelayMs(baseIntervalMs);
-                if (shouldRefreshLiveCounts()) requestPageRefresh();
+                if (shouldRefreshRoute()) requestPageRefresh();
                 return true;
             }
 

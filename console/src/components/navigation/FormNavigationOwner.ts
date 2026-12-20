@@ -3,8 +3,9 @@
 import { usePathname, useRouter } from "next/navigation.js";
 import React from "react";
 
+import { requestLiveRevalidation } from "../live-poll/live-poll.ts";
 import { ACCENT_TONE_CLASS, ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS } from "../ui/tones.ts";
-import { registerLiveCountRefresh, shouldRefreshLiveCounts } from "./live-count-refresh.ts";
+import { registerRouteRefresh, shouldRefreshRoute } from "./route-refresh.ts";
 import { navigateToWholePage } from "./whole-page-navigation.ts";
 
 export type FormNavigationStatus = "idle" | "submitting" | "completed" | "error";
@@ -76,6 +77,13 @@ export interface HandleFormSubmissionOptions {
     readonly fetch?: typeof fetch | undefined;
     readonly currentUrl?: string | undefined;
     readonly onStatusChange?: ((status: FormNavigationStatus, message: string) => void) | undefined;
+    /**
+  Called once a write has landed.
+
+  A write moves the Runtime's live state, so the surfaces that show live
+  counts read again rather than waiting out their interval.
+  */
+    readonly onMutationCommitted?: (() => void) | undefined;
 }
 
 export interface FormSubmissionResult {
@@ -103,6 +111,7 @@ export interface FormNavigationListenerOptions {
     readonly fetch?: typeof fetch | undefined;
     readonly currentUrl?: string | undefined;
     readonly onStatusChange?: ((status: FormNavigationStatus, message: string) => void) | undefined;
+    readonly onMutationCommitted?: (() => void) | undefined;
 }
 
 interface SubmitterLike {
@@ -672,6 +681,11 @@ async function handlePostSubmission(
             };
         }
 
+        // The write landed, so the Runtime's live state has moved and the
+        // live counts that show it read again rather than waiting out their
+        // interval.
+        options.onMutationCommitted?.();
+
         const locHeader = response.headers?.get?.("location");
         const resolvedUrl = locHeader ?? response.url;
         const destinationUrl = new URL(resolvedUrl.length === 0 ? currentBase : resolvedUrl, currentBase);
@@ -914,7 +928,8 @@ export function registerFormNavigation(options: FormNavigationListenerOptions): 
                     if (generation === statusGeneration) {
                         options.onStatusChange?.(status, message);
                     }
-                }
+                },
+                onMutationCommitted: options.onMutationCommitted
             }
         );
     };
@@ -1173,6 +1188,9 @@ export function FormNavigationOwner({ router: routerProperty, initialFeedback }:
             router: navigationRouter,
             onStatusChange: (nextStatus, message) => {
                 publishFeedback(nextStatus, message);
+            },
+            onMutationCommitted: () => {
+                requestLiveRevalidation();
             }
         });
     }, [navigationRouter, publishFeedback]);
@@ -1181,18 +1199,15 @@ export function FormNavigationOwner({ router: routerProperty, initialFeedback }:
         if (!navigationRouter || globalThis.window === undefined) {
             return () => {};
         }
-        return registerLiveCountRefresh(() => {
+        return registerRouteRefresh(() => {
             // A refresh that lands while the Console is navigating takes the
             // navigation's place in the router, and the navigation never applies
             // its page: the address bar does not move and the page the operator
-            // asked for does not arrive. The refresh runs every five seconds and
-            // the navigation to the densest page takes longer than that to issue
-            // its request, so the two landed on top of each other every time.
+            // asked for does not arrive.
             //
-            // So the refresh waits. The counts it refreshes are the counts of the
-            // page the operator is on, and a page that is being replaced does not
-            // need its counts refreshed.
-            if (!shouldRefreshLiveCounts()) return;
+            // So the refresh waits. The page that is being replaced does not
+            // need to be reconciled.
+            if (!shouldRefreshRoute()) return;
             navigationRouter.refresh();
         }, globalThis.window);
     }, [navigationRouter]);

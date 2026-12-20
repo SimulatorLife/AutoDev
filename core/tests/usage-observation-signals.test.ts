@@ -43,8 +43,7 @@ test("the published inventory satisfies the projection schema", () => {
     assert.equal(parsed.success, true);
 });
 
-test("only the signals the Runtime cannot observe read as unobserved", () => {
+test("the Runtime publishes every signal it owns, so none reads as unobserved", () => {
     const unobserved = unobservedObservationSignals(RUNTIME_OBSERVATION_SIGNAL_INVENTORY);
-    assert.deepEqual(Array.from(unobserved.keys()).sort(compareStrings), ["provider-hop"]);
-    assert.ok((unobserved.get("provider-hop") ?? "").length > 0);
+    assert.deepEqual(Array.from(unobserved.keys()), []);
 });

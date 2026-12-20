@@ -48,7 +48,7 @@ import {
     quotaEntryForCandidate,
     routingAvailabilities
 } from "@simulatorlife/autodev-core";
-import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import {
     claudeCollectorCredential,

@@ -4,12 +4,10 @@ Runtime declares for each of them.
 
 An observation signal is a fact the Runtime can observe about the work it
 routes: a logical request, a provider attempt, an agent launch, a commit, a
-skill read, a context compaction, a provider hop, a provider latency, a
-served model.
+skill read, a context compaction, a provider latency, a served model.
 
-Some signals are structural. A provider hop does not exist in a session that
-is pinned to one provider for its whole life, and no provider reports the
-model it served, so the Runtime never sees either one. A Usage panel that
+Some signals are structural: a signal the Runtime's execution path never
+produces is one it never sees. A Usage panel that
 counts such a signal cannot answer with a number, and the zero it would
 report is a fabrication: it says "none happened" where the truth is "nobody
 looked".
@@ -38,7 +36,6 @@ export const OBSERVATION_SIGNAL_IDS = [
     "git-commit",
     "skill-event",
     "context-compaction",
-    "provider-hop",
     "provider-latency",
     "served-model"
 ] as const;
@@ -80,7 +77,6 @@ Runtime's execution path never produces it -- not when it happened not to
 happen in a window.
 */
 const PUBLISHED = "published" as const;
-const NOT_PUBLISHED = "not-published" as const;
 
 export const RUNTIME_OBSERVATION_SIGNAL_INVENTORY: ObservationSignalInventory = {
     signals: [
@@ -93,11 +89,6 @@ export const RUNTIME_OBSERVATION_SIGNAL_INVENTORY: ObservationSignalInventory = 
             id: "context-compaction",
             availability: PUBLISHED,
             reason: null
-        },
-        {
-            id: "provider-hop",
-            availability: NOT_PUBLISHED,
-            reason: "A session is pinned to one provider for its whole life, so the provider serving a role never changes mid-session. The hop that the retired Responses bridge observed no longer exists."
         },
         {
             id: "provider-latency",

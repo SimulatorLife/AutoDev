@@ -1,7 +1,6 @@
 import {
     deriveAgentLaunchSuccessRatePercent,
     deriveContextCompactionRatePercent,
-    deriveProviderHopRatePercent,
     isOpenTelemetrySpanId,
     isOpenTelemetryTraceId,
     isRecord,
@@ -26,8 +25,6 @@ import {
     type UsageMcpToolCallCount,
     type UsageMcpToolErrorCount,
     type UsageMetricsData,
-    type UsageProviderHopMetrics,
-    type UsageProviderHopUnsupportedFilter,
     type UsageSessionBreakdown,
     type UsageSessionEvidence,
     type UsageSessionQuerySelection,
@@ -55,7 +52,7 @@ const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
 const GOAL_USAGE_API_PATH = "/api/autodev/usage/goal";
-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v5";
+const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v6";
 const GOAL_USAGE_SCHEMA = "autodev-openlit-goal-usage-v1";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
@@ -110,8 +107,6 @@ const CONTEXT_COMPACTION_WORKSPACE_WIDGET: UsageWidgetId = "context-compactions-
 const CONTEXT_COMPACTION_MODEL_WIDGET: UsageWidgetId = "context-compactions-by-model";
 const CONTEXT_COMPACTION_AGENT_WIDGET: UsageWidgetId = "context-compactions-by-agent";
 const CONTEXT_COMPACTION_PROVIDER_WIDGET: UsageWidgetId = "context-compactions-by-provider";
-const PROVIDER_HOP_WIDGET: UsageWidgetId = "provider-hops";
-const PROVIDER_HOP_TIME_SERIES_WIDGET: UsageWidgetId = "provider-hops-over-time";
 const ATTEMPTS_BY_MODEL_WIDGET: UsageWidgetId = "attempts-by-model";
 /**
 The per-server MCP breakdown: the durable evidence of which MCP server
@@ -158,13 +153,6 @@ export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "git-commits-by-workspace",
     "git-commits-by-provider",
     "git-commits-by-agent",
-    PROVIDER_HOP_WIDGET,
-    PROVIDER_HOP_TIME_SERIES_WIDGET,
-    "provider-hops-by-route",
-    "provider-hops-by-provider",
-    "provider-hops-by-role",
-    "provider-hops-by-workspace",
-    "provider-hops-by-reason",
     "agent-launches-root-stages",
     "agent-launches-child-stages",
     "agent-launches-root-rejections",
@@ -513,11 +501,7 @@ const SESSION_SPAN_KEYS = new Set([
     "outputTokens",
     "cacheReadInputTokens",
     "costUsd",
-    "compactionProvider",
-    "hopRoute",
-    "hopFrom",
-    "hopTo",
-    "hopReason"
+    "compactionProvider"
 ]);
 const OPTIONAL_SESSION_SPAN_KEYS = new Set(["toolName", "goalId"]);
 const SESSION_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
@@ -641,10 +625,6 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
     const role = safeSessionLabel(candidate.role);
     const workspace = safeSessionLabel(candidate.workspace);
     const compactionProvider = safeSessionLabel(candidate.compactionProvider);
-    const hopRoute = safeSessionLabel(candidate.hopRoute);
-    const hopFrom = safeSessionLabel(candidate.hopFrom);
-    const hopTo = safeSessionLabel(candidate.hopTo);
-    const hopReason = safeSessionLabel(candidate.hopReason);
     const inputTokens = sessionNumber(candidate.inputTokens, true);
     const outputTokens = sessionNumber(candidate.outputTokens, true);
     const cacheReadInputTokens = sessionNumber(candidate.cacheReadInputTokens, true);
@@ -655,10 +635,6 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
         role === undefined ||
         workspace === undefined ||
         compactionProvider === undefined ||
-        hopRoute === undefined ||
-        hopFrom === undefined ||
-        hopTo === undefined ||
-        hopReason === undefined ||
         inputTokens === undefined ||
         outputTokens === undefined ||
         cacheReadInputTokens === undefined
@@ -686,11 +662,7 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
         outputTokens,
         cacheReadInputTokens,
         costUsd,
-        compactionProvider,
-        hopRoute,
-        hopFrom,
-        hopTo,
-        hopReason
+        compactionProvider
     };
 }
 
@@ -1319,21 +1291,6 @@ function contextCompactionUnsupportedFilters(selection: UsageFilterSelection): r
     return unsupported;
 }
 
-/**
-The filters a provider hop cannot answer.
-
-A hop records the provider that now serves the agent, the provider it came
-from, the agent's role and its workspace. It does not record the requested
-model or a skill, so a selection on either of them cannot describe hops.
-*/
-function providerHopUnsupportedFilters(selection: UsageFilterSelection): readonly UsageProviderHopUnsupportedFilter[] {
-    const unsupported: UsageProviderHopUnsupportedFilter[] = [];
-    if ((selection.values.provider?.length ?? 0) > 0) unsupported.push("provider");
-    if ((selection.values.model?.length ?? 0) > 0) unsupported.push("model");
-    if ((selection.values.skill?.length ?? 0) > 0) unsupported.push("skill");
-    return unsupported;
-}
-
 function gitChangeUnsupportedFilters(selection: UsageFilterSelection): readonly UsageGitChangeUnsupportedFilter[] {
     const unsupported: UsageGitChangeUnsupportedFilter[] = [];
     if ((selection.values.model?.length ?? 0) > 0) unsupported.push("model");
@@ -1696,65 +1653,7 @@ function agentLaunchMetrics(widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetRes
     };
 }
 
-const PROVIDER_HOP_BREAKDOWN_IDS: readonly UsageWidgetId[] = [
-    "provider-hops-by-route",
-    "provider-hops-by-provider",
-    "provider-hops-by-role",
-    "provider-hops-by-workspace",
-    "provider-hops-by-reason"
-];
-
-/**
-Read the provider-hop evidence.
-
-A hop is recorded on the logical request that observed it, so the hop count
-and its breakdowns answer the same question about the same requests. A
-selection on a dimension the hop does not carry leaves the whole evidence
-unavailable rather than answering it for every provider, model or skill.
-
-A hop the Runtime does not publish is unavailable for the same reason an
-unobserved compaction is: the empty aggregate would say "no hop happened"
-where the truth is that no hop was ever recorded.
-*/
-function providerHopMetrics(
-    widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>,
-    selection: UsageFilterSelection,
-    logicalRequests: number | null,
-    isObserved: boolean
-): UsageProviderHopMetrics {
-    const unsupportedFilters = providerHopUnsupportedFilters(selection);
-    if (!isObserved || unsupportedFilters.length > 0) {
-        return {
-            providerHops: null,
-            providerHopRatePercent: null,
-            providerHopsOverTime: null,
-            providerHopsByRoute: null,
-            providerHopsByProvider: null,
-            providerHopsByRole: null,
-            providerHopsByWorkspace: null,
-            providerHopsByReason: null,
-            providerHopsUnsupportedFilters: unsupportedFilters,
-            providerHopsBreakdownsPartial: false
-        };
-    }
-    const providerHops = observedCount(widgets.get("provider-hops"));
-    const timeSeries = breakdownRows(widgets.get("provider-hops-over-time"), providerHops);
-    return {
-        providerHops,
-        providerHopRatePercent: deriveProviderHopRatePercent(providerHops, logicalRequests),
-        providerHopsOverTime: timeSeries?.map(({ name, count }) => ({ bucket: name, count })) ?? null,
-        providerHopsByRoute: breakdownRows(widgets.get("provider-hops-by-route"), providerHops),
-        providerHopsByProvider: breakdownRows(widgets.get("provider-hops-by-provider"), providerHops),
-        providerHopsByRole: breakdownRows(widgets.get("provider-hops-by-role"), providerHops),
-        providerHopsByWorkspace: breakdownRows(widgets.get("provider-hops-by-workspace"), providerHops),
-        providerHopsByReason: breakdownRows(widgets.get("provider-hops-by-reason"), providerHops),
-        providerHopsUnsupportedFilters: unsupportedFilters,
-        providerHopsBreakdownsPartial: PROVIDER_HOP_BREAKDOWN_IDS.some((id) => widgets.get(id)?.partial === true)
-    };
-}
-
 const CONTEXT_COMPACTION_SIGNAL: ObservationSignalId = "context-compaction";
-const PROVIDER_HOP_SIGNAL: ObservationSignalId = "provider-hop";
 const SERVED_MODEL_SIGNAL: ObservationSignalId = "served-model";
 
 /**
@@ -1772,8 +1671,6 @@ const CONTEXT_COMPACTION_ROW_IDS: readonly UsageWidgetId[] = [
     CONTEXT_COMPACTION_AGENT_WIDGET,
     CONTEXT_COMPACTION_PROVIDER_WIDGET
 ];
-
-const PROVIDER_HOP_ROW_IDS: readonly UsageWidgetId[] = [PROVIDER_HOP_TIME_SERIES_WIDGET, ...PROVIDER_HOP_BREAKDOWN_IDS];
 
 /**
 Whether the window's own evidence contains an event of a signal.
@@ -1816,7 +1713,7 @@ function unobservedSignalReason(signal: ObservationSignalId, unobserved: Readonl
 /**
 Which of the counted signals this window may report, and which it may not.
 
-The three signals are counted from the same kind of aggregate, so they are
+The counted signals share the same kind of aggregate, so they are
 resolved together: each one is observed when the Runtime declares it
 published or when the window's own evidence contains an event of it.
 */
@@ -1825,7 +1722,6 @@ function countedSignalAvailability(
     inventory: ObservationSignalInventory | null
 ): {
     readonly isCompactionObserved: boolean;
-    readonly isHopObserved: boolean;
     readonly isServedModelObserved: boolean;
     readonly unobservedSignals: readonly UsageUnobservedSignal[];
 } {
@@ -1833,22 +1729,16 @@ function countedSignalAvailability(
     const compactionCount = observedCount(widgets.get(CONTEXT_COMPACTION_WIDGET));
     const compactionRows = signalEvidenceRows(widgets, CONTEXT_COMPACTION_ROW_IDS);
     const isCompactionObserved = isSignalObserved(CONTEXT_COMPACTION_SIGNAL, inventory, hasSignalEvidence(compactionCount, compactionRows));
-    const hopCount = observedCount(widgets.get(PROVIDER_HOP_WIDGET));
-    const hopRows = signalEvidenceRows(widgets, PROVIDER_HOP_ROW_IDS);
-    const isHopObserved = isSignalObserved(PROVIDER_HOP_SIGNAL, inventory, hasSignalEvidence(hopCount, hopRows));
     const servedModelRows = signalEvidenceRows(widgets, [ATTEMPTS_BY_MODEL_WIDGET]);
     const isServedModelObserved = isSignalObserved(SERVED_MODEL_SIGNAL, inventory, hasSignalEvidence(null, servedModelRows));
     const unobservedSignals: UsageUnobservedSignal[] = [];
     if (!isCompactionObserved) {
         unobservedSignals.push({ signal: CONTEXT_COMPACTION_SIGNAL, reason: unobservedSignalReason(CONTEXT_COMPACTION_SIGNAL, unobserved) });
     }
-    if (!isHopObserved) {
-        unobservedSignals.push({ signal: PROVIDER_HOP_SIGNAL, reason: unobservedSignalReason(PROVIDER_HOP_SIGNAL, unobserved) });
-    }
     if (!isServedModelObserved) {
         unobservedSignals.push({ signal: SERVED_MODEL_SIGNAL, reason: unobservedSignalReason(SERVED_MODEL_SIGNAL, unobserved) });
     }
-    return { isCompactionObserved, isHopObserved, isServedModelObserved, unobservedSignals };
+    return { isCompactionObserved, isServedModelObserved, unobservedSignals };
 }
 
 /**
@@ -1948,9 +1838,8 @@ function toUsageSnapshot(
         parsedMcpToolErrorRows.rows.reduce((total, row) => total + row.errors, 0) !== mcpErrors;
     const skillEvents = groupedRows(widgets.get("skill-events-by-event"));
     const logicalRequests = observedCount(widgets.get("logical-requests"));
-    const { isCompactionObserved, isHopObserved, isServedModelObserved, unobservedSignals } = countedSignalAvailability(widgets, inventory);
+    const { isCompactionObserved, isServedModelObserved, unobservedSignals } = countedSignalAvailability(widgets, inventory);
     const compactions = compactionMetrics(widgets, selection, isCompactionObserved);
-    const hops = providerHopMetrics(widgets, selection, logicalRequests, isHopObserved);
     const metrics: UsageMetricsData = {
         logicalRequests,
         unobservedSignals,
@@ -1974,16 +1863,6 @@ function toUsageSnapshot(
         failedAttempts: attemptErrors === null ? null : attemptErrors.reduce((total, row) => total + row.count, 0),
         attemptErrorsByProvider: attemptErrors === null ? null : attemptErrors.map(({ name, count }) => ({ provider: name, count })),
         ...compactions,
-        providerHops: hops.providerHops,
-        providerHopRatePercent: hops.providerHopRatePercent,
-        providerHopsOverTime: hops.providerHopsOverTime,
-        providerHopsByRoute: hops.providerHopsByRoute,
-        providerHopsByProvider: hops.providerHopsByProvider,
-        providerHopsByRole: hops.providerHopsByRole,
-        providerHopsByWorkspace: hops.providerHopsByWorkspace,
-        providerHopsByReason: hops.providerHopsByReason,
-        providerHopsUnsupportedFilters: hops.providerHopsUnsupportedFilters,
-        providerHopsBreakdownsPartial: hops.providerHopsBreakdownsPartial,
         gitChanges: gitChangeMetrics(widgets, selection),
         skillEventsByEvent: skillEvents === null ? null : skillEvents.map(({ name, count }) => ({ event: name, count })),
         requestsByRole: requests === null ? null : requests.map(({ name, count }) => ({ role: name, count })),

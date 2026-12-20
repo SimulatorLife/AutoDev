@@ -5,7 +5,6 @@ import React from "react";
 import { StatCard } from "../../components/cards/StatCard.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
@@ -23,7 +22,7 @@ import {
     workspaceApprovalStatus
 } from "./approval-status.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
-import { workspaceAvailabilityBadgeLabel, workspaceAvailabilityBadgeVariant } from "./workspace-health.ts";
+import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 
@@ -223,9 +222,9 @@ export function WorkspacesView({
             id: "availability",
             header: "Availability",
             cell: ({ row: { original: ws } }) =>
-                React.createElement(StatusBadge, {
-                    status: workspaceAvailabilityBadgeVariant(ws.runtime),
-                    label: workspaceAvailabilityBadgeLabel(ws.runtime)
+                React.createElement(LiveWorkspaceAvailabilityBadge, {
+                    workspaceId: ws.id,
+                    initialAvailability: ws.runtime
                 }),
             meta: {
                 // The badge needs 78px for "Not observed" and 34px more for the badge's
@@ -265,7 +264,7 @@ export function WorkspacesView({
             data: workspaces,
             columns,
             keyExtractor: (w: ControlApiWorkspaceRecord) => w.id,
-            emptyMessage: "No workspace entries are configured."
+            emptyMessage: "No workspaces are configured."
         })
     });
 
@@ -280,7 +279,6 @@ export function WorkspacesView({
                 "data-workspace-availability-observed": workspaces.some((workspace) => workspace.runtime.status === "observed") ? "true" : "false"
             }
         },
-        React.createElement(LiveCountRefresh),
         React.createElement(
             StatGrid,
             { columns: 3 },

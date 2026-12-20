@@ -1,7 +1,6 @@
 import type { ControlApiLiveAgentCounts } from "@simulatorlife/autodev-core";
-import type React from "react";
 
-import { NOT_OBSERVED_LABEL, presentValue } from "../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL } from "../components/status/StatusBadge.ts";
 
 export type LiveAgentCountDimension = "byRole" | "byProvider" | "byModel";
 
@@ -13,19 +12,18 @@ export function liveAgentCount(liveAgents: ControlApiLiveAgentCounts | null | un
     return String(liveAgents[dimension][key] ?? 0);
 }
 
-/**
-The live count as a rendered value: an unobserved source shows the shared
-unobserved placeholder rather than the phrase.
-*/
-export function liveAgentCountValue(
-    liveAgents: ControlApiLiveAgentCounts | null | undefined,
-    dimension: LiveAgentCountDimension,
-    key: string
-): React.ReactNode {
-    return presentValue(liveAgentCount(liveAgents, dimension, key));
-}
-
 export type LiveAgentRoleDimension = "byProviderRole" | "byModelRole";
+
+/**
+The role breakdown that belongs to a count dimension, when it has one.
+
+A provider's count is made of the roles that provider is running, and a
+model's count is made of the roles running that model. A role's own count
+has no breakdown: it is already the answer.
+*/
+export function liveAgentBreakdownDimension(dimension: LiveAgentCountDimension): LiveAgentRoleDimension | undefined {
+    return dimension === "byProvider" ? "byProviderRole" : dimension === "byModel" ? "byModelRole" : undefined;
+}
 
 const ROLE_WORD_SEPARATOR = /[-_\s]+/u;
 const ROLE_COLLATOR = new Intl.Collator("en");

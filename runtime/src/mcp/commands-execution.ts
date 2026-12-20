@@ -19,9 +19,9 @@ import { fileURLToPath } from "node:url";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
-import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import type { SupervisedCommandProgress, SupervisedCommandStart } from "./command-supervisor.ts";
 import {

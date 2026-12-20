@@ -9,9 +9,9 @@ import {
     MAX_ACP_PIN_LEDGER_ENTRIES,
     parseAcpPinLedger
 } from "@simulatorlife/autodev-core";
+import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { isProcessAlive } from "../shared/subprocess.ts";
 
 /**
 Canonical bounded private ledger file for Runtime/ACP/OpenCLI session pins.

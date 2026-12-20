@@ -11,10 +11,10 @@ import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { SessionIdentityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, presentValue } from "../../components/status/StatusBadge.ts";
-import { DataTable } from "../../components/tables/DataTable.ts";
-import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
+import { redactedSessionLabel } from "../../components/tables/live-session-columns.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
+import { LiveActivitySignals } from "./LiveActivitySignals.ts";
 import type { OverviewData, OverviewFailures, OverviewLiveActivity, OverviewProviderVerdicts, OverviewRead } from "./overview-types.ts";
 
 const h = React.createElement;
@@ -84,43 +84,16 @@ function section(id: string, title: string, body: React.ReactNode): React.JSX.El
     );
 }
 
+/**
+The live-activity panel is rendered in the browser: the counts it shows and
+the session list it lists are the Runtime's live state, and they move while
+the operator watches them.
+*/
 function liveActivityBody(data: OverviewLiveActivity): React.JSX.Element {
-    const { activeSessions, liveAgents } = data;
-    const identities = activeSessions.sessionIdentities;
-    const unattributed = activeSessions.unattributedLiveActivityCount;
-    const sessionCount = activeSessions.identifiedSessionCount;
-    const sessionCountLabel = count(sessionCount);
-    const identityCountLabel = count(identities?.length);
-    const runningAgentCountLabel = count(liveAgents?.count);
-    const subagentThreadCountLabel = count(activeSessions.activeSubagentThreads);
-    const inFlightRequestCountLabel = count(activeSessions.inFlightRequests);
-    const isIncomplete = unattributed !== null && unattributed > 0;
-    return h(
-        React.Fragment,
-        null,
-        facts([
-            fact("Sessions", sessionCount === null ? NOT_OBSERVED_LABEL : isIncomplete ? `${sessionCountLabel}+` : sessionCountLabel),
-            fact("Running agents", runningAgentCountLabel),
-            fact("Subagent threads", subagentThreadCountLabel),
-            fact("In-flight requests", inFlightRequestCountLabel)
-        ]),
-        activeSessions.lifecycle === "draining" ? h("p", { className: WARNING_CLASS }, "Runtime draining") : null,
-        isIncomplete ? h("p", { className: WARNING_CLASS }, "Some activity has no session ID.") : null,
-        activeSessions.sessionIdentitiesPartial
-            ? h("p", { className: WARNING_CLASS }, `Showing ${identityCountLabel} of ${sessionCountLabel} sessions.`)
-            : null,
-        identities === null
-            ? h("p", { className: MUTED_META_CLASS }, "Session list unavailable.")
-            : identities.length === 0
-              ? h("p", { className: MUTED_META_CLASS }, isIncomplete ? "No session IDs observed." : "No active sessions.")
-              : h(DataTable<UsageActiveSessionIdentity>, {
-                    data: identities,
-                    columns: liveSessionColumns(),
-                    keyExtractor: (session) => session.sessionId,
-                    emptyMessage: "No active sessions.",
-                    label: "Active sessions"
-                })
-    );
+    return h(LiveActivitySignals, {
+        initialActiveSessions: data.activeSessions,
+        initialLiveAgents: data.liveAgents
+    });
 }
 
 function providersBody(data: OverviewProviderVerdicts): React.JSX.Element {

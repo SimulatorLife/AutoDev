@@ -23,6 +23,7 @@ import { pipeline } from "node:stream/promises";
 import { getNativeTreeSitterLoadError, isNativeTreeSitterAvailable } from "@lzehrung/codegraph-core";
 import { autodevHome } from "@simulatorlife/autodev-data";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-version";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -44,7 +45,6 @@ import {
     UV_RELEASE
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 export interface DependencyOptions {
     readonly skipCocoIndex: boolean;

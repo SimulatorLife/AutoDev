@@ -212,7 +212,6 @@ test("an unknown Playtesting readiness operation refuses Console startup", async
 test("startup wait retries transient Control API connection refusal until the router listens", async () => {
     const fixture = controlApiFixture();
     let attempts = 0;
-    const delays: number[] = [];
     await verifyControlApiCompatibility(
         config,
         async (input, init) => {
@@ -224,13 +223,10 @@ test("startup wait retries transient Control API connection refusal until the ro
         },
         {
             timeoutMs: 5000,
-            retryDelayMs: 50,
-            sleep: async (ms) => {
-                delays.push(ms);
-            }
+            retryDelayMs: 1
         }
     );
-    assert.equal(delays.length, 2);
+    assert.equal(attempts, 8);
     assert.deepEqual(fixture.paths, [
         contractOperationPath,
         providersOperationPath,
@@ -280,16 +276,12 @@ test("the startup wait reports the failure the Control API actually returned", a
     });
     await assert.rejects(
         verifyControlApiCompatibility(config, fixture.fetch, {
-            timeoutMs: 3000,
-            retryDelayMs: 50,
-            sleep: async (ms) => {
-                await new Promise<void>((resolve) => {
-                    setTimeout(resolve, ms);
-                });
-            }
+            timeoutMs: 20,
+            retryDelayMs: 10
         }),
         /the Providers endpoint returned HTTP 500/u
     );
+    assert.deepEqual(fixture.paths, [contractOperationPath, providersOperationPath]);
 });
 
 test("startup wait does not retry authorization or contract mismatch errors", async () => {
@@ -303,10 +295,7 @@ test("startup wait does not retry authorization or contract mismatch errors", as
             },
             {
                 timeoutMs: 5000,
-                retryDelayMs: 10,
-                sleep: async () => {
-                    throw new Error("sleep must not be called on 401");
-                }
+                retryDelayMs: 10
             }
         ),
         /rejected the Console service credential/u

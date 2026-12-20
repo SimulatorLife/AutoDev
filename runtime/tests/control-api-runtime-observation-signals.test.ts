@@ -48,12 +48,6 @@ test("the runtime projection declares what its telemetry observes, and what it c
         assert.equal(compaction.availability, "published");
         assert.equal(compaction.reason, null);
 
-        const hop = signals.find((signal) => signal.id === "provider-hop");
-        assert.equal(hop?.availability, "not-published");
-        // The reason is part of the evidence: it says why the signal cannot
-        // be observed, which is a fact about the deployment.
-        assert.ok(hop?.reason && hop.reason.length > 0, "the reason the provider-hop signal is unobservable");
-
         const logicalRequest = signals.find((signal) => signal.id === "logical-request");
         assert.equal(logicalRequest?.availability, "published");
     } finally {

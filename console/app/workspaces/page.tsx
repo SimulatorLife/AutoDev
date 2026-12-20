@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { runtimeLiveProjectionFromRead } from "../../src/components/runtime-live/runtime-live-projection.ts";
+import { RuntimeLiveProjectionProvider } from "../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../src/features/workspaces/config.ts";
 import { type WorkspaceApprovalLookup, WorkspacesView } from "../../src/features/workspaces/WorkspacesView.ts";
 import { editorBaseRevisionFromQuery } from "../../src/lib/server/canonical-source.ts";
 import { type ControlApiConfig, controlApiFailureCode, fetchWorkspacePlaytestApproval, fetchWorkspaces } from "../../src/lib/server/control-api.ts";
+import { readRuntimeLiveProjection } from "../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -46,7 +49,11 @@ export default async function WorkspacesPage({
     if (!config) {
         return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("workspace configuration"));
     }
-    const result = await fetchWorkspaces(config);
+    // The workspace catalogue and the Runtime's live projection are read
+    // together: the catalogue carries each workspace's availability as the
+    // Runtime last published it, and the projection is what the browser
+    // polls to keep that availability current.
+    const [result, liveProjectionResult] = await Promise.all([fetchWorkspaces(config), readRuntimeLiveProjection(config)]);
     if (result.kind !== "ok") {
         return React.createElement(
             ConsolePageShell,
@@ -91,20 +98,25 @@ export default async function WorkspacesPage({
     // a workspace this target does not declare is not a workspace, and the
     // notice then says what it can without it.
     const savedWorkspace = workspaces.find((workspace) => workspace.id === firstSearchParameter(resolvedSearchParameters.workspace))?.id;
+    const workspacesView = React.createElement(WorkspacesView, {
+        workspaces,
+        approvals,
+        revision: basedOn ?? result.data.revision,
+        catalogStatus: result.data.catalogStatus,
+        reconciliation: result.data.reconciliation,
+        ...(saveOutcome !== undefined && { saveOutcome }),
+        ...(savedWorkspace !== undefined && { savedWorkspace })
+    });
     return React.createElement(
         ConsolePageShell,
         {
             section,
             counts: { Workspaces: workspaces.length }
         },
-        React.createElement(WorkspacesView, {
-            workspaces,
-            approvals,
-            revision: basedOn ?? result.data.revision,
-            catalogStatus: result.data.catalogStatus,
-            reconciliation: result.data.reconciliation,
-            ...(saveOutcome !== undefined && { saveOutcome }),
-            ...(savedWorkspace !== undefined && { savedWorkspace })
-        })
+        React.createElement(
+            RuntimeLiveProjectionProvider,
+            { initial: liveProjectionResult.kind === "ok" ? runtimeLiveProjectionFromRead(liveProjectionResult.read) : undefined },
+            workspacesView
+        )
     );
 }

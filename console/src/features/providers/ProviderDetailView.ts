@@ -13,7 +13,6 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
@@ -23,7 +22,7 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath } from "../../lib/routes.ts";
-import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import {
     type ProviderModelDiscoveryState,
@@ -535,13 +534,11 @@ export function ProviderDetailView({
             links: provider.links
         })
     );
-    const activeAgentsValue = React.createElement(
-        "span",
-        {
-            title: liveAgentRoleBreakdown(runtime?.liveAgents, "byProviderRole", provider.id)
-        },
-        liveAgentCountValue(runtime?.liveAgents, "byProvider", provider.id)
-    );
+    const activeAgentsValue = React.createElement(LiveAgentCount, {
+        dimension: "byProvider",
+        countKey: provider.id,
+        initialLiveAgents: runtime?.liveAgents
+    });
     // The CLI's release is the provider's own fact, and it is the first
     // thing an operator looks for when the provider behaves differently
     // than it used to. It sits beside the live count in the header
@@ -562,7 +559,6 @@ export function ProviderDetailView({
     return React.createElement(
         PageBody,
         { feature: "provider-detail" },
-        React.createElement(LiveCountRefresh),
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS },

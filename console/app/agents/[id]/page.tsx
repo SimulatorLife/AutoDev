@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { runtimeLiveProjectionFromRead } from "../../../src/components/runtime-live/runtime-live-projection.ts";
+import { RuntimeLiveProjectionProvider } from "../../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../../src/components/status/ResourceUnavailable.ts";
 import { AgentDetailView } from "../../../src/features/agents/AgentDetailView.ts";
 import { isControlFailure, readControlRefusal } from "../../../src/lib/control-failure.ts";
 import { controlApiFailureCode, fetchAgentDetail, fetchProviders, fetchRuntime } from "../../../src/lib/server/control-api.ts";
+import { runtimeLiveReadFromResult } from "../../../src/lib/server/runtime-live-projection.ts";
 import { agentFromControlApi } from "../../../src/lib/server/views.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../_console.ts";
 
@@ -62,17 +65,20 @@ export default async function AgentDetailPage({
 
     const providers = providersResult.kind === "ok" ? providersResult.data : undefined;
     const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : undefined;
+    const liveRead = runtimeLiveReadFromResult(runtimeResult);
+    const liveProjection = liveRead === undefined ? undefined : runtimeLiveProjectionFromRead(liveRead);
+    const detailView = React.createElement(AgentDetailView, {
+        agent: agentFromControlApi(detailResult.data),
+        reconciliation: detailResult.data.reconciliation,
+        providers,
+        runtime,
+        controlFailed: isControlFailure(query.control),
+        controlRefusal: readControlRefusal(query.refusal)
+    });
 
     return React.createElement(
         ConsolePageShell,
         { section, breadcrumbs: [{ label: section, href: "/agents" }, { label: id }] },
-        React.createElement(AgentDetailView, {
-            agent: agentFromControlApi(detailResult.data),
-            reconciliation: detailResult.data.reconciliation,
-            providers,
-            runtime,
-            controlFailed: isControlFailure(query.control),
-            controlRefusal: readControlRefusal(query.refusal)
-        })
+        React.createElement(RuntimeLiveProjectionProvider, { initial: liveProjection }, detailView)
     );
 }

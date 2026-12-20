@@ -11,6 +11,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./subprocess": "./src/subprocess.ts",
     "./rulesync-parser": "./src/rulesync/command-parser.ts",
     "./rulesync-subagents": "./src/rulesync/subagent-source.ts",
     "./diagnostics": "./src/diagnostics/index.ts",
@@ -25,6 +26,7 @@
     "@octokit/rest": "22.0.1",
     "@simulatorlife/autodev-core": "workspace:*",
     "cockatiel": "catalog:",
+    "execa": "10.2.1",
     "jsonc-parser": "3.3.1",
     "smol-toml": "catalog:",
     "write-file-atomic": "^8.0.0",

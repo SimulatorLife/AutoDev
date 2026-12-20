@@ -15,7 +15,6 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, isControlRefusalReason } from "../../components/status/ControlFailureNotice.ts";
@@ -26,7 +25,7 @@ import { workspacePath } from "../../lib/routes.ts";
 import { workspaceApprovalBadgeLabel, workspaceApprovalBadgeVariant, workspaceApprovalStatus } from "./approval-status.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
-import { workspaceAvailabilityBadgeLabel, workspaceAvailabilityBadgeVariant } from "./workspace-health.ts";
+import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspacePlaytestApprovalForm } from "./WorkspacePlaytestApprovalForm.ts";
 import { WorkspacePlaytestRevokeForm } from "./WorkspacePlaytestRevokeForm.ts";
@@ -128,9 +127,9 @@ panel keeps them apart -- an unobserved workspace is missing evidence
 rather than an idle one.
 */
 function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRecord }): React.JSX.Element {
-    const availabilityBadge = React.createElement(StatusBadge, {
-        status: workspaceAvailabilityBadgeVariant(workspace.runtime),
-        label: workspaceAvailabilityBadgeLabel(workspace.runtime)
+    const availabilityBadge = React.createElement(LiveWorkspaceAvailabilityBadge, {
+        workspaceId: workspace.id,
+        initialAvailability: workspace.runtime
     });
     const requestCell = React.createElement(WorkspaceRequestCell, {
         workspaceId: workspace.id
@@ -454,7 +453,6 @@ export function WorkspaceDetailView({
     return React.createElement(
         PageBody,
         { feature: "workspace-detail" },
-        React.createElement(LiveCountRefresh),
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS },

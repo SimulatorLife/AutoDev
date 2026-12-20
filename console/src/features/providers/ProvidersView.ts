@@ -11,7 +11,6 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS, PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { countValue, scopedCount } from "../../components/status/observed-count.ts";
@@ -20,7 +19,8 @@ import { DataTable, type DataTableProperties } from "../../components/tables/Dat
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { PROVIDERS_PATH, providersPath } from "../../lib/routes.ts";
-import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { LiveActiveAgentsStatCard } from "../runtime-live/LiveActiveAgentsStatCard.ts";
+import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState } from "./provider-cli-version.ts";
 import {
     providerDiscoverySummaries,
@@ -196,18 +196,13 @@ function ProvidersTab({
             value: healthObserved && records.length > 0 ? records.filter((p) => p.health?.cooldown).length : NOT_OBSERVED_VALUE,
             subtitle: healthObserved ? "Live router evidence" : "No router evidence"
         }),
-        React.createElement(StatCard, {
-            title: "Active Agent Instances",
-            value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_VALUE : runtime.liveAgents.count,
-            subtitle:
-                runtime?.liveAgents === undefined || runtime.liveAgents === null ? "No live activity source" : "Runtime live sessions and subagents"
-        })
+        React.createElement(LiveActiveAgentsStatCard, { initialLiveAgents: runtime?.liveAgents })
     );
     const providerTable = React.createElement<DataTableProperties<ControlApiProviderRecord>>(DataTable, {
         data: records,
         columns: providerColumns(providersPath("providers"), runtime?.liveAgents, modelDiscovery, versions, quota),
         keyExtractor: (provider: ControlApiProviderRecord) => provider.id,
-        emptyMessage: "No providers are configured."
+        emptyMessage: "None configured."
     });
     return React.createElement(
         "div",
@@ -387,10 +382,13 @@ function ModelsTab({
                               id: "activeAgents",
                               header: "Active Agents",
                               cell: ({ row: { original: model } }) =>
-                                  liveAgentCountValue(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`),
-                              meta: {
-                                  cellTitle: (model) => liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
-                              }
+                                  React.createElement(LiveAgentCount, {
+                                      dimension: "byModel",
+                                      countKey: `${model.provider}/${model.id}`,
+                                      marker: "model",
+                                      markerValue: model.id,
+                                      initialLiveAgents: runtime?.liveAgents
+                                  })
                           },
                           {
                               id: "reason",
@@ -422,7 +420,6 @@ export function ProvidersView({
     return React.createElement(
         PageBody,
         { feature: "providers" },
-        React.createElement(LiveCountRefresh),
         React.createElement(TabNav, {
             navLabel: "Providers views",
             basePath: PROVIDERS_PATH,

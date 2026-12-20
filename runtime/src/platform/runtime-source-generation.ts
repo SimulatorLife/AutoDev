@@ -45,6 +45,8 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
+
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,
@@ -54,7 +56,6 @@ import {
     type RuntimeSourceTree
 } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { isProcessAlive } from "../shared/subprocess.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
 
 /**

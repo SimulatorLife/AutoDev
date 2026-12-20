@@ -36,13 +36,13 @@ import {
     WorkspaceCatalogValidationError,
     type WorkspaceCatalogWrite
 } from "@simulatorlife/autodev-data";
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 import { readControlApiLiveAgentCounts } from "../control-api/live-agent-source.ts";
 import { getOperationHistory, historyForResource, latestAuditEvidence } from "../control-api/operation-audit.ts";
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { detectWorkspaceCommandProfile } from "../mcp/commands-main.ts";
 import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
 
 export const WORKSPACE_CATALOG_AUDIT_RESOURCE = "/control/workspaces";
 

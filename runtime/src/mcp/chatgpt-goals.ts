@@ -10,6 +10,7 @@ import {
     type ChatgptGoalProbeAmbiguity,
     chatgptGoalProbeAmbiguitySchema,
     type ChatgptGoalProbeEvidence,
+    chatgptGoalProgressEvaluationSchema,
     compareStrings,
     isChatgptConversationDigest,
     isRecord
@@ -459,8 +460,6 @@ The prefix a recovery progress summary already carries.
 const RECOVERY_PROGRESS_PREFIX = /^Recovery required: /u;
 const MAX_PREREQUISITE_IDS = 16;
 
-const progressEvidenceKindSchema = z.enum(["workspace_mutation", "delegated_deliverable", "validation_check"]);
-
 const progressBreakdownSchema = z.strictObject({
     workspaceMutations: z.number().int().nonnegative(),
     delegatedDeliverables: z.number().int().nonnegative(),
@@ -468,17 +467,7 @@ const progressBreakdownSchema = z.strictObject({
 });
 type ProgressBreakdown = z.infer<typeof progressBreakdownSchema>;
 
-const progressEvaluationSchema = z.strictObject({
-    recordedAt: z.iso.datetime(),
-    revision: z.number().int().positive(),
-    dispatchId: z.string().uuid().nullable(),
-    outcome: z.enum(["initial", "advanced", "no_progress"]),
-    observedProgress: z.number().int().nonnegative(),
-    previousProgress: z.number().int().nonnegative(),
-    consecutiveNoProgress: z.number().int().nonnegative(),
-    reason: z.string().trim().min(1).max(240),
-    evidenceKinds: z.array(progressEvidenceKindSchema).max(3)
-});
+const progressEvaluationSchema = chatgptGoalProgressEvaluationSchema.strict();
 export type ChatgptGoalProgressEvaluation = z.infer<typeof progressEvaluationSchema>;
 
 const providerWaitSchema = z.strictObject({
@@ -1884,7 +1873,7 @@ function buildProgressEvaluation(
     const nextNoProgress = countNoProgressDispatch(usage, observedProgress);
     const current = progressBreakdown(goal);
     const prior = usage.lastDispatchBreakdown ?? { workspaceMutations: 0, delegatedDeliverables: 0, validationChecks: 0 };
-    type ProgressEvidenceKind = z.infer<typeof progressEvidenceKindSchema>;
+    type ProgressEvidenceKind = ChatgptGoalProgressEvaluation["evidenceKinds"][number];
     const evidenceKinds: ProgressEvidenceKind[] = [];
     if (current.workspaceMutations > prior.workspaceMutations) evidenceKinds.push("workspace_mutation");
     if (current.delegatedDeliverables > prior.delegatedDeliverables) evidenceKinds.push("delegated_deliverable");

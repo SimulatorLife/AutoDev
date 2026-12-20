@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isProcessAlive, runCheckedCommand, runCheckedCommandSync, runCommand, runCommandSync } from "../src/shared/subprocess.ts";
+import { isProcessAlive, runCheckedCommand, runCheckedCommandSync, runCommand, runCommandSync, startCommand } from "../src/subprocess.ts";
 
 test("a command that succeeds reports its status and output", async () => {
     const result = await runCommand(process.execPath, ["-e", "process.stdout.write('ready')"], { stdio: "pipe" });
@@ -35,12 +35,19 @@ test("a command that outlives its timeout is killed and reported", async () => {
     assert.equal(result.error?.message, "command timed out");
 });
 
-test("the environment replaces the Runtime's own rather than extending it", async () => {
+test("the environment replaces the caller's own rather than extending it", async () => {
     const result = await runCommand(process.execPath, ["-e", "process.stdout.write(process.env.AUTODEV_PROBE ?? 'absent')"], {
         stdio: "pipe",
         env: { AUTODEV_PROBE: "set" }
     });
     assert.equal(result.stdout, "set");
+});
+
+test("a command terminated by a signal reports the signal without a status", async () => {
+    const result = await runCommand(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"], { stdio: "ignore" });
+    assert.equal(result.status, null);
+    assert.equal(result.failure, "signal");
+    assert.equal(result.signal, "SIGTERM");
 });
 
 test("a signal stops the command", async () => {
@@ -57,6 +64,20 @@ test("a signal stops the command", async () => {
     assert.equal(result.error?.message, "command was cancelled");
 });
 
+test("a running command can be signalled and awaited through the shared runner", async () => {
+    const subprocess = startCommand(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
+    let signalSent: boolean | undefined;
+    setTimeout(() => {
+        signalSent = subprocess.kill("SIGTERM");
+    }, 200);
+
+    const result = await subprocess.wait();
+    assert.equal(signalSent, true);
+    assert.equal(result.status, null);
+    assert.equal(result.failure, "signal");
+    assert.equal(result.signal, "SIGTERM");
+});
+
 test("a command that was cancelled before it started never runs", async () => {
     const controller = new AbortController();
     controller.abort();
@@ -70,6 +91,17 @@ test("a command reads the text the runner gives it", async () => {
     const result = await runCommand(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"], { stdio: "pipe", input: "hello" });
     assert.equal(result.status, 0);
     assert.equal(result.stdout, "hello");
+});
+
+test("the runner preserves a command's final newline when asked", async () => {
+    const script = String.raw`process.stdout.write('ready\n')`;
+    const options = { stdio: "pipe" as const, stripFinalNewline: false };
+
+    const asynchronous = await runCommand(process.execPath, ["-e", script], options);
+    assert.equal(asynchronous.stdout, "ready\n");
+
+    const blocking = runCommandSync(process.execPath, ["-e", script], options);
+    assert.equal(blocking.stdout, "ready\n");
 });
 
 test("the blocking form reports the same outcomes", () => {
@@ -97,9 +129,17 @@ test("the blocking form writes its input and closes the stream", () => {
 });
 
 test("a command that has to succeed returns its output", () => {
-    // execa strips the one final newline; callers that need the bare value trim
-    // anyway, and nothing depends on it.
+    // The default keeps Execa's existing behavior: remove one final newline.
     assert.equal(runCheckedCommandSync(process.execPath, ["-e", String.raw`process.stdout.write('ready\n')`]), "ready");
+});
+
+test("a command can preserve its final newline", async () => {
+    const result = await runCommand(process.execPath, ["-e", String.raw`process.stdout.write('ready\n')`], {
+        stdio: "pipe",
+        stripFinalNewline: false
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, "ready\n");
 });
 
 test("a failing command's own report reaches the caller instead of being discarded", () => {
@@ -142,6 +182,29 @@ test("a command that cannot be started keeps the spawn error and its code", asyn
     assert.equal((result.error as NodeJS.ErrnoException | undefined)?.code, "ENOENT");
 });
 
+test("stdout and stderr can be captured together in their observed order", async () => {
+    const result = await runCommand(process.execPath, ["-e", "process.stdout.write('first'); setTimeout(() => process.stderr.write('second'), 10)"], {
+        stdio: "pipe",
+        all: true,
+        encoding: "buffer"
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.all, "firstsecond");
+});
+
+test("the combined output limit bounds stdout and stderr together", async () => {
+    const result = await runCommand(
+        process.execPath,
+        ["-e", "process.stdout.write('x'.repeat(3000)); process.stderr.write('y'.repeat(3_000)); setTimeout(() => {}, 30_000)"],
+        { stdio: "pipe", all: true, encoding: "buffer", maxOutput: { all: 4096 }, timeoutMs: 10_000 }
+    );
+    assert.equal(result.status, null);
+    assert.equal(result.failure, "output_limit");
+    assert.ok(Buffer.byteLength(result.all ?? "") <= 4096);
+    assert.ok(Buffer.byteLength(result.stdout) <= 4096);
+    assert.ok(Buffer.byteLength(result.stderr) <= 4096);
+});
+
 test("a command that writes past its output limit is killed and reported, not buffered", async () => {
     const result = await runCommand(process.execPath, ["-e", "process.stdout.write('x'.repeat(64 * 1024)); setTimeout(() => {}, 30_000)"], {
         stdio: "pipe",
@@ -151,6 +214,19 @@ test("a command that writes past its output limit is killed and reported, not bu
     assert.equal(result.status, null);
     assert.equal(result.failure, "output_limit");
     assert.ok(result.stdout.length <= 1024);
+});
+
+test("buffer output limits count bytes and return decoded UTF-8 text", async () => {
+    const result = await runCommand(process.execPath, ["-e", "process.stdout.write('é'.repeat(800))"], {
+        stdio: ["ignore", "pipe", "ignore"],
+        encoding: "buffer",
+        maxOutput: { stdout: 1023 }
+    });
+    assert.equal(result.status, null);
+    assert.equal(result.failure, "output_limit");
+    assert.ok(result.stdout.length > 0);
+    assert.ok(Buffer.byteLength(result.stdout) <= 1023, `captured ${Buffer.byteLength(result.stdout)} UTF-8 bytes`);
+    assert.match(result.stdout, /^é*$/u);
 });
 
 test("a command that ignores SIGTERM is still stopped by its kill signal", async () => {

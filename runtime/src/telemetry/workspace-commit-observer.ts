@@ -36,9 +36,9 @@ those belong to the agent that actually executes `git commit`.
 
 import path from "node:path";
 
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import PQueue from "p-queue";
 
-import { runCommand } from "../shared/subprocess.ts";
 import { type GitCommitChange, listCommitsInRange, measureGitCommitChanges, type RecordGitCommitOptions } from "./git-change-metrics.ts";
 import { safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 

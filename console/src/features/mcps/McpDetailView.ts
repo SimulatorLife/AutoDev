@@ -1,7 +1,6 @@
 import type {
     ControlApiMcpAppliedResponse,
     ControlApiMcpRuntimeResponse,
-    ControlApiMcpRuntimeServer,
     McpServerApprovedCatalogue,
     McpServerResource,
     ToolCatalogItem
@@ -13,26 +12,26 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { FIELD_BOX_CLASS, FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath } from "../../lib/routes.ts";
 import { McpAppliedConfig } from "./applied-config.ts";
 import { McpDeclarationEditor } from "./declaration-editor.ts";
-import { McpToolInventoryPanel } from "./McpToolInventoryPanel.ts";
 import {
-    isMcpGatewayLedgerLive,
-    McpConnectionBadge,
-    mcpDefaultState,
-    McpObservedTools,
-    McpPendingActivity,
-    McpPendingCalls,
-    McpRuntimeEvidence,
-    McpServerNativeTaskActivity,
-    McpServerNativeTasks
-} from "./runtime-evidence.ts";
+    McpLiveConnectionBadge,
+    McpLiveObservedActivity,
+    McpLiveObservedFailures,
+    McpLiveObservedTools,
+    McpLivePendingActivity,
+    McpLivePendingCalls,
+    McpLiveRuntimeEvidence,
+    McpLiveServerNativeTaskActivity,
+    McpLiveServerNativeTasks
+} from "./mcp-live-evidence.ts";
+import { McpToolInventoryPanel } from "./McpToolInventoryPanel.ts";
+import { FLEX_COLUMN_DETAILS_CLASS, mcpDefaultState } from "./runtime-evidence.ts";
 
 /**
 How a write to the canonical MCP declaration ended.
@@ -44,19 +43,6 @@ than reporting one generic failure for all of them.
 export type McpDeclarationSaveOutcome = "conflict" | "validation" | "apply-failed" | "failed";
 
 const CONFIGURED_STATUS = "configured" as const;
-const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
-
-function roleNameLinks(roles: readonly string[]): React.ReactNode {
-    if (roles.length === 0) return NOT_OBSERVED_VALUE;
-    return roles.map((role, index) =>
-        React.createElement(
-            React.Fragment,
-            { key: `${role}-${index}` },
-            index === 0 ? null : ", ",
-            React.createElement(EntityLink, { href: agentDetailHref(role) }, role)
-        )
-    );
-}
 
 /**
 The operator-approved catalogue a backend serves.
@@ -346,96 +332,6 @@ function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools
 }
 
 /**
-The activity the Runtime has observed on one server.
-
-Every count here is the Runtime's own. A server the Runtime has not
-observed reports no activity at all rather than reporting zeroes.
-*/
-function ObservedActivity({
-    observation,
-    observationAvailable
-}: {
-    readonly observation: ControlApiMcpRuntimeServer | null;
-    readonly observationAvailable: boolean;
-}): React.JSX.Element {
-    if (!observation) {
-        return React.createElement(McpRuntimeEvidence, {
-            evidence: null,
-            observationAvailable
-        });
-    }
-    const averageDurationText = `${String(Math.round(observation.averageDurationMs))} ms`;
-    const observedRoleNames = observation.roles.map((role) => role.role);
-    const summaryList = React.createElement(
-        "dl",
-        { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-        React.createElement(FieldBox, { label: "Observed calls" }, String(observation.toolCalls)),
-        React.createElement(FieldBox, { label: "Average call duration" }, averageDurationText),
-        React.createElement(FieldBox, { label: "Roles observed" }, roleNameLinks(observedRoleNames))
-    );
-    const roleList =
-        observation.roles.length === 0
-            ? null
-            : React.createElement(
-                  "dl",
-                  { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-                  ...observation.roles.map((role) =>
-                      React.createElement(
-                          FieldBox,
-                          {
-                              label: React.createElement(EntityLink, { href: agentDetailHref(role.role) }, role.role),
-                              valueClassName: "text-sm text-fg"
-                          },
-                          `${role.health}${role.lastSeenAt ? `, last seen ${role.lastSeenAt}` : ""}`
-                      )
-                  )
-              );
-    return React.createElement("div", { className: FLEX_COLUMN_DETAILS_CLASS }, summaryList, roleList);
-}
-
-/**
-The failures the Runtime has observed on one server.
-
-The failure count is the Runtime's own, and a server it has never observed
-reports no failures because nothing has been observed, not because nothing
-has failed.
-*/
-function ObservedFailures({
-    observation,
-    observationAvailable
-}: {
-    readonly observation: ControlApiMcpRuntimeServer | null;
-    readonly observationAvailable: boolean;
-}): React.JSX.Element {
-    if (!observation) {
-        return React.createElement(McpRuntimeEvidence, {
-            evidence: null,
-            observationAvailable
-        });
-    }
-    const failureList = React.createElement(
-        "dl",
-        { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-        React.createElement(FieldBox, { label: "Failed attempts" }, String(observation.failures)),
-        React.createElement(FieldBox, { label: "Last status" }, observation.lastStatus)
-    );
-    return React.createElement(
-        "div",
-        { className: FLEX_COLUMN_DETAILS_CLASS },
-        React.createElement(StatusBadge, {
-            status: observation.failures > 0 ? "error" : "ready",
-            label: observation.failures > 0 ? `Failures: ${String(observation.failures)}` : "No failures observed"
-        }),
-        failureList,
-        React.createElement(
-            "p",
-            { className: MUTED_META_CLASS },
-            "Failure states are reported when the MCP process exits non-zero or returns JSON-RPC protocol error envelopes."
-        )
-    );
-}
-
-/**
 How the last write ended, when the page was redirected back by one.
 
 A conflict is a warning and not an error: the operator's edit was not lost,
@@ -550,9 +446,6 @@ export function McpDetailView({
     // never seen has no observation, and the page says so rather than showing an
     // empty verdict.
     const observation = runtime?.servers.find((entry) => entry.name === server.name) ?? null;
-    const isLedgerLive = isMcpGatewayLedgerLive(runtime);
-    const isObservationAvailable = runtime?.observedServers != null;
-
     const targetOverrides =
         server.targetOverrides.length === 0
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No explicit target overrides.")
@@ -582,11 +475,15 @@ export function McpDetailView({
               );
 
     const transportLabel = `Transport: ${server.transport.toUpperCase()}`;
-    const pendingCallsLine = React.createElement("p", { className: "mt-2" }, React.createElement(McpPendingCalls, { runtime, server: server.name }));
+    const pendingCallsLine = React.createElement(
+        "p",
+        { className: "mt-2" },
+        React.createElement(McpLivePendingCalls, { runtime, server: server.name })
+    );
     const nativeTasksLine = React.createElement(
         "p",
         { className: "mt-1" },
-        React.createElement(McpServerNativeTasks, {
+        React.createElement(McpLiveServerNativeTasks, {
             runtime,
             server: server.name
         })
@@ -624,7 +521,7 @@ export function McpDetailView({
                 "div",
                 { className: NESTED_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Runtime connection"),
-                React.createElement(McpConnectionBadge, { evidence: observation, isLedgerLive }),
+                React.createElement(McpLiveConnectionBadge, { runtime, server: server.name }),
                 pendingCallsLine,
                 nativeTasksLine,
                 React.createElement(
@@ -697,9 +594,9 @@ export function McpDetailView({
                 "data-section": "mcp-connection-health"
             },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Connection & Health"),
-            React.createElement(McpRuntimeEvidence, {
-                evidence: observation,
-                observationAvailable: isObservationAvailable
+            React.createElement(McpLiveRuntimeEvidence, {
+                runtime,
+                server: server.name
             })
         ),
         tools: React.createElement(
@@ -717,7 +614,7 @@ export function McpDetailView({
                 "Partial projection of explicitly enumerated role MCP/plugin allowlist tools joined from the Tools capability catalog. Does not imply the remote server is connected or that these are its full live tool inventory."
             ),
             React.createElement(ConfiguredToolAllowlist, { configuredTools }),
-            React.createElement(McpObservedTools, { evidence: observation, server: server.name })
+            React.createElement(McpLiveObservedTools, { runtime, server: server.name })
         ),
         resources: React.createElement(
             "section",
@@ -800,14 +697,14 @@ export function McpDetailView({
                 "data-section": "mcp-activity"
             },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Activity & Telemetry"),
-            React.createElement(McpPendingActivity, { runtime, server: server.name }),
-            React.createElement(McpServerNativeTaskActivity, {
+            React.createElement(McpLivePendingActivity, { runtime, server: server.name }),
+            React.createElement(McpLiveServerNativeTaskActivity, {
                 runtime,
                 server: server.name
             }),
-            React.createElement(ObservedActivity, {
-                observation,
-                observationAvailable: isObservationAvailable
+            React.createElement(McpLiveObservedActivity, {
+                runtime,
+                server: server.name
             })
         ),
         "errors-logs": React.createElement(
@@ -818,9 +715,9 @@ export function McpDetailView({
                 "data-section": "mcp-errors-logs"
             },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Errors & Logs"),
-            React.createElement(ObservedFailures, {
-                observation,
-                observationAvailable: isObservationAvailable
+            React.createElement(McpLiveObservedFailures, {
+                runtime,
+                server: server.name
             })
         )
     };
@@ -828,7 +725,6 @@ export function McpDetailView({
     return React.createElement(
         PageBody,
         { feature: "mcp-detail", as: "article" },
-        React.createElement(LiveCountRefresh),
         React.createElement(
             "header",
             {

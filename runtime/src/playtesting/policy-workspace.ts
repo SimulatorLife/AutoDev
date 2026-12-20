@@ -16,7 +16,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { runCheckedCommandSync } from "../shared/subprocess.ts";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 const DIRECTORY_MODE = 0o700;
 

@@ -74,6 +74,65 @@ export const controlApiHooksAppliedResponseSchema = z
     })
     .readonly();
 
+/**
+The collator the canonical hook generation is ordered by.
+
+The order is the one the published generations already use, so a generation
+computed from the same hooks is the same bytes as the one published before.
+It is a locale-aware order rather than a code-unit one, which the shared
+sorting owner deliberately avoids for hashes; here the published bytes come
+first, and changing the order would change every generation a consumer has
+already recorded.
+*/
+const HOOK_GENERATION_COLLATOR = new Intl.Collator();
+
+/**
+The canonical text one side of the hook comparison hashes.
+
+The comparison asks whether the configuration the Runtime applied is the
+configuration the declaration describes. The two sides are not shaped the
+same: the declaration carries a per-event origin the applied projection
+cannot have, and the projection groups its actions by matcher, so the order
+across matchers follows the grouping rather than the declaration. Comparing
+the two lists as they are would report drift where there is none, so the
+generation is taken over the parts both sides share -- the event and the
+action's type, command, matcher and status message -- with the events and
+the actions ordered rather than kept in the order they were written.
+
+This is the canonical form, not the digest: Core carries no hashing, because
+`node:crypto` cannot be bundled into the browser-reachable Console package.
+The caller hashes this text (see `playtestPolicyValidityHashInput` for the
+same split), so every consumer compares the same bytes.
+
+The origin is left out on purpose. The applied projection carries no
+declaration origin, so a generation that counted it would report drift
+between a declaration and the very projection it produced.
+*/
+export function hookGenerationHashInput(events: readonly ControlApiHookEvent[]): string {
+    return JSON.stringify(
+        events
+            .map((event) => ({
+                event: event.event,
+                actions: event.actions.map((action) => ({
+                    type: action.type,
+                    command: action.command,
+                    matcher: action.matcher ?? null,
+                    statusMessage: action.statusMessage ?? null
+                }))
+            }))
+            .sort((left, right) => HOOK_GENERATION_COLLATOR.compare(left.event, right.event))
+            .map((event) => ({
+                event: event.event,
+                actions: event.actions.sort((left, right) =>
+                    HOOK_GENERATION_COLLATOR.compare(
+                        `${left.matcher ?? ""}\0${left.command}\0${left.statusMessage ?? ""}`,
+                        `${right.matcher ?? ""}\0${right.command}\0${right.statusMessage ?? ""}`
+                    )
+                )
+            }))
+    );
+}
+
 export type ControlApiHookEvent = z.infer<typeof controlApiHookEventSchema>;
 export type ControlApiHookDeclaration = z.infer<typeof controlApiHookDeclarationSchema>;
 export type ControlApiHooksResponse = z.infer<typeof controlApiHooksResponseSchema>;

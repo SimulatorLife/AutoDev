@@ -20,9 +20,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCocoIndexBinary } from "../shared/executables.ts";
-import { isProcessAlive, runCommandSync } from "../shared/subprocess.ts";
 import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 
 const DEFAULT_POLL_INTERVAL_MS = 200;

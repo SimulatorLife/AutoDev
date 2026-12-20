@@ -57,7 +57,7 @@ test(
                     HOME: homedir(),
                     CODEX_HOME: codexHome,
                     PATH: process.env.PATH ?? "/usr/bin:/bin",
-                    ...(process.env.PNPM_HOME ? { PNPM_HOME: process.env.PNPM_HOME } : {})
+                    ...(process.env.PNPM_HOME && { PNPM_HOME: process.env.PNPM_HOME })
                 },
                 commandsScheduler: new CommandScheduler(),
                 admission

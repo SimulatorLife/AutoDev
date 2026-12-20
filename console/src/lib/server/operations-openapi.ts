@@ -10004,7 +10004,6 @@ export interface operations {
                                         | "git-commit"
                                         | "skill-event"
                                         | "context-compaction"
-                                        | "provider-hop"
                                         | "provider-latency"
                                         | "served-model";
                                     /**
@@ -21984,7 +21983,6 @@ export interface operations {
                                                   | "git-commit"
                                                   | "skill-event"
                                                   | "context-compaction"
-                                                  | "provider-hop"
                                                   | "provider-latency"
                                                   | "served-model";
                                               reason: string;
@@ -22108,46 +22106,6 @@ export interface operations {
                                                     }[]
                                                   | null;
                                           };
-                                          providerHops: number | null;
-                                          providerHopRatePercent: number | null;
-                                          providerHopsOverTime:
-                                              | {
-                                                    bucket: string;
-                                                    count: number;
-                                                }[]
-                                              | null;
-                                          providerHopsByRoute:
-                                              | {
-                                                    name: string;
-                                                    count: number;
-                                                }[]
-                                              | null;
-                                          providerHopsByProvider:
-                                              | {
-                                                    name: string;
-                                                    count: number;
-                                                }[]
-                                              | null;
-                                          providerHopsByRole:
-                                              | {
-                                                    name: string;
-                                                    count: number;
-                                                }[]
-                                              | null;
-                                          providerHopsByWorkspace:
-                                              | {
-                                                    name: string;
-                                                    count: number;
-                                                }[]
-                                              | null;
-                                          providerHopsByReason:
-                                              | {
-                                                    name: string;
-                                                    count: number;
-                                                }[]
-                                              | null;
-                                          providerHopsUnsupportedFilters: ("provider" | "model" | "skill")[];
-                                          providerHopsBreakdownsPartial: boolean;
                                           skillEventsByEvent:
                                               | {
                                                     event: string;
@@ -22559,10 +22517,6 @@ export interface operations {
                                                     cacheReadInputTokens: number | null;
                                                     costUsd: number | null;
                                                     compactionProvider: string | null;
-                                                    hopRoute: string | null;
-                                                    hopFrom: string | null;
-                                                    hopTo: string | null;
-                                                    hopReason: string | null;
                                                 }[];
                                                 toolCalls:
                                                     | {

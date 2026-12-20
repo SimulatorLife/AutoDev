@@ -10,7 +10,6 @@ import { CodeBlock } from "../../components/code/CodeBlock.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
@@ -19,7 +18,7 @@ import { NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeStatus } from "../../c
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref, skillDetailHref } from "../../lib/routes.ts";
-import { liveAgentCountValue } from "../live-agent-count.ts";
+import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
@@ -108,7 +107,11 @@ export function AgentDetailView({
     const activeInstances = React.createElement(
         DetailValue,
         { label: "Active instances" },
-        liveAgentCountValue(runtime?.liveAgents, "byRole", agent.role)
+        React.createElement(LiveAgentCount, {
+            dimension: "byRole",
+            countKey: agent.role,
+            initialLiveAgents: runtime?.liveAgents
+        })
     );
 
     const runtimeGrid = React.createElement(
@@ -175,7 +178,6 @@ export function AgentDetailView({
     return React.createElement(
         PageBody,
         { feature: "agent-detail" },
-        React.createElement(LiveCountRefresh),
         controlFailed ? React.createElement(ControlFailureNotice, { refusal: controlRefusal }) : null,
         React.createElement(
             "section",

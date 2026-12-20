@@ -19,10 +19,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { PLAYTESTS_GENERIC_ADAPTER_COMMAND } from "@simulatorlife/autodev-core";
+import { commandFailureMessage, runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { commandFailureMessage, runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { build } from "esbuild";
 
 import { PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV } from "../playtesting/generic-adapter-main.ts";

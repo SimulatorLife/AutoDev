@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { chatgptGoalProgressEvaluationSchema, compareStrings } from "@simulatorlife/autodev-core";
 
 import {
     chatgptGoalSetInputSchema,
@@ -1465,6 +1465,9 @@ test("no-progress budget compares checkpoints against the last dispatch", () => 
         stopped: true,
         stopReason: { code: "budget_no_progress_exhausted" }
     });
+    const evaluation = store.get(BINDING_A).goal?.progressEvaluations.at(-1);
+    assert.ok(evaluation);
+    assert.equal(chatgptGoalProgressEvaluationSchema.safeParse(evaluation).success, true);
 });
 
 test("unverified or unattributed validation cannot earn progress credit", () => {

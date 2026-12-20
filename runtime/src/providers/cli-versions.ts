@@ -16,6 +16,7 @@ it holds.
 */
 
 import { ANTIGRAVITY_PROVIDERS, type ControlApiProviderCliVersion, type ControlApiProviderVersionsResponse } from "@simulatorlife/autodev-core";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import {
     findAgyBinary,
     findClaudeBinary,
@@ -25,7 +26,6 @@ import {
     findOpencliCommand
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
-import { execa } from "execa";
 
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { parseCliVersion } from "../shared/cli-version.ts";
@@ -209,9 +209,9 @@ Read one CLI's version.
 
 The read is bounded twice over: the CLI has a deadline, and its output has
 a size bound. A CLI that hangs on `--version` would otherwise leave the
-refresh waiting forever, and one that prints without end would fill the
-Runtime's memory with a version string. Execa owns the subprocess lifecycle;
-this function only translates its result into the provider-version contract.
+refresh waiting forever, and one that prints without end would fill memory
+with a version string. The shared runner owns the process lifecycle; this
+function translates its result into the provider-version contract.
 */
 export async function captureCliVersion(
     command: ProviderCliCommand,
@@ -219,40 +219,24 @@ export async function captureCliVersion(
     environment?: NodeJS.ProcessEnv,
     signal?: AbortSignal
 ): Promise<CliVersionCapture> {
-    let outputBytes = 0;
-    let isExceededOutputBound = false;
-    let result;
+    let result: Awaited<ReturnType<typeof runCommand>>;
     try {
-        const subprocess = execa(command.program, [...command.args, "--version"], {
+        result = await runCommand(command.program, [...command.args, "--version"], {
             stdio: ["ignore", "pipe", "pipe"],
             all: true,
             encoding: "buffer",
-            maxBuffer: { all: MAX_VERSION_OUTPUT_BYTES },
-            timeout: timeoutMs,
-            forceKillAfterDelay: 250,
-            reject: false,
-            ...(signal !== undefined && { cancelSignal: signal }),
+            maxOutput: { all: MAX_VERSION_OUTPUT_BYTES },
+            timeoutMs,
+            killGraceMs: 250,
+            signal,
             env: {
                 ...(environment ?? process.env),
                 PATH: managedToolchainPath(environment ?? process.env),
                 ...(command.command === "agy" && {
                     AGY_CLI_DISABLE_AUTO_UPDATE: "true"
                 })
-            },
-            extendEnv: false
-        });
-        // Execa applies maxBuffer to stdout and stderr separately. Preserve the
-        // existing combined bound when a CLI splits its output across both.
-        subprocess.all?.on("data", (chunk: Uint8Array) => {
-            outputBytes += chunk.length;
-            if (isExceededOutputBound || outputBytes <= MAX_VERSION_OUTPUT_BYTES) {
-                return;
             }
-
-            isExceededOutputBound = true;
-            subprocess.kill();
         });
-        result = await subprocess;
     } catch {
         return {
             ok: false,
@@ -260,40 +244,40 @@ export async function captureCliVersion(
         };
     }
 
-    if (result.isCanceled) {
+    if (result.failure === "cancelled") {
         return {
             ok: false,
             reason: `Reading the ${command.command} CLI's version was cancelled.`
         };
     }
-    if (result.timedOut) {
+    if (result.failure === "timeout") {
         return {
             ok: false,
             reason: `Reading the ${command.command} CLI's version timed out.`
         };
     }
-    if (isExceededOutputBound || result.isMaxBuffer) {
+    if (result.failure === "output_limit") {
         return {
             ok: false,
             reason: `The ${command.command} CLI's version output exceeded the size bound.`
         };
     }
-    if (result.failed && result.exitCode === undefined && !result.isTerminated) {
+    if (result.failure === "start") {
         return {
             ok: false,
             reason: `The ${command.command} CLI could not be started.`
         };
     }
 
-    const output = Buffer.from(result.all ?? []).toString("utf8");
+    const output = result.all ?? "";
     const version = parseCliVersion(output);
     if (version) return { ok: true, version };
     return {
         ok: false,
         reason:
-            result.exitCode === 0
+            result.status === 0
                 ? `The ${command.command} CLI did not report a version.`
-                : `The ${command.command} CLI exited with status ${String(result.exitCode ?? null)} without reporting a version.`
+                : `The ${command.command} CLI exited with status ${String(result.status)} without reporting a version.`
     };
 }
 

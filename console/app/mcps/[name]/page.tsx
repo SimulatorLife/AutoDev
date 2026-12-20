@@ -1,12 +1,16 @@
+import type { ToolCatalogItem } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { mcpLiveProjectionFromRead } from "../../../src/components/mcp-live/mcp-live-projection.ts";
+import { McpLiveProjectionProvider } from "../../../src/components/mcp-live/McpLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../../src/components/status/ResourceUnavailable.ts";
 import { type McpDeclarationSaveOutcome, McpDetailView } from "../../../src/features/mcps/McpDetailView.ts";
 import { editorBaseRevisionFromQuery } from "../../../src/lib/server/canonical-source.ts";
 import { catalogueDetailOutcome, catalogueObservation } from "../../../src/lib/server/catalogue-detail.ts";
 import { controlApiFailureCode, fetchMcpApplied, fetchMcpRuntime, fetchMcps, fetchTools } from "../../../src/lib/server/control-api.ts";
+import { mcpLiveReadFromResult } from "../../../src/lib/server/mcp-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +28,11 @@ the page reports no write at all rather than a write it did not measure.
 function mcpSaveOutcome(value: string | string[] | undefined): McpDeclarationSaveOutcome | undefined {
     const outcome = firstSearchParameter(value);
     return (["conflict", "validation", "apply-failed", "failed"] as const).find((candidate) => candidate === outcome);
+}
+
+function configuredToolsForServer(toolsResult: Awaited<ReturnType<typeof fetchTools>> | null, serverName: string): readonly ToolCatalogItem[] | null {
+    if (toolsResult?.kind !== "ok" || toolsResult.data.coverage !== "partial") return null;
+    return toolsResult.data.tools.filter((tool) => tool.server === serverName);
 }
 
 /**
@@ -106,6 +115,10 @@ export default async function McpDetailPage({
     // a server the Runtime has never seen has no record in it, and an
     // unreadable read is a different state again.
     const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : null;
+    // The browser polls the gateway's published observation rather than asking
+    // the router to re-render the whole route every five seconds.
+    const liveRead = mcpLiveReadFromResult(runtimeResult);
+    const liveProjection = liveRead === undefined ? undefined : mcpLiveProjectionFromRead(liveRead);
     // An unreadable applied read is not an applied configuration with nothing in
     // it, and the page says which of the two it is.
     const applied = appliedResult.kind === "ok" ? appliedResult.data : null;
@@ -116,6 +129,7 @@ export default async function McpDetailPage({
     // revision that edit was written for rather than the revision the
     // declaration has moved to.
     const editorRevision = editorBaseRevisionFromQuery(resolvedSearchParameters.based) ?? result.data.revision;
+    const configuredTools = configuredToolsForServer(toolsResult, server.name);
 
     return React.createElement(
         ConsolePageShell,
@@ -131,19 +145,20 @@ export default async function McpDetailPage({
                 counts: { MCPs: result.data.servers.length }
             })
         },
-        React.createElement(McpDetailView, {
-            server,
-            runtime,
-            applied,
-            revision: result.data.revision,
-            editorRevision,
-            sourceValidity: result.data.valid,
-            configuredTools:
-                toolsResult?.kind === "ok" && toolsResult.data.coverage === "partial"
-                    ? toolsResult.data.tools.filter((tool) => tool.server === server.name)
-                    : null,
-            activeTab,
-            ...(saveOutcome && { saveOutcome })
-        })
+        React.createElement(
+            McpLiveProjectionProvider,
+            { initial: liveProjection },
+            React.createElement(McpDetailView, {
+                server,
+                runtime,
+                applied,
+                revision: result.data.revision,
+                editorRevision,
+                sourceValidity: result.data.valid,
+                configuredTools,
+                activeTab,
+                ...(saveOutcome && { saveOutcome })
+            })
+        )
     );
 }

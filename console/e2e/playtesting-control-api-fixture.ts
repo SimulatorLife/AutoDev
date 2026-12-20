@@ -46,6 +46,7 @@ import {
     exactSessionReference,
     exactTaskId,
     hasAllSearchWords,
+    hookGenerationHashInput,
     isExactExecutionReference,
     isRecord,
     PENDING_NOT_APPLIED_EXPLANATION,
@@ -1177,50 +1178,20 @@ const FIXTURE_HOOK_SOURCE = `{
 }`;
 
 /**
-The collator the Runtime's own hook comparison uses.
-
-The fixture compares the two sides the way the Runtime compares them, so a
-verdict here means what the same two sides would mean there.
-*/
-const HOOK_COLLATOR = new Intl.Collator();
-
-/**
 The generation one side of the hook comparison holds.
 
-The origin is left out, because the Runtime's comparison leaves it out too:
+Core owns the canonical form, so the fixture compares the two sides the way
+the Runtime compares them and a verdict here means what the same two sides
+would mean there. The origin is left out by that canonical form, because
 the projection the Runtime published carries no declaration origin, and a
 generation that counted it would report drift between a declaration and the
 very projection it produced.
 
-The events and the actions are compared as sets, for the Runtime's reason:
-the projection groups the actions by matcher, so the order across matchers
-follows the grouping rather than the declaration, and comparing the lists in
-order would report drift where there is none.
+The hashing is the fixture's, because Core carries none: `node:crypto`
+cannot be bundled into the browser-reachable Console package.
 */
 function hookGeneration(events: readonly ControlApiHookEvent[]): string {
-    const serialized = JSON.stringify(
-        events
-            .map((event) => ({
-                event: event.event,
-                actions: event.actions.map((action) => ({
-                    type: action.type,
-                    command: action.command,
-                    matcher: action.matcher ?? null,
-                    statusMessage: action.statusMessage ?? null
-                }))
-            }))
-            .sort((left, right) => HOOK_COLLATOR.compare(left.event, right.event))
-            .map((event) => ({
-                event: event.event,
-                actions: event.actions.sort((left, right) =>
-                    HOOK_COLLATOR.compare(
-                        `${left.matcher ?? ""}\0${left.command}\0${left.statusMessage ?? ""}`,
-                        `${right.matcher ?? ""}\0${right.command}\0${right.statusMessage ?? ""}`
-                    )
-                )
-            }))
-    );
-    return createHash("sha256").update(serialized, "utf8").digest("hex");
+    return createHash("sha256").update(hookGenerationHashInput(events), "utf8").digest("hex");
 }
 
 /**

@@ -19,6 +19,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { DelegateBackoff, handleWhen, retry } from "cockatiel";
 
 const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 const CONTROL_API_EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
@@ -67,7 +68,6 @@ export function readControlApiConfig(
 export interface ControlApiWaitOptions {
     readonly timeoutMs?: number;
     readonly retryDelayMs?: number;
-    readonly sleep?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -303,42 +303,43 @@ async function verifyEvaluationsRoute(request: ControlApiProbe): Promise<void> {
     }
 }
 
-interface ControlApiDeadline {
-    readonly config: ControlApiCompatibilityConfig;
-    readonly fetchImpl: typeof fetch;
-    readonly timeoutMs: number;
-    readonly deadline: number;
-    readonly retryDelayMs: number;
-    readonly sleepImpl: (ms: number) => Promise<void>;
-    readonly lastFailure?: ControlApiUnavailableError;
-}
-
-async function verifyWithDeadline(options: ControlApiDeadline): Promise<void> {
-    const { config, fetchImpl, timeoutMs, deadline, retryDelayMs, sleepImpl, lastFailure } = options;
-    const remainingMs = deadline - Date.now();
-    // The deadline bounds how long the Console waits for the Control API, not
-    // how long a probe may take. A probe that cannot be given a usable budget
-    // is not started at all: its aborted request would report a timeout that
-    // hides the failure the previous attempts actually observed. The first
-    // attempt always runs: there is no observed failure to report yet, and a
-    // Control API that is already serving must not be refused over a short
-    // startup budget.
-    if (lastFailure && remainingMs < CONTROL_API_MIN_PROBE_BUDGET_MS) throw lastFailure;
-    const probeTimeoutMs =
-        timeoutMs > 0 ? Math.min(CONTROL_API_PROBE_TIMEOUT_MS, Math.max(CONTROL_API_MIN_PROBE_BUDGET_MS, remainingMs)) : CONTROL_API_PROBE_TIMEOUT_MS;
-    try {
+async function verifyControlApiCompatibilityWithRetry(
+    config: ControlApiCompatibilityConfig,
+    fetchImpl: typeof fetch,
+    timeoutMs: number,
+    retryDelayMs: number
+): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    let lastFailure: ControlApiUnavailableError | undefined;
+    let isSkippedProbeForBudget = false;
+    const verify = async (): Promise<void> => {
+        const remainingMs = deadline - Date.now();
+        // The deadline bounds retrying, not the first probe. After an observed
+        // failure, do not start a probe that cannot receive a usable budget;
+        // doing so would replace the useful failure with an immediate timeout.
+        if (lastFailure && remainingMs < CONTROL_API_MIN_PROBE_BUDGET_MS) {
+            isSkippedProbeForBudget = true;
+            throw lastFailure;
+        }
+        isSkippedProbeForBudget = false;
+        const probeTimeoutMs =
+            timeoutMs > 0
+                ? Math.min(CONTROL_API_PROBE_TIMEOUT_MS, Math.max(CONTROL_API_MIN_PROBE_BUDGET_MS, remainingMs))
+                : CONTROL_API_PROBE_TIMEOUT_MS;
         await verifyControlApiCompatibilityOnce(config, fetchImpl, probeTimeoutMs);
-    } catch (error) {
-        if (!(error instanceof ControlApiUnavailableError)) {
-            throw error;
+    };
+    const maxAttempts = timeoutMs > 0 ? Math.max(1, Math.ceil(timeoutMs / retryDelayMs)) : 0;
+    const policy = retry(
+        handleWhen((error) => error instanceof ControlApiUnavailableError && !isSkippedProbeForBudget && Date.now() < deadline),
+        {
+            maxAttempts,
+            backoff: new DelegateBackoff(() => Math.min(retryDelayMs, Math.max(1, deadline - Date.now())))
         }
-        if (Date.now() >= deadline) {
-            throw error;
-        }
-        const retryDelay = Math.min(retryDelayMs, Math.max(1, deadline - Date.now()));
-        await sleepImpl(retryDelay);
-        await verifyWithDeadline({ ...options, lastFailure: error });
-    }
+    );
+    policy.onRetry((failure) => {
+        if ("error" in failure && failure.error instanceof ControlApiUnavailableError) lastFailure = failure.error;
+    });
+    await policy.execute(verify);
 }
 
 /**
@@ -353,11 +354,5 @@ export async function verifyControlApiCompatibility(
 ): Promise<void> {
     const timeoutMs = Math.max(0, waitOptions.timeoutMs ?? 0);
     const retryDelayMs = Math.max(1, waitOptions.retryDelayMs ?? 250);
-    const sleepImpl =
-        waitOptions.sleep ??
-        ((ms: number) =>
-            new Promise<void>((resolve) => {
-                setTimeout(resolve, ms);
-            }));
-    await verifyWithDeadline({ config, fetchImpl: fetchImpl ?? fetch, timeoutMs, deadline: Date.now() + timeoutMs, retryDelayMs, sleepImpl });
+    await verifyControlApiCompatibilityWithRetry(config, fetchImpl ?? fetch, timeoutMs, retryDelayMs);
 }

@@ -17,8 +17,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
+import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { z } from "zod";
 
 import {

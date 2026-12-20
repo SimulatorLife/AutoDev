@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { ensureModelRouter, ingressControlSocketPath, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -11,7 +12,6 @@ import {
     rollbackIngressGeneration,
     uniqueGenerationId
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 /**
 The Router effects used by the canonical Incur command definitions.

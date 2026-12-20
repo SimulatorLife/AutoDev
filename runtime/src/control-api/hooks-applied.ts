@@ -14,6 +14,7 @@ import {
     controlApiHooksResponseSchema,
     type HookAction,
     type HookEvent,
+    hookGenerationHashInput,
     isRecord,
     type ReconciliationEvidence,
     type ReconciliationView
@@ -27,8 +28,6 @@ import { UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
 The target whose hook declaration the Runtime applies.
 */
 const HOOK_APPLIED_TARGET = "codexcli";
-
-const CONTROL_API_COLLATOR = new Intl.Collator();
 
 /**
 The canonical hook events, under the names Codex gives them.
@@ -187,36 +186,19 @@ function readAppliedHookProjection(codexHome: string): {
 /**
 The generation one side of the hook comparison holds.
 
-The actions are compared as a set rather than as a list: the projection
-groups the actions by matcher, so two actions that share a matcher are
-emitted together and the order across matchers follows the grouping rather
-than the declaration. Comparing the lists in order would report drift
-where there is none.
+Core owns the canonical form both sides are compared over, because the two
+sides are not shaped the same and only one owner can say what is compared:
+the projection groups the actions by matcher, so two actions that share a
+matcher are emitted together and the order across matchers follows the
+grouping rather than the declaration. Comparing the lists in order would
+report drift where there is none.
+
+The hashing is the Runtime's, because Core carries none: `node:crypto`
+cannot be bundled into the browser-reachable Console package, and the same
+canonical text is hashed by every consumer.
 */
 function hookGeneration(events: readonly ControlApiHookEvent[]): string {
-    const serialized = JSON.stringify(
-        events
-            .map((event) => ({
-                event: event.event,
-                actions: event.actions.map((action) => ({
-                    type: action.type,
-                    command: action.command,
-                    matcher: action.matcher ?? null,
-                    statusMessage: action.statusMessage ?? null
-                }))
-            }))
-            .sort((left, right) => CONTROL_API_COLLATOR.compare(left.event, right.event))
-            .map((event) => ({
-                event: event.event,
-                actions: event.actions.sort((left, right) =>
-                    CONTROL_API_COLLATOR.compare(
-                        `${left.matcher ?? ""}\0${left.command}\0${left.statusMessage ?? ""}`,
-                        `${right.matcher ?? ""}\0${right.command}\0${right.statusMessage ?? ""}`
-                    )
-                )
-            }))
-    );
-    return createHash("sha256").update(serialized, "utf8").digest("hex");
+    return createHash("sha256").update(hookGenerationHashInput(events), "utf8").digest("hex");
 }
 
 /**

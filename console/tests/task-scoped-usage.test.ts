@@ -60,11 +60,7 @@ function span(timestamp: string): UsageSessionSpanSummary {
         cacheReadInputTokens: 0,
         costUsd: 0.01,
 
-        compactionProvider: null,
-        hopRoute: null,
-        hopFrom: null,
-        hopTo: null,
-        hopReason: null
+        compactionProvider: null
     };
 }
 

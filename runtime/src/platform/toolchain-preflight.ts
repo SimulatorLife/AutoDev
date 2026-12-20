@@ -6,12 +6,12 @@ incompatible executable is reported once at install and service start
 rather than discovered as `command not found` inside an agent's turn.
 */
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import coerce from "semver/functions/coerce.js";
 
 import { readJsonFile } from "../config/config-files.ts";
 import { readNodeRuntimeRange } from "../config/node-runtime.ts";
 import { resolveManagedToolchain } from "../shared/managed-toolchain.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
 
 export interface ManagedToolchainReport {
     readonly node: { readonly path: string; readonly version: string; readonly required: string };

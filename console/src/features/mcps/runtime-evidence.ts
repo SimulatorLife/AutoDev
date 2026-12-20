@@ -3,7 +3,6 @@ import {
     type ControlApiMcpRuntimeHealth,
     type ControlApiMcpRuntimeResponse,
     type McpServerResource,
-    NATIVE_TASK_STATUSES,
     type NativeTaskScope,
     type NativeTaskStatus
 } from "@simulatorlife/autodev-core";
@@ -23,7 +22,7 @@ import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, isWorkspaceId, mcpDetailHref, mcpToolPath, usageSessionEntryHref, workspacePath } from "../../lib/routes.ts";
 
-const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
+export const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
 
 const NATIVE_TASK_STATUS_LABELS: Readonly<Record<NativeTaskStatus, string>> = {
     working: "working (last reported)",
@@ -34,7 +33,9 @@ const NATIVE_TASK_STATUS_LABELS: Readonly<Record<NativeTaskStatus, string>> = {
     terminal_unknown: "terminal, outcome unknown (retained)"
 };
 
-const NATIVE_TASK_STATUS_ORDER = new Map<NativeTaskStatus, number>(NATIVE_TASK_STATUSES.map((status, index) => [status, index]));
+const NATIVE_TASK_STATUS_ORDER = new Map<NativeTaskStatus, number>(
+    (Object.keys(NATIVE_TASK_STATUS_LABELS) as NativeTaskStatus[]).map((status, index) => [status, index])
+);
 
 function compareNativeTaskScopes(left: NativeTaskScope, right: NativeTaskScope): number {
     return (
@@ -580,17 +581,6 @@ export function McpObservedTools({
 The one badge the list and the detail page both use for a server's
 connection, so the two surfaces cannot drift into different verdicts.
 */
-/**
-Whether the gateway's call ledger is live. The Runtime publishes no ledger
-(`observedServers: null`) when no gateway has reported, and marks every
-verdict `stale` once the publishing gateway has stopped; a live ledger with
-no stale verdict is the current gateway's record of what it has served.
-*/
-export function isMcpGatewayLedgerLive(runtime: ControlApiMcpRuntimeResponse | null): boolean {
-    if (runtime === null || runtime.observedServers === null) return false;
-    return runtime.servers.every((server) => server.health !== "stale");
-}
-
 /**
 The gateway connects to a server's backend on the first call it serves for
 it. A server a live ledger does not list has therefore not been connected

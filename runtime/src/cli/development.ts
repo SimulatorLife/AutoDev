@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { type CommandOutcome, runCommandSync, type RunningCommand, startCommand } from "@simulatorlife/autodev-data/subprocess";
 import { ensureUsageStack, isPortListening, openlitHttpReady, sleep } from "@simulatorlife/autodev-runtime/platform";
 import { didWaitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -9,8 +10,6 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
-import { execa } from "execa";
 
 import { readControlApiConfig, verifyControlApiCompatibility } from "../shared/control-api-preflight.ts";
 
@@ -351,16 +350,6 @@ function setProcessExitCode(code: number): void {
     process.exitCode = code;
 }
 
-export interface DevelopmentConsoleOutcome {
-    readonly exitCode?: number | undefined;
-    readonly signal?: NodeJS.Signals | undefined;
-    readonly cause?: unknown;
-}
-
-export interface DevelopmentConsoleSubprocess extends PromiseLike<DevelopmentConsoleOutcome> {
-    kill(signal: NodeJS.Signals): unknown;
-}
-
 export type DevelopmentConsoleRunner = (
     file: string,
     arguments_: readonly string[],
@@ -368,14 +357,12 @@ export type DevelopmentConsoleRunner = (
         readonly cwd: string;
         readonly stdio: "inherit";
         readonly env: NodeJS.ProcessEnv;
-        readonly reject: false;
     }
-) => DevelopmentConsoleSubprocess;
+) => RunningCommand;
 
 export interface DevelopmentConsoleDependencies {
-    readonly platform: NodeJS.Platform;
     readonly repoRoot: string;
-    readonly exec: DevelopmentConsoleRunner;
+    readonly startCommand: DevelopmentConsoleRunner;
     readonly writeLine: (message: string) => void;
     readonly writeErrorLine: (message: string) => void;
     readonly setExitCode: (code: number) => void;
@@ -389,14 +376,13 @@ export interface LaunchDevelopmentConsoleOptions {
 }
 
 /**
-Launch the Console Next.js dev server under `execa` and propagate its exit
-status or terminating signal to the parent process.
+Launch the Console Next.js dev server and propagate its exit status or
+terminating signal to the parent process.
 */
 export async function launchDevelopmentConsole(options: LaunchDevelopmentConsoleOptions): Promise<void> {
     const dependencies: DevelopmentConsoleDependencies = {
-        platform: process.platform,
         repoRoot: repositoryRoot,
-        exec: execa,
+        startCommand,
         writeLine,
         writeErrorLine,
         setExitCode: setProcessExitCode,
@@ -406,17 +392,33 @@ export async function launchDevelopmentConsole(options: LaunchDevelopmentConsole
         ...options.overrides
     };
     const extraArguments = options.extraArguments ?? [];
-    const pnpmBin = dependencies.platform === "win32" ? "pnpm.cmd" : "pnpm";
+    const consoleDirectory = path.join(dependencies.repoRoot, "console");
+    const nextBin = path.join(consoleDirectory, "node_modules", "next", "dist", "bin", "next");
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        AUTODEV_CONSOLE_PORT: String(options.consolePort),
+        PATH: [path.join(consoleDirectory, "node_modules", ".bin"), path.join(dependencies.repoRoot, "node_modules", ".bin"), process.env.PATH ?? ""]
+            .filter(Boolean)
+            .join(path.delimiter)
+    };
     dependencies.writeLine(`[dev] 🚀 Starting AutoDev Console dev server on http://localhost:${options.consolePort}...\n`);
 
-    const subprocess = dependencies.exec(pnpmBin, ["--filter", "@simulatorlife/autodev-console", "dev:next", "-H", "127.0.0.1", ...extraArguments], {
-        cwd: dependencies.repoRoot,
-        stdio: "inherit",
-        env: {
-            AUTODEV_CONSOLE_PORT: String(options.consolePort)
-        },
-        reject: false
-    });
+    let subprocess: RunningCommand;
+    try {
+        subprocess = dependencies.startCommand(
+            process.execPath,
+            [nextBin, "dev", "-p", String(options.consolePort), "-H", "127.0.0.1", ...extraArguments],
+            {
+                cwd: consoleDirectory,
+                stdio: "inherit",
+                env: environment
+            }
+        );
+    } catch (error) {
+        dependencies.writeErrorLine(`[dev] Failed to launch console: ${errorMessage(error)}`);
+        dependencies.setExitCode(1);
+        return;
+    }
 
     const onSigint = () => {
         subprocess.kill("SIGINT");
@@ -427,26 +429,36 @@ export async function launchDevelopmentConsole(options: LaunchDevelopmentConsole
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);
 
-    let result: DevelopmentConsoleOutcome;
+    let result: CommandOutcome;
     try {
-        result = await subprocess;
+        result = await subprocess.wait();
+    } catch (error) {
+        result = {
+            status: null,
+            failure: "start",
+            error: error instanceof Error ? error : new Error(errorMessage(error), { cause: error }),
+            stdout: "",
+            stderr: ""
+        };
     } finally {
         process.off("SIGINT", onSigint);
         process.off("SIGTERM", onSigterm);
     }
 
-    if (result.signal) {
+    if (result.signal !== undefined) {
         dependencies.forwardProcessSignal(result.signal);
         return;
     }
 
-    if (result.exitCode === undefined) {
-        dependencies.writeErrorLine(`[dev] Failed to launch console: ${errorMessage(result.cause ?? result)}`);
+    if (result.status === null) {
+        dependencies.writeErrorLine(
+            `[dev] Failed to launch console: ${errorMessage(result.error ?? new Error("Console process exited without a status or signal"))}`
+        );
         dependencies.setExitCode(1);
         return;
     }
 
-    dependencies.setExitCode(result.exitCode);
+    dependencies.setExitCode(result.status);
 }
 
 export async function startDevelopment(): Promise<void> {

@@ -5,7 +5,6 @@ import React from "react";
 import { StatCard } from "../../components/cards/StatCard.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
-import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
@@ -15,15 +14,13 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref } from "../../lib/routes.ts";
 import {
-    isMcpGatewayLedgerLive,
-    McpCommandSchedulerEvidence,
-    McpConnectionBadge,
-    mcpDefaultState,
-    McpNativeTaskEvidence,
-    McpObservationTimestamp,
-    McpPendingCalls,
-    McpServerNativeTasks
-} from "./runtime-evidence.ts";
+    McpLiveCommandSchedulerEvidence,
+    McpLiveConnectionCell,
+    McpLiveNativeTaskEvidence,
+    McpLiveObservationTimestamp,
+    McpLiveRuntimeCounts
+} from "./mcp-live-evidence.ts";
+import { mcpDefaultState } from "./runtime-evidence.ts";
 
 /**
 MCP servers resource view.
@@ -60,8 +57,6 @@ export interface McpsViewProperties {
 }
 
 export function McpsView({ servers, runtime, validationIssues, sourceValidity }: McpsViewProperties): React.JSX.Element {
-    const observations = new Map((runtime?.servers ?? []).map((server) => [server.name, server] as const));
-    const isLedgerLive = isMcpGatewayLedgerLive(runtime);
     const columns: ColumnDef<DataTableFeatures, McpServerResource>[] = [
         {
             id: "name",
@@ -216,31 +211,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             // the Runtime has observed reports the health it reported, and a server
             // it has never seen stays "Not observed". The cell carries the flag so
             // the claim is readable per row rather than once for the page.
-            cell: ({ row: { original: server } }) => {
-                const observation = observations.get(server.name);
-                return React.createElement(
-                    "span",
-                    {
-                        className: "flex flex-col gap-1",
-                        "data-mcp-connection-observed": observation ? "true" : "false",
-                        ...(observation && {
-                            "data-mcp-runtime-health": observation.health
-                        })
-                    },
-                    React.createElement(McpConnectionBadge, {
-                        evidence: observation ?? null,
-                        isLedgerLive
-                    }),
-                    React.createElement(McpPendingCalls, {
-                        runtime,
-                        server: server.name
-                    }),
-                    React.createElement(McpServerNativeTasks, {
-                        runtime,
-                        server: server.name
-                    })
-                );
-            },
+            cell: ({ row: { original: server } }) => React.createElement(McpLiveConnectionCell, { runtime, server: server.name }),
             meta: {
                 // Carries the same "Not observed" badge as Default State, so it needs the
                 // same 128px of badge -- and the observed case is wider than that: the
@@ -252,9 +223,6 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
         }
     ];
 
-    const observedServers = runtime?.observedServers ?? null;
-    const readyServers = runtime?.health?.ready ?? null;
-
     const statCards = React.createElement(
         StatGrid,
         { columns: 3 },
@@ -263,16 +231,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             value: sourceValidity === true ? servers.length : sourceValidity === false ? "Invalid" : NOT_OBSERVED_VALUE,
             subtitle: "RuleSync declaration"
         }),
-        React.createElement(StatCard, {
-            title: "Observed Servers",
-            value: observedServers ?? NOT_OBSERVED_VALUE,
-            subtitle: observedServers === null ? "Runtime observation unavailable" : "Reached by the Runtime"
-        }),
-        React.createElement(StatCard, {
-            title: "Runtime Health",
-            value: readyServers === null ? NOT_OBSERVED_VALUE : readyServers === 0 ? "None ready" : `${String(readyServers)} ready`,
-            subtitle: readyServers === null ? "No runtime observation" : "Runtime's own verdict"
-        })
+        React.createElement(McpLiveRuntimeCounts, { runtime })
     );
     const sourceHeading = React.createElement(
         "div",
@@ -301,16 +260,15 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                 "data-mcp-source-validity": sourceValidity === null ? NOT_OBSERVED_STATUS : String(sourceValidity)
             }
         },
-        React.createElement(LiveCountRefresh),
-        React.createElement(McpObservationTimestamp, { runtime }),
+        React.createElement(McpLiveObservationTimestamp, { runtime }),
         React.createElement(SourceValidationIssues, {
             issues: validationIssues,
             testId: "mcp-validation-issues",
             subject: "MCP source"
         }),
         statCards,
-        React.createElement(McpNativeTaskEvidence, { runtime }),
-        React.createElement(McpCommandSchedulerEvidence, { runtime }),
+        React.createElement(McpLiveNativeTaskEvidence, { runtime }),
+        React.createElement(McpLiveCommandSchedulerEvidence, { runtime }),
         React.createElement(
             "div",
             null,
@@ -330,7 +288,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                     sourceValidity === null
                         ? "RuleSync `.rulesync/mcp.jsonc` was not found."
                         : sourceValidity === false
-                          ? "No MCP servers can be shown until the canonical source is valid."
+                          ? "No servers to show."
                           : "No MCP servers configured in RuleSync `.rulesync/mcp.jsonc`."
             })
         )

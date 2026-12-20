@@ -495,6 +495,34 @@ test("a section heading names the section rather than repeating the page", () =>
     assert.ok(!toolHeadings.includes("Tools"), "a section heading that repeats the page's own title says nothing");
 });
 
+test("empty provider and tool lists use concise copy", () => {
+    const providers = renderToStaticMarkup(
+        React.createElement(ProvidersView, {
+            providers: { ...PROVIDERS_FIXTURE, providers: [] },
+            models: { status: "unavailable", message: "Fixture not observed." },
+            modelDiscovery: {
+                status: "unavailable",
+                message: "Fixture not observed."
+            }
+        } as unknown as React.ComponentProps<typeof ProvidersView>)
+    );
+    assert.match(providers, /Configured Providers/u);
+    assert.match(providers, /None configured\./u);
+
+    const tools = renderToStaticMarkup(
+        React.createElement(ToolsView, {
+            tools: [],
+            coverage: "complete",
+            validity: "valid",
+            executionContractObserved: true,
+            usageLink: "/usage",
+            filters: { source: "", role: "" }
+        } as unknown as React.ComponentProps<typeof ToolsView>)
+    );
+    assert.match(tools, /Tool catalog/u);
+    assert.match(tools, /No tools are configured\./u);
+});
+
 /**
 The same link, twice, has to say which one is which.
 

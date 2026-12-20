@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import {
     composeUserConfigToFile,
     isBridgeMcpCatalogueCurrent,
@@ -21,7 +22,6 @@ import { requiredRemoteSecretNames } from "../config/render-chatgpt-supergateway
 import { isRuntimeSourceGenerationNameMatchingTree, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { runCheckedCommandSync, runCommandSync } from "../shared/subprocess.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import { createCodexPermissionsSource } from "./codex-permissions-source.ts";
 import {

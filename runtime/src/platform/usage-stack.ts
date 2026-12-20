@@ -20,8 +20,8 @@ stack, not of the caller that invoked it.
 import { createConnection } from "node:net";
 import path from "node:path";
 
+import { runCommand, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { runCommand, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import {
     createDefaultRouterEnsureDependencies,
     resolveRouterEnsureOptions,
@@ -12,7 +13,6 @@ import {
 } from "@simulatorlife/autodev-runtime/platform";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { reportNativeSession } from "./native-session.ts";
 

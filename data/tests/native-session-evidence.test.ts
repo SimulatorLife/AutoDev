@@ -735,7 +735,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
         serviceToken: "secret",
         fetchImpl: async () =>
             Response.json({
-                schema: "autodev-openlit-session-usage-v5",
+                schema: "autodev-openlit-session-usage-v6",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
@@ -757,7 +757,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
         serviceToken: "secret",
         fetchImpl: async () =>
             Response.json({
-                schema: "autodev-openlit-session-usage-v5",
+                schema: "autodev-openlit-session-usage-v6",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
@@ -786,11 +786,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
                         cacheReadInputTokens: null,
                         costUsd: null,
 
-                        compactionProvider: null,
-                        hopRoute: null,
-                        hopFrom: null,
-                        hopTo: null,
-                        hopReason: null
+                        compactionProvider: null
                     }
                 ]
             })

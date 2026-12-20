@@ -1,16 +1,18 @@
-import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import path from "node:path";
+
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 const TYPESCRIPT_FILE_PATTERN = /\.(?:[cm]?ts|tsx)$/u;
 
 const worktree = path.resolve(process.argv[2] ?? ".");
 
 // git apply leaves new files untracked and reports deleted tracked files as modified.
-const changedPaths = execFileSync("git", ["ls-files", "--modified", "--others", "-z"], {
+const changedPaths = runCheckedCommandSync("git", ["ls-files", "--modified", "--others", "-z"], {
     cwd: worktree,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024
+    encoding: "buffer",
+    maxOutput: 64 * 1024 * 1024,
+    stripFinalNewline: false
 }).split("\0");
 const files = Array.from(new Set(changedPaths.filter((changedPath) => TYPESCRIPT_FILE_PATTERN.test(changedPath))), (changedPath) =>
     path.join(worktree, changedPath)

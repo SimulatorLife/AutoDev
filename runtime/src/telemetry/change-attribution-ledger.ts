@@ -42,11 +42,11 @@ import {
     safeAutoDevelopmentSessionId,
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
-import { runCommand } from "../shared/subprocess.ts";
 import { measureGitCommitDetail } from "./git-change-metrics.ts";
 
 const LEDGER_FILENAME = "change-attribution.jsonl";

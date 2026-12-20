@@ -11,8 +11,15 @@ import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import {
+    commandFailureMessage,
+    type CommandOptions,
+    type CommandOutcome,
+    runCheckedCommand,
+    runCommandSync
+} from "@simulatorlife/autodev-data/subprocess";
+
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { commandFailureMessage, type CommandOptions, type CommandOutcome, runCheckedCommand, runCommandSync } from "../shared/subprocess.ts";
 
 /**
 The children of every observed process, keyed by their parent PID.

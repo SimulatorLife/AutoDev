@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, 
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -28,7 +29,6 @@ import {
     type RuntimeSourceTree,
     type RuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
 import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";

@@ -281,7 +281,7 @@ function toolEmptyMessage(
     if (coverage === "complete" || coverage === "unavailable") {
         // Both sources were read and the catalogue holds nothing: a measured
         // zero, not an absence.
-        return "No tool entries are configured.";
+        return "No tools are configured.";
     }
     return "The tool catalog could not be determined from any authoritative source.";
 }

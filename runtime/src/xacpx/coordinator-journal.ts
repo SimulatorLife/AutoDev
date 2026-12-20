@@ -4,13 +4,13 @@ import path from "node:path";
 
 import type { DelegatedTaskEvidence, DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
 import { isRecordedProcessAlive } from "../mcp/command-process-tree.ts";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
-import { runCommand } from "../shared/subprocess.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import {

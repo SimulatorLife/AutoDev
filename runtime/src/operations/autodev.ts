@@ -37,6 +37,7 @@ import {
     sessionDiagnosticsReportSchema
 } from "@simulatorlife/autodev-core";
 import { EvaluationRepository } from "@simulatorlife/autodev-data";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { chatgptTunnelStatus, dependencyEnvironment } from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
@@ -62,7 +63,6 @@ import type { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
 import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
-import { runCommand } from "../shared/subprocess.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
 import { registerCatalogOperations } from "./autodev-catalogs.ts";

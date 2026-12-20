@@ -33,15 +33,14 @@ function makeWidget(key: string, overrides: Record<string, unknown> = {}): Recor
 }
 
 /**
-A payload whose compaction and hop panels report an observed zero: the
+A payload whose compaction panel reports an observed zero: the
 aggregate the Usage service answers with when the producer published
 nothing.
 */
 function zeroPayload(): Record<string, unknown> {
     const observed: Record<string, Record<string, unknown> | undefined> = {
         "logical-requests": { rows: [{ requests: "12" }], valuePath: "0.requests" },
-        "context-compactions": { rows: [{ compactions: "0" }], valuePath: "0.compactions" },
-        "provider-hops": { rows: [{ hops: "0" }], valuePath: "0.hops" }
+        "context-compactions": { rows: [{ compactions: "0" }], valuePath: "0.compactions" }
     };
     return {
         schema: "autodev-openlit-usage-v7",
@@ -76,32 +75,23 @@ test("a signal the Runtime does not publish is not observed, never a measured ze
                 id: "context-compaction",
                 availability: "not-published",
                 reason: "A compaction happens inside the agent that owns the context."
-            },
-            {
-                id: "provider-hop",
-                availability: "not-published",
-                reason: "A session is pinned to one provider for its whole life."
             }
         ]
     });
     assert.equal(result.kind, "ok");
     if (result.kind !== "ok") return;
 
-    // The source answered with a zero for both panels. Neither may be
-    // reported as a count: the Runtime publishes neither signal.
+    // The source answered with a zero. It may not be reported as a count:
+    // the Runtime does not publish the signal.
     assert.equal(result.data.metrics.contextCompactions, null);
     assert.equal(result.data.metrics.contextCompactionRatePercent, null);
     assert.equal(result.data.metrics.contextCompactionsOverTime, null);
     assert.equal(result.data.metrics.contextCompactionsByWorkspace, null);
-    assert.equal(result.data.metrics.providerHops, null);
-    assert.equal(result.data.metrics.providerHopRatePercent, null);
-    assert.equal(result.data.metrics.providerHopsOverTime, null);
 
     // The reason is part of the evidence: "not observed" alone does not say
     // whether a signal is unsupported, absent, or failed to be collected.
     assert.deepEqual(result.data.metrics.unobservedSignals, [
         { signal: "context-compaction", reason: "A compaction happens inside the agent that owns the context." },
-        { signal: "provider-hop", reason: "A session is pinned to one provider for its whole life." },
         { signal: "served-model", reason: "The Runtime did not declare that it publishes this observation signal." }
     ]);
 });
@@ -112,25 +102,20 @@ test("a Runtime that declares nothing leaves the affected signals uncounted", as
     if (result.kind !== "ok") return;
 
     assert.equal(result.data.metrics.contextCompactions, null);
-    assert.equal(result.data.metrics.providerHops, null);
     assert.deepEqual(
         result.data.metrics.unobservedSignals.map((entry) => entry.signal),
-        ["context-compaction", "provider-hop", "served-model"]
+        ["context-compaction", "served-model"]
     );
 });
 
 test("a declared signal answers with its count, and a zero in the window is a real zero", async () => {
     const result = await readSnapshot(zeroPayload(), {
-        signals: [
-            { id: "context-compaction", availability: "published", reason: null },
-            { id: "provider-hop", availability: "published", reason: null }
-        ]
+        signals: [{ id: "context-compaction", availability: "published", reason: null }]
     });
     assert.equal(result.kind, "ok");
     if (result.kind !== "ok") return;
 
     assert.equal(result.data.metrics.contextCompactions, 0);
-    assert.equal(result.data.metrics.providerHops, 0);
     // The served model was neither declared nor observed in this window.
     assert.deepEqual(
         result.data.metrics.unobservedSignals.map((entry) => entry.signal),
@@ -154,7 +139,7 @@ test("an observed event in the window is evidence that the signal is published",
     assert.equal(result.data.metrics.contextCompactions, 2);
     assert.deepEqual(
         result.data.metrics.unobservedSignals.map((entry) => entry.signal),
-        ["provider-hop", "served-model"]
+        ["served-model"]
     );
 });
 
@@ -177,7 +162,6 @@ test("the served model is a published signal, so its panel answers with the atte
     const result = await readSnapshot(payload, {
         signals: [
             { id: "context-compaction", availability: "not-published", reason: "A compaction happens inside the agent." },
-            { id: "provider-hop", availability: "not-published", reason: "A session is pinned to one provider." },
             { id: "served-model", availability: "published", reason: null }
         ]
     });
@@ -193,7 +177,7 @@ test("the served model is a published signal, so its panel answers with the atte
     ]);
     assert.deepEqual(
         result.data.metrics.unobservedSignals.map((entry) => entry.signal),
-        ["context-compaction", "provider-hop"]
+        ["context-compaction"]
     );
 });
 
@@ -212,7 +196,6 @@ test("a served model the Runtime publishes but no attempt confirmed leaves the p
     const result = await readSnapshot(payload, {
         signals: [
             { id: "context-compaction", availability: "not-published", reason: "A compaction happens inside the agent." },
-            { id: "provider-hop", availability: "not-published", reason: "A session is pinned to one provider." },
             { id: "served-model", availability: "published", reason: null }
         ]
     });
@@ -225,6 +208,6 @@ test("a served model the Runtime publishes but no attempt confirmed leaves the p
     assert.deepEqual(result.data.metrics.attemptsByModel, []);
     assert.deepEqual(
         result.data.metrics.unobservedSignals.map((entry) => entry.signal),
-        ["context-compaction", "provider-hop"]
+        ["context-compaction"]
     );
 });

@@ -1,5 +1,6 @@
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-ingress-client.ts";
-import { runCommandSync } from "../../shared/subprocess.ts";
 
 export interface CommandResult {
     stdout: string;

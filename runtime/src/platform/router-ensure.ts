@@ -13,12 +13,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { atomicWrite } from "@simulatorlife/autodev-data/files";
+import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { isProcessAlive, runCommandSync } from "../shared/subprocess.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { didEnsureOpencliProxy } from "./opencli-ensure.ts";

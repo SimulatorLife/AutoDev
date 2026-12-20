@@ -747,17 +747,21 @@ const chatgptGoalProviderWaitViewSchema = z
     })
     .readonly();
 
-const chatgptGoalProgressEvaluationViewSchema = z
-    .object({
-        recordedAt: z.iso.datetime(),
-        revision: z.number().int().positive(),
-        dispatchId: z.string().uuid().nullable(),
-        outcome: z.enum(["initial", "advanced", "no_progress"]),
-        observedProgress: z.number().int().nonnegative(),
-        previousProgress: z.number().int().nonnegative(),
-        consecutiveNoProgress: z.number().int().nonnegative(),
-        reason: z.string().min(1),
-        evidenceKinds: z.array(z.enum(["workspace_mutation", "delegated_deliverable", "validation_check"])).readonly()
+export const chatgptGoalProgressEvaluationSchema = z.object({
+    recordedAt: z.iso.datetime(),
+    revision: z.number().int().positive(),
+    dispatchId: z.string().uuid().nullable(),
+    outcome: z.enum(["initial", "advanced", "no_progress"]),
+    observedProgress: z.number().int().nonnegative(),
+    previousProgress: z.number().int().nonnegative(),
+    consecutiveNoProgress: z.number().int().nonnegative(),
+    reason: z.string().trim().min(1).max(240),
+    evidenceKinds: z.array(z.enum(["workspace_mutation", "delegated_deliverable", "validation_check"])).max(3)
+});
+
+const chatgptGoalProgressEvaluationViewSchema = chatgptGoalProgressEvaluationSchema
+    .extend({
+        evidenceKinds: chatgptGoalProgressEvaluationSchema.shape.evidenceKinds.readonly()
     })
     .readonly();
 

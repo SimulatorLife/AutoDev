@@ -13,12 +13,12 @@ rather than making the router call itself over loopback; the CLI, which is
 a separate process, reads `GET http://127.0.0.1:4100/status`.
 */
 
-import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { isRecord, type SessionEfficiencySummary, type SessionLiveReport, type SessionLogFileSummary } from "@simulatorlife/autodev-core";
 
+import { runCommandSync } from "../subprocess.ts";
 import type { Mutable } from "./mutable-session-types.ts";
 import { readHeadMeta, rolloutFiles } from "./rollout-discovery.ts";
 import { fileDigest } from "./thread-tracer.ts";
@@ -43,6 +43,8 @@ const WHITESPACE_SPLIT_REGEX = /\s+/u;
 const SERVICE_PROCESS_REGEX = /^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+\S*node\S*\s+(\S*(?:router\/server|providers\/\w+)\.ts)/u;
 const WRITING_WINDOW_MS = 10 * 60 * 1000;
 const OPEN_THREAD_SCAN_LIMIT = 200;
+const PS_TIMEOUT_MS = 5000;
+const PS_MAX_OUTPUT = 1024 * 1024;
 
 function countMap(raw: unknown): Record<string, number> | null {
     if (!isRecord(raw)) return null;
@@ -80,15 +82,17 @@ export function parseRouterStatus(raw: unknown): RouterStatusBody | null {
     return result;
 }
 
+/**
+A `ps` snapshot, or nothing when `ps` exits non-zero, cannot start, runs past
+its timeout or overflows its output limit.
+*/
 function run(arguments_: string[]): string {
-    try {
-        return execFileSync("ps", arguments_, {
-            encoding: "utf8",
-            timeout: 5000
-        });
-    } catch {
-        return "";
-    }
+    const result = runCommandSync("ps", arguments_, {
+        encoding: "buffer",
+        timeoutMs: PS_TIMEOUT_MS,
+        maxOutput: PS_MAX_OUTPUT
+    });
+    return result.status === 0 ? result.stdout : "";
 }
 
 function providerProcesses(): string[] {

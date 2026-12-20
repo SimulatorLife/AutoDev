@@ -456,12 +456,14 @@ The releases the catalog ties together.
 
 Two different packages can have to ship the same release without either of
 them being declared by more than one workspace. `@playwright/test` and
-`playwright-core` launch the one Chromium revision the installer
-provisions, so the catalog states both and the two entries must name the
-same release. This mirrors the note the workspace file carries beside the
-two entries.
+`playwright-core` launch the one Chromium revision the installer provisions.
+`react-dom` peers on `react`. The catalog states each pair together at
+one release, as the workspace file documents beside the entries.
 */
-const CATALOG_RELEASE_TIES: readonly (readonly [string, string])[] = [["@playwright/test", "playwright-core"]];
+const CATALOG_RELEASE_TIES: readonly (readonly [string, string])[] = [
+    ["@playwright/test", "playwright-core"],
+    ["react", "react-dom"]
+];
 
 test("a dependency more than one workspace declares states its version once", () => {
     // Two manifests that each state a shared dependency's version can drift

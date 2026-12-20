@@ -12,13 +12,6 @@ import type {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import {
-    LIVE_COUNT_REFRESH_EVENT,
-    LIVE_COUNT_REFRESH_INTERVAL_MS,
-    registerLiveCountRefresh,
-    startLiveCountRefresh
-} from "../src/components/navigation/live-count-refresh.ts";
-import { LiveCountRefresh } from "../src/components/navigation/LiveCountRefresh.ts";
 import { AgentDetailView } from "../src/features/agents/AgentDetailView.ts";
 import { AgentsView } from "../src/features/agents/AgentsView.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../src/features/live-agent-count.ts";
@@ -161,7 +154,7 @@ test("agent, provider, and model views render counts from one Runtime projection
             runtime: runtime()
         })
     );
-    assert.match(agentsMarkup, /Active instances: 2/);
+    assert.match(agentsMarkup, /Active instances: <span[^>]*data-live-count-state="observed"[^>]*>2</);
     assert.match(agentsMarkup, /Active Agent Instances/);
     assert.match(agentsMarkup, />3</);
 
@@ -173,7 +166,7 @@ test("agent, provider, and model views render counts from one Runtime projection
         })
     );
     assert.match(agentDetailMarkup, /data-live-agent-role="role-fixture"/);
-    assert.match(agentDetailMarkup, /Active instances<\/dt><dd[^>]*>2/);
+    assert.match(agentDetailMarkup, /Active instances<\/dt><dd[^>]*><span[^>]*data-live-count-state="observed"[^>]*>2</);
 
     const model: ControlApiModelsResponse["models"][number] = {
         id: "model-fixture",
@@ -238,51 +231,7 @@ test("agent, provider, and model views render counts from one Runtime projection
         })
     );
     assert.match(providerDetailMarkup, /data-live-agent-provider="provider-fixture"/);
-    assert.match(providerDetailMarkup, /Active agents<\/dt><dd[^>]*><span title="1 Orchestrator\n1 Worker">2</);
-});
-
-test("live-count refresh schedules and clears a five-second server refresh", () => {
-    let scheduled: (() => void) | undefined;
-    let interval = 0;
-    let cleared: unknown;
-    const handle = {};
-    const scheduler = {
-        setInterval: (callback: () => void, delay: number) => {
-            scheduled = callback;
-            interval = delay;
-            return handle;
-        },
-        clearInterval: (value: unknown) => {
-            cleared = value;
-        }
-    } as unknown as Pick<typeof globalThis, "setInterval" | "clearInterval">;
-    let refreshes = 0;
-    const cleanup = startLiveCountRefresh(() => refreshes++, scheduler);
-    assert.equal(interval, LIVE_COUNT_REFRESH_INTERVAL_MS);
-    scheduled?.();
-    assert.equal(refreshes, 1);
-    cleanup();
-    assert.equal(cleared, handle);
-
-    const target = new EventTarget();
-    let routerRefreshes = 0;
-    const unregister = registerLiveCountRefresh(() => routerRefreshes++, target);
-    target.dispatchEvent(new Event(LIVE_COUNT_REFRESH_EVENT));
-    assert.equal(routerRefreshes, 1);
-    unregister();
-    target.dispatchEvent(new Event(LIVE_COUNT_REFRESH_EVENT));
-    assert.equal(routerRefreshes, 1);
-
-    // The refresh is the point, and it stays: the counts these views render are
-    // the Runtime's live projection, and an operator watching a number change
-    // needs it to change without pressing anything.
-    //
-    // What the Console removed was the sentence. It described the implementation
-    // rather than the operator's task, and the Console had already removed it
-    // from `/agents` while leaving it on the other four surfaces that carry live
-    // counts -- so the same product said it on four of the five.
-    const marker = renderToStaticMarkup(React.createElement(LiveCountRefresh));
-    assert.equal(marker, "", "the live-count refresh owns an effect, not a sentence");
+    assert.match(providerDetailMarkup, /Active agents<\/dt><dd[^>]*><span[^>]*title="1 Orchestrator\n1 Worker"[^>]*>2</);
 });
 
 test("a live count's hover spells out the roles it is made of", () => {
@@ -321,5 +270,7 @@ test("a live count's hover spells out the roles it is made of", () => {
             activeTab: "providers"
         })
     );
-    assert.match(providersMarkup, /<td[^>]*title="1 Orchestrator\n1 Worker"[^>]*><span[^>]*data-live-agent-provider="provider-fixture"[^>]*>2</);
+    // The hover breakdown belongs to the live count itself: a title on the cell
+    // would keep the roles it spelled out while the count underneath it moved.
+    assert.match(providersMarkup, /<span[^>]*data-live-agent-provider="provider-fixture"[^>]*title="1 Orchestrator\n1 Worker"[^>]*>2</);
 });

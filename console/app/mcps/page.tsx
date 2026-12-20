@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { mcpLiveProjectionFromRead } from "../../src/components/mcp-live/mcp-live-projection.ts";
+import { McpLiveProjectionProvider } from "../../src/components/mcp-live/McpLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ChatgptGoalsPanel } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { ChatgptTunnelPanel } from "../../src/features/mcps/ChatgptTunnelPanel.ts";
@@ -18,6 +20,7 @@ import {
     fetchMcps,
     fetchRecoveryDiagnostics
 } from "../../src/lib/server/control-api.ts";
+import { mcpLiveReadFromResult } from "../../src/lib/server/mcp-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +28,11 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
     title: "MCPs"
 };
+
+function mutationNotice(outcome: string | string[] | undefined, successMessage: string, failureMessage: string): React.JSX.Element | null {
+    if (outcome !== "ok" && outcome !== "failed") return null;
+    return React.createElement("p", { role: "status" }, outcome === "ok" ? successMessage : failureMessage);
+}
 
 export default async function McpsPage({
     searchParams
@@ -72,6 +80,10 @@ export default async function McpsPage({
     // An unreadable observation read is not an empty observation. The page
     // reports the evidence as unavailable rather than reporting no servers.
     const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : null;
+    // The browser polls the gateway's published observation rather than asking
+    // the router to re-render the whole route every five seconds.
+    const liveRead = mcpLiveReadFromResult(runtimeResult);
+    const liveProjection = liveRead === undefined ? undefined : mcpLiveProjectionFromRead(liveRead);
     const pageOffsets: McpsListOffsets = {
         goalOffset: resolveMcpsListOffset(resolvedParameters?.goalOffset, goalsResult.kind === "ok" ? goalsResult.data.goals.length : 0),
         bindingOffset: resolveMcpsListOffset(
@@ -86,33 +98,17 @@ export default async function McpsPage({
             section,
             counts: result.data.valid ? { MCPs: servers.length } : {}
         },
-        tunnelOutcome === "ok" || tunnelOutcome === "failed"
-            ? React.createElement(
-                  "p",
-                  { role: "status" },
-                  tunnelOutcome === "ok"
-                      ? "ChatGPT tunnel settings updated."
-                      : "ChatGPT tunnel update failed; review status and installer diagnostics."
-              )
-            : null,
-        externalOutcome === "ok" || externalOutcome === "failed"
-            ? React.createElement(
-                  "p",
-                  { role: "status" },
-                  externalOutcome === "ok"
-                      ? "External workspace admission updated."
-                      : "External workspace admission update failed; verify the conversation digest, role, workspace path, and revision."
-              )
-            : null,
-        goalOutcome === "ok" || goalOutcome === "failed"
-            ? React.createElement(
-                  "p",
-                  { role: "status" },
-                  goalOutcome === "ok"
-                      ? "ChatGPT goal updated."
-                      : "ChatGPT goal update failed; refresh the page to confirm the latest revision and dispatch state."
-              )
-            : null,
+        mutationNotice(tunnelOutcome, "ChatGPT tunnel settings updated.", "ChatGPT tunnel update failed; review status and installer diagnostics."),
+        mutationNotice(
+            externalOutcome,
+            "External workspace admission updated.",
+            "External workspace admission update failed; verify the conversation digest, role, workspace path, and revision."
+        ),
+        mutationNotice(
+            goalOutcome,
+            "ChatGPT goal updated.",
+            "ChatGPT goal update failed; refresh the page to confirm the latest revision and dispatch state."
+        ),
         // Gateway health comes first and stands alone: the optional ChatGPT tunnel
         // is a client of the gateway, and losing it never disables local MCP access.
         React.createElement(McpGatewayPanel, { gateway: result.data.gateway }),
@@ -131,11 +127,15 @@ export default async function McpsPage({
         React.createElement(ChatgptTunnelPanel, {
             status: tunnelResult.kind === "ok" ? tunnelResult.data : null
         }),
-        React.createElement(McpsView, {
-            servers,
-            runtime,
-            sourceValidity: result.data.valid,
-            validationIssues: result.data.issues
-        })
+        React.createElement(
+            McpLiveProjectionProvider,
+            { initial: liveProjection },
+            React.createElement(McpsView, {
+                servers,
+                runtime,
+                sourceValidity: result.data.valid,
+                validationIssues: result.data.issues
+            })
+        )
     );
 }

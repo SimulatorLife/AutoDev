@@ -91,7 +91,8 @@ export {
     controlApiHooksResponseSchema,
     hookActionSchema,
     hookDeclarationOriginSchema,
-    hookEventSchema
+    hookEventSchema,
+    hookGenerationHashInput
 } from "./hooks.ts";
 export { type JsonDocumentInput, jsonDocumentInput, type JsonNullInput, jsonNullInput } from "./json-input.ts";
 export {
@@ -147,6 +148,7 @@ export {
     type ChatgptGoalProbeEvidence,
     chatgptGoalProbeEvidenceListSchema,
     chatgptGoalProbeEvidenceSchema,
+    chatgptGoalProgressEvaluationSchema,
     type ChatgptGoalProgressEvaluationView,
     type ChatgptGoalProgressEvidenceView,
     type ChatgptGoalProviderWaitView,

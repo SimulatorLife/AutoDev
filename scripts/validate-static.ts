@@ -2,13 +2,13 @@
 Repository-owned, cross-platform workflow and shell validation.
 Resolve published entry points instead of PATH or platform-specific shims.
 */
-import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { binaryPath } from "@kjanat/rshellcheck";
 import { compareStrings } from "@simulatorlife/autodev-core";
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 const root = path.resolve(import.meta.dirname, "..");
 
@@ -26,8 +26,8 @@ function shellScripts(): string[] {
 }
 
 function run(executable: string, arguments_: string[]) {
-    const result = spawnSync(executable, arguments_, { cwd: root, stdio: "inherit", windowsHide: true });
-    if (result.error) throw result.error;
+    const result = runCommandSync(executable, arguments_, { cwd: root, stdio: "inherit", windowsHide: true });
+    if (result.failure === "start") throw result.error ?? new Error(`${executable} did not start`);
     return result.status ?? 1;
 }
 

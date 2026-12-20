@@ -158,11 +158,7 @@ const sessionUsageResponse: UsageOperationSessionPage = {
             outputTokens: 3,
             cacheReadInputTokens: 4,
             costUsd: 0.001,
-            compactionProvider: null,
-            hopRoute: null,
-            hopFrom: null,
-            hopTo: null,
-            hopReason: null
+            compactionProvider: null
         }
     ]
 };

@@ -188,7 +188,7 @@ test("get-usage reads v5 session, goal, and trace detail through the Runtime-own
                 const limit = typeof payload?.limit === "number" ? payload.limit : 50;
                 const offset = typeof payload?.offset === "number" ? payload.offset : 0;
                 body = {
-                    schema: "autodev-openlit-session-usage-v5",
+                    schema: "autodev-openlit-session-usage-v6",
                     status: "observed",
                     partial: false,
                     total: offset + 2,
@@ -216,11 +216,7 @@ test("get-usage reads v5 session, goal, and trace detail through the Runtime-own
                             outputTokens: 3,
                             cacheReadInputTokens: 4,
                             costUsd: 0.001,
-                            compactionProvider: "claude",
-                            hopRoute: null,
-                            hopFrom: null,
-                            hopTo: null,
-                            hopReason: null
+                            compactionProvider: "claude"
                         }
                     ]
                 };

@@ -1,9 +1,10 @@
 import { accessSync, closeSync, constants, openSync, readSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+
 import { readNodeRuntimeRange } from "../config/node-runtime.ts";
 import { pnpmHome } from "../shared/managed-toolchain.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
 
 export type HostArch = "arm64" | "amd64";
 export type ExecutableArch = HostArch | "universal";

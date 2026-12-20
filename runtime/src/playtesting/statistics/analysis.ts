@@ -29,10 +29,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { PlaytestNumericInterval } from "@simulatorlife/autodev-core";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import { errorMessage } from "../../shared/error-message.ts";
 import { managedPythonEnvironment, resolvePinnedReleaseBinary, UV_RELEASE } from "../../shared/executables.ts";
-import { runCommand } from "../../shared/subprocess.ts";
 import { PlaytestStatEnvironmentError, type ResolvedPlaytestStatEnvironment, resolvePlaytestStatEnvironment } from "./environment.ts";
 import { ACCEPTED_LIBRARY_TOKENS, EXPECTED_LOCK_TAG, EXPECTED_SCIENTIFIC_LOCK, type PlaytestStatisticFixture } from "./lock-manifest.ts";
 

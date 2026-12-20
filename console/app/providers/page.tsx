@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { runtimeLiveProjectionFromRead } from "../../src/components/runtime-live/runtime-live-projection.ts";
+import { RuntimeLiveProjectionProvider } from "../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ProvidersHeaderActions, ProvidersView } from "../../src/features/providers/ProvidersView.ts";
 import { isControlFailure, readControlRefusal } from "../../src/lib/control-failure.ts";
 import { providersPath } from "../../src/lib/routes.ts";
 import { controlApiFailureCode } from "../../src/lib/server/control-api.ts";
+import { runtimeLiveReadFromResult } from "../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 import { readProvidersSurface } from "./providers-reads.ts";
 
@@ -47,6 +50,33 @@ export default async function ProvidersPage({ searchParams }: ProvidersPagePrope
             })
         );
     }
+    const liveRead = runtimeLiveReadFromResult(runtimeResult);
+    const liveProjection = liveRead === undefined ? undefined : runtimeLiveProjectionFromRead(liveRead);
+    const providersView = React.createElement(ProvidersView, {
+        providers: providersResult.data,
+        models:
+            modelsResult?.kind === "ok"
+                ? { status: "available", data: modelsResult.data }
+                : {
+                      status: "unavailable",
+                      message: modelsResult?.message ?? "Model catalog was not queried."
+                  },
+        modelDiscovery:
+            discoveryResult.kind === "ok"
+                ? { status: "available", data: discoveryResult.data }
+                : { status: "unavailable", message: discoveryResult.message },
+        // The CLI versions are their own read: a Runtime that does not publish
+        // them still answers the providers contract, so a missing version is
+        // reported in the rows rather than failing the page.
+        cliVersions:
+            versionsResult.kind === "ok"
+                ? { status: "available", data: versionsResult.data }
+                : { status: "unavailable", message: versionsResult.message },
+        runtime: runtimeResult.kind === "ok" ? runtimeResult.data : undefined,
+        activeTab: tab,
+        controlFailed: isControlFailure(query.control),
+        controlRefusal: readControlRefusal(query.refusal)
+    });
     return React.createElement(
         ConsolePageShell,
         {
@@ -59,30 +89,6 @@ export default async function ProvidersPage({ searchParams }: ProvidersPagePrope
             }),
             counts: { Providers: providersResult.data.providers.length }
         },
-        React.createElement(ProvidersView, {
-            providers: providersResult.data,
-            models:
-                modelsResult?.kind === "ok"
-                    ? { status: "available", data: modelsResult.data }
-                    : {
-                          status: "unavailable",
-                          message: modelsResult?.message ?? "Model catalog was not queried."
-                      },
-            modelDiscovery:
-                discoveryResult.kind === "ok"
-                    ? { status: "available", data: discoveryResult.data }
-                    : { status: "unavailable", message: discoveryResult.message },
-            // The CLI versions are their own read: a Runtime that does not publish
-            // them still answers the providers contract, so a missing version is
-            // reported in the rows rather than failing the page.
-            cliVersions:
-                versionsResult.kind === "ok"
-                    ? { status: "available", data: versionsResult.data }
-                    : { status: "unavailable", message: versionsResult.message },
-            runtime: runtimeResult.kind === "ok" ? runtimeResult.data : undefined,
-            activeTab: tab,
-            controlFailed: isControlFailure(query.control),
-            controlRefusal: readControlRefusal(query.refusal)
-        })
+        React.createElement(RuntimeLiveProjectionProvider, { initial: liveProjection }, providersView)
     );
 }

@@ -5,9 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+
 import { requireSupportedNodeRuntime } from "../src/config/node-runtime.ts";
 import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "../src/operations/host/setup.ts";
-import { runCommandSync } from "../src/shared/subprocess.ts";
 
 type ServableCli = Pick<ReturnType<typeof createConfigCli>, "serve">;
 

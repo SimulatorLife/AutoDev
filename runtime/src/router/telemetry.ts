@@ -706,17 +706,6 @@ Router event listener for commit observations; this module owns the metric emitt
 */
 export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(didRecordGitCommit);
 
-/**
-Publish one provider hop on the request's own span.
-
-The hop is published with both providers and the reason for the change, so
-the evidence answers "how often", "which way" and "why" without the reader
-having to reconstruct the chain from separate spans.
-
-A hop whose providers cannot be named is not published: a hop from
-"nothing" to "something" is not a change of provider, and a hop to an
-unnamed provider cannot be explained or filtered.
-*/
 export interface LogicalRequestSpanOptions {
     requestId: string | null;
     role: string | null;

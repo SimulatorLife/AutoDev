@@ -10,11 +10,11 @@ import path from "node:path";
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
+import { type CommandOutcome, runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { type CommandOutcome, runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
 import {
     canonicalCommandInputCoverage,

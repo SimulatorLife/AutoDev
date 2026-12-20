@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import type { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+
 import { buildOpencliBridge, extensionRootDevelopmentDependencies, opencliBridgeSource } from "../src/cli/opencli-bridge-build.ts";
 import { opencliBridgePatchFileName } from "../src/cli/opencli-version.ts";
-import type { runCommandSync } from "../src/shared/subprocess.ts";
 
 const COMMIT = "a".repeat(40);
 const VERSION = "1.2.3";

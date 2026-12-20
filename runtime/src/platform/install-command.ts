@@ -2,13 +2,13 @@ import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import type { KeychainDependencies } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { z } from "incur";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";

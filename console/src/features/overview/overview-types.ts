@@ -6,6 +6,8 @@ import type {
     UsageMetricsData
 } from "@simulatorlife/autodev-core";
 
+import type { RuntimeLiveProjection } from "../../components/runtime-live/runtime-live-projection.ts";
+
 /**
 One source's outcome. Only `ok` carries data; the others carry why not.
 */
@@ -65,6 +67,14 @@ export interface OverviewFailures {
 
 export interface OverviewData {
     readonly liveActivity: OverviewRead<OverviewLiveActivity>;
+    /**
+    The Runtime's live projection, when the live-activity read produced one.
+
+    The browser polls this projection for the live counts, so the page
+    seeds the shared live path with the very reading it rendered from
+    rather than with a second one.
+    */
+    readonly liveProjection?: RuntimeLiveProjection | undefined;
     readonly providers: OverviewRead<OverviewProviderVerdicts>;
     readonly failures: OverviewRead<OverviewFailures>;
     readonly telemetry: OverviewRead<UsageMetricsData>;

@@ -31,7 +31,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
-import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 /**
 A fixed order for the hashed inputs; a different order (a new ICU) only names

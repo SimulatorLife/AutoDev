@@ -181,7 +181,6 @@ const SUB_DOLLAR_COST_FORMATTER = new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 6
 });
 const CONTEXT_COMPACTION_EMPTY_MESSAGE = "No source-confirmed compactions were observed in this time range.";
-const PROVIDER_HOP_EMPTY_MESSAGE = "No provider hops were observed in this time range.";
 const NOT_APPLICABLE_STATUS = "not-applicable" as const;
 
 export function formatTokenCount(value: number | null): string {
@@ -775,7 +774,7 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
                 data: traceList.attempts,
                 columns: traceAttemptColumns(selection),
                 keyExtractor: (attempt) => attempt.spanId,
-                emptyMessage: "No provider attempts were observed in this scope."
+                emptyMessage: "No attempts were observed."
             })
         );
     }
@@ -1324,210 +1323,6 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
             )
         )
     );
-}
-
-/**
-The provider-hop section of the Usage page.
-
-A hop is a fact about one request: that request changed the provider
-serving an agent. It is its own section because it is its own story --
-which pair of providers the agent moved between, why it moved, and where
-it moved -- and because none of the page's other history (requests,
-reliability, skills) can explain a change of provider.
-*/
-type ProviderHopBreakdown = readonly Readonly<{ name: string; count: number }>[];
-
-function providerHopNotice(metrics: UsageMetricsData): React.JSX.Element | null {
-    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
-    const filterNotice =
-        unsupportedFilters.length === 0
-            ? null
-            : React.createElement(
-                  "p",
-                  {
-                      className: CALLOUT_WARNING_CLASS,
-                      role: "status",
-                      "data-provider-hop-scope": NOT_APPLICABLE_STATUS
-                  },
-                  `Provider hop data is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}; this source records a hop on the logical request that observed it, and that request does not carry those dimensions.`
-              );
-    const partialNotice = metrics.providerHopsBreakdownsPartial
-        ? React.createElement(
-              "p",
-              {
-                  className: CALLOUT_WARNING_CLASS,
-                  role: "status",
-                  "data-provider-hop-breakdowns": "partial"
-              },
-              "A provider hop breakdown reached its 20-row limit; the shown categories may be partial."
-          )
-        : null;
-    const signalNotice = unobservedSignalNotice(metrics, "provider-hop", "Provider hop data");
-    return React.createElement(React.Fragment, null, filterNotice, signalNotice, partialNotice);
-}
-
-function providerHopSummary(metrics: UsageMetricsData): React.JSX.Element {
-    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
-    const count = formatSignalCount(metrics.providerHops, unsupportedFilters);
-    const rate =
-        metrics.providerHopRatePercent === null && unsupportedFilters.length > 0
-            ? NOT_APPLICABLE_LABEL
-            : formatCacheRate(metrics.providerHopRatePercent);
-    const countCard = React.createElement(StatCard, {
-        title: "Provider Hops",
-        value: count,
-        subtitle: "Requests that changed the provider serving the agent"
-    });
-    const rateCard = React.createElement(StatCard, {
-        title: "Hops per Request",
-        value: rate,
-        subtitle: "Provider hops / logical routed requests"
-    });
-    return React.createElement(StatGrid, { columns: 2 }, countCard, rateCard);
-}
-
-function providerHopTimeChart(metrics: UsageMetricsData): React.JSX.Element {
-    const data =
-        metrics.providerHopsOverTime === null
-            ? null
-            : metrics.providerHopsOverTime.map((item) => ({
-                  label: item.bucket,
-                  displayLabel: bucketDisplay(item.bucket, "Provider hop time bucket"),
-                  value: item.count,
-                  valueText: formatCount(item.count)
-              }));
-    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
-    const title = React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops Over Time");
-    const chart = React.createElement(BarChart, {
-        data,
-        label: "Provider hops by time bucket",
-        notObservedMessage: panelUnavailableMessage("Provider hop time-series data", unsupportedFilters),
-        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-        barClass: CHART_PALETTE.series3.bar,
-        valueClass: CHART_PALETTE.series3.value
-    });
-    return React.createElement("div", { className: LIST_PANEL_CLASS }, title, chart);
-}
-
-function providerHopRouteDisplayLabel(route: string): React.ReactNode {
-    const [from, to, extra] = route.split(" → ", 3);
-    if (!from || !to || extra !== undefined) return route;
-    return React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(EntityLink, { href: providerPath(from) }, from),
-        " → ",
-        React.createElement(EntityLink, { href: providerPath(to) }, to)
-    );
-}
-
-function providerHopBreakdownPanel(
-    titleText: string,
-    breakdown: ProviderHopBreakdown | null | undefined,
-    chartLabel: string,
-    unavailableLabel: string,
-    palette:
-        | (typeof CHART_PALETTE)["series1"]
-        | (typeof CHART_PALETTE)["series2"]
-        | (typeof CHART_PALETTE)["series3"]
-        | (typeof CHART_PALETTE)["series4"]
-        | (typeof CHART_PALETTE)["series5"],
-    unsupportedFilters: readonly string[],
-    hrefForName?: (name: string) => string | undefined,
-    displayLabelForName?: (name: string) => React.ReactNode
-): React.JSX.Element {
-    const data =
-        breakdown === null || breakdown === undefined
-            ? null
-            : breakdown.map((item) => {
-                  const label = formatDimension(item.name);
-                  const href = hrefForName?.(item.name);
-                  return {
-                      label,
-                      ...(displayLabelForName === undefined
-                          ? href === undefined
-                              ? {}
-                              : { displayLabel: React.createElement(EntityLink, { href }, label) }
-                          : { displayLabel: displayLabelForName(item.name) }),
-                      value: item.count,
-                      valueText: formatCount(item.count)
-                  };
-              });
-    const title = React.createElement("h3", { className: SECTION_HEADING_CLASS }, titleText);
-    const chart = React.createElement(BarChart, {
-        data,
-        label: chartLabel,
-        notObservedMessage: panelUnavailableMessage(unavailableLabel, unsupportedFilters),
-        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-        barClass: palette.bar,
-        valueClass: palette.value
-    });
-    return React.createElement("div", { className: LIST_PANEL_CLASS }, title, chart);
-}
-
-function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element {
-    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Provider hops");
-    const notice = providerHopNotice(metrics);
-    const summary = providerHopSummary(metrics);
-    const timeChart = providerHopTimeChart(metrics);
-    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
-    const byRoute = providerHopBreakdownPanel(
-        "Provider Hops by Route",
-        metrics.providerHopsByRoute,
-        "Provider hops by the provider pair the agent moved between",
-        "Provider hop route breakdown",
-        CHART_PALETTE.series1,
-        unsupportedFilters,
-        undefined,
-        providerHopRouteDisplayLabel
-    );
-    const byReason = providerHopBreakdownPanel(
-        "Provider Hops by Reason",
-        metrics.providerHopsByReason,
-        "Provider hops by why the provider changed",
-        "Provider hop reason breakdown",
-        CHART_PALETTE.series2,
-        unsupportedFilters
-    );
-    const routeBreakdowns = React.createElement("div", { className: gridRowClass(2, "gap-6") }, byRoute, byReason);
-    const byProvider = providerHopBreakdownPanel(
-        "Provider Hops by Provider",
-        metrics.providerHopsByProvider,
-        "Provider hops by the provider that now serves the agent",
-        "Provider hop provider breakdown",
-        CHART_PALETTE.series3,
-        unsupportedFilters,
-        (name) => (name.length > 0 ? providerPath(name) : undefined)
-    );
-    const byWorkspace = providerHopBreakdownPanel(
-        "Provider Hops by Workspace",
-        metrics.providerHopsByWorkspace,
-        "Provider hops by workspace",
-        "Provider hop workspace breakdown",
-        CHART_PALETTE.series4,
-        unsupportedFilters,
-        (name) => (isWorkspaceId(name) ? workspacePath(name) : undefined)
-    );
-    const byRole = providerHopBreakdownPanel(
-        "Provider Hops by Agent Role",
-        metrics.providerHopsByRole,
-        "Provider hops by agent role",
-        "Provider hop agent-role breakdown",
-        CHART_PALETTE.series5,
-        unsupportedFilters,
-        (name) => (name.length > 0 ? agentDetailHref(name) : undefined)
-    );
-    const dimensionBreakdowns = React.createElement("div", { className: gridRowClass(3, "gap-6") }, byProvider, byWorkspace, byRole);
-    const content = React.createElement(
-        "div",
-        { className: PAGE_SECTION_STACK_CLASS },
-        notice,
-        summary,
-        timeChart,
-        routeBreakdowns,
-        dimensionBreakdowns
-    );
-    return React.createElement("div", null, heading, content);
 }
 
 interface UsageMcpServerRow {
@@ -2499,7 +2294,6 @@ function renderHistoricalMetrics(
     const latencySummary = usageAttemptLatencySummary(metrics);
     const requestCharts = usageRequestBreakdownCharts(metrics, selection);
     const reliability = renderReliabilityAndContextMetrics(metrics);
-    const providerHops = renderProviderHopMetrics(metrics);
     const skillActivity = renderSkillActivity(metrics);
     const mcpActivity = renderMcpToolActivity(metrics, mcpInventory);
     const agentLaunches = renderAgentLaunchMetrics(metrics.agentLaunches);
@@ -2523,7 +2317,6 @@ function renderHistoricalMetrics(
         latencySummary,
         requestCharts,
         reliability,
-        providerHops,
         skillActivity,
         mcpActivity,
         agentLaunches,
@@ -2591,14 +2384,6 @@ function areUsageMetricsObserved(metrics: UsageMetricsData | undefined): boolean
         metrics.contextCompactionsByModel,
         metrics.contextCompactionsByAgent,
         metrics.contextCompactionsByProvider,
-        metrics.providerHops,
-        metrics.providerHopRatePercent,
-        metrics.providerHopsOverTime,
-        metrics.providerHopsByRoute,
-        metrics.providerHopsByProvider,
-        metrics.providerHopsByRole,
-        metrics.providerHopsByWorkspace,
-        metrics.providerHopsByReason,
         metrics.skillEventsByEvent,
         metrics.requestsByRole,
         metrics.requestsByModel,

@@ -1,4 +1,4 @@
-import { shouldRefreshLiveCounts } from "../../components/navigation/live-count-refresh.ts";
+import { shouldRefreshRoute } from "../../components/navigation/route-refresh.ts";
 import { browserVisibilitySource, type VisibilitySource } from "../../components/navigation/visibility.ts";
 
 /**
@@ -48,7 +48,7 @@ export function startUsageRefreshLoop({
     isPaused,
     scheduler = globalThis,
     visibility = browserVisibilitySource(),
-    canRefresh = shouldRefreshLiveCounts,
+    canRefresh = shouldRefreshRoute,
     onScheduledDelay
 }: UsageRefreshLoopOptions): {
     readonly stop: () => void;

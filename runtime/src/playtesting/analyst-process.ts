@@ -8,9 +8,9 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { assertPlaytestCrossSessionMetricAggregation, type PlaytestCrossSessionMetricAggregation } from "@simulatorlife/autodev-core";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
-import { runCheckedCommandSync } from "../shared/subprocess.ts";
 
 const ANALYST_ROLE = "playtest-analyst" as const;
 const ANALYST_TIMEOUT_MS = 10 * 60 * 1000;

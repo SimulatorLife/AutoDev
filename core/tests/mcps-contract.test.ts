@@ -5,6 +5,7 @@ import type { z } from "zod";
 
 import {
     CHATGPT_TUNNEL_SCHEMA_ID,
+    chatgptGoalProgressEvaluationSchema,
     chatgptTunnelMutationSchema,
     chatgptTunnelStatusSchema,
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,
@@ -44,6 +45,30 @@ const MCP_RESOURCE_SCHEMA_TYPE_PARITY: [
 
 test("MCP resource types exactly match their canonical Control API schemas", () => {
     assert.deepEqual(MCP_RESOURCE_SCHEMA_TYPE_PARITY, [true, true, true]);
+});
+
+test("goal progress evaluation has one bounded persisted and operator-view contract", () => {
+    const evaluation = {
+        recordedAt: "2026-12-20T08:00:00Z",
+        revision: 1,
+        dispatchId: null,
+        outcome: "advanced",
+        observedProgress: 2,
+        previousProgress: 1,
+        consecutiveNoProgress: 0,
+        reason: "  Verified workspace mutation  ",
+        evidenceKinds: ["workspace_mutation"]
+    };
+
+    const tooLongReason = { ...evaluation, reason: "x".repeat(241) };
+    const tooManyEvidenceKinds = {
+        ...evaluation,
+        evidenceKinds: ["workspace_mutation", "delegated_deliverable", "validation_check", "workspace_mutation"]
+    };
+
+    assert.equal(chatgptGoalProgressEvaluationSchema.parse(evaluation).reason, "Verified workspace mutation");
+    assert.equal(chatgptGoalProgressEvaluationSchema.safeParse(tooLongReason).success, false);
+    assert.equal(chatgptGoalProgressEvaluationSchema.safeParse(tooManyEvidenceKinds).success, false);
 });
 
 test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full contracts", () => {

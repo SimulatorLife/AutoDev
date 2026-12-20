@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -33,6 +32,7 @@ import {
 } from "jsonc-parser";
 
 import { atomicWrite } from "../files/atomic-write.ts";
+import { runCheckedCommandSync } from "../subprocess.ts";
 import { COMMANDS_SOURCE, parseRuleSyncCommand, type RuleSyncCommand, RuleSyncCommandValidationError } from "./command-parser.ts";
 import { isRuleSyncTargetList, parseRuleSyncFrontmatter } from "./frontmatter.ts";
 
@@ -413,11 +413,12 @@ hung command hold a request open.
 */
 function gitRunner(repositoryRoot: string): (arguments_: readonly string[], maxBuffer: number) => string {
     return (arguments_, maxBuffer) =>
-        execFileSync("git", ["-C", repositoryRoot, ...arguments_], {
-            encoding: "utf8",
-            maxBuffer,
+        runCheckedCommandSync("git", ["-C", repositoryRoot, ...arguments_], {
+            encoding: "buffer",
+            maxOutput: maxBuffer,
             stdio: ["ignore", "pipe", "ignore"],
-            timeout: COMMAND_GIT_TIMEOUT_MS
+            timeoutMs: COMMAND_GIT_TIMEOUT_MS,
+            stripFinalNewline: false
         });
 }
 

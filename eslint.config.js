@@ -220,7 +220,8 @@ const allowFileOnly = (category, to) => ({
 });
 
 const architecturePolicies = [
-    allowOnly("runtime-telemetry", ["core", "runtime-shared", "runtime-telemetry-context"]),
+    // Telemetry records read-only Git evidence through Data's shared subprocess API.
+    allowOnly("runtime-telemetry", ["core", "data", "runtime-shared", "runtime-telemetry-context"]),
     allowOnly("runtime-hooks", ["core", "data", "runtime-agents", "runtime-mcp", "runtime-platform", "runtime-shared", "runtime-telemetry"]),
     allowOnly("runtime-platform", ["data", "runtime-config", "runtime-shared"]),
     // Qualification observes the installed system across the layers that own

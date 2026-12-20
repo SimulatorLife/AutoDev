@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
 import type { ControlApiWorkspaceRecord, ReconciliationView } from "@simulatorlife/autodev-core";
@@ -67,6 +68,20 @@ test("the workspaces list renders the Runtime's verdict on the canonical catalog
     assert.doesNotMatch(markup, /Workspaces, not Projects/u);
 });
 
+test("an empty workspace list uses concise copy under its heading", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(WorkspacesView, {
+            workspaces: [],
+            approvals: new Map(),
+            revision: "a".repeat(64),
+            catalogStatus: "valid"
+        })
+    );
+
+    assert.match(markup, /Configured Workspaces/u);
+    assert.match(markup, /No workspaces are configured\./u);
+});
+
 test("a catalog the runtime has not observed is not rendered as converged", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspacesView, {
@@ -110,9 +125,11 @@ test("a surface with no reconciliation renders no panel rather than an empty one
     assert.doesNotMatch(markup, /data-feature="reconciliation"/u, "no reconciliation means no panel, not a panel with nothing in it");
 });
 
-test("Workspaces list and detail views mount LiveCountRefresh for five-second visible polling", () => {
-    for (const relativePath of ["../src/features/workspaces/WorkspacesView.ts", "../src/features/workspaces/WorkspaceDetailView.ts"]) {
-        const source = readFileSync(new URL(relativePath, import.meta.url), "utf8");
-        assert.match(source, /React\.createElement\(LiveCountRefresh\)/u);
+test("the Workspaces pages mount the shared live projection provider", () => {
+    // The live availability badge reads the projection seeded by the page's
+    // shared provider and updated by the browser poll.
+    for (const relativePath of [join("app", "workspaces", "page.tsx"), join("app", "workspaces", "[owner]", "[repository]", "page.tsx")]) {
+        const source = readFileSync(join(import.meta.dirname, "..", relativePath), "utf8");
+        assert.match(source, /RuntimeLiveProjectionProvider/u, `${relativePath} mounts the shared live projection provider`);
     }
 });

@@ -2,11 +2,14 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { runtimeLiveProjectionFromRead } from "../../../../../src/components/runtime-live/runtime-live-projection.ts";
+import { RuntimeLiveProjectionProvider } from "../../../../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../../../../src/components/status/ResourceUnavailable.ts";
 import { ModelDetailView } from "../../../../../src/features/providers/ModelDetailView.ts";
 import { isControlFailure } from "../../../../../src/lib/control-failure.ts";
 import { providerPath } from "../../../../../src/lib/routes.ts";
 import { controlApiFailureCode } from "../../../../../src/lib/server/control-api.ts";
+import { runtimeLiveReadFromResult } from "../../../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../../_console.ts";
 import { readProvidersSurface } from "../../../providers-reads.ts";
 
@@ -56,6 +59,18 @@ export default async function ModelDetailPage({
     const model = modelsResult.data.models.find((entry) => entry.id === modelId && entry.provider === id);
     if (!model) notFound();
     const providers = providersResult.kind === "ok" ? providersResult.data.providers : null;
+    const liveRead = runtimeLiveReadFromResult(runtimeResult);
+    const liveProjection = liveRead === undefined ? undefined : runtimeLiveProjectionFromRead(liveRead);
+    const modelView = React.createElement(ModelDetailView, {
+        model,
+        provider: providers?.find((entry) => entry.id === model.provider) ?? null,
+        modelDiscovery:
+            discoveryResult.kind === "ok"
+                ? { status: "available", data: discoveryResult.data }
+                : { status: "unavailable", message: discoveryResult.message },
+        runtime: runtimeResult.kind === "ok" ? runtimeResult.data : undefined,
+        controlFailed: isControlFailure(query.control)
+    });
 
     return React.createElement(
         ConsolePageShell,
@@ -64,15 +79,6 @@ export default async function ModelDetailPage({
             breadcrumbs: [{ label: section, href: "/providers" }, { label: model.provider, href: providerPath(model.provider) }, { label: model.id }],
             counts: providers ? { Providers: providers.length } : undefined
         },
-        React.createElement(ModelDetailView, {
-            model,
-            provider: providers?.find((entry) => entry.id === model.provider) ?? null,
-            modelDiscovery:
-                discoveryResult.kind === "ok"
-                    ? { status: "available", data: discoveryResult.data }
-                    : { status: "unavailable", message: discoveryResult.message },
-            runtime: runtimeResult.kind === "ok" ? runtimeResult.data : undefined,
-            controlFailed: isControlFailure(query.control)
-        })
+        React.createElement(RuntimeLiveProjectionProvider, { initial: liveProjection }, modelView)
     );
 }

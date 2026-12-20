@@ -11,8 +11,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 
 import { hasControlCharacters } from "@simulatorlife/autodev-core";
-
-import { runCheckedCommandSync } from "./subprocess.ts";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 const WHITESPACE = /\s/u;
 const SECURITY_CLI = "/usr/bin/security";

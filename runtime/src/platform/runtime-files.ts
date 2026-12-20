@@ -5,12 +5,12 @@ import { pathToFileURL } from "node:url";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { runCheckedCommandSync } from "../shared/subprocess.ts";
 
 export type RuntimeFileMode = 0o644 | 0o755;
 
