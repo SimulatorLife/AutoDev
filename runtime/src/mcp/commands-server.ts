@@ -359,7 +359,8 @@ export function effectiveCommands(
 ): Map<string, CommandDefinition> {
     const effective = grantedProfileCommands(grant);
     effective.delete(RUN_SCRIPT_COMMAND_ID);
-    for (const [commandId, definition] of grant.scopedCommands ?? []) {
+    const scoped = grant.scopedCommands ?? new Map<string, CommandDefinition>();
+    for (const [commandId, definition] of scoped) {
         if (effective.has(commandId)) effective.set(commandId, definition);
     }
     return effective;
@@ -908,7 +909,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         if (!isLaunchable(definition)) continue;
         const unscoped = profileCommands.get(commandId);
         const select =
-            grant.scopedCommands?.has(commandId) && grant.currentScopedCommands && unscoped
+            unscoped && grant.currentScopedCommands && grant.scopedCommands?.has(commandId)
                 ? (arguments_: Record<string, unknown>) => {
                       const current = grant.currentScopedCommands?.().get(commandId);
                       if (current && isSameScriptDefinition(current, definition)) return definition;

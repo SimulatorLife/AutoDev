@@ -22,9 +22,9 @@ not it holds `run_script`.
 import {
     approvedWorkspaceScripts,
     type WorkspaceCommandScriptsApproval,
-    type WorkspaceScriptScope,
     type WorkspaceConfig,
-    type WorkspaceScriptEntry
+    type WorkspaceScriptEntry,
+    type WorkspaceScriptScope
 } from "@simulatorlife/autodev-core";
 import { readWorkspaceConfig, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 
@@ -141,8 +141,14 @@ export function scopedCommandDefinition(
     entry: WorkspaceScriptEntry & { readonly scope: WorkspaceScriptScope }
 ): CommandDefinition | null {
     const hasOwnScope = definition.selectors !== undefined || Object.keys(definition.parameters).length > 0;
-    if (hasOwnScope || runner.executable !== definition.executable || entry.executionClass !== definition.executionClass) return null;
-    if (!runnerScriptParameter(runner)) return null;
+    if (
+        hasOwnScope ||
+        runner.executable !== definition.executable ||
+        entry.executionClass !== definition.executionClass ||
+        !runnerScriptParameter(runner)
+    ) {
+        return null;
+    }
     const pattern = entry.scope.testNamePatternOption;
     const runnerArguments = runner.args.map((argument) => (argument === `{${SCRIPT_PARAMETER}}` ? name : argument));
     if (runnerArguments.some((argument) => typeof argument !== "string" || argument.includes("{"))) return null;
@@ -181,7 +187,7 @@ export function scopedCommandDefinition(
                         description: "Run only tests whose names match this pattern.",
                         minLength: 1,
                         maxLength: 200,
-                        pattern: "^[^\\u0000-\\u001F\\u007F]+$",
+                        pattern: String.raw`^[^\u0000-\u001F\u007F]+$`,
                         forbidLeadingDash: true
                     }
                 }

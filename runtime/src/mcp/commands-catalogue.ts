@@ -219,12 +219,13 @@ const RELATIVE_PATH_PREFIX = "./";
 const optionPrefixPattern = /^--[a-z][a-z0-9-]{0,63}=[A-Za-z0-9_./-]{0,64}$/u;
 const argumentSuffixPattern = /^[A-Za-z0-9_.-]{1,32}$/u;
 const referenceName = z.union([parameterName, z.enum(COMMAND_SELECTOR_NAMES)]);
+const argumentPrefixSchema = z.union([z.string().regex(optionPrefixPattern), z.literal(RELATIVE_PATH_PREFIX)]);
 const argumentTemplateSchema: z.ZodType<CommandArgumentTemplate> = z.lazy(() =>
     z.union([
         argvElement,
         z.strictObject({
             each: referenceName,
-            prefix: z.union([z.string().regex(optionPrefixPattern), z.literal(RELATIVE_PATH_PREFIX)]).optional(),
+            prefix: argumentPrefixSchema.optional(),
             suffix: z.string().regex(argumentSuffixPattern).optional()
         }),
         z.strictObject({

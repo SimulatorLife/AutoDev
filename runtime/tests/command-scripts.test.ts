@@ -128,7 +128,8 @@ test("run_script's catalogue entry is a runner, never a tool of its own, and onl
     assert.equal(effectiveScriptRunner({ role: "worker", workspaceId: null, commandProfile: "p", catalogue }), undefined);
 });
 
-const shippedCatalogue = parseCommandCatalogue(JSON.parse(readFileSync(new URL("../../config/commands.json", import.meta.url), "utf8")));
+const shippedCatalogueFile = new URL("../../config/commands.json", import.meta.url);
+const shippedCatalogue = parseCommandCatalogue(JSON.parse(readFileSync(shippedCatalogueFile, "utf8")));
 
 function scopedSources(scripts: Record<string, unknown>, approved: Record<string, unknown> = scripts) {
     return {
@@ -151,7 +152,8 @@ const vitestScript = {
 };
 
 test("an approved scoped script gives a generic profile's command paths and a name filter, and leaves unscoped calls unchanged", (t) => {
-    const workspace = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-scoped-script-")));
+    const created = mkdtempSync(path.join(tmpdir(), "autodev-scoped-script-"));
+    const workspace = realpathSync(created);
     t.after(() => rmSync(workspace, { recursive: true, force: true }));
     mkdirSync(path.join(workspace, "tests"));
     writeFileSync(path.join(workspace, "tests", "-leading.test.ts"), "");
