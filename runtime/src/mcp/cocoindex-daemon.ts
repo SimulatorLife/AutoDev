@@ -15,19 +15,21 @@ host, while every Seatbelt-confined `ccc mcp` backend always runs with
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCocoIndexBinary } from "../shared/executables.ts";
+import { isProcessAlive, runCommandSync } from "../shared/subprocess.ts";
 import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 
 const DEFAULT_POLL_INTERVAL_MS = 200;
 const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_STOP_GRACE_MS = 5000;
 const MIN_RESPAWN_UPTIME_MS = 2000;
+const RUN_DAEMON_ARGUMENT = /(?:^|\s)run-daemon(?:\s|$)/u;
 
 const HOST_DAEMON_ENV_KEYS = [
     "HOME",
@@ -90,6 +92,57 @@ export function cocoIndexDaemonSocketPath(options: CocoIndexSocketPathOptions = 
 }
 
 /**
+The PID the running daemon records in `daemon.pid`, matching upstream
+`cocoindex_code._daemon_paths.daemon_pid_path()`. Upstream writes it at
+startup and removes it only on its own graceful exit.
+*/
+export function readCocoIndexDaemonPid(runtimeDirectory: string): number | null {
+    let contents: string;
+    try {
+        contents = readFileSync(path.join(runtimeDirectory, "daemon.pid"), "utf8");
+    } catch {
+        return null;
+    }
+    const pid = Number(contents.trim());
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+}
+
+/**
+Whether `pid` is a live `ccc run-daemon` process, so a reused PID never counts
+as the daemon.
+*/
+export function isCocoIndexDaemonProcess(pid: number): boolean {
+    if (!isProcessAlive(pid)) return false;
+    if (process.platform === "win32") return true;
+    const result = runCommandSync("ps", ["-o", "command=", "-p", String(pid)], { maxOutput: 64 * 1024 });
+    return result.status === 0 && RUN_DAEMON_ARGUMENT.test(result.stdout.trim());
+}
+
+/**
+Stop a daemon this supervisor did not spawn. Supervised daemons are started
+detached as their own process group, which also holds their embedding and
+resource-tracker workers.
+*/
+async function stopDaemonProcess(pid: number, termGraceMs: number): Promise<void> {
+    const hasExited = (): Promise<boolean> => Promise.resolve(!isProcessAlive(pid));
+    const signal = (name: NodeJS.Signals): void => {
+        try {
+            process.kill(-pid, name);
+        } catch {
+            try {
+                process.kill(pid, name);
+            } catch {
+                // Already gone.
+            }
+        }
+    };
+    signal("SIGTERM");
+    if (await didWaitForProbe({ probe: hasExited, sleep: delay, intervalMs: 100 }, termGraceMs)) return;
+    signal("SIGKILL");
+    await didWaitForProbe({ probe: hasExited, sleep: delay, intervalMs: 100 }, 1000);
+}
+
+/**
 Clean, workspace-agnostic host environment for `ccc run-daemon`.
 Never forwards workspace bindings, role overrides, or gateway/tunnel secrets.
 */
@@ -115,6 +168,11 @@ export interface CocoIndexDaemonSupervisor {
 export interface CocoIndexDaemonSupervisorOptions {
     readonly resolveBinary?: (environment: NodeJS.ProcessEnv) => string | null;
     readonly isListening?: (socketPath: string) => Promise<boolean>;
+    /**
+    The live daemon process that owns the runtime directory, if any.
+    */
+    readonly findDaemonOwner?: (runtimeDirectory: string) => number | null;
+    readonly stopDaemon?: (pid: number) => Promise<void>;
     readonly spawnProcess?: typeof spawn;
     readonly pollIntervalMs?: number;
     readonly startTimeoutMs?: number;
@@ -129,6 +187,15 @@ and never terminated on `close()`. If no daemon is listening, the supervisor
 starts `ccc run-daemon` outside Seatbelt, waits for its socket to accept
 connections, respawns it on graceful reload exit (`StopRequest`), and stops
 only the child it owns on `close()`.
+
+A failed connection does not mean there is no daemon. Upstream listens with a
+backlog of one, so a live daemon that is busy or paged out refuses new
+connections, and every new daemon unlinks the socket and binds its own; a
+supervised daemon never idle-exits, so a daemon displaced that way runs
+forever with its embedding worker. The supervisor therefore never starts a
+daemon while the recorded owner process is alive: it waits for that owner to
+accept connections and stops it only after it stays unresponsive for the
+whole startup budget.
 */
 export function createCocoIndexDaemonSupervisor(
     gatewayEnvironment: NodeJS.ProcessEnv,
@@ -136,10 +203,17 @@ export function createCocoIndexDaemonSupervisor(
 ): CocoIndexDaemonSupervisor {
     const resolveBinary = options.resolveBinary ?? resolveCocoIndexBinary;
     const isListening = options.isListening ?? isIpcEndpointListening;
+    const findDaemonOwner =
+        options.findDaemonOwner ??
+        ((directory: string) => {
+            const pid = readCocoIndexDaemonPid(directory);
+            return pid !== null && isCocoIndexDaemonProcess(pid) ? pid : null;
+        });
     const spawnProcess = options.spawnProcess ?? spawn;
     const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     const startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
     const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
+    const stopDaemon = options.stopDaemon ?? ((pid: number) => stopDaemonProcess(pid, stopGraceMs));
 
     const runtimeDirectory = cocoIndexRuntimeDirectory(gatewayEnvironment);
     const socketPath = cocoIndexDaemonSocketPath({
@@ -151,8 +225,30 @@ export function createCocoIndexDaemonSupervisor(
     let ensuring: Promise<void> | null = null;
     let isClosed = false;
 
+    const didStartListening = (): Promise<boolean> =>
+        didWaitForProbe(
+            {
+                probe: () => (isClosed ? Promise.resolve(true) : isListening(socketPath)),
+                sleep: delay,
+                intervalMs: pollIntervalMs
+            },
+            startTimeoutMs
+        );
+
+    const liveOwner = (): number | null => {
+        // A spawned daemon records its PID only after loading its embedder.
+        const child = ownedChild;
+        if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) return child.pid;
+        return findDaemonOwner(runtimeDirectory);
+    };
+
     const startAndWait = async (): Promise<void> => {
         if (await isListening(socketPath)) return;
+        const owner = liveOwner();
+        if (owner !== null) {
+            if (await didStartListening()) return;
+            await stopDaemon(owner);
+        }
 
         const binary = resolveBinary(gatewayEnvironment);
         if (!binary) {

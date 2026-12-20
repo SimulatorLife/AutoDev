@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, type spawn, spawn as spawnChild } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -12,7 +12,9 @@ import {
     cocoIndexDaemonSocketPath,
     cocoIndexHostDaemonEnvironment,
     cocoIndexRuntimeDirectory,
-    createCocoIndexDaemonSupervisor
+    createCocoIndexDaemonSupervisor,
+    isCocoIndexDaemonProcess,
+    readCocoIndexDaemonPid
 } from "../src/mcp/cocoindex-daemon.ts";
 import { resolveCocoIndexBinary } from "../src/shared/executables.ts";
 import { MCP_SERVER_COCOINDEX } from "../src/shared/tool-names.ts";
@@ -267,6 +269,99 @@ test("createCocoIndexDaemonSupervisor detects a real Unix socket listener", asyn
         await supervisor.close();
     } finally {
         server.close();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("createCocoIndexDaemonSupervisor waits for a live daemon that refuses connections instead of starting a second one", async () => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-busy-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
+    let isListening = false;
+    let spawnCalls = 0;
+    const stopped: number[] = [];
+    try {
+        const supervisor = createCocoIndexDaemonSupervisor(
+            { HOME: root, PATH: "/usr/bin:/bin" },
+            {
+                resolveBinary: () => "/fake/ccc",
+                // Upstream listens with a backlog of one: a busy daemon refuses
+                // connections until it accepts its pending client.
+                isListening: async () => isListening,
+                findDaemonOwner: () => 4242,
+                stopDaemon: async (pid) => {
+                    stopped.push(pid);
+                },
+                pollIntervalMs: 10,
+                startTimeoutMs: 2000,
+                spawnProcess: (() => {
+                    spawnCalls += 1;
+                    return fakeChild();
+                }) as unknown as typeof spawn
+            }
+        );
+        setTimeout(() => {
+            isListening = true;
+        }, 50);
+        await supervisor.ensureRunning();
+        assert.equal(spawnCalls, 0, "a second daemon would unlink the socket and orphan the live one");
+        assert.deepEqual(stopped, []);
+        await supervisor.close();
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("createCocoIndexDaemonSupervisor stops an owner that never accepts before starting its replacement", async () => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-wedged-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
+    let isListening = false;
+    const order: string[] = [];
+    try {
+        const supervisor = createCocoIndexDaemonSupervisor(
+            { HOME: root, PATH: "/usr/bin:/bin" },
+            {
+                resolveBinary: () => "/fake/ccc",
+                isListening: async () => isListening,
+                findDaemonOwner: () => (order.includes("stop 4242") ? null : 4242),
+                stopDaemon: async (pid) => {
+                    order.push(`stop ${String(pid)}`);
+                },
+                pollIntervalMs: 10,
+                startTimeoutMs: 100,
+                spawnProcess: (() => {
+                    order.push("spawn");
+                    setTimeout(() => {
+                        isListening = true;
+                    }, 20);
+                    return fakeChild();
+                }) as unknown as typeof spawn
+            }
+        );
+        await supervisor.ensureRunning();
+        assert.deepEqual(order, ["stop 4242", "spawn"]);
+        await supervisor.close();
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("the recorded daemon owner is a live run-daemon process, never a reused PID", async () => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-pid-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
+    const daemon = spawnChild(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "run-daemon"], { stdio: "ignore" });
+    try {
+        assert.equal(readCocoIndexDaemonPid(root), null);
+        writeFileSync(path.join(root, "daemon.pid"), `${String(daemon.pid)}\n`);
+        assert.equal(readCocoIndexDaemonPid(root), daemon.pid);
+        writeFileSync(path.join(root, "daemon.pid"), "not-a-pid");
+        assert.equal(readCocoIndexDaemonPid(root), null);
+        assert.ok(daemon.pid !== undefined);
+        if (process.platform !== "win32") {
+            assert.equal(isCocoIndexDaemonProcess(daemon.pid), true);
+            assert.equal(isCocoIndexDaemonProcess(process.pid), false, "a live process that is not run-daemon is not the owner");
+        }
+    } finally {
+        daemon.kill("SIGKILL");
         rmSync(root, { recursive: true, force: true });
     }
 });
