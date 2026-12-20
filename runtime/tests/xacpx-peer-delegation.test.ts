@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, closeSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -1977,10 +1977,14 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
         const coordinatorSession = "late-settlement";
         let launches = 0;
         let prompts = 0;
+        // The detached supervisor that outlives its caller keeps its inherited
+        // receipt open until it settles; recovery must wait for it.
+        let detachedSupervisorReceipt: number | undefined;
         const manager = new XacpxSessionManager({
             policy: createSeededRoutingPolicy(),
-            acpTransportFactory: () => {
+            acpTransportFactory: (_launch, receipt) => {
                 const isFirst = ++launches === 1;
+                if (isFirst && receipt !== undefined) detachedSupervisorReceipt = openSync(`/dev/fd/${receipt}`, "a");
                 return {
                     target: new AgentApp({ name: "late-settlement-fixture" })
                         .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -2060,6 +2064,8 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
             assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
             assert.equal(launches, 1);
             appendFileSync(receiptFile, "1\n");
+            if (detachedSupervisorReceipt !== undefined) closeSync(detachedSupervisorReceipt);
+            detachedSupervisorReceipt = undefined;
             await waitForCoordinatorRecovery(inspect, 5000);
             assert.equal(inspect().recoveryTickets, 0);
             assert.equal(manager.listPinnedSessions().length, 0);
@@ -2078,6 +2084,7 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
             assert.equal(clean.recoveryReason, "none");
             assert.equal(clean.recoveryTickets, 0);
         } finally {
+            if (detachedSupervisorReceipt !== undefined) closeSync(detachedSupervisorReceipt);
             await ipc.close();
             await manager.closeAllSessions();
             rmSync(root, { recursive: true, force: true });

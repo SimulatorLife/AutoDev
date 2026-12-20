@@ -24,7 +24,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
-import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import { compareStrings, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -48,7 +48,9 @@ import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import {
+    type ExecutorProcessObservation,
     findCoordinatorForPeerRequest,
+    HOST_EXECUTOR_PROCESS_OBSERVATION,
     listCoordinatorJournals,
     openXacpxCoordinatorJournal,
     reconcileUnleasedCoordinatorJournals
@@ -918,6 +920,126 @@ test("startup unleased journal reconciliation clears settled journals and preser
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+/**
+A dirty coordinator journal with one ACP ticket whose receipt holds `receipt`
+and whose diagnostics carry `events` after admission, as a supervisor that
+died would have left it.
+*/
+function journalWithAcpTicket(journalDirectory: string, workspace: string, session: string, receipt: string, events: readonly object[]): string {
+    const journal = openXacpxCoordinatorJournal(journalDirectory, session, workspace);
+    let ticketId = "";
+    const ticket = journal.createAttributedTicket(
+        (id) => {
+            ticketId = id;
+            journal.save({
+                version: 1,
+                coordinatorSession: session,
+                workspaceRoot: workspace,
+                createdAt: new Date().toISOString(),
+                mayHaveExecuted: true,
+                recoveryTickets: [id],
+                tasks: [],
+                groups: [],
+                peers: []
+            });
+        },
+        {
+            workerSession: `child-${session}`,
+            taskId: `task-${session}`,
+            role: "validator",
+            provider: "minimax",
+            model: "MiniMax-M3.1-Flash",
+            transport: "acp"
+        }
+    );
+    if (receipt) writeSync(ticket.receipt, receipt);
+    closeSync(ticket.receipt);
+    if (ticket.diagnostics !== undefined) {
+        for (const event of events) writeSync(ticket.diagnostics, JSON.stringify(event) + "\n");
+        closeSync(ticket.diagnostics);
+    }
+    journal.close();
+    return ticketId;
+}
+
+test("offline recovery settles ACP tickets only when no process holds the receipt and the recorded processes exited", async () => {
+    const root = makeTemporaryRoot("autodev-acp-exited-");
+    const journalDirectory = path.join(root, "journal");
+    const ws = path.join(root, "ws");
+    mkdirSync(ws);
+    const at = new Date().toISOString();
+    const started = [
+        { event: "supervisor_started", at, supervisorPid: 41_001 },
+        { event: "executor_spawned", at, executorPid: 41_002 },
+        {
+            event: "process_identity",
+            at,
+            supervisorPid: 41_001,
+            supervisorStart: "Sat Dec 19 09:31:18 2026",
+            executorPid: 41_002,
+            executorStart: "Sat Dec 19 09:31:19 2026"
+        }
+    ];
+    try {
+        const exited = journalWithAcpTicket(journalDirectory, ws, "coord-exited", "", started);
+        const neverStarted = journalWithAcpTicket(journalDirectory, ws, "coord-never-started", "", []);
+        const observationFailed = journalWithAcpTicket(journalDirectory, ws, "coord-observation-failed", "failed=observation_failed\n", started);
+        const held = journalWithAcpTicket(journalDirectory, ws, "coord-held", "", started);
+        const alive = journalWithAcpTicket(journalDirectory, ws, "coord-alive", "", [
+            { event: "supervisor_started", at, supervisorPid: 42_001 },
+            { event: "process_identity", at, supervisorPid: 42_001, supervisorStart: "start-a", executorPid: 42_002, executorStart: "start-b" }
+        ]);
+        const unknown = journalWithAcpTicket(journalDirectory, ws, "coord-unknown", "", started);
+        journalWithAcpTicket(journalDirectory, ws, "coord-termination-failed", "failed=termination_failed\n", started);
+        const observed: Array<readonly [number, string | null]> = [];
+        const observation: ExecutorProcessObservation = {
+            isReceiptHeld: async (receiptPath) => (receiptPath.includes(held) ? true : receiptPath.includes(unknown) ? null : false),
+            isProcessAlive: (pid, start) => {
+                observed.push([pid, start]);
+                return pid === 42_002;
+            }
+        };
+
+        const result = await reconcileUnleasedCoordinatorJournals(journalDirectory, { processObservation: observation });
+
+        assert.deepEqual([...result.reconciled].sort(compareStrings), ["coord-exited", "coord-never-started", "coord-observation-failed"]);
+        assert.deepEqual([...result.remainingDirty].sort(compareStrings), ["coord-alive", "coord-held", "coord-termination-failed", "coord-unknown"]);
+        assert.ok(
+            observed.some(([pid, start]) => pid === 41_002 && start === "Sat Dec 19 09:31:19 2026"),
+            "a recorded identity is checked with its start time, so a reused PID never counts"
+        );
+        const states = new Map(listCoordinatorJournals(journalDirectory).map((entry) => [entry.coordinatorSession, entry.recoveryState]));
+        assert.equal(states.get("coord-exited"), "none");
+        assert.equal(states.get("coord-observation-failed"), "none");
+        assert.equal(states.get("coord-alive"), "active_cleanup");
+        assert.equal(states.get("coord-termination-failed"), "genuinely_unresolved");
+        assert.ok(exited && neverStarted && observationFailed && alive);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test(
+    "the host observation reports a receipt held only while a process has it open",
+    { skip: process.platform === "win32" || !existsSync("/usr/sbin/lsof") },
+    async () => {
+        const root = makeTemporaryRoot("autodev-receipt-held-");
+        const receipt = path.join(root, "executor.receipt");
+        writeFileSync(receipt, "", { mode: 0o600 });
+        try {
+            const descriptor = openSync(receipt, "a");
+            try {
+                assert.equal(await HOST_EXECUTOR_PROCESS_OBSERVATION.isReceiptHeld(receipt), true);
+            } finally {
+                closeSync(descriptor);
+            }
+            assert.equal(await HOST_EXECUTOR_PROCESS_OBSERVATION.isReceiptHeld(receipt), false);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
 
 test("offline recovery periodically reconciles a late durable browser settlement without another caller", { timeout: 20_000 }, async () => {
     const root = makeTemporaryRoot("autodev-unleased-late-");
