@@ -53,7 +53,12 @@ test(
         const pool = await startChatgptBackendPool(
             { version: 1, servers: { [ROUTE]: { kind: "admitted", role: "orchestrator", server: "commands", tools: ["test", "knip"] } } },
             {
-                gatewayEnv: { HOME: homedir(), CODEX_HOME: codexHome, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+                gatewayEnv: {
+                    HOME: homedir(),
+                    CODEX_HOME: codexHome,
+                    PATH: process.env.PATH ?? "/usr/bin:/bin",
+                    ...(process.env.PNPM_HOME ? { PNPM_HOME: process.env.PNPM_HOME } : {})
+                },
                 commandsScheduler: new CommandScheduler(),
                 admission
             }
