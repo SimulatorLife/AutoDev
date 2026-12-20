@@ -1,6 +1,6 @@
 {
     "name": "@simulatorlife/autodev",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "private": true,
     "type": "module",
     "repository": {
@@ -23,7 +23,7 @@
         "typecheck": "pnpm run typecheck:root; root_status=$?; pnpm --recursive --if-present typecheck; workspace_status=$?; test \"$root_status\" -eq 0 -a \"$workspace_status\" -eq 0",
         "validate:weights": "node tests/weights.test.ts",
         "bench:github-metrics": "node runtime/src/benchmarks/github-metrics.ts",
-    "bench:observation": "node scripts/observation-profile.ts",
+        "bench:observation": "node scripts/observation-profile.ts",
         "validate:actionlint": "node scripts/validate-static.ts workflow",
         "validate:shell": "node scripts/validate-static.ts shell",
         "autodev": "node runtime/src/cli/autodev.ts",
