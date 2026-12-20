@@ -15,8 +15,16 @@ import {
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+import {
+    callMcpOperation,
+    callMcpOperationFailure,
+    diagnosticCode,
+    operationCli,
+    runCliOperation,
+    runCliOperationFailure,
+    runCliOperationWithConfig
+} from "./support/operation-harness.ts";
 
 const TOKEN = "v".repeat(64);
 const WORKSPACE_ID = "fixture/game";
@@ -124,126 +132,6 @@ async function call(
         headers: response.headers,
         body: typeof envelope.data === "object" && envelope.data !== null ? (envelope.data as Record<string, unknown>) : envelope
     };
-}
-
-type CanonicalOperationCli = ReturnType<typeof createAutoDevelopmentCli>;
-
-function operationCli(root: string, coordinatorSession: string): CanonicalOperationCli {
-    return createAutoDevelopmentCli({
-        environment: {
-            ...process.env,
-            CODEX_HOME: root,
-            AUTODEV_AGENT_ROLE: "orchestrator",
-            AUTODEV_MCP_WORKSPACE: root,
-            AUTODEV_INTERNAL_REPO_ROOT: root,
-            AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
-        },
-        operatorActor: "workspace-operator"
-    });
-}
-
-async function runCliOperation(cli: CanonicalOperationCli, name: string, arguments_: readonly string[]): Promise<Record<string, unknown>> {
-    const chunks: string[] = [];
-    let exitCode = 0;
-    await cli.serve([name, ...arguments_, "--json"], {
-        exit: (code) => {
-            exitCode = code;
-        },
-        stdout: (chunk) => {
-            chunks.push(chunk);
-        }
-    });
-    assert.equal(exitCode, 0);
-    const envelope = JSON.parse(chunks.join("")) as {
-        readonly ok?: boolean;
-        readonly data?: Record<string, unknown>;
-    } & Record<string, unknown>;
-    const data = envelope.ok === true ? envelope.data : envelope;
-    assert.ok(data);
-    return data;
-}
-
-async function runCliOperationWithConfig(cli: CanonicalOperationCli, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const directory = mkdtempSync(path.join(tmpdir(), "autodev-visual-target-operation-config-"));
-    const configPath = path.join(directory, "config.json");
-    writeFileSync(configPath, JSON.stringify({ commands: { [name]: { options: input } } }), "utf8");
-    try {
-        return await runCliOperation(cli, name, ["--config", configPath]);
-    } finally {
-        rmSync(directory, { recursive: true, force: true });
-    }
-}
-
-async function runCliOperationFailure(cli: CanonicalOperationCli, name: string, arguments_: readonly string[]): Promise<string> {
-    const chunks: string[] = [];
-    let exitCode = 0;
-    await cli.serve([name, ...arguments_, "--json"], {
-        exit: (code) => {
-            exitCode = code;
-        },
-        stdout: (chunk) => {
-            chunks.push(chunk);
-        }
-    });
-    assert.notEqual(exitCode, 0);
-    return chunks.join("");
-}
-
-async function callMcpOperationFailure(cli: CanonicalOperationCli, name: string, input: Record<string, unknown>): Promise<string> {
-    const response = await cli.fetch(
-        new Request("http://autodev.test/mcp", {
-            method: "POST",
-            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-            body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/call",
-                params: { name, arguments: input }
-            })
-        })
-    );
-    assert.equal(response.status, 200);
-    const envelope = (await response.json()) as {
-        readonly result?: {
-            readonly isError?: boolean;
-            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
-        };
-    };
-    assert.equal(envelope.result?.isError, true);
-    const text = envelope.result?.content?.find((content) => content.type === "text")?.text;
-    assert.ok(text);
-    return text;
-}
-
-function diagnosticCode(value: unknown): string | undefined {
-    const text = typeof value === "string" ? value : JSON.stringify(value);
-    return /autodev_[a-z0-9_]+/u.exec(text)?.[0];
-}
-
-async function callMcpOperation(cli: CanonicalOperationCli, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const response = await cli.fetch(
-        new Request("http://autodev.test/mcp", {
-            method: "POST",
-            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-            body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/call",
-                params: { name, arguments: input }
-            })
-        })
-    );
-    assert.equal(response.status, 200);
-    const envelope = (await response.json()) as {
-        readonly result?: {
-            readonly isError?: boolean;
-            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
-        };
-    };
-    assert.notEqual(envelope.result?.isError, true);
-    const text = envelope.result?.content?.find((content) => content.type === "text")?.text;
-    assert.ok(text);
-    return JSON.parse(text) as Record<string, unknown>;
 }
 
 test("visual target operations are operator-only, separate, revisioned, and revocable", async () => {
