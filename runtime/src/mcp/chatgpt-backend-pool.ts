@@ -216,6 +216,19 @@ const HOSTED_RESPONSE_BUDGET_MS = 8000;
 // because the interactive receipt budget is much shorter than its deadline.
 const HOSTED_ASYNC_COMMAND_TIMEOUT_MS = 30_000;
 /**
+A local client calls Commands synchronously too, and abandons the call at its
+own tool deadline: Codex Desktop gives up after 300 seconds (calls that ran
+273 seconds succeeded; the one that reached 300 failed with "timed out
+awaiting tools/call"), while the catalogue approves regression suites for up
+to 900 seconds. A local call to a command whose approved deadline is longer
+than this budget therefore runs as a native task the pool owns for the
+session's grant: it answers with the result when the run settles within the
+budget -- the common case -- and otherwise with a running receipt well before
+the client's deadline. The receipt carries the idempotencyKey that collects
+that run, so the caller needs no key of its own to start one.
+*/
+const LOCAL_RESPONSE_BUDGET_MS = 240_000;
+/**
 The `_meta` key of a hosted receipt for a command still running.
 */
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
@@ -245,11 +258,16 @@ interface HostedCommandProgress {
 The metadata the pool attaches to every hosted reply it serves through a
 native task, naming the one run the reply belongs to.
 */
-function hostedCommandMeta({ status, taskId, createdAt }: HostedCommandRun, { elapsedMs, phase, deadlineMs }: HostedCommandProgress): JsonRecord {
+function hostedCommandMeta(
+    { status, taskId, createdAt }: HostedCommandRun,
+    { elapsedMs, phase, deadlineMs }: HostedCommandProgress,
+    submissionKey?: string
+): JsonRecord {
     return {
         [HOSTED_COMMAND_META_KEY]: {
             status,
             taskId,
+            ...(submissionKey !== undefined && { idempotencyKey: submissionKey }),
             createdAt,
             elapsedMs: Math.round(elapsedMs),
             ...(phase !== undefined && { phase }),
@@ -274,7 +292,7 @@ The answer to a hosted call whose command is still running: a `running`
 command result, not an error, because ChatGPT raises every `isError` result
 as an `INVALID_ARGUMENT` runtime exception.
 */
-function hostedCommandRunningResult(tool: string, run: HostedCommandRun, progress: HostedCommandProgress): JsonRecord {
+function hostedCommandRunningResult(tool: string, submissionKey: string, run: HostedCommandRun, progress: HostedCommandProgress): JsonRecord {
     const durationMs = Math.round(progress.elapsedMs);
     const snapshot: CommandResult = {
         commandId: tool,
@@ -296,12 +314,12 @@ function hostedCommandRunningResult(tool: string, run: HostedCommandRun, progres
                 type: "text",
                 text:
                     `commands__${tool} is still running (${state}). It continues without this request. ` +
-                    `Call commands__${tool} again with the same idempotencyKey and arguments to retrieve this run's result; ` +
+                    `Call commands__${tool} again with the same arguments and idempotencyKey ${JSON.stringify(submissionKey)} to retrieve this run's result; ` +
                     "no second run is started. Do not report a result until one is returned."
             }
         ],
         structuredContent: snapshot,
-        _meta: hostedCommandMeta(run, progress)
+        _meta: hostedCommandMeta(run, progress, submissionKey)
     };
 }
 
@@ -578,6 +596,11 @@ export interface ChatgptBackendPoolOptions {
   running receipt; defaults to `HOSTED_RESPONSE_BUDGET_MS`.
   */
     readonly hostedResponseBudgetMs?: number;
+    /**
+  How long a local call to a long command waits before answering with a
+  running receipt; defaults to `LOCAL_RESPONSE_BUDGET_MS`.
+  */
+    readonly localResponseBudgetMs?: number;
     /**
   Most concurrently retained conversations per conversation-scoped backend.
   */
@@ -905,6 +928,7 @@ class PooledBackendController {
     private readonly toolCallTimeoutMs: number;
     private readonly requestTimeoutMs: number;
     private readonly hostedResponseBudgetMs: number;
+    private readonly localResponseBudgetMs: number;
     private readonly discoveryCache: CatalogueDiscoveryCache | null;
     private readonly discoveryKey: string | null;
     private readonly shareDiscovery: boolean;
@@ -968,6 +992,7 @@ class PooledBackendController {
         this.toolCallTimeoutMs = options.toolCallTimeoutMs ?? TOOL_CALL_TIMEOUT_MS;
         this.requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
         this.hostedResponseBudgetMs = options.hostedResponseBudgetMs ?? HOSTED_RESPONSE_BUDGET_MS;
+        this.localResponseBudgetMs = options.localResponseBudgetMs ?? LOCAL_RESPONSE_BUDGET_MS;
         this.discoveryCache = discovery?.cache ?? null;
         this.discoveryKey = discovery ? discoveryCacheKey(spec) : null;
         this.shareDiscovery = discovery?.shareDiscovery === true && this.discoveryKey !== null;
@@ -1905,7 +1930,16 @@ class PooledBackendController {
     }
 
     private hostedWaitRemaining(startedAt: number): number {
-        return Math.max(0, Math.ceil(this.hostedResponseBudgetMs - (performance.now() - startedAt)));
+        return Math.max(0, Math.ceil(this.commandResponseBudgetMs() - (performance.now() - startedAt)));
+    }
+
+    /**
+How long a non-Task call to a long command may wait for its run before the
+pool answers with a running receipt: within the hosted tunnel's deadline for
+a ChatGPT conversation, within the local client's tool deadline otherwise.
+*/
+    private commandResponseBudgetMs(): number {
+        return this.name.startsWith("local.") ? this.localResponseBudgetMs : this.hostedResponseBudgetMs;
     }
 
     private hostedPendingResponse(request: HostedCommandRequest, taskId: string, createdAt: number, phase?: string): JsonRecord {
@@ -1916,6 +1950,7 @@ class PooledBackendController {
             id,
             result: hostedCommandRunningResult(
                 toolName,
+                request.submissionKey,
                 { status: "working", taskId, createdAt },
                 {
                     elapsedMs: Math.max(0, Date.now() - createdAt),
@@ -2266,19 +2301,24 @@ class PooledBackendController {
             if (
                 this.spec.kind === "stdio" &&
                 this.spec.server === MCP_SERVER_COMMANDS &&
-                !this.name.startsWith("local.") &&
                 isRecord(tool.inputSchema) &&
                 tool.inputSchema.type === "object"
             ) {
                 const { $schema: _, ...submissionSchema } = z.toJSONSchema(hostedCommandSubmissionKeySchema);
+                const isLocal = this.name.startsWith("local.");
+                const usage = isLocal
+                    ? "A run still in progress when its reply is due answers with a running result naming an idempotencyKey; call again with that idempotencyKey and the same arguments to collect it. Omit idempotencyKey to start a run."
+                    : "Hosted commands with an approved timeout over 30 seconds require idempotencyKey; use a new key for an intentional rerun.";
                 collected.push({
                     ...tool,
-                    description: `${typeof tool.description === "string" ? tool.description : ""} Hosted commands with an approved timeout over 30 seconds require idempotencyKey; use a new key for an intentional rerun. Native MCP Tasks do not take this argument.`,
+                    description: `${typeof tool.description === "string" ? tool.description : ""} ${usage} Native MCP Tasks do not take this argument.`,
                     inputSchema: {
                         ...tool.inputSchema,
                         properties: {
                             ...(isRecord(tool.inputSchema.properties) && tool.inputSchema.properties),
-                            [HOSTED_COMMAND_SUBMISSION_KEY]: submissionSchema
+                            [HOSTED_COMMAND_SUBMISSION_KEY]: isLocal
+                                ? { ...submissionSchema, description: "The key a running result named, to collect that run." }
+                                : submissionSchema
                         }
                     }
                 });
@@ -2842,27 +2882,36 @@ changes the tool reply.
         }
     ): Promise<JsonRecord> | JsonRecord | null {
         const { owner, parameters, backend, toolName, id } = request;
+        const isLocal = this.name.startsWith("local.");
         if (
             owner === null ||
             parameters === null ||
             parameters.task !== undefined ||
-            this.name.startsWith("local.") ||
-            chatgptConversationKey(parameters._meta) === null
+            (!isLocal && chatgptConversationKey(parameters._meta) === null)
         ) {
             return null;
         }
         const deadline = backend.commandTimeoutMs?.(toolName, parameters.arguments);
         if (deadline === undefined) return null;
-        const arguments_ = parameters.arguments;
-        const hasSubmissionKey = isRecord(arguments_) && Object.hasOwn(arguments_, HOSTED_COMMAND_SUBMISSION_KEY);
-        if (!hasSubmissionKey && deadline <= HOSTED_ASYNC_COMMAND_TIMEOUT_MS) return null;
+        const arguments_ = isRecord(parameters.arguments) ? parameters.arguments : {};
+        const hasSubmissionKey = Object.hasOwn(arguments_, HOSTED_COMMAND_SUBMISSION_KEY);
+        if (!hasSubmissionKey && deadline <= (isLocal ? this.localResponseBudgetMs : HOSTED_ASYNC_COMMAND_TIMEOUT_MS)) return null;
+        // A local caller starts a run without a key; its receipt names the
+        // key that collects it. A hosted caller must name its own, so a reply
+        // the tunnel lost can still be collected.
         const submissionKey = hostedCommandSubmissionKeySchema.safeParse(
-            isRecord(arguments_) ? arguments_[HOSTED_COMMAND_SUBMISSION_KEY] : undefined
+            hasSubmissionKey ? arguments_[HOSTED_COMMAND_SUBMISSION_KEY] : isLocal ? `local-${randomUUID()}` : undefined
         );
         if (!submissionKey.success) {
-            return errorResponse(id, "A valid idempotencyKey is required for a hosted command submission; no command was started.", -32_602);
+            return errorResponse(
+                id,
+                isLocal
+                    ? "idempotencyKey is not a key a running result named; no command was started."
+                    : "A valid idempotencyKey is required for a hosted command submission; no command was started.",
+                -32_602
+            );
         }
-        const { [HOSTED_COMMAND_SUBMISSION_KEY]: _submission, ...commandArguments } = arguments_ as JsonRecord;
+        const { [HOSTED_COMMAND_SUBMISSION_KEY]: _submission, ...commandArguments } = arguments_;
         return this.hostedCommandCall({
             ...request,
             owner,

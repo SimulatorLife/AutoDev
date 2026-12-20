@@ -4645,7 +4645,10 @@ test(
                     JSON.stringify(receipt)
                 );
                 assert.match(JSON.stringify(receipt.content), /approved \d+s deadline/u);
-                assert.match(JSON.stringify(receipt.content), /call commands__test again with the same idempotencyKey and arguments/iu);
+                assert.match(
+                    JSON.stringify(receipt.content),
+                    /call commands__test again with the same arguments and idempotencyKey \\"[\w.:-]+\\"/iu
+                );
                 return meta!.taskId!;
             };
             const firstReceipt = receiptOf(await callPrimary(testCall("gated"), undefined, { timeout: 30_000 }));
