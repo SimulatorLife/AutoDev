@@ -1,6 +1,6 @@
 // AutoDev's own workspace configuration: how AutoDev may interact with this
 // repository. Nothing declared here runs until the operator approves it:
-//   autodev workspaces scripts SimulatorLife/AutoDev [list|approve|revoke]
+//   autodev operations manage-workspace-command-scripts --action approve --workspace-id SimulatorLife/AutoDev
 {
     "schema": "autodev-workspace-config-v1",
     "commands": {
