@@ -2,19 +2,14 @@
 Game-neutral, read-only discovery evidence packets for autonomous-visual
 episodes.
 
-A discovery packet is the only legal analyst input for a session that does
-not have a rubric, a coverage plan or confirmed engine identity. It
-preserves exactly what the player actually saw (visible observations,
+A discovery packet is the analyst's only input for a session. It preserves
+exactly what the player actually saw (visible observations,
 selected/rejected actions, pre-action predictions, frame references and
-missingness); it intentionally omits every scored/confirmatory field
-(rubric hashes, metric definitions, coverage cells, cross-session numeric
-aggregates, complete confirmatory episode comparisons). It is refused by
-any scored/confirmatory path.
+missingness); it carries no score, metric definition or numeric aggregate.
 
-The packet is content-addressed (sha256 over canonical JSON) and reuses
-the same trace-step, window-selection, locator-index and supplied/omitted
-artifact mechanics as the confirmatory packet so an analyst can cite
-observations by {kind,id} across packet families.
+The packet is content-addressed (sha256 over canonical JSON) and uses the
+shared trace-step, window-selection, locator-index and supplied/omitted
+artifact mechanics so an analyst can cite observations by {kind,id}.
 */
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
@@ -31,8 +26,7 @@ import {
     type PlaytestGameOutcomeKind,
     type PlaytestOmittedEvidenceWindow,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_GAME_OUTCOMES,
-    type PlaytestVisualEpisode
+    PLAYTESTS_GAME_OUTCOMES
 } from "./artifacts.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
 import {
@@ -52,9 +46,9 @@ import {
     resolveEvidenceWindowLimits,
     suppliedArtifactsFor
 } from "./evidence-trace-selection.ts";
-import { assertPlaytestVisualEpisode } from "./execution-provenance.ts";
-import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./evidence-locator.ts";
+import { assertPlaytestEpisodeModeFacts } from "./execution-provenance.ts";
+import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import { sha256Hex } from "./sha256.ts";
 import {
     type PlaytestMissingReason,
@@ -65,10 +59,9 @@ import {
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_GAME_MODES,
     PLAYTESTS_MISSING_REASONS,
-    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestVisualAssignmentManifest
+    type PlaytestAssignmentManifest,
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA
 } from "./types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 
@@ -318,7 +311,7 @@ export interface PlaytestDiscoveryEvidencePacketV1 {
   autonomous-visual assignment manifest. This is author intent for what
   the autonomous player should look at; it is NOT evidence that any
   visual objective, hypothesis, or finding was actually achieved. The
-  packet never derives scored/confirmatory claims from it.
+  packet never derives scored claims from it.
   */
     readonly areasOfFocus: string | null;
     readonly target: {
@@ -338,7 +331,7 @@ export interface PlaytestDiscoveryEvidencePacketV1 {
         readonly promptHash: string | null;
     };
     readonly observationMode: "browser";
-    readonly executionProvenance: PlaytestVisualEpisode["executionProvenance"];
+    readonly executionProvenance: PlaytestEpisode["executionProvenance"];
     readonly outcome: PlaytestGameOutcomeKind;
     readonly episodeStatus: PlaytestEpisode["status"];
     readonly termination: PlaytestEpisode["termination"];
@@ -425,7 +418,7 @@ export interface BuildPlaytestDiscoveryEvidencePacketInput {
     readonly visualBatch: {
         readonly batchId: string;
         readonly workspaceId: string;
-        readonly assignmentManifest: PlaytestVisualAssignmentManifest;
+        readonly assignmentManifest: PlaytestAssignmentManifest;
     };
     readonly stepEvidence: readonly PlaytestDiscoveryStepEvidence[];
     readonly frames: readonly PlaytestDiscoveryEvidenceFrame[];
@@ -456,11 +449,11 @@ const TARGET_REASON_REDACTED = "redacted" as const;
 function assertVisualBatchContract(input: {
     readonly batchId: string;
     readonly workspaceId: string;
-    readonly assignmentManifest: PlaytestVisualAssignmentManifest;
+    readonly assignmentManifest: PlaytestAssignmentManifest;
 }): void {
     const manifest = input.assignmentManifest;
     if (
-        manifest.schema !== PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA ||
+        manifest.schema !== PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA ||
         manifest.mode !== "autonomous-visual" ||
         manifest.batchId !== input.batchId ||
         manifest.workspaceId !== input.workspaceId
@@ -474,9 +467,9 @@ function assertVisualBatchContract(input: {
 
 function assertDiscoveryEpisodeBinding(input: {
     readonly episode: PlaytestEpisode;
-    readonly assignmentManifest: PlaytestVisualAssignmentManifest;
+    readonly assignmentManifest: PlaytestAssignmentManifest;
 }): void {
-    assertPlaytestVisualEpisode(input.episode);
+    assertPlaytestEpisodeModeFacts(input.episode);
     const { episode, assignmentManifest } = input;
     if (
         episode.batchId !== assignmentManifest.batchId ||
@@ -494,8 +487,7 @@ function assertDiscoveryEpisodeBinding(input: {
         !assignment ||
         episode.assignmentId !== assignment.assignmentId ||
         episode.identity.policyId !== assignmentManifest.policyId ||
-        episode.identity.policyVersion !== assignmentManifest.policyVersion ||
-        episode.policyCohort !== assignmentManifest.cohortId
+        episode.identity.policyVersion !== assignmentManifest.policyVersion
     ) {
         throw new TypeError("Discovery packet episode does not match its frozen visual assignment identity.");
     }
@@ -622,7 +614,7 @@ function buildDiscoveryPacketValue(input: {
     if (!assignment) {
         throw new TypeError("Discovery packets currently bind exactly one frozen visual assignment per packet.");
     }
-    assertPlaytestVisualEpisode(data.episode);
+    assertPlaytestEpisodeModeFacts(data.episode);
     return {
         schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
         packetId: data.packetId,
@@ -717,7 +709,7 @@ function resolveDiscoveryWindowLimits(input: {
 }
 
 function assertDiscoveryEpisodeIdentity(episode: PlaytestEpisode): void {
-    assertPlaytestVisualEpisode(episode);
+    assertPlaytestEpisodeModeFacts(episode);
     if (episode.schema !== PLAYTESTS_EPISODE_SCHEMA) {
         throw new TypeError("Discovery packets require the canonical Episode schema.");
     }
@@ -746,7 +738,6 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
         !SHA256_PATTERN.test(input.traceHash) ||
         !isText(input.measurementVersion) ||
         !PLAYTESTS_GAME_OUTCOMES.includes(input.episode.outcome as PlaytestGameOutcomeKind) ||
-        !PLAYTESTS_GAME_MODES.includes("browser") ||
         !isCount(input.tokenBudget, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS) ||
         input.tokenBudget === 0 ||
         !isRecord(input.frameHashes)
@@ -1599,7 +1590,7 @@ const DISCOVERY_SESSION_REVIEW_KEYS = new Set([
 ]);
 
 /**
-Strict stored discovery review codec guard; metric/rubric fields are forbidden.
+Strict stored discovery review codec guard; unknown fields are refused.
 */
 export function assertPlaytestDiscoverySessionReview(value: unknown): asserts value is PlaytestDiscoverySessionReview {
     if (

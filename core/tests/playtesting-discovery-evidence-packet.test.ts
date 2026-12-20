@@ -27,17 +27,17 @@ import {
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestVisualAssignmentManifest
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
+    type PlaytestAssignmentManifest
 } from "../src/playtesting/index.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";
 const BATCH_ID = "batch-visual-discovery-1";
 const EPISODE_ID = "ep-visual-discovery-1";
 
-function visualManifest(): PlaytestVisualAssignmentManifest {
+function visualManifest(): PlaytestAssignmentManifest {
     const draft = {
-        schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
         mode: "autonomous-visual" as const,
         batchId: BATCH_ID,
         workspaceId: WORKSPACE,
@@ -74,7 +74,6 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
         revision: 3,
         batchId: manifest.batchId,
         assignmentId: manifest.assignments[0]!.assignmentId,
-        branchLineage: null,
         executionProvenance: {
             mode: "autonomous-visual",
             source: {
@@ -89,7 +88,6 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             },
             observationSource: "browser-ui",
             actionSource: "browser-input",
-            derivedFrom: null
         },
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
@@ -101,9 +99,6 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             repository: null,
             buildSha: null,
             gameBuild: null,
-            scenarioId: null,
-            configHash: null,
-            seed: null,
             policyId: "smart-direct",
             policyVersion: "1",
             modelId: "autodev/smart",
@@ -111,20 +106,13 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             observationSchemaHash: "a".repeat(64),
             actionSchemaHash: "b".repeat(64),
             eventSchemaHash: "c".repeat(64),
-            protocolVersion: null,
             runtimeVersion: "runtime-test",
             environmentHash: "d".repeat(64),
-            rngAlgorithm: null,
-            rngVersion: null,
-            rngInitialStateHash: null
         },
-        scenarioFamily: null,
-        policyCohort: null,
         strategy: "smart-direct-visual",
         status: "completed",
         termination: { reason: "step-limit", step: 2 },
         outcome: "unknown",
-        outcomeMetrics: {},
         completionCounts: {
             assigned: 1,
             started: 1,
@@ -143,7 +131,6 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             { kind: "frame", id: "frame-visual-1", step: 1, frameIndex: 1 }
         ],
         stepCount: 2,
-        metrics: [],
         findingIds: [],
         assignedAt: "2026-10-17T12:00:00.000Z",
         startedAt: "2026-10-17T12:00:01.000Z",
@@ -780,9 +767,9 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
     );
 });
 
-function nullFocusManifest(): PlaytestVisualAssignmentManifest {
+function nullFocusManifest(): PlaytestAssignmentManifest {
     const draft = {
-        schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
         mode: "autonomous-visual" as const,
         batchId: BATCH_ID,
         workspaceId: WORKSPACE,

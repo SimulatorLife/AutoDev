@@ -1,7 +1,6 @@
 /**
 Canonical batch-run contract: one ordered, bounded assignment inventory per
-server-generated batch, deterministic aggregate denominators, and the
-frozen surveillance/discovery critique selection built from that inventory.
+server-generated batch and deterministic aggregate denominators.
 
 Pure and infrastructure-free. Runtime executes assignments and computes the
 SHA-256 of {@link playtestAssignmentManifestHashInput}; Data re-verifies it.
@@ -10,38 +9,20 @@ SHA-256 of {@link playtestAssignmentManifestHashInput}; Data re-verifies it.
 import { z } from "zod";
 
 import { workspaceVisualPlaytestLimitsSchema } from "../workspaces/visual-playtesting.ts";
-import type { PlaytestBatchState, PlaytestBenchmark, PlaytestGameOutcomeKind } from "./artifacts.ts";
-import {
-    PLAYTESTS_ASSIGNMENT_ID_PATTERN,
-    PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES,
-    PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
-    PLAYTESTS_MAX_BATCH_REVIEW_SESSIONS
-} from "./batch-identifiers.ts";
-import { assertPlaytestAssignmentBranch } from "./branching.ts";
+import type { PlaytestBatchState } from "./artifacts.ts";
+import { PLAYTESTS_ASSIGNMENT_ID_PATTERN, PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES, PLAYTESTS_MAX_BATCH_ASSIGNMENTS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
-import { groupByStratum, samplePlaytestDiscovery, samplePlaytestSurveillance } from "./sampling.ts";
 import {
     type PlaytestAssignmentManifest,
     type PlaytestAssignmentManifestDraft,
     type PlaytestAssignmentOutcome,
     type PlaytestAssignmentTerminalState,
-    type PlaytestBatchAssignment,
     type PlaytestCompletionCounts,
-    type PlaytestDiscoverySelection,
-    type PlaytestDiscoverySignal,
-    type PlaytestNumericResult,
-    type PlaytestReviewSelection,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-    PLAYTESTS_REVIEW_SELECTION_SCHEMA,
-    PLAYTESTS_REVIEW_STRATIFICATION,
-    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestSelectedReviewSession,
-    type PlaytestSurveillanceSelection
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA
 } from "./types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 
 const MAX_ASSIGNMENT_TEXT = 256;
-const MAX_ASSIGNMENT_STEPS = 100_000;
 const SHA256_PATTERN = /^[a-f\d]{64}$/u;
 
 function isText(value: unknown, maximum = MAX_ASSIGNMENT_TEXT): boolean {
@@ -62,37 +43,8 @@ const safeIntegerSchema = (minimum: number) => z.number().refine((value) => Numb
 const validTimestampSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)));
 const sha256Schema = z.string().regex(SHA256_PATTERN);
 
-function playtestBatchAssignmentSchema(shouldAllowUnresolvedCohorts: boolean) {
-    const text = manifestTextSchema();
-    return z.strictObject({
-        assignmentId: z.string().regex(PLAYTESTS_ASSIGNMENT_ID_PATTERN),
-        scenarioId: text,
-        scenarioFamily: text,
-        policyId: text,
-        policyVersion: text,
-        cohort: shouldAllowUnresolvedCohorts ? text.nullable() : text,
-        seed: text,
-        maxSteps: z.number().refine((value) => Number.isSafeInteger(value) && value >= 1 && value <= MAX_ASSIGNMENT_STEPS),
-        branch: z.unknown().optional()
-    });
-}
-
-const adapterAssignmentManifestSchema = z.strictObject({
+const assignmentManifestSchema = z.strictObject({
     schema: z.literal(PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA),
-    mode: z.literal("adapter-accelerated"),
-    batchId: manifestTextSchema(128),
-    workspaceId: manifestTextSchema(),
-    buildSha: manifestTextSchema(),
-    configHash: manifestTextSchema(),
-    rubricHash: manifestTextSchema(),
-    approvalRevision: safeIntegerSchema(1),
-    createdAt: validTimestampSchema,
-    assignments: requiredUnknownSchema,
-    contentHash: sha256Schema
-});
-
-const visualAssignmentManifestSchema = z.strictObject({
-    schema: z.literal(PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA),
     mode: z.literal("autonomous-visual"),
     batchId: manifestTextSchema(128),
     workspaceId: manifestTextSchema(),
@@ -110,68 +62,11 @@ const visualAssignmentManifestSchema = z.strictObject({
     contentHash: sha256Schema
 });
 
-const visualBatchAssignmentSchema = z.strictObject({
+const batchAssignmentSchema = z.strictObject({
     assignmentId: z.string().regex(PLAYTESTS_ASSIGNMENT_ID_PATTERN),
     ordinal: safeIntegerSchema(0),
     maxSteps: safeIntegerSchema(1)
 });
-
-/**
-Reject malformed, oversized, duplicate-ID or duplicate-content inventories.
-Identical seed text under different policies/scenarios is a valid paired
-design; an exact repeated (scenario, policy, version, seed) cell is not.
-*/
-export function assertPlaytestBatchAssignments(
-    assignments: unknown,
-    shouldAllowUnresolvedCohorts = false
-): asserts assignments is readonly PlaytestBatchAssignment[] {
-    if (!Array.isArray(assignments) || assignments.length === 0 || assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS) {
-        throw new RangeError("A playtest batch requires between 1 and " + String(PLAYTESTS_MAX_BATCH_ASSIGNMENTS) + " assignments.");
-    }
-    const parsed = z.array(playtestBatchAssignmentSchema(shouldAllowUnresolvedCohorts)).safeParse(assignments);
-    if (!parsed.success) throw new TypeError("A playtest batch assignment is malformed.");
-
-    const ids = new Set<string>();
-    const cells = new Set<string>();
-    for (const assignment of parsed.data) {
-        if (assignment.branch !== undefined) assertPlaytestAssignmentBranch(assignment.branch);
-        if (ids.has(assignment.assignmentId)) {
-            throw new TypeError("Duplicate playtest assignment id: " + assignment.assignmentId + ".");
-        }
-        ids.add(assignment.assignmentId);
-        const cell = canonicalPlaytestJson([
-            assignment.scenarioId,
-            assignment.policyId,
-            assignment.policyVersion,
-            assignment.seed,
-            assignment.branch ?? null
-        ]);
-        if (cells.has(cell)) {
-            throw new TypeError("Duplicate playtest assignment content for assignment " + assignment.assignmentId + ".");
-        }
-        cells.add(cell);
-    }
-}
-
-/**
-Require every assignment cell to belong to the frozen target benchmark.
-*/
-export function assertPlaytestAssignmentsMatchBenchmark(assignments: readonly PlaytestBatchAssignment[], benchmark: PlaytestBenchmark): void {
-    assertPlaytestBatchAssignments(assignments);
-    const scenarios = new Map(benchmark.scenarioInventory.map((scenario) => [scenario.scenarioId, scenario.family]));
-    const seeds = new Set(benchmark.seedInventory.map((entry) => entry.seed));
-    for (const assignment of assignments) {
-        if (scenarios.get(assignment.scenarioId) !== assignment.scenarioFamily) {
-            throw new TypeError("Batch assignment scenario/family does not match the frozen benchmark inventory.");
-        }
-        if (benchmark.policyVersions[assignment.policyId] !== assignment.policyVersion) {
-            throw new TypeError("Batch assignment policy version does not match the frozen benchmark inventory.");
-        }
-        if (!seeds.has(assignment.seed)) {
-            throw new TypeError("Batch assignment seed is not present in the frozen benchmark inventory.");
-        }
-    }
-}
 
 /**
 Canonical hash projection; excludes only contentHash.
@@ -190,13 +85,7 @@ export function assertPlaytestAssignmentManifest(value: unknown): asserts value 
         throw new TypeError("Assignment manifest must be an object.");
     }
     const manifest = value as Record<string, unknown>;
-    if (manifest.mode === "adapter-accelerated") {
-        assertAdapterAssignmentManifest(manifest);
-    } else if (manifest.mode === "autonomous-visual") {
-        assertVisualAssignmentManifest(manifest);
-    } else {
-        throw new TypeError("Assignment manifest mode is unsupported.");
-    }
+    assertManifestInventory(manifest);
     const manifestBytes = new TextEncoder().encode(
         playtestAssignmentManifestHashInput(manifest as unknown as PlaytestAssignmentManifestDraft)
     ).byteLength;
@@ -205,38 +94,25 @@ export function assertPlaytestAssignmentManifest(value: unknown): asserts value 
     }
 }
 
-/**
-An adapter manifest pins the build by commit plus the section digests the
-approved-config loader derives: `configHash` and `rubricHash` are SHA-256 of
-the canonical JSON of the commit's `autodev.jsonc` `playtest.config` and
-`playtest.rubric` sections, so a batch's identity is independent of comments
-and of every other section of that file.
-*/
-function assertAdapterAssignmentManifest(manifest: Record<string, unknown>): void {
-    const parsed = adapterAssignmentManifestSchema.safeParse(manifest);
-    if (!parsed.success) throw new TypeError("Adapter assignment manifest is malformed.");
-    assertPlaytestBatchAssignments(parsed.data.assignments, true);
-}
-
-function assertVisualAssignmentManifest(manifest: Record<string, unknown>): void {
-    const parsedManifest = visualAssignmentManifestSchema.safeParse(manifest);
-    if (!parsedManifest.success) throw new TypeError("Visual assignment manifest is malformed.");
+function assertManifestInventory(manifest: Record<string, unknown>): void {
+    const parsedManifest = assignmentManifestSchema.safeParse(manifest);
+    if (!parsedManifest.success) throw new TypeError("Assignment manifest is malformed.");
 
     const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(parsedManifest.data.limits);
-    if (!parsedLimits.success) throw new TypeError("Visual assignment manifest limits are malformed.");
+    if (!parsedLimits.success) throw new TypeError("Assignment manifest limits are malformed.");
     const limits = parsedLimits.data;
     const { assignments } = parsedManifest.data;
     if (assignments.length > limits.episodeCount) {
-        throw new TypeError("Visual assignment inventory exceeds its approved episode count.");
+        throw new TypeError("Assignment inventory exceeds its approved episode count.");
     }
 
     const ids = new Set<string>();
     for (const [index, value] of assignments.entries()) {
-        const parsedAssignment = visualBatchAssignmentSchema.safeParse(value);
-        if (!parsedAssignment.success) throw new TypeError("Visual batch assignment is malformed.");
+        const parsedAssignment = batchAssignmentSchema.safeParse(value);
+        if (!parsedAssignment.success) throw new TypeError("Batch assignment is malformed.");
         const { assignmentId, ordinal, maxSteps } = parsedAssignment.data;
         if (ordinal !== index || ids.has(assignmentId) || maxSteps > limits.maxStepsPerEpisode) {
-            throw new TypeError("Visual batch assignment is malformed.");
+            throw new TypeError("Batch assignment is malformed.");
         }
         ids.add(assignmentId);
     }
@@ -336,253 +212,4 @@ export function playtestBatchTerminalState(input: {
         return "truncated";
     }
     return "completed";
-}
-
-/**
-Batch-stable selection seed derived only from the frozen inventory hash.
-*/
-export function playtestReviewSelectionSeed(inventoryHash: string): string {
-    if (!SHA256_PATTERN.test(inventoryHash)) {
-        throw new TypeError("Review selection requires a frozen inventory hash.");
-    }
-    return "review-selection:" + inventoryHash;
-}
-
-/**
-Outcome stratum: completed sessions split by game outcome; others by state.
-*/
-export function playtestReviewOutcomeKey(state: PlaytestAssignmentTerminalState, outcome: PlaytestGameOutcomeKind): string {
-    return state === "completed" ? "completed:" + outcome : state;
-}
-
-/**
-One reviewable session (assignment with a persisted episode).
-*/
-export interface PlaytestReviewCandidate {
-    readonly assignmentId: string;
-    readonly episodeId: string;
-    readonly policyId: string;
-    readonly scenarioId: string;
-    readonly outcomeKey: string;
-    readonly metrics: readonly PlaytestNumericResult[];
-}
-
-export interface PlaytestReviewSelectionInput {
-    readonly inventoryHash: string;
-    readonly maxReviewedSessions: number;
-    readonly critiqueBudget: number;
-    readonly surveillanceSessions: number;
-    readonly discoverySessions: number;
-    readonly discoverySignal: PlaytestDiscoverySignal | null;
-    readonly candidates: readonly PlaytestReviewCandidate[];
-    readonly unreviewableAssignments: number;
-    readonly selectedAt: string;
-}
-
-function stratumKey(candidate: PlaytestReviewCandidate): string {
-    return canonicalPlaytestJson([candidate.policyId, candidate.scenarioId, candidate.outcomeKey]);
-}
-
-function signalValue(candidate: PlaytestReviewCandidate, signal: PlaytestDiscoverySignal): number | null {
-    const metric = candidate.metrics.find((result) => result.metricId === signal.metricId && String(result.metricVersion) === String(signal.version));
-    return metric?.estimate !== null && metric?.estimate !== undefined && Number.isFinite(metric.estimate) ? metric.estimate : null;
-}
-
-function surveillanceSelection(candidates: readonly PlaytestReviewCandidate[], budget: number, seed: string): PlaytestSurveillanceSelection {
-    if (budget === 0) return { status: "disabled", budget: 0 };
-    const members = candidates.map((candidate) => ({
-        id: candidate.assignmentId,
-        stratumKey: stratumKey(candidate)
-    }));
-    const nonEmptyStrata = groupByStratum(members).length;
-    if (nonEmptyStrata > budget) {
-        return {
-            status: "rejected",
-            reason: "over-stratified",
-            budget,
-            nonEmptyStrata
-        };
-    }
-    return {
-        status: "selected",
-        sample: samplePlaytestSurveillance(members, budget, seed)
-    };
-}
-
-function discoverySelection(input: {
-    readonly remaining: readonly PlaytestReviewCandidate[];
-    readonly budget: number;
-    readonly signal: PlaytestDiscoverySignal | null;
-    readonly seed: string;
-}): {
-    readonly selection: PlaytestDiscoverySelection;
-    readonly values: ReadonlyMap<string, number>;
-} {
-    const { remaining, budget, signal, seed } = input;
-    const values = new Map<string, number>();
-    if (budget === 0) {
-        return { selection: { status: "disabled", budget: 0 }, values };
-    }
-    if (signal === null) {
-        return {
-            selection: {
-                status: "unavailable",
-                reason: "no-approved-signal",
-                budget,
-                signal: null
-            },
-            values
-        };
-    }
-    if (remaining.length === 0) {
-        return {
-            selection: {
-                status: "unavailable",
-                reason: "no-remaining-sessions",
-                budget,
-                signal
-            },
-            values
-        };
-    }
-    for (const candidate of remaining) {
-        const value = signalValue(candidate, signal);
-        if (value !== null) values.set(candidate.assignmentId, value);
-    }
-    if (values.size === 0) {
-        return {
-            selection: {
-                status: "unavailable",
-                reason: "signal-not-observed",
-                budget,
-                signal
-            },
-            values
-        };
-    }
-    const sample = samplePlaytestDiscovery(
-        Array.from(values, ([id, value]) => ({
-            id,
-            anomalyScore: signal.direction === "higher-first" ? value : -value
-        })),
-        budget,
-        seed + ":discovery",
-        signal.metricId + "@v" + String(signal.version) + ":" + signal.direction
-    );
-    return {
-        selection: {
-            status: "selected",
-            signal,
-            sample,
-            rankedCandidates: values.size,
-            unobservedCandidates: remaining.length - values.size
-        },
-        values
-    };
-}
-
-/**
-Freeze the per-batch critique selection: seeded surveillance within policy x
-scenario x outcome strata (with inclusion probabilities), then discovery
-ranked only by the named, versioned evaluator signal over the remaining
-sessions. Surveillance IDs are excluded before discovery.
-*/
-export function selectPlaytestBatchReviews(input: PlaytestReviewSelectionInput): PlaytestReviewSelection {
-    const reviewCap = Math.min(input.maxReviewedSessions, input.critiqueBudget);
-    if (
-        [input.maxReviewedSessions, input.critiqueBudget, input.surveillanceSessions, input.discoverySessions, input.unreviewableAssignments].some(
-            (value) => !Number.isSafeInteger(value) || value < 0
-        ) ||
-        input.surveillanceSessions + input.discoverySessions > input.maxReviewedSessions ||
-        input.maxReviewedSessions > input.critiqueBudget
-    ) {
-        throw new RangeError("Review budgets must satisfy surveillance + discovery <= maxReviewedSessions <= approved critique budget.");
-    }
-    if (reviewCap > PLAYTESTS_MAX_BATCH_REVIEW_SESSIONS) {
-        throw new RangeError("A playtest batch may select at most " + String(PLAYTESTS_MAX_BATCH_REVIEW_SESSIONS) + " complete-session critiques.");
-    }
-    if (Number.isNaN(Date.parse(input.selectedAt))) {
-        throw new TypeError("Review selection requires a valid timestamp.");
-    }
-    const ids = new Set<string>();
-    const episodes = new Set<string>();
-    for (const candidate of input.candidates) {
-        if (
-            !PLAYTESTS_ASSIGNMENT_ID_PATTERN.test(candidate.assignmentId) ||
-            !isText(candidate.episodeId) ||
-            ids.has(candidate.assignmentId) ||
-            episodes.has(candidate.episodeId)
-        ) {
-            throw new TypeError("Review candidates must be unique frozen assignments with episodes.");
-        }
-        ids.add(candidate.assignmentId);
-        episodes.add(candidate.episodeId);
-    }
-    const seed = playtestReviewSelectionSeed(input.inventoryHash);
-    const surveillance = surveillanceSelection(input.candidates, input.surveillanceSessions, seed);
-    const surveillanceIds = new Set(surveillance.status === "selected" ? surveillance.sample.selected : []);
-    const remaining = input.candidates.filter((candidate) => !surveillanceIds.has(candidate.assignmentId));
-    const discovery = discoverySelection({
-        remaining,
-        budget: input.discoverySessions,
-        signal: input.discoverySignal,
-        seed
-    });
-    const byId = new Map(input.candidates.map((candidate) => [candidate.assignmentId, candidate]));
-    const probabilities = new Map(
-        surveillance.status === "selected"
-            ? surveillance.sample.allocations.map((allocation) => [allocation.stratumKey, allocation.inclusionProbability])
-            : []
-    );
-    const selected: PlaytestSelectedReviewSession[] = [];
-    for (const assignmentId of surveillanceIds) {
-        const candidate = byId.get(assignmentId)!;
-        const key = stratumKey(candidate);
-        selected.push({
-            assignmentId,
-            episodeId: candidate.episodeId,
-            stream: "surveillance",
-            stratumKey: key,
-            inclusionProbability: probabilities.get(key) ?? null,
-            discoveryRank: null,
-            signalValue: null
-        });
-    }
-    if (discovery.selection.status === "selected") {
-        for (const [index, assignmentId] of discovery.selection.sample.selected.entries()) {
-            const candidate = byId.get(assignmentId)!;
-            selected.push({
-                assignmentId,
-                episodeId: candidate.episodeId,
-                stream: "discovery",
-                stratumKey: stratumKey(candidate),
-                inclusionProbability: null,
-                discoveryRank: index + 1,
-                signalValue: discovery.values.get(assignmentId) ?? null
-            });
-        }
-    }
-    return {
-        schema: PLAYTESTS_REVIEW_SELECTION_SCHEMA,
-        status: "selected",
-        inventoryHash: input.inventoryHash,
-        seed,
-        stratification: PLAYTESTS_REVIEW_STRATIFICATION,
-        maxReviewedSessions: input.maxReviewedSessions,
-        critiqueBudget: input.critiqueBudget,
-        reviewCap,
-        reviewablePopulation: input.candidates.length,
-        unreviewableAssignments: input.unreviewableAssignments,
-        surveillance,
-        discovery: discovery.selection,
-        selected,
-        selectedAt: input.selectedAt
-    };
-}
-
-/**
-Distinct policy x scenario cells known before execution (outcome unknown).
-*/
-export function playtestAssignmentStrataLowerBound(assignments: readonly PlaytestBatchAssignment[]): number {
-    return new Set(assignments.map((assignment) => canonicalPlaytestJson([assignment.policyId, assignment.scenarioId]))).size;
 }

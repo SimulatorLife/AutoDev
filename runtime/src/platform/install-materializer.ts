@@ -662,12 +662,12 @@ export function installedSkillMatch(arguments_: {
 }): { readonly writtenAt: string } | null {
     const skillsRoot = path.join(arguments_.repositoryRoot, ".rulesync", "skills");
     const canonical = resolveUserLevelSkillSource(skillsRoot, arguments_.name);
-    const userLevel = userLevelSkills(skillsRoot).includes(arguments_.name);
+    const isUserLevel = userLevelSkills(skillsRoot).includes(arguments_.name);
     const userLinks = userSkillDirectories(arguments_.home).map((directory) => path.join(directory, arguments_.name));
     // The install's write time is when the links or generated copy were laid
     // down: the first matching link's own time, not its target's.
-    if (userLevel) {
-        if (!userLinks.every((link) => doesSkillLinkMatch(canonical, link))) return null;
+    if (isUserLevel) {
+        if (userLinks.some((link) => !doesSkillLinkMatch(canonical, link))) return null;
         return writtenAt(() => lstatSync(userLinks[0]!).mtime);
     }
     const copy = path.join(arguments_.repositoryRoot, ".agents", "skills", arguments_.name);

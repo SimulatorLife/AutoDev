@@ -8,17 +8,16 @@ import {
     assertPlaytestHighlightClips,
     PLAYTEST_HIGHLIGHT_MEDIA_TYPE,
     PLAYTEST_HIGHLIGHT_REASONS,
-    type PlaytestBranchLineage,
     type PlaytestEpisode,
     type PlaytestHighlightClip,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_REPLAY_STATUSES
 } from "./artifacts.ts";
+import { type PlaytestArtifactReference, playtestEvidenceLocatorSchema } from "./evidence-locator.ts";
 import {
-    assertPlaytestEpisodeIdentityForMode,
+    assertPlaytestEpisodeIdentity,
     assertPlaytestEpisodeModeFacts,
     assertPlaytestExecutionProvenance,
-    PLAYTEST_EPISODE_EXECUTION_MODES,
     PLAYTEST_EXECUTION_ACTION_SOURCES,
     PLAYTEST_EXECUTION_CHECKOUT_STATES,
     PLAYTEST_EXECUTION_OBSERVATION_SOURCES,
@@ -26,7 +25,7 @@ import {
     PLAYTEST_EXECUTION_SOURCE_KINDS,
     type PlaytestExecutionProvenance
 } from "./execution-provenance.ts";
-import { assertPlaytestNumericResults } from "./metric-evaluation.ts";
+import { PLAYTEST_EXECUTION_MODES } from "./launch-request.ts";
 import {
     PLAYTEST_PLAYER_CHECKPOINT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_ABSENT_REASONS,
@@ -38,50 +37,10 @@ import {
     PLAYTEST_PLAYER_FOCUS_OUTCOMES,
     type PlaytestPlayerDebriefV1
 } from "./player-debrief.ts";
-import { playtestEvidenceLocatorSchema } from "./evidence-locator.ts";
-import type { PlaytestArtifactReference } from "./evidence-locator.ts";
-import {
-    type PlaytestNumericResult,
-    type PlaytestProvenance,
-    PLAYTESTS_EPISODE_STATES,
-    PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_MISSING_REASONS
-} from "./types.ts";
+import { PLAYTESTS_EPISODE_SCHEMA, PLAYTESTS_EPISODE_STATES, PLAYTESTS_EPISODE_TERMINATION_REASONS, PLAYTESTS_MISSING_REASONS } from "./types.ts";
 
 const nonEmptyStringSchema = z.string().refine((value) => value.trim().length > 0);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
-const finiteNumberSchema = z.number().refine(Number.isFinite);
-
-export const playtestProvenanceSchema = z
-    .object({
-        workspaceId: z.string(),
-        buildSha: z.string().optional(),
-        evaluatorHash: z.string().optional(),
-        rubricHash: z.string().optional(),
-        measurementVersion: z.string(),
-        instrumentVersion: z.string().optional(),
-        generatedAt: z.string()
-    })
-    .readonly() as unknown as z.ZodType<PlaytestProvenance>;
-
-export const playtestNumericResultSchema: z.ZodType<PlaytestNumericResult> = z
-    .object({
-        metricId: nonEmptyStringSchema,
-        metricVersion: z.union([z.string(), finiteNumberSchema]),
-        phaseId: z.string().nullable(),
-        numerator: finiteNumberSchema,
-        denominator: finiteNumberSchema,
-        opportunityCount: nonNegativeIntegerSchema.nullable(),
-        coverage: finiteNumberSchema,
-        unit: nonEmptyStringSchema,
-        estimate: finiteNumberSchema.nullable(),
-        missing: nonNegativeIntegerSchema,
-        missingReasons: z.array(z.enum(PLAYTESTS_MISSING_REASONS)).readonly(),
-        independentUnits: nonNegativeIntegerSchema,
-        provenance: playtestProvenanceSchema,
-        notes: z.string()
-    })
-    .readonly();
 
 const playerEvidenceReferenceSchema = z
     .strictObject({
@@ -178,7 +137,7 @@ export const playtestPlayerDebriefSchema: z.ZodType<PlaytestPlayerDebriefV1> = z
 
 export const playtestExecutionProvenanceSchema: z.ZodType<PlaytestExecutionProvenance> = z
     .looseObject({
-        mode: z.enum(PLAYTEST_EPISODE_EXECUTION_MODES),
+        mode: z.enum(PLAYTEST_EXECUTION_MODES),
         source: z
             .looseObject({
                 kind: z.enum(PLAYTEST_EXECUTION_SOURCE_KINDS),
@@ -192,15 +151,7 @@ export const playtestExecutionProvenanceSchema: z.ZodType<PlaytestExecutionProve
             })
             .readonly(),
         observationSource: z.enum(PLAYTEST_EXECUTION_OBSERVATION_SOURCES),
-        actionSource: z.enum(PLAYTEST_EXECUTION_ACTION_SOURCES),
-        derivedFrom: z
-            .looseObject({
-                episodeId: nonEmptyStringSchema,
-                stepId: nonNegativeIntegerSchema,
-                stateDigest: z.string().nullable()
-            })
-            .readonly()
-            .nullable()
+        actionSource: z.enum(PLAYTEST_EXECUTION_ACTION_SOURCES)
     })
     .readonly()
     .superRefine((provenance, context) => {
@@ -217,20 +168,13 @@ export const playtestEpisodeIdentitySchema = z
         repository: z.string().nullable(),
         buildSha: z.string().nullable(),
         gameBuild: z.string().nullable(),
-        scenarioId: z.string().nullable(),
-        configHash: z.string().nullable(),
-        seed: z.string().nullable(),
-        rngInitialStateHash: z.string().nullable(),
-        rngAlgorithm: z.string().nullable(),
-        rngVersion: z.string().nullable(),
         policyId: nonEmptyStringSchema,
         policyVersion: nonEmptyStringSchema,
         modelId: z.string().nullable(),
         modelRevision: z.string().nullable(),
-        observationSchemaHash: z.string().nullable(),
-        actionSchemaHash: z.string().nullable(),
-        eventSchemaHash: z.string().nullable(),
-        protocolVersion: z.literal(1).nullable(),
+        observationSchemaHash: nonEmptyStringSchema,
+        actionSchemaHash: nonEmptyStringSchema,
+        eventSchemaHash: nonEmptyStringSchema,
         runtimeVersion: nonEmptyStringSchema,
         environmentHash: nonEmptyStringSchema
     })
@@ -245,41 +189,6 @@ export const playtestArtifactReferenceSchema = z
         revision: nonNegativeIntegerSchema.optional()
     })
     .readonly() as unknown as z.ZodType<PlaytestArtifactReference>;
-
-const branchRngCheckpointSchema = z
-    .object({
-        algorithm: nonEmptyStringSchema,
-        version: nonEmptyStringSchema,
-        stateHash: z.string().nullable(),
-        reproducible: z.boolean()
-    })
-    .readonly();
-
-const playtestBranchLineageSchema: z.ZodType<PlaytestBranchLineage> = z
-    .object({
-        parentEpisodeId: nonEmptyStringSchema,
-        parentEpisodeRevision: nonNegativeIntegerSchema,
-        parentBatchId: nonEmptyStringSchema,
-        branchStep: nonNegativeIntegerSchema,
-        parentTrace: playtestArtifactReferenceSchema,
-        parentCheckpoint: z
-            .object({
-                stateHash: nonEmptyStringSchema,
-                rngCheckpoint: branchRngCheckpointSchema
-            })
-            .readonly(),
-        alternativeActionId: nonEmptyStringSchema,
-        rngPolicy: z.literal("same-stream"),
-        rngPolicyVersion: nonEmptyStringSchema,
-        replayTransitionHash: nonEmptyStringSchema,
-        snapshotArtifact: playtestArtifactReferenceSchema.nullable(),
-        snapshotIntegrityHash: nonEmptyStringSchema,
-        forkStateHash: nonEmptyStringSchema,
-        forkRngCheckpoint: branchRngCheckpointSchema,
-        continuationPolicyId: nonEmptyStringSchema,
-        continuationPolicyVersion: nonEmptyStringSchema
-    })
-    .readonly();
 
 const highlightClipSchema: z.ZodType<PlaytestHighlightClip> = z
     .object({
@@ -299,17 +208,14 @@ const highlightClipSchema: z.ZodType<PlaytestHighlightClip> = z
 
 const playtestEpisodeShapeSchema = z
     .object({
-        schema: z.string().regex(/^autodev-playtest-episode-v\d+$/u),
+        schema: z.literal(PLAYTESTS_EPISODE_SCHEMA),
         episodeId: nonEmptyStringSchema,
         revision: nonNegativeIntegerSchema,
         batchId: nonEmptyStringSchema,
-        assignmentId: z.string().nullable(),
-        branchLineage: playtestBranchLineageSchema.nullable(),
+        assignmentId: nonEmptyStringSchema,
         executionProvenance: playtestExecutionProvenanceSchema,
         playerDebrief: playtestPlayerDebriefSchema,
         identity: playtestEpisodeIdentitySchema,
-        scenarioFamily: z.string().nullable(),
-        policyCohort: z.string().nullable(),
         strategy: z.string(),
         status: z.enum(PLAYTESTS_EPISODE_STATES),
         termination: z
@@ -319,7 +225,6 @@ const playtestEpisodeShapeSchema = z
             })
             .readonly(),
         outcome: z.enum(PLAYTESTS_GAME_OUTCOMES),
-        outcomeMetrics: z.record(z.string(), finiteNumberSchema.nullable()).readonly(),
         completionCounts: z
             .object({
                 assigned: nonNegativeIntegerSchema,
@@ -338,7 +243,6 @@ const playtestEpisodeShapeSchema = z
         frames: z.array(playtestEvidenceLocatorSchema).readonly(),
         highlightClips: z.array(highlightClipSchema).readonly().optional(),
         stepCount: nonNegativeIntegerSchema,
-        metrics: z.array(playtestNumericResultSchema).readonly(),
         findingIds: z.array(nonEmptyStringSchema).readonly(),
         assignedAt: nonEmptyStringSchema,
         startedAt: z.string().nullable(),
@@ -354,9 +258,8 @@ const playtestEpisodeShapeSchema = z
 
 export const playtestEpisodeSchema = playtestEpisodeShapeSchema.superRefine((episode, context) => {
     try {
-        assertPlaytestEpisodeIdentityForMode(episode.identity, episode.executionProvenance);
+        assertPlaytestEpisodeIdentity(episode.identity, episode.executionProvenance);
         assertPlaytestEpisodeModeFacts(episode);
-        assertPlaytestNumericResults(episode.metrics);
         if (episode.highlightClips !== undefined) {
             assertPlaytestHighlightClips(episode.highlightClips);
         }

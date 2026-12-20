@@ -10,50 +10,23 @@ import { z } from "zod";
 import {
     type HumanPlaytestStudy,
     type PlaytestBatch,
-    type PlaytestBenchmark,
-    type PlaytestCrossSessionSynthesis,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
-    type PlaytestEvidencePacket,
-    type PlaytestExperiment,
-    PLAYTESTS_BATCH_CANCELLATION_REASONS,
-    type PlaytestSessionReview
+    PLAYTESTS_BATCH_CANCELLATION_REASONS
 } from "../playtesting/artifacts.ts";
-import { assertPlaytestCoverageManifest } from "../playtesting/coverage.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
-import { playtestEpisodeSchema, playtestNumericResultSchema, playtestProvenanceSchema } from "../playtesting/episode-schema.ts";
-import { PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "../playtesting/finding-identity.ts";
-import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
+import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/evidence-locator.ts";
-import type { PlaytestArtifactReference } from "../playtesting/evidence-locator.ts";
+import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import {
-    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
-    type PlaytestComparison,
     type PlaytestFinding,
     PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_BATCH_SCHEMA_V1,
-    PLAYTESTS_BATCH_SCHEMA_V2,
-    PLAYTESTS_BATCH_SCHEMA_V3,
-    PLAYTESTS_COMPARISON_SCHEMA,
-    PLAYTESTS_COVERAGE_MODALITIES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA_V1,
-    PLAYTESTS_EPISODE_SCHEMA_V2,
-    PLAYTESTS_EPISODE_SCHEMA_V3,
-    PLAYTESTS_EPISODE_SCHEMA_V4,
-    PLAYTESTS_EPISODE_SCHEMA_V5,
-    PLAYTESTS_EPISODE_SCHEMA_V6,
-    PLAYTESTS_FINDING_STATUSES,
-    PLAYTESTS_MISSING_REASONS,
-    PLAYTESTS_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_SEVERITIES,
-    PLAYTESTS_VERIFICATION_STAGES,
     type PlaytestSessionReference
 } from "../playtesting/types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
 import { isRecord } from "../shared/object-guards.ts";
-import { workspacePlaytestLimitsSchema } from "../workspaces/playtesting.ts";
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
     type WorkspaceVisualPlaytestTargetApproval
@@ -62,7 +35,6 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_CONSENT_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_IMPORT_SCHEMA_ID,
@@ -203,13 +175,6 @@ export const controlApiPlaytestingReadinessResponseSchema = z
 
 export type ControlApiPlaytestingReadinessResponse = z.infer<typeof controlApiPlaytestingReadinessResponseSchema>;
 
-const preflightModeReadinessSchema = z
-    .looseObject({
-        status: controlApiPlaytestingCapabilityStatusSchema,
-        reasons: z.array(z.unknown()).readonly()
-    })
-    .readonly();
-
 const preflightVisualTargetSchema = z
     .looseObject({
         target: z.looseObject({}).readonly(),
@@ -229,9 +194,7 @@ const preflightAutonomousVisualSchema = z
 
 const preflightModeReadinessMapSchema = z
     .looseObject({
-        "adapter-accelerated": preflightModeReadinessSchema,
-        "autonomous-visual": preflightAutonomousVisualSchema,
-        "scripted-regression": preflightModeReadinessSchema
+        "autonomous-visual": preflightAutonomousVisualSchema
     })
     .readonly();
 
@@ -267,39 +230,7 @@ const autonomousVisualReadinessSchema = z
 
 const capabilitiesModeReadinessSchema = z
     .object({
-        "adapter-accelerated": controlApiPlaytestingModeReadinessSchema,
-        "autonomous-visual": autonomousVisualReadinessSchema,
-        "scripted-regression": controlApiPlaytestingModeReadinessSchema
-    })
-    .readonly();
-
-const runnableAssignmentSchema = z
-    .object({
-        scenarioId: nonEmptyStringSchema,
-        scenarioFamily: nonEmptyStringSchema,
-        policyId: nonEmptyStringSchema,
-        policyVersion: nonEmptyStringSchema,
-        cohort: nonEmptyStringSchema,
-        strategy: nonEmptyStringSchema,
-        maxStepsPerEpisode: z.number().int().positive()
-    })
-    .readonly();
-
-const admissibleSeedSchema = z
-    .object({
-        seed: nonEmptyStringSchema,
-        purpose: z.enum(["discovery", "confirmation", "regression"])
-    })
-    .readonly();
-
-const admissibleSeedListSchema = z.array(admissibleSeedSchema).min(1).readonly();
-
-const policyProfileSchema = z
-    .object({
-        policyId: nonEmptyStringSchema,
-        version: nonEmptyStringSchema,
-        cohort: nonEmptyStringSchema,
-        strategy: nonEmptyStringSchema
+        "autonomous-visual": autonomousVisualReadinessSchema
     })
     .readonly();
 
@@ -312,25 +243,6 @@ export const controlApiPlaytestingCapabilitiesResponseSchema = z
         workspaceEnabled: z.boolean(),
         operatorActionsAvailable: z.boolean(),
         modeReadiness: capabilitiesModeReadinessSchema,
-        approved: z.boolean(),
-        approvalRevision: nullableNonNegativeIntSchema,
-        buildSha: shaHexSchema.nullable(),
-        gameBuild: z.string().nullable(),
-        allowedScenarios: nonEmptyStringListSchema,
-        approvedPolicies: nonEmptyStringListSchema,
-        supportedPolicies: nonEmptyStringListSchema,
-        runnablePolicies: nonEmptyStringListSchema,
-        unsupportedApprovedPolicies: nonEmptyStringListSchema,
-        configurationStatus: z.enum(["validated", "invalid", "not-checked"]),
-        maxBatchAssignments: nonNegativeIntSchema,
-        runnableAssignments: z.array(runnableAssignmentSchema).readonly(),
-        admissibleSeeds: admissibleSeedListSchema.nullable(),
-        policyProfiles: z.array(policyProfileSchema).readonly(),
-        limits: workspacePlaytestLimitsSchema.nullable(),
-        issueReporting: z.enum(["disabled", "review"]),
-        configuredIssueReporting: z.enum(["disabled", "review"]),
-        humanStudyAllowed: z.boolean(),
-        revokedAt: nonEmptyStringSchema.nullable(),
         runPreflight: z.literal("required-at-start")
     })
     .readonly()
@@ -550,8 +462,7 @@ export const controlApiPlaytestingAnalystRunSchema = z
     .object({
         analysisId: nonEmptyStringSchema,
         workspaceId: nonEmptyStringSchema,
-        analysisKind: z.enum(["confirmatory", "discovery"]).optional(),
-        requireFindings: z.boolean().optional(),
+        analysisKind: z.literal("discovery"),
         status: z.enum(["running", "completed", "partial", "failed"]),
         createdAt: nonEmptyStringSchema,
         finishedAt: nonEmptyStringSchema.nullable(),
@@ -560,7 +471,6 @@ export const controlApiPlaytestingAnalystRunSchema = z
         receipts: z.array(analysisReceiptSchema).readonly(),
         budget: z.array(analysisBudgetEntrySchema).readonly(),
         reviews: z.array(analystReviewSummarySchema).readonly(),
-        synthesisId: nonEmptyStringSchema.nullable(),
         error: z.string().nullable()
     })
     .readonly()
@@ -574,30 +484,6 @@ export const controlApiPlaytestingAnalystRunSchema = z
     }, "Analyst run packets and receipts must account for every requested episode once.");
 
 export type ControlApiPlaytestingAnalystRun = z.infer<typeof controlApiPlaytestingAnalystRunSchema>;
-
-const preparedPacketEntrySchema = z
-    .object({
-        episodeId: nonEmptyStringSchema,
-        batchId: nonEmptyStringSchema,
-        packet: z.custom<PlaytestEvidencePacket>(isRecord),
-        artifact: z.custom<PlaytestArtifactReference>(isRecord)
-    })
-    .readonly();
-
-export const controlApiPlaytestingPacketPreparationResponseSchema = z
-    .object({
-        schema: z.literal(CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID),
-        operation: z.literal("prepare"),
-        workspaceId: workspaceIdSchema,
-        requested: nonNegativeIntSchema,
-        packets: z.array(preparedPacketEntrySchema).readonly(),
-        receipts: z.array(analysisReceiptSchema).readonly(),
-        budget: z.array(analysisBudgetEntrySchema).readonly(),
-        analysis: z.null()
-    })
-    .readonly();
-
-export type ControlApiPlaytestingPacketPreparationResponse = z.infer<typeof controlApiPlaytestingPacketPreparationResponseSchema>;
 
 export const controlApiPlaytestingAnalysisDispatchResponseSchema = z
     .object({
@@ -630,19 +516,11 @@ export const controlApiPlaytestingAnalysisDispatchResponseSchema = z
 
 export type ControlApiPlaytestingAnalysisDispatchResponse = z.infer<typeof controlApiPlaytestingAnalysisDispatchResponseSchema>;
 
-export const controlApiPlaytestingAnalysisResponseSchema = z.discriminatedUnion("operation", [
-    controlApiPlaytestingPacketPreparationResponseSchema,
-    controlApiPlaytestingAnalysisDispatchResponseSchema
-]);
-
-export type ControlApiPlaytestingAnalysisResponse = z.infer<typeof controlApiPlaytestingAnalysisResponseSchema>;
-
 export const controlApiPlaytestingAnalysesResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID),
         workspaceId: workspaceIdSchema,
-        runs: z.array(controlApiPlaytestingAnalystRunSchema).readonly(),
-        syntheses: z.array(z.custom<PlaytestCrossSessionSynthesis>(isRecord)).readonly()
+        runs: z.array(controlApiPlaytestingAnalystRunSchema).readonly()
     })
     .readonly()
     .refine((data) => data.runs.every((run) => run.workspaceId === data.workspaceId), "Every analyst run must belong to the requested workspace.");
@@ -674,7 +552,7 @@ export const controlApiPlaytestingReviewSchema = z
         reviewId: nonEmptyStringSchema,
         episodeId: nonEmptyStringSchema,
         workspaceId: workspaceIdSchema,
-        kind: z.enum(["discovery", "confirmatory"]),
+        kind: z.literal("discovery"),
         status: nonEmptyStringSchema,
         createdAt: nonEmptyStringSchema,
         observationCount: nonNegativeIntSchema,
@@ -721,37 +599,6 @@ export const controlApiPlaytestingRunCancellationResponseSchema = z
     .readonly();
 
 export type ControlApiPlaytestingRunCancellationResponse = z.infer<typeof controlApiPlaytestingRunCancellationResponseSchema>;
-
-export const controlApiPlaytestingComparisonDecisionRequestSchema = z
-    .strictObject({
-        workspaceId: workspaceIdSchema,
-        comparisonId: z.string().regex(PLAYTEST_ENTITY_ID_PATTERN),
-        expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-        disposition: z.enum(["promote", "hold"]),
-        reason: nonEmptyStringSchema.refine((value) => value.length <= 4000)
-    })
-    .readonly();
-
-export type ControlApiPlaytestingComparisonDecisionRequest = z.infer<typeof controlApiPlaytestingComparisonDecisionRequestSchema>;
-
-export const controlApiPlaytestingComparisonDecisionResponseSchema = z
-    .object({
-        schema: z.literal(CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID),
-        workspaceId: workspaceIdSchema,
-        comparison: z.custom<PlaytestComparison>(
-            (value) =>
-                isRecord(value) &&
-                typeof value.comparisonId === "string" &&
-                Number.isSafeInteger(value.version) &&
-                (value.ownerDisposition === "promote" || value.ownerDisposition === "hold") &&
-                typeof value.ownerDecisionReason === "string" &&
-                typeof value.ownerDecisionBy === "string" &&
-                value.ownerDecisionBy.trim().length > 0
-        )
-    })
-    .readonly();
-
-export type ControlApiPlaytestingComparisonDecisionResponse = z.infer<typeof controlApiPlaytestingComparisonDecisionResponseSchema>;
 
 const HUMAN_RESTRICTED_FIELDS = new Set(["participantId", "pseudonymousParticipantId", "responseId", "responses", "freeText", "text"]);
 
@@ -842,7 +689,6 @@ const humanValidationPairedDifferenceSchema = z
 const humanValidationSummarySchema = z
     .object({
         revision: nonNegativeIntSchema,
-        benchmarkId: nonEmptyStringSchema.nullable(),
         instrument: nonEmptyStringSchema,
         measurementVersion: nonEmptyStringSchema,
         suppressionState: humanSuppressionStateSchema,
@@ -947,7 +793,6 @@ export const controlApiPlaytestingHumanStudyRegistrationResponseSchema = z
         schema: z.literal(CONTROL_API_PLAYTESTING_HUMAN_STUDY_REGISTRATION_SCHEMA_ID),
         workspaceId: workspaceIdSchema,
         studyId: nonEmptyStringSchema,
-        benchmarkId: nonEmptyStringSchema,
         approved: z.literal(true),
         idempotent: z.boolean()
     })
@@ -962,9 +807,6 @@ export const CONTROL_API_PLAYTESTING_RESOURCES = [
     "batches",
     "episodes",
     "findings",
-    "comparisons",
-    "benchmarks",
-    "experiments",
     "human-studies"
 ] as const;
 
@@ -976,9 +818,6 @@ export type ControlApiPlaytestingEntityMap = {
     readonly batches: PlaytestBatch;
     readonly episodes: PlaytestEpisode;
     readonly findings: PlaytestFinding;
-    readonly comparisons: PlaytestComparison;
-    readonly benchmarks: PlaytestBenchmark;
-    readonly experiments: PlaytestExperiment;
     readonly "human-studies": HumanPlaytestStudy;
 };
 
@@ -996,30 +835,10 @@ export interface ControlApiPlaytestingPageResponse<T> {
     readonly page: ControlApiPlaytestingPage<T>;
 }
 
-const VALID_BATCH_SCHEMAS = new Set<string>([
-    PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_BATCH_SCHEMA_V3,
-    PLAYTESTS_BATCH_SCHEMA_V2,
-    PLAYTESTS_BATCH_SCHEMA_V1
-]);
-
-const VALID_EPISODE_SCHEMAS = new Set<string>([
-    PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA_V6,
-    PLAYTESTS_EPISODE_SCHEMA_V5,
-    PLAYTESTS_EPISODE_SCHEMA_V4,
-    PLAYTESTS_EPISODE_SCHEMA_V3,
-    PLAYTESTS_EPISODE_SCHEMA_V2,
-    PLAYTESTS_EPISODE_SCHEMA_V1
-]);
-
 const RESOURCE_SCHEMAS: Readonly<Record<ControlApiPlaytestingResource, string>> = {
     batches: PLAYTESTS_BATCH_SCHEMA,
     episodes: PLAYTESTS_EPISODE_SCHEMA,
     findings: "",
-    comparisons: PLAYTESTS_COMPARISON_SCHEMA,
-    benchmarks: "",
-    experiments: "autodev-playtest-experiment-v1",
     "human-studies": "autodev-playtest-human-study-v1"
 };
 
@@ -1033,36 +852,12 @@ function isCount(value: unknown): value is number {
 
 function hasRecordSchema(value: unknown, resource: ControlApiPlaytestingResource): value is Record<string, unknown> {
     if (!isRecord(value)) return false;
-    if (resource === "batches") {
-        return typeof value.schema === "string" && VALID_BATCH_SCHEMAS.has(value.schema);
-    }
-    if (resource === "episodes") {
-        return typeof value.schema === "string" && VALID_EPISODE_SCHEMAS.has(value.schema);
-    }
     const expectedSchema = RESOURCE_SCHEMAS[resource];
     return expectedSchema === "" || value.schema === expectedSchema;
 }
 
 function isValidBatchRecord(value: Record<string, unknown>, workspaceId: string): boolean {
     const batch = value as unknown as PlaytestBatch;
-    if (batch.coverageManifest !== null) {
-        try {
-            assertPlaytestCoverageManifest(batch.coverageManifest);
-        } catch {
-            return false;
-        }
-        if (
-            batch.assignmentInventory.status !== "frozen" ||
-            batch.coverageManifest.workspaceId !== batch.workspaceId ||
-            batch.coverageManifest.batchId !== batch.batchId ||
-            batch.coverageManifest.buildSha !== batch.buildSha ||
-            batch.coverageManifest.rubricHash !== batch.rubricHash ||
-            batch.coverageManifest.assignmentManifestHash !== batch.assignmentInventory.manifest.contentHash ||
-            batch.coverageManifest.assignedEpisodes !== batch.budget.assignedEpisodes
-        ) {
-            return false;
-        }
-    }
     return (
         batch.workspaceId === workspaceId &&
         isNonEmptyString(batch.batchId) &&
@@ -1101,33 +896,6 @@ function isValidPlaytestRecord<R extends ControlApiPlaytestingResource>(
                 (finding.affectedOpportunities === null || isCount(finding.affectedOpportunities)) &&
                 (finding.totalEligibleOpportunities === null || isCount(finding.totalEligibleOpportunities)) &&
                 Array.isArray(finding.evidenceRefs)
-            );
-        }
-        case "comparisons": {
-            const comparison = value as unknown as PlaytestComparison;
-            return (
-                isNonEmptyString(comparison.comparisonId) &&
-                isNonEmptyString(comparison.benchmarkId) &&
-                isCount(comparison.version) &&
-                Array.isArray(comparison.metrics)
-            );
-        }
-        case "benchmarks": {
-            const benchmark = value as unknown as PlaytestBenchmark;
-            return (
-                benchmark.workspaceId === workspaceId &&
-                isNonEmptyString(benchmark.benchmarkId) &&
-                isCount(benchmark.version) &&
-                PLAYTEST_SHA_PATTERN.test(benchmark.referenceBuildSha)
-            );
-        }
-        case "experiments": {
-            const experiment = value as unknown as PlaytestExperiment;
-            return (
-                experiment.workspaceId === workspaceId &&
-                isNonEmptyString(experiment.experimentId) &&
-                isCount(experiment.version) &&
-                Array.isArray(experiment.findingIds)
             );
         }
         case "human-studies": {
@@ -1172,184 +940,6 @@ export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlay
             "Every page row must satisfy the Playtesting resource contract for the declared workspace."
         ) as z.ZodType<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>>;
 }
-
-const sessionReviewPacketArtifactSchema = z
-    .looseObject({
-        artifactId: nonEmptyStringSchema,
-        sha256: shaHexSchema,
-        bytes: nonNegativeIntSchema,
-        mediaType: z.literal("application/vnd.autodev.playtest-evidence-packet+json"),
-        revision: nonNegativeIntSchema.exactOptional()
-    })
-    .readonly();
-
-const sessionReviewEvidencePacketSchema = z
-    .looseObject({
-        packetId: nonEmptyStringSchema,
-        artifact: sessionReviewPacketArtifactSchema
-    })
-    .readonly();
-
-const sessionReviewFindingFailureSignatureSchema = z
-    .looseObject({
-        events: z.array(z.string()).readonly(),
-        action: z.string().nullable(),
-        witness: z.string()
-    })
-    .readonly();
-
-const sessionReviewFindingScopeSchema = z
-    .looseObject({
-        scenarioFamily: z.string(),
-        phase: z.string().nullable(),
-        modality: z.enum(PLAYTESTS_COVERAGE_MODALITIES).nullable()
-    })
-    .readonly();
-
-const sessionReviewFindingIdentitySchema = z
-    .looseObject({
-        identitySchema: z.literal(PLAYTESTS_FINDING_IDENTITY_SCHEMA),
-        workspaceId: nonEmptyStringSchema,
-        mechanicKey: nonEmptyStringSchema,
-        failureSignature: sessionReviewFindingFailureSignatureSchema,
-        scope: sessionReviewFindingScopeSchema
-    })
-    .readonly();
-
-const sessionReviewFindingSchema = z
-    .looseObject({
-        identity: sessionReviewFindingIdentitySchema,
-        fingerprint: shaHexSchema,
-        findingId: nonEmptyStringSchema,
-        version: nonNegativeIntSchema,
-        title: nonEmptyStringSchema,
-        description: z.string(),
-        severity: z.enum(PLAYTESTS_SEVERITIES),
-        status: z.enum(PLAYTESTS_FINDING_STATUSES),
-        verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
-        evidenceStatus: z.enum(REVIEW_EVIDENCE_STATUS_VALUES),
-        affectedEpisodes: nullableNonNegativeIntSchema,
-        totalEligibleEpisodes: nullableNonNegativeIntSchema,
-        affectedOpportunities: nullableNonNegativeIntSchema,
-        totalEligibleOpportunities: nullableNonNegativeIntSchema,
-        affectedCohorts: z.array(z.string()).readonly(),
-        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
-        experimentIds: z.array(z.string()).readonly(),
-        issueRefs: z.array(z.string()).readonly(),
-        lastVerifiedBuild: z.string().nullable(),
-        nextReviewAt: z.string().nullable()
-    })
-    .readonly();
-
-const sessionReviewClaimSchema = z
-    .looseObject({
-        text: z.string(),
-        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
-    })
-    .readonly();
-
-const sessionReviewAnchorSchema = z
-    .looseObject({
-        dimensionId: nonEmptyStringSchema,
-        version: nonNegativeIntSchema,
-        unit: z.enum(["decision", "episode", "cohort"]),
-        score: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.null()]),
-        rationale: z.string(),
-        counterexampleId: z.string().exactOptional(),
-        evidenceChecklist: z.array(z.string()).readonly(),
-        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
-        independentUnits: nullableNonNegativeIntSchema,
-        eligibleOpportunities: nullableNonNegativeIntSchema,
-        insufficientReason: z.enum(PLAYTESTS_MISSING_REASONS).exactOptional()
-    })
-    .readonly();
-
-const reviewCrossSessionContextSchema = z.discriminatedUnion("status", [
-    z
-        .looseObject({
-            status: z.literal("available"),
-            evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
-        })
-        .readonly(),
-    z
-        .looseObject({
-            status: z.literal("unavailable"),
-            reason: z.string()
-        })
-        .readonly(),
-    z
-        .looseObject({
-            status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED),
-            reason: z.string()
-        })
-        .readonly()
-]);
-
-const reviewAlternativesSchema = z.discriminatedUnion("status", [
-    z.looseObject({ status: z.literal("provided") }).readonly(),
-    z.looseObject({ status: z.literal("none-identified"), reason: z.string() }).readonly(),
-    z.looseObject({ status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED), reason: z.string() }).readonly()
-]);
-
-const reviewExperimentsSchema = z.discriminatedUnion("status", [
-    z.looseObject({ status: z.literal("proposed") }).readonly(),
-    z.looseObject({ status: z.literal("none-recommended"), reason: z.string() }).readonly(),
-    z.looseObject({ status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED), reason: z.string() }).readonly()
-]);
-
-const reviewFollowUpSchema = z.discriminatedUnion("status", [
-    z.looseObject({ status: z.literal("proposed"), text: z.string() }).readonly(),
-    z.looseObject({ status: z.literal("none"), reason: z.string() }).readonly(),
-    z.looseObject({ status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED), reason: z.string() }).readonly()
-]);
-
-const sessionReviewCompletenessSchema = z
-    .looseObject({
-        crossSessionContext: reviewCrossSessionContextSchema,
-        alternatives: reviewAlternativesSchema,
-        experiments: reviewExperimentsSchema,
-        followUp: reviewFollowUpSchema
-    })
-    .readonly();
-
-const sessionReviewExperimentSchema = z
-    .looseObject({
-        hypothesis: z.string(),
-        falsifier: z.string(),
-        metricId: nonEmptyStringSchema,
-        controls: z.array(z.string()).readonly(),
-        budget: z.string()
-    })
-    .readonly();
-
-const sessionReviewSchema: z.ZodType<PlaytestSessionReview> = z
-    .looseObject({
-        schema: z.literal(PLAYTESTS_SESSION_REVIEW_SCHEMA),
-        reviewId: nonEmptyStringSchema,
-        version: nonNegativeIntSchema,
-        episodeId: nonEmptyStringSchema,
-        supersedes: z.string().nullable(),
-        evidencePacket: sessionReviewEvidencePacketSchema.nullable(),
-        authorRole: z.literal("playtest-analyst"),
-        authorId: nonEmptyStringSchema,
-        rubricHash: z.string(),
-        measurementVersion: nonEmptyStringSchema,
-        provenance: playtestProvenanceSchema,
-        chronologicalSummary: z.string(),
-        authoritativeMetrics: z.array(playtestNumericResultSchema).readonly(),
-        observations: z.array(sessionReviewClaimSchema).readonly(),
-        interpretations: z.array(sessionReviewClaimSchema).readonly(),
-        anchors: z.array(sessionReviewAnchorSchema).readonly(),
-        alternativeExplanations: z.array(z.string()).readonly(),
-        reportCompleteness: sessionReviewCompletenessSchema,
-        experiments: z.array(sessionReviewExperimentSchema).readonly(),
-        status: z.enum(REVIEW_EVIDENCE_STATUS_VALUES),
-        findings: z.array(sessionReviewFindingSchema).readonly(),
-        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
-        createdAt: z.string(),
-        notes: z.string()
-    })
-    .readonly();
 
 const discoverySessionReviewArtifactSchema = z
     .strictObject({
@@ -1434,7 +1024,6 @@ export const controlApiPlaytestingVisualAssignmentSchema = z
 
 export type ControlApiPlaytestingVisualAssignment = z.infer<typeof controlApiPlaytestingVisualAssignmentSchema>;
 
-const nullableLatestReviewSchema = sessionReviewSchema.nullable();
 const nullableLatestDiscoveryReviewSchema = discoverySessionReviewSchema.nullable();
 
 export const controlApiPlaytestingEpisodeDetailResponseSchema = z
@@ -1444,9 +1033,8 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
         resource: z.literal("episode"),
         readOnly: z.literal(true),
         record: playtestEpisodeSchema,
-        latestReview: nullableLatestReviewSchema,
         latestDiscoveryReview: nullableLatestDiscoveryReviewSchema,
-        visualAssignment: controlApiPlaytestingVisualAssignmentSchema.nullable()
+        visualAssignment: controlApiPlaytestingVisualAssignmentSchema
     })
     .readonly()
     .refine((data) => {
@@ -1454,21 +1042,14 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
             return false;
         }
         const episode = data.record;
-        if (data.latestReview !== null && data.latestReview.episodeId !== episode.episodeId) {
-            return false;
-        }
         if (
             data.latestDiscoveryReview !== null &&
             (data.latestDiscoveryReview.workspaceId !== data.workspaceId || data.latestDiscoveryReview.episodeId !== episode.episodeId)
         ) {
             return false;
         }
-        if (episode.executionProvenance.mode !== "autonomous-visual") {
-            return data.visualAssignment === null;
-        }
         const source = episode.executionProvenance.source;
         return (
-            data.visualAssignment !== null &&
             data.visualAssignment.targetId === source.targetId &&
             data.visualAssignment.targetOrigin === source.targetOrigin
         );

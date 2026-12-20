@@ -1,10 +1,8 @@
 /**
 Game-neutral trace-window selection, budget enforcement, and evidence-
-citation mechanics shared by every analyst evidence packet contract
-(confirmatory adapter packets and discovery visual packets). This module
-understands only trace steps, selection windows, and supplied/omitted
-artifact bookkeeping; packet-kind-specific fields (rubric/metrics/
-cross-session context) stay owned by their respective packet modules.
+citation mechanics for analyst evidence packets. This module understands
+only trace steps, selection windows, and supplied/omitted artifact
+bookkeeping; packet-specific fields stay owned by the packet module.
 */
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";

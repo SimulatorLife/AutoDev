@@ -237,11 +237,7 @@ export function checkUserLevelSkillLinks(skillsRoot: string, userSkills: readonl
     for (const name of userLevel) {
         for (const userSkillsDirectory of userSkills) {
             const target = path.join(userSkillsDirectory, name);
-            check(
-                `skill link ${target}`,
-                doesSkillLinkMatch(resolveUserLevelSkillSource(skillsRoot, name), target),
-                failures
-            );
+            check(`skill link ${target}`, doesSkillLinkMatch(resolveUserLevelSkillSource(skillsRoot, name), target), failures);
         }
     }
     for (const stale of staleUserSkillLinks(skillsRoot, userSkills, userLevel)) check(`no stale skill link ${stale}`, false, failures);

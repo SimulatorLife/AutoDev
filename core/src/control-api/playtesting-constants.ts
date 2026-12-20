@@ -7,7 +7,7 @@ export const REVIEW_EVIDENCE_STATUS_VALUES = ["verified", "corroborated", "hypot
 export const REVIEW_CLAIM_STATUS_VALUES = ["hypothesis", "not observed"] as const;
 
 export const CONTROL_API_PLAYTESTING_READINESS_SCHEMA = "autodev-control-playtesting-readiness-v1" as const;
-export const CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID = "autodev-control-playtesting-capabilities-v3" as const;
+export const CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID = "autodev-control-playtesting-capabilities-v4" as const;
 export const CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID = "autodev-control-playtesting-runs-v2" as const;
 export const CONTROL_API_PLAYTESTING_RUN_STARTED_SCHEMA_ID = "autodev-control-playtesting-run-started-v3" as const;
 export const CONTROL_API_PLAYTESTING_RUN_REQUEST_SCHEMA_ID = "autodev-control-playtesting-run-request-v2" as const;
@@ -16,7 +16,6 @@ export const CONTROL_API_PLAYTESTING_RUN_CANCELLATION_SCHEMA_ID = "autodev-contr
 export const CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID = "autodev-control-playtesting-analysis-v1" as const;
 export const CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID = "autodev-control-playtesting-analyses-v1" as const;
 export const CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID = "autodev-control-playtesting-reviews-v2" as const;
-export const CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID = "autodev-control-playtesting-comparison-decision-v1" as const;
 export const CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID = "autodev-control-playtesting-human-validation-v1" as const;
 export const CONTROL_API_PLAYTESTING_HUMAN_IMPORT_SCHEMA_ID = "autodev-control-playtesting-human-import-v1" as const;
 export const CONTROL_API_PLAYTESTING_HUMAN_CONSENT_SCHEMA_ID = "autodev-control-playtesting-human-consent-v1" as const;
@@ -25,7 +24,7 @@ export const CONTROL_API_PLAYTESTING_HUMAN_QUARANTINES_SCHEMA_ID = "autodev-cont
 export const CONTROL_API_PLAYTESTING_HUMAN_STUDY_REGISTRATION_SCHEMA_ID = "autodev-control-playtesting-human-study-registration-v1" as const;
 export const CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID = "autodev-control-playtesting-page-v1" as const;
 export const CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES = ["reviewed", "unreviewed"] as const;
-export const CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID = "autodev-control-playtesting-detail-v4" as const;
+export const CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID = "autodev-control-playtesting-detail-v5" as const;
 
 export const PLAYTEST_WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
 export const PLAYTEST_SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;

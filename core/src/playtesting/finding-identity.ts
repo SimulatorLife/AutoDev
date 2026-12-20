@@ -15,8 +15,8 @@ identity is built only from:
 - the game-owned invariant or design-mechanic key (`mechanicKey`);
 - a normalized failure signature (observed events, the triggering
   action if any, and a reproducible witness key); and
-- the reproducible scope the failure was observed in (scenario family,
-  phase, modality, each "as applicable").
+- the reproducible scope the failure was observed in (phase and
+  modality, each "as applicable").
 
 Seed, batch, episode/run ID, build SHA, policy ID, model ID, timestamps
 and incidental free-form prose are explicitly *provenance*, not identity
@@ -29,15 +29,15 @@ than silently ignoring them, so an excluded field can never enter the
 contract -- not even by accident.
 
 Normalization is deliberately narrow. Every identity field is a stable,
-workspace/game-owned identifier (mechanic keys, event labels, scenario
-families, phase/modality names), never free prose, so this module:
+workspace/game-owned identifier (mechanic keys, event labels,
+phase/modality names), never free prose, so this module:
 
 - Unicode-NFKC-normalizes and trims the raw string (compatibility-width or presentation
   variant forms such as fullwidth Latin letters, and composed vs.
   decomposed input must not change identity), then case-folds to
   lowercase (case is not semantic for these identifiers, matching the
   lowercase-kebab convention used by every other identifier in this
-  package, e.g. scenario/metric ids in `benchmark.ts`);
+  package);
 - then requires the result to fully match a closed identifier charset
   (lowercase ASCII letters/digits separated by `-`, `_`, `.`, `:`
   or `/`). Embedded whitespace, punctuation, sentences or non-ASCII
@@ -47,18 +47,22 @@ families, phase/modality names), never free prose, so this module:
 
 This module only builds and canonically serializes the identity payload.
 Runtime, not Core, computes the actual SHA-256 fingerprint over the
-canonical JSON this module returns, exactly as `benchmark.ts` leaves
-`contentHash` computation to its caller.
+canonical JSON this module returns.
 */
 
 import { isRecord } from "../shared/object-guards.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
-import { type PlaytestCoverageModality, PLAYTESTS_COVERAGE_MODALITIES } from "./types.ts";
+
+/**
+Observation channels a finding can be scoped to.
+*/
+export const PLAYTESTS_FINDING_MODALITIES = ["browser", "human-post-play"] as const;
+export type PlaytestFindingModality = (typeof PLAYTESTS_FINDING_MODALITIES)[number];
 
 /**
 Bumping this constant deliberately invalidates every prior fingerprint; it is part of the hashed payload, not a free-standing version field callers can set.
 */
-export const PLAYTESTS_FINDING_IDENTITY_SCHEMA = "autodev-playtest-finding-identity-v1" as const;
+export const PLAYTESTS_FINDING_IDENTITY_SCHEMA = "autodev-playtest-finding-identity-v2" as const;
 
 /**
 Canonical public ID namespace for a SHA-256 finding fingerprint.
@@ -146,9 +150,8 @@ export interface PlaytestFindingFailureSignature {
 Reproducible scope the failure was observed in; each field "as applicable".
 */
 export interface PlaytestFindingScope {
-    readonly scenarioFamily: string;
     readonly phase: string | null;
-    readonly modality: PlaytestCoverageModality | null;
+    readonly modality: PlaytestFindingModality | null;
 }
 
 /**
@@ -174,9 +177,8 @@ export interface PlaytestFindingIdentityInput {
         readonly witness: string;
     };
     readonly scope: {
-        readonly scenarioFamily: string;
         readonly phase?: string | null;
-        readonly modality?: PlaytestCoverageModality | null;
+        readonly modality?: PlaytestFindingModality | null;
     };
 }
 
@@ -230,21 +232,21 @@ function normalizeEvents(value: unknown, label: string): readonly string[] {
     return value.map((entry, index) => normalizeIdentifier(entry, label + "[" + String(index) + "]"));
 }
 
-function normalizeModality(value: unknown, label: string): PlaytestCoverageModality | null {
+function normalizeModality(value: unknown, label: string): PlaytestFindingModality | null {
     if (value === null || value === undefined) return null;
     if (typeof value !== "string") {
         throw new TypeError(label + " must be a string or null.");
     }
     const normalized = value.normalize("NFKC").trim().toLowerCase();
-    if (!(PLAYTESTS_COVERAGE_MODALITIES as readonly string[]).includes(normalized)) {
-        throw new TypeError(label + " must be one of " + PLAYTESTS_COVERAGE_MODALITIES.join(", ") + ", or null.");
+    if (!(PLAYTESTS_FINDING_MODALITIES as readonly string[]).includes(normalized)) {
+        throw new TypeError(label + " must be one of " + PLAYTESTS_FINDING_MODALITIES.join(", ") + ", or null.");
     }
-    return normalized as PlaytestCoverageModality;
+    return normalized as PlaytestFindingModality;
 }
 
 const TOP_LEVEL_KEYS = ["workspaceId", "mechanicKey", "failureSignature", "scope"] as const;
 const FAILURE_SIGNATURE_KEYS = ["events", "action", "witness"] as const;
-const SCOPE_KEYS = ["scenarioFamily", "phase", "modality"] as const;
+const SCOPE_KEYS = ["phase", "modality"] as const;
 
 /**
 Build the frozen, normalized identity payload from a strict input. Any
@@ -272,7 +274,6 @@ export function buildPlaytestFindingIdentity(input: PlaytestFindingIdentityInput
     const events = normalizeEvents(input.failureSignature.events, "Finding identity failureSignature.events");
     const action = normalizeOptionalIdentifier(input.failureSignature.action, "Finding identity failureSignature.action");
     const witness = normalizeIdentifier(input.failureSignature.witness, "Finding identity failureSignature.witness");
-    const scenarioFamily = normalizeIdentifier(input.scope.scenarioFamily, "Finding identity scope.scenarioFamily");
     const phase = normalizeOptionalIdentifier(input.scope.phase, "Finding identity scope.phase");
     const modality = normalizeModality(input.scope.modality, "Finding identity scope.modality");
 
@@ -281,15 +282,14 @@ export function buildPlaytestFindingIdentity(input: PlaytestFindingIdentityInput
         workspaceId,
         mechanicKey,
         failureSignature: { events, action, witness },
-        scope: { scenarioFamily, phase, modality }
+        scope: { phase, modality }
     };
 }
 
 /**
 Canonical, key-order-independent JSON for an already-built identity.
 Runtime hashes this string with SHA-256 to produce the actual finding
-fingerprint; Core never computes the digest itself (same division of
-responsibility as `playtestBenchmarkHashInput` in `benchmark.ts`).
+fingerprint; Core never computes the digest itself.
 */
 export function playtestFindingIdentityHashInput(identity: PlaytestFindingIdentity): string {
     return canonicalPlaytestJson(identity);

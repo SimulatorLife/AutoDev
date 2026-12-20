@@ -7,8 +7,8 @@ import test from "node:test";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { readPromptDetail } from "../src/control-api/prompt-catalog.ts";
 import { readSkillContent } from "../src/control-api/skill-catalog.ts";
-import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 import { userSkillDirectories } from "../src/platform/user-level-skills.ts";
+import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 
 const SKILL_NAME = "release-checklist";
 const SKILL_PATH = `.rulesync/skills/${SKILL_NAME}/SKILL.md`;

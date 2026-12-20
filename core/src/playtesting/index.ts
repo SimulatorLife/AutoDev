@@ -18,7 +18,6 @@ export * from "./comprehension.ts";
 export * from "./diagnostic-corpus.ts";
 export * from "./discovery-evidence-packet.ts";
 export * from "./episode-schema.ts";
-export * from "./evidence.ts";
 export * from "./evidence-locator.ts";
 export * from "./evidence-trace-selection.ts";
 export * from "./execution-provenance.ts";

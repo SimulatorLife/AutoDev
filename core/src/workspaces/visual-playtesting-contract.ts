@@ -84,8 +84,8 @@ export interface WorkspaceVisualPlaytestProgressPolicy {
 
 /**
 Operator-authored authorization for a single browser game entry point.
-This is deliberately separate from the adapter/checkout approval: it grants
-bounded browser input and capture, never repository or shell access.
+It grants bounded browser input and capture, never repository or shell
+access.
 */
 export interface WorkspaceVisualPlaytestTargetApproval {
     readonly schema: typeof WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA;

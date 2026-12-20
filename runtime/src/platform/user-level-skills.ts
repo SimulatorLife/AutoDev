@@ -7,19 +7,7 @@ import { readRuleSyncSubagents } from "@simulatorlife/autodev-data/rulesync-suba
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
-The canonical skills the installer links into `$HOME/.agents/skills` and
-`$HOME/.claude/skills`.
-
-A skill's own Rulesync frontmatter decides its reach, so the set is read
-from the canonical source rather than kept as a second hand-written list
-(which once omitted three skills that roles enable, leaving them reachable
-by no agent). A skill that keeps Rulesync's default targets is
-repository-only: Rulesync generates it into every repository skill folder
-and it is never installed at user level. A skill that declares `targets`
-(`[]`, or only `copilot`, whose cloud agent has no user level) reaches
-local tools from the user level. Curated external skills enabled by any
-role subagent in the sibling `subagents/` directory are also linked at
-user level, since their upstream `SKILL.md` is locked by integrity hash.
+User-level skill locations shared by the local clients AutoDev supports.
 */
 export function userSkillDirectories(home: string): readonly string[] {
     return [path.join(home, ".agents", "skills"), path.join(home, ".claude", "skills")];
@@ -35,6 +23,20 @@ export function resolveUserLevelSkillSource(skillsRoot: string, name: string): s
     return canonical;
 }
 
+/**
+The canonical skills the installer links into each user-level skill location.
+
+A skill's own Rulesync frontmatter decides its reach, so the set is read
+from the canonical source rather than kept as a second hand-written list
+(which once omitted three skills that roles enable, leaving them reachable
+by no agent). A skill that keeps Rulesync's default targets is
+repository-only: Rulesync generates it into every repository skill folder
+and it is never installed at user level. A skill that declares `targets`
+(`[]`, or only `copilot`, whose cloud agent has no user level) reaches
+local tools from the user level. Curated external skills enabled by any
+role subagent in the sibling `subagents/` directory are also linked at
+user level, since their upstream `SKILL.md` is locked by integrity hash.
+*/
 export function userLevelSkills(skillsRoot: string): string[] {
     const canonical = readdirSync(skillsRoot, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name !== CURATED_SKILLS_DIR)

@@ -1,24 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { assertPlaytestEpisodeModeFacts, type PlaytestExecutionProvenance } from "../src/playtesting/index.ts";
-
-const adapterProvenance: PlaytestExecutionProvenance = {
-    mode: "adapter-accelerated",
-    source: {
-        kind: "repo-checkout",
-        repository: "owner/game",
-        revision: "a".repeat(40),
-        revisionConfidence: "verified",
-        checkoutState: "clean",
-        artifactFingerprint: null,
-        targetId: null,
-        targetOrigin: null
-    },
-    observationSource: "engine-adapter",
-    actionSource: "engine-policy",
-    derivedFrom: null
-};
+import { assertPlaytestEpisodeModeFacts, assertPlaytestExecutionProvenance, type PlaytestExecutionProvenance } from "../src/playtesting/index.ts";
 
 const visualProvenance: PlaytestExecutionProvenance = {
     mode: "autonomous-visual",
@@ -33,91 +16,31 @@ const visualProvenance: PlaytestExecutionProvenance = {
         targetOrigin: "http://localhost:5173"
     },
     observationSource: "browser-ui",
-    actionSource: "browser-input",
-    derivedFrom: null
+    actionSource: "browser-input"
 };
 
-test("visual episodes require missing scenario-family facts to remain null", () => {
-    assert.doesNotThrow(() =>
-        assertPlaytestEpisodeModeFacts({
-            executionProvenance: visualProvenance,
-            identity: { policyId: "smart-direct" },
-            status: "completed",
-            scenarioFamily: null,
-            policyCohort: null,
-            playerDebrief: {
-                schema: "autodev-playtest-player-debrief-v1",
-                status: "absent",
-                reason: "legacy-no-report"
-            },
-            frames: []
-        })
-    );
+test("visual provenance requires its approved browser target and browser sources", () => {
+    assert.doesNotThrow(() => assertPlaytestExecutionProvenance(visualProvenance));
     assert.throws(
-        () =>
-            assertPlaytestEpisodeModeFacts({
-                executionProvenance: visualProvenance,
-                identity: { policyId: "smart-direct" },
-                status: "completed",
-                scenarioFamily: "visual-exploration",
-                policyCohort: null,
-                playerDebrief: {
-                    schema: "autodev-playtest-player-debrief-v1",
-                    status: "absent",
-                    reason: "legacy-no-report"
-                },
-                frames: []
-            }),
-        /cannot claim an unobserved engine scenario family/u
+        () => assertPlaytestExecutionProvenance({ ...visualProvenance, source: { ...visualProvenance.source, targetId: null } }),
+        /invalid|approved browser target/u
     );
-    assert.doesNotThrow(() =>
-        assertPlaytestEpisodeModeFacts({
-            executionProvenance: visualProvenance,
-            identity: { policyId: "smart-direct" },
-            status: "completed",
-            scenarioFamily: null,
-            policyCohort: "validated-first-time",
-            playerDebrief: {
-                schema: "autodev-playtest-player-debrief-v1",
-                status: "absent",
-                reason: "legacy-no-report"
-            },
-            frames: []
-        })
-    );
+    assert.throws(() => assertPlaytestExecutionProvenance({ ...visualProvenance, observationSource: "engine-adapter" }), /unsupported value/u);
+    assert.throws(() => assertPlaytestExecutionProvenance({ ...visualProvenance, mode: "adapter-accelerated" }), /unsupported value/u);
 });
 
-test("adapter episodes still require scenario family and a validated cohort", () => {
+test("visual episode mode facts validate the player debrief against the episode", () => {
     assert.doesNotThrow(() =>
         assertPlaytestEpisodeModeFacts({
-            executionProvenance: adapterProvenance,
-            identity: { policyId: "random" },
+            executionProvenance: visualProvenance,
+            identity: { policyId: "smart-direct" },
             status: "completed",
-            scenarioFamily: "tutorial",
-            policyCohort: "exploratory",
             playerDebrief: {
                 schema: "autodev-playtest-player-debrief-v1",
-                status: "not-applicable",
-                reason: "non-reflective-policy"
+                status: "absent",
+                reason: "legacy-no-report"
             },
             frames: []
         })
-    );
-    assert.throws(
-        () =>
-            assertPlaytestEpisodeModeFacts({
-                executionProvenance: adapterProvenance,
-                identity: { policyId: "random" },
-                status: "completed",
-                scenarioFamily: null,
-                policyCohort: "exploratory",
-                playerDebrief: {
-                    schema: "autodev-playtest-player-debrief-v1",
-                    status: "not-applicable",
-                    reason: "non-reflective-policy"
-                },
-                frames: []
-            }),
-        /require their declared scenario family and player cohort/u
     );
 });

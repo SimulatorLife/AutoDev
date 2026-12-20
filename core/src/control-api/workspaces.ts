@@ -1,12 +1,6 @@
 import { z } from "zod";
 
 import { hasControlCharacters, isBoundedText } from "../shared/text-guards.ts";
-import { workspacePlaytestLimitsSchema } from "../workspaces/playtesting.ts";
-import {
-    assertWorkspacePlaytestApproval,
-    isWorkspacePlaytestImageDigest,
-    WORKSPACE_PLAYTEST_APPROVAL_SCHEMA
-} from "../workspaces/playtesting-contract.ts";
 import { workspaceVisualPlaytestLimitsSchema, workspaceVisualPlaytestProgressPolicySchema } from "../workspaces/visual-playtesting.ts";
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
@@ -22,7 +16,6 @@ import {
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
     CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID
 } from "./workspace-constants.ts";
@@ -224,76 +217,6 @@ function boundedApprovalText(maximum: number) {
         .trim();
 }
 
-const workspacePlaytestApprovalCommandSchema = z.array(boundedApprovalText(4096)).min(1).max(128).readonly();
-
-const workspacePlaytestApprovalNameListSchema = z
-    .array(boundedApprovalText(4096))
-    .min(1)
-    .max(128)
-    .refine((values) => new Set(values).size === values.length, { error: "Values must be unique." })
-    .readonly();
-
-export const workspacePlaytestApprovalGetInputSchema = z.strictObject({
-    workspaceId: workspaceOperationIdSchema
-});
-
-export const workspacePlaytestApprovalApproveInputSchema = z
-    .strictObject({
-        workspaceId: workspaceOperationIdSchema,
-        expectedRevision: jsonNullInput(nullableWorkspaceOperationRevisionSchema),
-        checkoutRoot: boundedApprovalText(256),
-        adapterImageDigest: boundedApprovalText(256).refine(isWorkspacePlaytestImageDigest, {
-            error: "The adapter image must be pinned by SHA-256 digest."
-        }),
-        workingDirectory: boundedApprovalText(256),
-        adapterCommand: workspacePlaytestApprovalCommandSchema,
-        allowedScenarios: workspacePlaytestApprovalNameListSchema,
-        allowedPolicies: workspacePlaytestApprovalNameListSchema,
-        limits: jsonDocumentInput(workspacePlaytestLimitsSchema).describe("JSON document describing the approved playtest limits."),
-        retentionDays: z.number().refine((days) => Number.isSafeInteger(days) && days >= 1 && days <= 3650, {
-            error: "Approval retentionDays is out of range."
-        }),
-        issueReporting: z.enum(["disabled", "review"]),
-        humanStudyAllowed: z.boolean()
-    })
-    .superRefine((input, context) => {
-        try {
-            assertWorkspacePlaytestApproval({
-                schema: WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
-                workspaceId: input.workspaceId,
-                revision: 1,
-                approvalId: SCHEMA_VALIDATION_MARKER,
-                checkoutRoot: input.checkoutRoot,
-                adapterImageDigest: input.adapterImageDigest,
-                workingDirectory: input.workingDirectory,
-                adapterCommand: input.adapterCommand,
-                allowedScenarios: input.allowedScenarios,
-                allowedPolicies: input.allowedPolicies,
-                limits: input.limits,
-                retentionDays: input.retentionDays,
-                issueReporting: input.issueReporting,
-                humanStudyAllowed: input.humanStudyAllowed,
-                approvedAt: "2000-01-01T00:00:00.000Z",
-                approvedBy: SCHEMA_VALIDATION_MARKER,
-                revokedAt: null,
-                revokedBy: null,
-                revocationReason: null
-            });
-        } catch (error) {
-            context.addIssue({
-                code: "custom",
-                message: error instanceof Error ? error.message : "Workspace playtest approval is invalid."
-            });
-        }
-    });
-
-export const workspacePlaytestApprovalRevokeInputSchema = z.strictObject({
-    workspaceId: workspaceOperationIdSchema,
-    expectedRevision: workspaceOperationRevisionSchema,
-    approvalId: boundedApprovalText(256),
-    reason: boundedApprovalText(1024)
-});
-
 export const workspaceVisualPlaytestTargetsListInputSchema = z.strictObject({
     workspaceId: workspaceOperationIdSchema
 });
@@ -406,40 +329,6 @@ export const controlApiWorkspacePatchResponseSchema = z
     })
     .readonly();
 
-const workspacePlaytestApprovalSchema = z
-    .strictObject({
-        schema: z.literal(WORKSPACE_PLAYTEST_APPROVAL_SCHEMA),
-        workspaceId: workspaceOperationIdSchema,
-        revision: workspaceOperationRevisionSchema,
-        approvalId: z.string(),
-        checkoutRoot: z.string(),
-        adapterImageDigest: z.string(),
-        workingDirectory: z.string(),
-        adapterCommand: z.array(z.string()).readonly(),
-        allowedScenarios: z.array(z.string()).readonly(),
-        allowedPolicies: z.array(z.string()).readonly(),
-        limits: workspacePlaytestLimitsSchema,
-        retentionDays: z.number(),
-        issueReporting: z.enum(["disabled", "review"]),
-        humanStudyAllowed: z.boolean(),
-        approvedAt: z.string(),
-        approvedBy: z.string(),
-        revokedAt: z.string().nullable(),
-        revokedBy: z.string().nullable(),
-        revocationReason: z.string().nullable()
-    })
-    .superRefine((value, context) => {
-        try {
-            assertWorkspacePlaytestApproval(value);
-        } catch (error) {
-            context.addIssue({
-                code: "custom",
-                message: error instanceof Error ? error.message : "Workspace playtest approval is invalid."
-            });
-        }
-    })
-    .readonly();
-
 const workspaceVisualPlaytestTargetApprovalSchema = z
     .strictObject({
         schema: z.literal(WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA),
@@ -475,16 +364,6 @@ const workspaceVisualPlaytestTargetApprovalSchema = z
     })
     .readonly();
 
-export const controlApiWorkspacePlaytestApprovalResponseSchema = z
-    .strictObject({
-        schema: z.literal(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID),
-        workspaceId: z.string(),
-        workspaceEnabled: z.boolean(),
-        approval: workspacePlaytestApprovalSchema.nullable()
-    })
-    .readonly()
-    .refine((value) => value.approval === null || value.approval.workspaceId === value.workspaceId);
-
 export const controlApiWorkspaceVisualPlaytestTargetsResponseSchema = z
     .strictObject({
         schema: z.literal(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID),
@@ -495,9 +374,6 @@ export const controlApiWorkspaceVisualPlaytestTargetsResponseSchema = z
     .readonly()
     .refine((value) => value.targets.every((target) => target.workspaceId === value.workspaceId));
 
-export type WorkspacePlaytestApprovalGetInput = z.input<typeof workspacePlaytestApprovalGetInputSchema>;
-export type WorkspacePlaytestApprovalApproveInput = z.input<typeof workspacePlaytestApprovalApproveInputSchema>;
-export type WorkspacePlaytestApprovalRevokeInput = z.input<typeof workspacePlaytestApprovalRevokeInputSchema>;
 export type WorkspaceVisualPlaytestTargetsListInput = z.input<typeof workspaceVisualPlaytestTargetsListInputSchema>;
 export type WorkspaceVisualPlaytestTargetApproveInput = z.input<typeof workspaceVisualPlaytestTargetApproveInputSchema>;
 export type WorkspaceVisualPlaytestTargetRevokeInput = z.input<typeof workspaceVisualPlaytestTargetRevokeInputSchema>;
@@ -506,5 +382,4 @@ export type ControlApiWorkspaceRecord = z.infer<typeof controlApiWorkspaceRecord
 export type ControlApiWorkspacesResponse = z.infer<typeof controlApiWorkspacesResponseSchema>;
 export type WorkspaceCatalogUpdateInput = z.infer<typeof workspaceCatalogUpdateInputSchema>;
 export type ControlApiWorkspacePatchResponse = z.infer<typeof controlApiWorkspacePatchResponseSchema>;
-export type ControlApiWorkspacePlaytestApprovalResponse = z.infer<typeof controlApiWorkspacePlaytestApprovalResponseSchema>;
 export type ControlApiWorkspaceVisualPlaytestTargetsResponse = z.infer<typeof controlApiWorkspaceVisualPlaytestTargetsResponseSchema>;
