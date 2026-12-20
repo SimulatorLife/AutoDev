@@ -454,10 +454,15 @@ export class RouterIngressSupervisor {
         entry: string,
         {
             expectedReleaseName,
-            isRollback = false
+            isRollback = false,
+            isReplacement = false
         }: {
             expectedReleaseName?: string;
             isRollback?: boolean;
+            /**
+            A same-release successor: the generation it displaces is not a rollback target.
+            */
+            isReplacement?: boolean;
         } = {}
     ): Promise<ActivationResult> {
         this.lifetime.signal.throwIfAborted();
@@ -492,7 +497,7 @@ export class RouterIngressSupervisor {
             try {
                 previous = await this.ingress.activateGeneration(endpoint, (previousId) => {
                     this.lifetime.signal.throwIfAborted();
-                    rollbackId = previousId ?? (isRollback ? null : this.rollbackGenerationId);
+                    rollbackId = isReplacement ? this.rollbackGenerationId : (previousId ?? (isRollback ? null : this.rollbackGenerationId));
                     this.persistGenerationsState({
                         required: true,
                         cutover: { selected, previousId, rollbackId }
@@ -812,14 +817,47 @@ export class RouterIngressSupervisor {
                 phase: "generation_worker_unhealthy",
                 generationId: activeId
             });
-            writeErrorLine(`Router worker generation ${activeId} failed ${HEALTH_CHECK_FAILURE_THRESHOLD} consecutive readiness checks; recycling.`);
-            this.workers.delete(activeId);
-            this.cleanupGenerationResources(activeId);
-            this.ingress.failGeneration(activeId);
-            await this.stopWorker(worker, Math.min(this.shutdownTimeoutMs, ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS));
-            void this.restart(activeId, 0);
+            writeErrorLine(
+                `Router worker generation ${activeId} failed ${HEALTH_CHECK_FAILURE_THRESHOLD} consecutive readiness checks; replacing it and draining its in-flight work.`
+            );
+            await this.replaceUnhealthyWorker(activeId);
         } finally {
             this.isHealthProbeInFlight = false;
+        }
+    }
+
+    /**
+  A worker that misses readiness is unresponsive, not gone: its process
+  still owns delegated executions, pinned coordinator sessions and admitted
+  requests, which resume when its event loop does. A successor from the same
+  release takes new traffic, and the unresponsive generation retires through
+  the ordinary drain, which holds it while its executions run. A worker that
+  really exits is handled by superviseWorker; one that never recovers is
+  stopped at the drain's execution ceiling. When the successor cannot start,
+  the current worker keeps serving and the next failed checks try again.
+  */
+    private async replaceUnhealthyWorker(unhealthyId: string): Promise<void> {
+        const release = this.releases.get(unhealthyId);
+        if (release === undefined) return;
+        try {
+            await this.serialized(async () => {
+                // An operator activation or rollback while this check ran wins.
+                if (this.ingress.getStatus().activeGenerationId !== unhealthyId) return;
+                const id = this.restartGenerationId(unhealthyId);
+                await this.activateNow(id, release.entry, {
+                    expectedReleaseName: release.name,
+                    isReplacement: true
+                });
+                this.ingress.report({
+                    phase: "generation_restarted",
+                    generationId: id,
+                    sourceGenerationId: unhealthyId
+                });
+            });
+        } catch (error) {
+            if (this.lifetime.signal.aborted) return;
+            this.recordActivationFailure(unhealthyId, release.name, error);
+            writeErrorLine(`Router replacement for unresponsive generation ${unhealthyId} failed: ${String(error)}`);
         }
     }
 

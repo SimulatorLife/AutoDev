@@ -17,6 +17,8 @@ import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
 import { GENERATION_RETENTION_MS, materializeRuntimeSourceGeneration } from "../src/platform/runtime-source-generation.ts";
 import { configuredControlApiListener } from "../src/router/control-plane-config.ts";
+import { RouterIngress, type RouterIngressEvent } from "../src/router/ingress.ts";
+import { RouterIngressSupervisor } from "../src/router/ingress-control.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
@@ -53,8 +55,9 @@ setTelemetryExporter(new InMemorySpanExporter());
 
 /**
 A worker fixture: answers readiness, echoes its generation, streams on
-/stream, exits with code 3 on /crash, reports one running delegated
-execution on /hold until /settle is called, and records SIGTERM beside itself.
+/stream, exits with code 3 on /crash, blocks its event loop for three
+seconds on /stall, reports one running delegated execution on /hold until
+/settle is called, and records SIGTERM beside itself.
 */
 function workerSource(options: { exitAfterReadiness?: boolean; startupDelayMs?: number } = {}): string {
     return [
@@ -83,6 +86,7 @@ function workerSource(options: { exitAfterReadiness?: boolean; startupDelayMs?: 
         "    return;",
         "  }",
         '  if (req.url === "/crash") { process.exit(3); }',
+        '  if (req.url === "/stall") { const end = Date.now() + 3000; while (Date.now() < end); res.end(id); return; }',
         '  if (req.url === "/stream") {',
         '    res.writeHead(200, { "content-type": "text/event-stream" });',
         String.raw`    res.write("data: " + id + "-first\n\n");`,
@@ -430,6 +434,78 @@ test("a worker's running delegated executions hold its retirement until they set
     const settled = await fetch(`http://127.0.0.1:${heldWorkerPort}/settle`);
     assert.equal(await settled.text(), String(heldWorkerPort));
     await waitForWorkerRetirement(socket, "generation-a");
+});
+
+test("an unresponsive worker is replaced and drained, not killed with its delegated executions", { timeout: 20_000 }, async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-stall-"));
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const entry = publishRouterWorker(releases, workerSource());
+    const socket = path.join(directory, "control.sock");
+    await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({
+        readinessTimeoutMs: 100,
+        retirementDrainTimeoutMs: 300,
+        onEvent: (event) => {
+            events.push(event);
+        }
+    });
+    const supervisor = new RouterIngressSupervisor({
+        ingress,
+        controlSocket: socket,
+        releasesDirectory: releases,
+        workerHealthCheckIntervalMs: 100,
+        workerShutdownTimeoutMs: 1000
+    });
+    await supervisor.listen();
+    await ingress.listen(0, "127.0.0.1");
+    await supervisor.startInitialWorker(null);
+    t.after(async () => {
+        try {
+            ingress.server.closeAllConnections();
+            await new Promise<void>((resolve) => ingress.server.close(() => resolve()));
+            await supervisor.close();
+        } finally {
+            await removeTestDirectory(directory);
+        }
+    });
+    const address = ingress.server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = "http://127.0.0.1:" + address.port;
+    const activated = await controlRequest(socket, "POST", "/v1/generations", TOKEN, { id: "generation-a", entry });
+    assert.equal(activated.status, 200);
+    const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
+    // A coordinator's session stays pinned to the worker that runs its delegates.
+    const coordinator = { "session-id": "coordinator-watching-its-delegate" };
+    assert.equal(await (await fetch(base, { headers: coordinator })).text(), "generation-a");
+
+    const stalled = fetch(base + "/stall");
+    const replaced = await waitForStatus(socket, (status) => status.activeGenerationId === "generation-a.restart-1");
+    assert.deepEqual(
+        (replaced.generations as Array<Record<string, unknown>>).find((generation) => generation.id === "generation-a"),
+        { id: "generation-a", state: "retiring", inFlight: 1, activeExecutions: 1 }
+    );
+    assert.equal(replaced.rollbackGenerationId, null, "a same-release replacement is not a rollback target");
+    assert.equal(await (await stalled).text(), "generation-a", "the request admitted before the stall completes on its worker");
+    assert.equal(await (await fetch(base)).text(), "generation-a.restart-1");
+    assert.equal(await (await fetch(base, { headers: coordinator })).text(), "generation-a", "the pinned coordinator keeps its worker");
+    await assert.rejects(readFile(path.join(releases, "generation-a.sigterm"), "utf8"));
+
+    const settled = await fetch(`http://127.0.0.1:${heldWorkerPort}/settle`);
+    assert.equal(await settled.text(), String(heldWorkerPort));
+    await waitForWorkerRetirement(socket, "generation-a");
+    assert.ok(events.some((event) => event.phase === "generation_worker_unhealthy" && event.generationId === "generation-a"));
+    assert.ok(
+        events.some(
+            (event) =>
+                event.phase === "generation_restarted" &&
+                event.generationId === "generation-a.restart-1" &&
+                "sourceGenerationId" in event &&
+                event.sourceGenerationId === "generation-a"
+        )
+    );
+    assert.ok(events.every((event) => event.phase !== "generation_worker_exited"));
 });
 
 test("activation and rollback reject changed releases and preserve the active worker", async (t) => {
