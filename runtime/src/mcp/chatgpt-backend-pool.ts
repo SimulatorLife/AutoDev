@@ -3471,13 +3471,30 @@ const GOAL_CONTROL_CONTEXT_TOOLS = new Set(["get_goal", GOAL_CONTINUE_TOOL, GOAL
 type AdmittedScope = Extract<ScopeResolution, { message: JsonRecord }>;
 
 /**
+`message` without the caller's session grant and attribution context: the
+catalogue backend serves every scope, and no grant is forwarded to a backend.
+*/
+function withoutAdmissionMeta(message: JsonRecord): JsonRecord {
+    const parameters = isRecord(message.params) ? message.params : null;
+    const meta = parameters && isRecord(parameters._meta) ? parameters._meta : null;
+    if (!meta || (!Object.hasOwn(meta, SESSION_GRANT_META_KEY) && !Object.hasOwn(meta, MCP_ATTRIBUTION_CONTEXT_META_KEY))) return message;
+    const { [SESSION_GRANT_META_KEY]: _grant, [MCP_ATTRIBUTION_CONTEXT_META_KEY]: _attribution, ...forwarded } = meta;
+    return { ...message, params: { ...parameters, _meta: forwarded } };
+}
+
+/**
 A server whose tool calls and MCP task requests each run in a backend of
 their own scope -- one ChatGPT conversation (the XACPX delegation
 coordinator), or one admitted workspace (and, for delegation, session).
 Discovery -- `initialize`, `tools/list` and the logical sessions that carry
-them -- is answered by one catalogue backend. Scoped backends start lazily and
-are reaped like any pooled backend; scopes beyond the retention bound evict
-the least recently used idle one.
+them -- is answered by one catalogue backend, except where the tools
+themselves depend on the admitted workspace: Commands lists the workspace's
+own profile, approved scripts and scoped commands, so a `tools/list` that
+carries an admission is answered by that scope's backend. Only an unscoped
+listing (a client launched before any workspace is bound) falls back to the
+catalogue. Scoped backends start lazily and are reaped like any pooled
+backend; scopes beyond the retention bound evict the least recently used
+idle one.
 */
 class ScopedController {
     private readonly options: ChatgptBackendPoolOptions;
@@ -3489,6 +3506,7 @@ class ScopedController {
     private readonly allowUnscopedSessionCancellation: boolean;
     private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
     private readonly sharedSessions: SessionResolver | undefined;
+    private readonly isDiscoveryScoped: boolean;
     readonly name: string;
 
     constructor(
@@ -3525,6 +3543,34 @@ class ScopedController {
                   : catalogueSpec;
         this.catalogue = new PooledBackendController(name, discoverySpec, options, catalogueDiscovery, sharedSessions);
         this.sharedSessions = sharedSessions;
+        this.isDiscoveryScoped = catalogueSpec.kind === "stdio" && catalogueSpec.server === MCP_SERVER_COMMANDS;
+    }
+
+    /**
+  List the tools of the scope a `tools/list` resolves to. A listing with no
+  scope yet -- a local client launched before any workspace is bound, or a
+  ChatGPT conversation that has not selected one -- is the catalogue's; a
+  local grant that is refused is refused, never answered with another
+  workspace's tools.
+  */
+    private listScopedTools(message: JsonRecord, sessionId: string | null, signal: AbortSignal | undefined): Promise<JsonRecord | null> {
+        const parameters = isRecord(message.params) ? message.params : {};
+        const meta = isRecord(parameters._meta) ? parameters._meta : {};
+        const isLocallyAdmitted = Object.hasOwn(meta, SESSION_GRANT_META_KEY);
+        const rawId = message.id;
+        const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
+        const resolved = this.resolve(message);
+        if (typeof resolved === "string" || "refusal" in resolved) {
+            if (!isLocallyAdmitted || !this.name.startsWith("local."))
+                return this.catalogue.handleRequest(withoutAdmissionMeta(message), sessionId, signal);
+            return Promise.resolve(id === null ? null : errorResponse(id, typeof resolved === "string" ? resolved : resolved.refusal));
+        }
+        const controller = this.scope(resolved.key, resolved.spec);
+        if (!controller)
+            return Promise.resolve(
+                id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`)
+            );
+        return controller.handleRequest(resolved.message, sessionId, signal);
     }
 
     private scope(key: string, spec: () => PooledBackendSpec): PooledBackendController | null {
@@ -3794,8 +3840,9 @@ class ScopedController {
             await this.handleCancelledRequest(message, sessionId, signal, isSettlementProbe);
             return null;
         }
+        if (method === TOOLS_LIST_METHOD && this.isDiscoveryScoped) return this.listScopedTools(message, sessionId, signal);
         if (typeof method !== "string" || (method !== TOOL_CALL_METHOD && !method.startsWith("tasks/")))
-            return this.catalogue.handleRequest(message, sessionId, signal);
+            return this.catalogue.handleRequest(withoutAdmissionMeta(message), sessionId, signal);
         const rawId = message.id;
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
         if (signal?.aborted) return id === null ? null : errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);

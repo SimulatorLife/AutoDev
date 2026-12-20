@@ -198,7 +198,10 @@ class WorkspaceAdmissionError extends Error {}
 
 function isScopedMessage(message: JSONRPCMessage): boolean {
     if (!("method" in message)) return false;
-    const scopedRequest = "id" in message && (message.method === "tools/call" || message.method.startsWith("tasks/"));
+    // A tool listing is scoped too: a server's tools may depend on the
+    // admitted workspace (Commands lists that workspace's own profile).
+    const scopedRequest =
+        "id" in message && (message.method === "tools/call" || message.method === "tools/list" || message.method.startsWith("tasks/"));
     return scopedRequest || message.method === CANCELLED_NOTIFICATION_METHOD;
 }
 
@@ -217,8 +220,9 @@ function parseRootWorkspacePaths(result: unknown): string[] {
 }
 
 /**
-Attach the grant to tool calls, task requests and cancellation notifications
-so the gateway resolves the same scope for execution and cancellation.
+Attach the grant to tool listings, tool calls, task requests and
+cancellation notifications so the gateway resolves the same scope for
+discovery, execution and cancellation.
 */
 export function withGrant(message: JSONRPCMessage, grant: string, attributionContext?: string): JSONRPCMessage {
     if (!isScopedMessage(message) || !("method" in message)) {
@@ -405,7 +409,9 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     const resolveMessageGrant = (message: JSONRPCMessage): Promise<string | null> | string | null => {
         if (!isScopedMessage(message)) return null;
         if (fixedGrant) return fixedGrant();
-        if ("method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
+        // Discovery and cancellation use a workspace already bound, and never
+        // admit one: before a workspace is bound, a listing is the catalogue's.
+        if ("method" in message && (message.method === CANCELLED_NOTIFICATION_METHOD || message.method === "tools/list")) {
             return rootsGrant ? rootsGrant.grant() : null;
         }
         if (canQueryRoots) {

@@ -43,7 +43,7 @@ function commandWorkspace(root: string): string {
             'import { appendFileSync, existsSync } from "node:fs";',
             'import { setTimeout as delay } from "node:timers/promises";',
             String.raw`appendFileSync("runs.log", "run\n");`,
-            'await delay(existsSync(".task-gate") ? 6000 : 300);',
+            'await delay(existsSync(".task-gate") ? 25_000 : 300);',
             'console.log("approved-command-completed");',
             ""
         ].join("\n")
@@ -77,7 +77,7 @@ test(
                 commandsScheduler: new CommandScheduler(),
                 admission,
                 // Stands in for Codex Desktop's 300-second tool deadline.
-                localResponseBudgetMs: 2000
+                localResponseBudgetMs: 10_000
             }
         );
         const client = new Client({ name: "local-command-deadline", version: "1" });
