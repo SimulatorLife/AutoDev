@@ -39,7 +39,8 @@ test("script entries are normalized with their effective defaults", () => {
         executionClass: "workspace_mutation",
         hostWriteRoots: [],
         postSettle: null,
-        timeoutMs: null
+        timeoutMs: null,
+        scope: null
     });
     assert.deepEqual(parsed.commands?.scripts["install:autodev"]?.hostWriteRoots, [".autodev", ".codex"]);
 });
@@ -81,6 +82,27 @@ test("only exactly approved entries are exposed; any difference is pending appro
     const widened = config({ "install:autodev": { ...install, hostWriteRoots: [".autodev", ".codex", ".ssh"] } }).commands;
     assert.deepEqual(approvedWorkspaceScripts(widened, approval), {});
     assert.deepEqual(approvedWorkspaceScripts(declared, null), {});
+});
+
+test("a script's scope survives approval round-trip, and a changed scope is pending approval", () => {
+    const scoped = {
+        description: "Unit tests",
+        executionClass: "validation",
+        scope: { command: "test", testNamePatternOption: "--test-name-pattern=" }
+    };
+    const declared = config({ "test:unit": scoped }).commands;
+    assert.deepEqual(declared?.scripts["test:unit"]?.scope, { command: "test", testNamePatternOption: "--test-name-pattern=" });
+    const approval = parseWorkspaceCommandScriptsApproval(
+        serializeWorkspaceCommandScriptsApproval({
+            schema: WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA,
+            workspaceId: "owner/repo",
+            scripts: { "test:unit": declared!.scripts["test:unit"]! },
+            approvedAt: "2026-12-19T00:00:00.000Z"
+        })
+    );
+    assert.deepEqual(Object.keys(approvedWorkspaceScripts(declared, approval)), ["test:unit"]);
+    const unfiltered = config({ "test:unit": { ...scoped, scope: { command: "test" } } }).commands;
+    assert.deepEqual(approvedWorkspaceScripts(unfiltered, approval), {});
 });
 
 function playtestSection(): Record<string, unknown> {

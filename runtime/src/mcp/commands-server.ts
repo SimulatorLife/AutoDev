@@ -265,6 +265,17 @@ export interface CommandsServerGrant {
   */
     readonly currentScripts?: () => ReadonlyMap<string, CommandDefinition>;
     /**
+  The canonical commands the workspace's approved scoped scripts widen with
+  selectors, resolved when the scope was admitted.
+  */
+    readonly scopedCommands?: ReadonlyMap<string, CommandDefinition>;
+    /**
+  Re-resolve the scoped commands at call time. A scoped call whose script's
+  declaration or approval changed since admission is refused; an unscoped
+  call still runs the profile's command.
+  */
+    readonly currentScopedCommands?: () => ReadonlyMap<string, CommandDefinition>;
+    /**
   Start a `host_install` command's post-settle action after its successful
   result is recorded. Returns whether the action could be started.
   */
@@ -341,13 +352,26 @@ The command ids one role may run, and the definitions behind them.
 
 `run_script` is not among them: its catalogue entry is only the runner the
 workspace's approved scripts are built from ({@link effectiveScriptRunner}).
+A command an approved scoped script widens is its scoped definition.
 */
 export function effectiveCommands(
-    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
+    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue" | "scopedCommands">
 ): Map<string, CommandDefinition> {
     const effective = grantedProfileCommands(grant);
     effective.delete(RUN_SCRIPT_COMMAND_ID);
+    for (const [commandId, definition] of grant.scopedCommands ?? []) {
+        if (effective.has(commandId)) effective.set(commandId, definition);
+    }
     return effective;
+}
+
+/**
+The profile's script runner, whichever role holds `run_script`: a scoped
+command runs through it as the canonical command the role already holds.
+*/
+export function profileScriptRunner(grant: Pick<CommandsServerGrant, "commandProfile" | "catalogue">): CommandDefinition | undefined {
+    const commands = resolveProfileCommands(grant.catalogue, grant.commandProfile);
+    return Object.hasOwn(commands, RUN_SCRIPT_COMMAND_ID) ? commands[RUN_SCRIPT_COMMAND_ID] : undefined;
 }
 
 /**
@@ -879,9 +903,22 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         );
         commandIds.push(commandId);
     };
+    const profileCommands = grantedProfileCommands(grant);
     for (const [commandId, definition] of effective) {
         if (!isLaunchable(definition)) continue;
-        registerCommandTool(commandId, definition, definition.executionClass === "dependency_install", () => definition);
+        const unscoped = profileCommands.get(commandId);
+        const select =
+            grant.scopedCommands?.has(commandId) && grant.currentScopedCommands && unscoped
+                ? (arguments_: Record<string, unknown>) => {
+                      const current = grant.currentScopedCommands?.().get(commandId);
+                      if (current && isSameScriptDefinition(current, definition)) return definition;
+                      if (Object.keys(definition.parameters).some((name) => arguments_[name] !== undefined) || arguments_.paths !== undefined) {
+                          throw new Error("The script that scopes this command changed since this session was admitted; it is pending approval.");
+                      }
+                      return unscoped;
+                  }
+                : () => definition;
+        registerCommandTool(commandId, definition, definition.executionClass === "dependency_install", select);
     }
     const runner = effectiveScriptRunner(grant);
     const scripts = new Map((grant.scripts ?? new Map<string, CommandDefinition>()).entries().filter(([, definition]) => isLaunchable(definition)));

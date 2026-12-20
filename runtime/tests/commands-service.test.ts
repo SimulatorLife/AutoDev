@@ -64,6 +64,8 @@ function scopeFixture(root: string): ResolvedCommandsScope {
         taskDirectory,
         scripts: new Map(),
         currentScripts: () => new Map(),
+        scopedCommands: new Map(),
+        currentScopedCommands: () => new Map(),
         startPostSettle: () => {
             throw new Error("No post-settle action is configured in this fixture.");
         }

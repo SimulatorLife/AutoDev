@@ -9,10 +9,20 @@ own fully validated command definition: the runner's argv with the script's
 fixed arguments appended, and the script's own execution class, timeout and,
 for `host_install`, host write roots and post-settle action. The model only
 ever picks a script by name.
+
+A script whose entry declares a `scope` also gives one canonical command --
+`test`, `lint`, `lint_fix`, `format_check` or `format_fix` -- the shared
+`paths` selector (and, for `test`, `testNamePattern`) in a profile whose
+command has no selectors of its own. A scoped call runs that script with the
+selected files as trailing `./`-relative arguments; an unscoped call runs the
+profile's command unchanged. The scoped form keeps the canonical command's
+execution class, so the role that holds the command may scope it whether or
+not it holds `run_script`.
 */
 import {
     approvedWorkspaceScripts,
     type WorkspaceCommandScriptsApproval,
+    type WorkspaceScriptScope,
     type WorkspaceConfig,
     type WorkspaceScriptEntry
 } from "@simulatorlife/autodev-core";
@@ -22,6 +32,7 @@ import { type CommandDefinition, parseCommandDefinition } from "./commands-catal
 
 export const RUN_SCRIPT_COMMAND_ID = "run_script";
 const SCRIPT_PARAMETER = "script";
+export const TEST_NAME_PATTERN_PARAMETER = "testNamePattern";
 
 /**
 The runner's `script` option, which every script definition narrows to one
@@ -115,6 +126,93 @@ export function workspaceScriptCommands(
         }
     }
     return definitions;
+}
+
+/**
+The canonical command `definition` as an approved scoped script widens it, or
+null when the two cannot form one command: the profile already scopes the
+command, the runner launches another executable, or the script's class is
+not the command's.
+*/
+export function scopedCommandDefinition(
+    definition: CommandDefinition,
+    runner: CommandDefinition,
+    name: string,
+    entry: WorkspaceScriptEntry & { readonly scope: WorkspaceScriptScope }
+): CommandDefinition | null {
+    const hasOwnScope = definition.selectors !== undefined || Object.keys(definition.parameters).length > 0;
+    if (hasOwnScope || runner.executable !== definition.executable || entry.executionClass !== definition.executionClass) return null;
+    if (!runnerScriptParameter(runner)) return null;
+    const pattern = entry.scope.testNamePatternOption;
+    const runnerArguments = runner.args.map((argument) => (argument === `{${SCRIPT_PARAMETER}}` ? name : argument));
+    if (runnerArguments.some((argument) => typeof argument !== "string" || argument.includes("{"))) return null;
+    try {
+        return parseCommandDefinition({
+            ...definition,
+            description:
+                `${definition.description} Pass paths${pattern === null ? "" : " or testNamePattern"} to run the workspace's approved "${name}" script on just those files.`.slice(
+                    0,
+                    500
+                ),
+            args: [
+                {
+                    when: pattern === null ? ["paths"] : ["paths", TEST_NAME_PATTERN_PARAMETER],
+                    args: [
+                        ...runnerArguments,
+                        ...entry.args,
+                        { each: "paths", prefix: "./" },
+                        ...(pattern === null ? [] : [{ each: TEST_NAME_PATTERN_PARAMETER, prefix: pattern }])
+                    ],
+                    otherwise: definition.args
+                }
+            ],
+            selectors: {
+                paths: {
+                    description: "Workspace-relative files or directories to run on.",
+                    kinds: ["file", "directory"],
+                    mustExist: true
+                }
+            },
+            ...(pattern !== null && {
+                parameters: {
+                    [TEST_NAME_PATTERN_PARAMETER]: {
+                        type: "string",
+                        optional: true,
+                        description: "Run only tests whose names match this pattern.",
+                        minLength: 1,
+                        maxLength: 200,
+                        pattern: "^[^\\u0000-\\u001F\\u007F]+$",
+                        forbidLeadingDash: true
+                    }
+                }
+            })
+        });
+    } catch {
+        return null;
+    }
+}
+
+/**
+The canonical commands the workspace's approved scoped scripts widen, keyed
+by command id. `commands` are the role's granted canonical commands and
+`runner` the profile's script runner, whoever holds it.
+*/
+export function workspaceScopedCommands(
+    commands: ReadonlyMap<string, CommandDefinition>,
+    runner: CommandDefinition | undefined,
+    workspace: string,
+    workspaceId: string | null,
+    sources: WorkspaceScriptSources
+): ReadonlyMap<string, CommandDefinition> {
+    const scoped = new Map<string, CommandDefinition>();
+    if (!runner || !workspaceId) return scoped;
+    const approved = approvedWorkspaceScripts(sources.readConfig(workspace)?.commands ?? null, sources.readApproval(workspaceId));
+    for (const [name, entry] of Object.entries(approved)) {
+        const definition = entry.scope ? commands.get(entry.scope.command) : undefined;
+        const widened = definition && entry.scope ? scopedCommandDefinition(definition, runner, name, { ...entry, scope: entry.scope }) : null;
+        if (widened) scoped.set(entry.scope!.command, widened);
+    }
+    return scoped;
 }
 
 /**

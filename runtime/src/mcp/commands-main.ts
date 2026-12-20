@@ -47,7 +47,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { defaultWorkspaceScriptSources, workspaceScriptCommands } from "./command-scripts.ts";
+import { defaultWorkspaceScriptSources, workspaceScopedCommands, workspaceScriptCommands } from "./command-scripts.ts";
 import type { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
     type CommandCatalogue,
@@ -59,7 +59,13 @@ import {
 import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
 import { parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
-import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, effectiveScriptRunner } from "./commands-server.ts";
+import {
+    type CommandWorkspaceLease,
+    createCommandsMcpServer,
+    effectiveCommands,
+    effectiveScriptRunner,
+    profileScriptRunner
+} from "./commands-server.ts";
 import { GITHUB_MCP_TOKEN_SECRET } from "./launcher.ts";
 import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
 
@@ -1318,6 +1324,15 @@ export interface ResolvedCommandsScope {
   */
     readonly currentScripts: () => ReadonlyMap<string, CommandDefinition>;
     /**
+  The canonical commands the workspace's approved scoped scripts widen,
+  resolved at admission.
+  */
+    readonly scopedCommands: ReadonlyMap<string, CommandDefinition>;
+    /**
+  Re-resolve the scoped commands from the workspace and the approval store.
+  */
+    readonly currentScopedCommands: () => ReadonlyMap<string, CommandDefinition>;
+    /**
   Start a successful host install's post-settle action, detached.
   */
     readonly startPostSettle: (action: NonNullable<CommandDefinition["postSettle"]>) => PostSettleStatus;
@@ -1332,7 +1347,10 @@ from the workspace, and nothing is taken from the MCP request.
 */
 export function resolveCommandRecoveryScope(
     options: CommandsServerOptions
-): Omit<ResolvedCommandsScope, "workspaceId" | "commandProfile" | "scope" | "scripts" | "currentScripts" | "startPostSettle"> {
+): Omit<
+    ResolvedCommandsScope,
+    "workspaceId" | "commandProfile" | "scope" | "scripts" | "currentScripts" | "scopedCommands" | "currentScopedCommands" | "startPostSettle"
+> {
     const environment = options.env ?? process.env;
     const home = options.home ?? (environment.HOME?.trim() || homedir());
     const role = (commandsArgumentValue(options.args, "--role") ?? environment[COMMANDS_ROLE_ENV] ?? "").trim().toLowerCase();
@@ -1395,13 +1413,18 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         options.moduleDirectory,
         explicitProfile
     );
-    const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
+    const profileCommands = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
     const scriptRunner = effectiveScriptRunner({ role, workspaceId, commandProfile, catalogue });
     const scriptSources = defaultWorkspaceScriptSources(
         new WorkspaceCommandScriptsApprovalRepository(defaultWorkspaceCommandScriptsApprovalRoot(environment, home))
     );
     const currentScripts = (): ReadonlyMap<string, CommandDefinition> => workspaceScriptCommands(scriptRunner, workspace, workspaceId, scriptSources);
     const scripts = currentScripts();
+    const profileRunner = profileScriptRunner({ commandProfile, catalogue });
+    const currentScopedCommands = (): ReadonlyMap<string, CommandDefinition> =>
+        workspaceScopedCommands(profileCommands, profileRunner, workspace, workspaceId, scriptSources);
+    const scopedCommands = currentScopedCommands();
+    const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue, scopedCommands });
     const executables = resolveTrustedExecutables(
         [...effective.values(), ...scripts.values()].map((entry) => entry.executable),
         environment,
@@ -1442,6 +1465,8 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         scope,
         scripts,
         currentScripts,
+        scopedCommands,
+        currentScopedCommands,
         startPostSettle: (action) =>
             startInstallActivation(action, {
                 moduleDirectory: options.moduleDirectory,
@@ -1578,6 +1603,8 @@ export async function startCommandsServer(
             reconcileWorkspaceLease: lease.reconcileSettled,
             scripts: resolved.scripts,
             currentScripts: resolved.currentScripts,
+            scopedCommands: resolved.scopedCommands,
+            currentScopedCommands: resolved.currentScopedCommands,
             startPostSettle: resolved.startPostSettle,
             ...(scheduler && { scheduler }),
             ...(taskStore && { taskStore }),
