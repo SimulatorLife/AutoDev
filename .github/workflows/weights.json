@@ -95,7 +95,20 @@
             ]
         }
     },
-    "repositories": [],
+    "repositories": [
+        {
+            "workspaceId": "SimulatorLife/AutoDev",
+            "weight": 1
+        },
+        {
+            "workspaceId": "SimulatorLife/RacingGame",
+            "weight": 1
+        },
+        {
+            "workspaceId": "SimulatorLife/Colourful-Life",
+            "weight": 1
+        }
+    ],
     "prompts": [
         {
             "name": "dry",

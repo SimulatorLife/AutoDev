@@ -1,4 +1,26 @@
 {
     "schema": "autodev-workspaces-v1",
-    "workspaces": []
+    "workspaces": [
+        {
+            "id": "SimulatorLife/AutoDev",
+            "baseBranch": "main",
+            "enabled": true,
+            "agentRoles": null,
+            "kind": "github"
+        },
+        {
+            "id": "SimulatorLife/RacingGame",
+            "baseBranch": "main",
+            "enabled": true,
+            "agentRoles": null,
+            "kind": "github"
+        },
+        {
+            "id": "SimulatorLife/Colourful-Life",
+            "baseBranch": "master",
+            "enabled": true,
+            "agentRoles": null,
+            "kind": "github"
+        }
+    ]
 }

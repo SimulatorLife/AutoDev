@@ -20,7 +20,6 @@ function makeStudy(overrides: Partial<HumanPlaytestStudy> = {}): HumanPlaytestSt
         studyId: "study-pref-1",
         version: 1,
         workspaceId: "workspace-1",
-        benchmarkId: "benchmark-1",
         allowedBuilds: [
             { id: "build-A", version: "1", contentHash: HASH_A },
             { id: "build-B", version: "1", contentHash: HASH_B }

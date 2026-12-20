@@ -13,7 +13,7 @@ function createFinding(partial: Partial<PlaytestFinding> & { findingId: string }
             witness: partial.findingId
         },
         scope: {
-            scenarioFamily: "standard"
+            phase: "standard"
         }
     });
 
@@ -33,7 +33,6 @@ function createFinding(partial: Partial<PlaytestFinding> & { findingId: string }
         totalEligibleOpportunities: partial.totalEligibleOpportunities ?? null,
         affectedCohorts: partial.affectedCohorts ?? ["novice"],
         evidenceRefs: [],
-        experimentIds: [],
         issueRefs: [],
         lastVerifiedBuild: null,
         nextReviewAt: null,

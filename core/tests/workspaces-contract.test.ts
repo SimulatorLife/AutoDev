@@ -6,10 +6,6 @@ import { z } from "zod";
 import {
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
@@ -19,7 +15,6 @@ import {
 import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
-    controlApiWorkspacePlaytestApprovalResponseSchema,
     controlApiWorkspacesResponseSchema,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     workspaceCatalogEntryInputSchema,
@@ -28,15 +23,11 @@ import {
     workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
     type workspaceConfigHealthSchema,
-    workspacePlaytestApprovalApproveInputSchema,
-    workspacePlaytestApprovalGetInputSchema,
-    workspacePlaytestApprovalRevokeInputSchema,
     type workspaceRuntimeAvailabilitySchema,
     workspaceVisualPlaytestTargetApproveInputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
     workspaceVisualPlaytestTargetsListInputSchema
 } from "../src/control-api/workspaces.ts";
-import { WORKSPACE_PLAYTEST_APPROVAL_SCHEMA } from "../src/workspaces/playtesting-contract.ts";
 import type { WorkspaceCatalogStatus, WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "../src/workspaces/types.ts";
 import { WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA } from "../src/workspaces/visual-playtesting-contract.ts";
 
@@ -169,47 +160,17 @@ test("workspace catalog upsert schemas derive conditional defaults and leave pat
 test("workspace playtesting operations define strict contracts and concrete response schemas", () => {
     assert.deepEqual(
         [
-            CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
-            CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
-            CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
             CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
             CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
             CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME
         ],
         [
-            "get-workspace-playtest-approval",
-            "approve-workspace-playtest",
-            "revoke-workspace-playtest",
             "list-workspace-visual-playtest-targets",
             "approve-workspace-visual-playtest-target",
             "revoke-workspace-visual-playtest-target"
         ]
     );
 
-    const playtestApprovalInput = {
-        workspaceId: "owner/repo",
-        expectedRevision: null,
-        checkoutRoot: "/tmp/game",
-        adapterImageDigest: "sha256:" + "a".repeat(64),
-        workingDirectory: ".",
-        adapterCommand: ["node", "adapter.mjs"],
-        allowedScenarios: ["smoke"],
-        allowedPolicies: ["heuristic"],
-        limits: {
-            cpuCores: 1,
-            memoryBytes: 64 * 1024 * 1024,
-            processCount: 1,
-            wallTimeMs: 1000,
-            artifactBytes: 1024,
-            workerCount: 1,
-            episodeCount: 1,
-            maxStepsPerEpisode: 1,
-            critiqueCount: 0
-        },
-        retentionDays: 30,
-        issueReporting: "disabled",
-        humanStudyAllowed: false
-    } as const;
     const visualTargetInput = {
         workspaceId: "owner/repo",
         expectedRevision: null,
@@ -232,19 +193,8 @@ test("workspace playtesting operations define strict contracts and concrete resp
         progressPolicy: { maxUnchangedDecisions: 3, maxUnchangedMs: 1000 }
     } as const;
 
-    assert.equal(workspacePlaytestApprovalGetInputSchema.safeParse({ workspaceId: "owner/repo" }).success, true);
     assert.equal(workspaceVisualPlaytestTargetsListInputSchema.safeParse({ workspaceId: "owner/repo" }).success, true);
-    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse(playtestApprovalInput).success, true);
     assert.equal(workspaceVisualPlaytestTargetApproveInputSchema.safeParse(visualTargetInput).success, true);
-    assert.equal(
-        workspacePlaytestApprovalRevokeInputSchema.safeParse({
-            workspaceId: "owner/repo",
-            expectedRevision: 1,
-            approvalId: "approval-1",
-            reason: "Retiring access."
-        }).success,
-        true
-    );
     assert.equal(
         workspaceVisualPlaytestTargetRevokeInputSchema.safeParse({
             workspaceId: "owner/repo",
@@ -256,25 +206,7 @@ test("workspace playtesting operations define strict contracts and concrete resp
         true
     );
 
-    assert.equal(workspacePlaytestApprovalGetInputSchema.safeParse({ workspaceId: "owner/repo/extra" }).success, false);
     assert.equal(workspaceVisualPlaytestTargetsListInputSchema.safeParse({ workspaceId: "owner repo" }).success, false);
-    assert.equal(workspacePlaytestApprovalGetInputSchema.safeParse({ workspaceId: "owner/repo", extra: true }).success, false);
-    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, expectedRevision: 0 }).success, false);
-    assert.equal(
-        workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, adapterImageDigest: "node:latest" }).success,
-        false
-    );
-    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, checkoutRoot: "relative/path" }).success, false);
-    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, untrustedField: true }).success, false);
-    assert.equal(
-        workspacePlaytestApprovalRevokeInputSchema.safeParse({
-            workspaceId: "owner/repo",
-            expectedRevision: null,
-            approvalId: "approval-1",
-            reason: "Retiring access."
-        }).success,
-        false
-    );
     assert.equal(
         workspaceVisualPlaytestTargetApproveInputSchema.safeParse({
             ...visualTargetInput,
@@ -294,27 +226,6 @@ test("workspace playtesting operations define strict contracts and concrete resp
         false
     );
 
-    const approval = {
-        schema: WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
-        workspaceId: "owner/repo",
-        revision: 1,
-        approvalId: "approval-1",
-        checkoutRoot: "/tmp/game",
-        adapterImageDigest: "sha256:" + "a".repeat(64),
-        workingDirectory: ".",
-        adapterCommand: ["node", "adapter.mjs"],
-        allowedScenarios: ["smoke"],
-        allowedPolicies: ["heuristic"],
-        limits: playtestApprovalInput.limits,
-        retentionDays: 30,
-        issueReporting: "disabled",
-        humanStudyAllowed: false,
-        approvedAt: "2026-11-27T08:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
     const target = {
         schema: WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
         workspaceId: "owner/repo",
@@ -338,34 +249,12 @@ test("workspace playtesting operations define strict contracts and concrete resp
         revocationReason: null
     };
 
-    const approvalResponse = {
-        schema: CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
-        workspaceId: "owner/repo",
-        workspaceEnabled: true,
-        approval
-    };
     const visualTargetsResponse = {
         schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
         workspaceId: "owner/repo",
         workspaceEnabled: true,
         targets: [target]
     };
-    assert.equal(controlApiWorkspacePlaytestApprovalResponseSchema.safeParse(approvalResponse).success, true);
-    assert.equal(controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({ ...approvalResponse, extra: true }).success, false);
-    assert.equal(
-        controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({
-            ...approvalResponse,
-            approval: { ...approval, extra: true }
-        }).success,
-        false
-    );
-    assert.equal(
-        controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({
-            ...approvalResponse,
-            workspaceId: "other/repo"
-        }).success,
-        false
-    );
     assert.equal(controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse(visualTargetsResponse).success, true);
     assert.equal(
         controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
@@ -390,20 +279,10 @@ test("workspace playtesting operations define strict contracts and concrete resp
         return Object.values(record).some((child) => hasJsonSchemaProperty(child, property));
     }
 
-    assert.equal(hasJsonSchemaProperty(z.toJSONSchema(controlApiWorkspacePlaytestApprovalResponseSchema), "checkoutRoot"), true);
     assert.equal(hasJsonSchemaProperty(z.toJSONSchema(controlApiWorkspaceVisualPlaytestTargetsResponseSchema), "entryUrl"), true);
 });
 
-test("workspace playtesting approval and visual target schemas allow empty/null states and enforce workspace scoping", () => {
-    assert.equal(
-        controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({
-            schema: CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
-            workspaceId: "owner/repo",
-            workspaceEnabled: true,
-            approval: null
-        }).success,
-        true
-    );
+test("workspace visual target schemas allow an empty target list", () => {
     assert.equal(
         controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
             schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,

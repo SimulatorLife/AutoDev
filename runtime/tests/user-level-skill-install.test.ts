@@ -127,7 +127,8 @@ test("install check reports a missing Claude skill link as drift", () => {
     const lines = captureLines(() => checkUserLevelSkillLinks(skillsRoot, directories, failures));
 
     assert.equal(failures.value, 1);
-    assert.deepEqual(lines.filter((line) => line.startsWith("missing-or-drifted skill link")), [
-        `missing-or-drifted skill link ${path.join(directories[1]!, "active")}`
-    ]);
+    assert.deepEqual(
+        lines.filter((line) => line.startsWith("missing-or-drifted skill link")),
+        [`missing-or-drifted skill link ${path.join(directories[1]!, "active")}`]
+    );
 });

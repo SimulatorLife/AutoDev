@@ -9,8 +9,6 @@ import {
     controlApiPlaytestingAnalysisDispatchResponseSchema,
     controlApiPlaytestingCapabilitiesPreflightSchema,
     controlApiPlaytestingCapabilitiesResponseSchema,
-    controlApiPlaytestingComparisonDecisionRequestSchema,
-    controlApiPlaytestingComparisonDecisionResponseSchema,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     controlApiPlaytestingHumanConsentResponseSchema,
     controlApiPlaytestingHumanImportResponseSchema,
@@ -33,7 +31,6 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_CONSENT_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_IMPORT_SCHEMA_ID,
@@ -76,14 +73,12 @@ test("playtesting preflight contracts validate readiness and visual mode capabil
             schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
             workspaceId: "owner/repo",
             modeReadiness: {
-                "adapter-accelerated": { status: "ready", reasons: [] },
                 "autonomous-visual": {
                     status: "check-required",
                     reasons: [],
                     targetStore: "available",
                     targets: [{ target: {}, eligibility: "supported", reasons: [] }]
-                },
-                "scripted-regression": { status: "unavailable", reasons: [] }
+                }
             }
         }).success,
         true
@@ -208,7 +203,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             workspaceEnabled: true,
             operatorActionsAvailable: true,
             modeReadiness: {
-                "adapter-accelerated": { status: "ready", reasons: [] },
                 "autonomous-visual": {
                     status: "unavailable",
                     reasons: [
@@ -222,28 +216,8 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
                     targetStore: "unavailable",
                     targets: [],
                     policies: [{ policyId: "smart-direct", status: "ready", reasons: [] }]
-                },
-                "scripted-regression": { status: "ready", reasons: [] }
+                }
             },
-            approved: false,
-            approvalRevision: null,
-            buildSha: null,
-            gameBuild: null,
-            allowedScenarios: [],
-            approvedPolicies: [],
-            supportedPolicies: ["random"],
-            runnablePolicies: [],
-            unsupportedApprovedPolicies: [],
-            configurationStatus: "not-checked",
-            maxBatchAssignments: 0,
-            runnableAssignments: [],
-            admissibleSeeds: null,
-            policyProfiles: [],
-            limits: null,
-            issueReporting: "disabled",
-            configuredIssueReporting: "disabled",
-            humanStudyAllowed: false,
-            revokedAt: null,
             runPreflight: "required-at-start"
         }).success,
         true
@@ -261,6 +235,7 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             analysis: {
                 analysisId: "analysis-1",
                 workspaceId: "owner/game",
+                analysisKind: "discovery",
                 status: "running",
                 createdAt: "2026-10-16T12:00:00.000Z",
                 finishedAt: null,
@@ -269,7 +244,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
                 receipts: [],
                 budget: [],
                 reviews: [],
-                synthesisId: null,
                 error: null
             }
         }).success,
@@ -280,8 +254,7 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         controlApiPlaytestingAnalysesResponseSchema.safeParse({
             schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
             workspaceId: "owner/game",
-            runs: [],
-            syntheses: []
+            runs: []
         }).success,
         true
     );
@@ -329,32 +302,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
     assert.equal(reviewWithEvidence([{ kind: "event", id: "event-1", step: -1 }]), false);
 
     assert.equal(
-        controlApiPlaytestingComparisonDecisionRequestSchema.safeParse({
-            workspaceId: "owner/game",
-            comparisonId: "comparison-1",
-            expectedVersion: 1,
-            disposition: "hold",
-            reason: "Hold build."
-        }).success,
-        true
-    );
-
-    assert.equal(
-        controlApiPlaytestingComparisonDecisionResponseSchema.safeParse({
-            schema: CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
-            workspaceId: "owner/game",
-            comparison: {
-                comparisonId: "comparison-1",
-                version: 2,
-                ownerDisposition: "hold",
-                ownerDecisionReason: "Hold build.",
-                ownerDecisionBy: "console-operator"
-            }
-        }).success,
-        true
-    );
-
-    assert.equal(
         controlApiPlaytestingHumanValidationResponseSchema.safeParse({
             schema: CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
             workspaceId: "owner/game",
@@ -363,7 +310,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             preference: null,
             summary: {
                 revision: 1,
-                benchmarkId: null,
                 instrument: "miniPXI",
                 measurementVersion: "v2",
                 suppressionState: "suppressed",
@@ -440,7 +386,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             schema: CONTROL_API_PLAYTESTING_HUMAN_STUDY_REGISTRATION_SCHEMA_ID,
             workspaceId: "owner/game",
             studyId: "study-1",
-            benchmarkId: "bench-1",
             approved: true,
             idempotent: false
         }).success,
@@ -463,24 +408,22 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         episodeId: "ep-1",
         revision: 1,
         batchId: "batch-1",
-        assignmentId: null,
-        branchLineage: null,
+        assignmentId: "assignment-1",
         executionProvenance: {
-            mode: "adapter-accelerated",
+            mode: "autonomous-visual",
             source: {
-                kind: "repo-checkout",
-                repository: "owner/game",
-                revision: "a".repeat(40),
-                revisionConfidence: "verified",
-                checkoutState: "clean",
+                kind: "URL-only",
+                repository: null,
+                revision: null,
+                revisionConfidence: "not-applicable",
+                checkoutState: "not-applicable",
                 artifactFingerprint: null,
-                targetId: null,
-                targetOrigin: null,
-                runtimeTarget: "adapter-1"
+                targetId: "target-1",
+                targetOrigin: "http://localhost:5173",
+                runtimeTarget: "browser-1"
             },
-            observationSource: "engine-adapter",
-            actionSource: "engine-policy",
-            derivedFrom: null,
+            observationSource: "browser-ui",
+            actionSource: "browser-input",
             provenanceRevision: 2
         },
         playerDebrief: {
@@ -490,34 +433,24 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         },
         identity: {
             workspaceId: "owner/game",
-            repository: "owner/game",
-            buildSha: "a".repeat(40),
-            gameBuild: "build-1",
-            scenarioId: "tutorial",
-            configHash: "b".repeat(64),
-            seed: "seed-1",
-            rngInitialStateHash: null,
-            rngAlgorithm: null,
-            rngVersion: null,
-            policyId: "test-policy",
+            repository: null,
+            buildSha: null,
+            gameBuild: null,
+            policyId: "smart-direct",
             policyVersion: "1",
             modelId: null,
             modelRevision: null,
             observationSchemaHash: "c".repeat(64),
             actionSchemaHash: "d".repeat(64),
             eventSchemaHash: "e".repeat(64),
-            protocolVersion: 1,
             runtimeVersion: "runtime-1",
             environmentHash: "f".repeat(64),
             runtimePlatform: "fixture"
         },
-        scenarioFamily: "tutorial",
-        policyCohort: "novice",
         strategy: "test",
         status: "completed",
         termination: { reason: "unknown", step: null },
         outcome: "unknown",
-        outcomeMetrics: {},
         completionCounts: {
             assigned: 1,
             started: 1,
@@ -533,7 +466,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         trace: null,
         frames: [],
         stepCount: 0,
-        metrics: [],
         findingIds: [],
         assignedAt: "2025-01-01T00:00:00.000Z",
         startedAt: "2025-01-01T00:00:01.000Z",
@@ -549,7 +481,7 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
     assert.equal(parsedEpisode.success, true, parsedEpisode.success ? undefined : JSON.stringify(parsedEpisode.error.issues));
     if (parsedEpisode.success) {
         assert.equal((parsedEpisode.data.executionProvenance as unknown as Record<string, unknown>).provenanceRevision, 2);
-        assert.equal((parsedEpisode.data.executionProvenance.source as unknown as Record<string, unknown>).runtimeTarget, "adapter-1");
+        assert.equal((parsedEpisode.data.executionProvenance.source as unknown as Record<string, unknown>).runtimeTarget, "browser-1");
         assert.equal((parsedEpisode.data.identity as unknown as Record<string, unknown>).runtimePlatform, "fixture");
     }
     assert.equal(
@@ -570,9 +502,14 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             resource: "episode",
             readOnly: true,
             record: episodeRecord,
-            latestReview: null,
             latestDiscoveryReview: null,
-            visualAssignment: null
+            visualAssignment: {
+                targetId: "target-1",
+                targetApprovalId: "approval-1",
+                targetRevision: 1,
+                targetOrigin: "http://localhost:5173",
+                areasOfFocus: null
+            }
         }).success,
         true
     );

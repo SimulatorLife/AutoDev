@@ -252,7 +252,6 @@ function study(preferencePlan: PlaytestHumanPreferencePlan | undefined, override
         studyId: "study-1",
         version: 1,
         workspaceId: "workspace-1",
-        benchmarkId: "benchmark-1",
         allowedBuilds: [
             { id: "build-A", version: "1", contentHash: "b".repeat(64) },
             { id: "build-B", version: "1", contentHash: "c".repeat(64) }

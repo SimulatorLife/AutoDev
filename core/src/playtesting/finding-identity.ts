@@ -18,11 +18,9 @@ identity is built only from:
 - the reproducible scope the failure was observed in (phase and
   modality, each "as applicable").
 
-Seed, batch, episode/run ID, build SHA, policy ID, model ID, timestamps
-and incidental free-form prose are explicitly *provenance*, not identity
-(target-state: "omit incidental seed, batch, model, run ID and source
-build SHA from the stable dedup key while preserving them as
-evidence/provenance"). This module enforces that boundary structurally:
+Batch, episode/run ID, build SHA, policy ID, model ID, timestamps and
+incidental free-form prose are explicitly *provenance*, not identity: they
+stay out of the stable dedup key and are preserved as evidence/provenance. This module enforces that boundary structurally:
 `PlaytestFindingIdentityInput` has no field slot for any excluded
 value, and every normalizer below rejects unknown fields outright rather
 than silently ignoring them, so an excluded field can never enter the
@@ -124,7 +122,6 @@ only -- `PlaytestFindingIdentityInput` has no field slot for any of
 these, so listing them here does not grant them one.
 */
 export const PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS = [
-    "seed",
     "batchId",
     "episodeId",
     "runId",
@@ -190,7 +187,7 @@ function assertOnlyKeys(value: Record<string, unknown>, keys: readonly string[],
             label +
                 " contains unsupported field(s): " +
                 extra.join(", ") +
-                ". Provenance such as seed/batch/episode/run ID/build SHA/policy ID/model ID/timestamps must never enter the identity contract."
+                ". Provenance such as batch/episode/run ID/build SHA/policy ID/model ID/timestamps must never enter the identity contract."
         );
     }
 }

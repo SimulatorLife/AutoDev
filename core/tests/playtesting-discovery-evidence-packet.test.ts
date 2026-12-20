@@ -573,20 +573,20 @@ test("discovery packet rejects adapter episodes and mismatched target/assignment
         generatedAt: "2026-10-17T12:01:00.000Z"
     } as const;
     const visualProvenance = visualEpisode(manifest).executionProvenance;
-    const adapterEpisode = {
+    const foreignModeEpisode = {
         ...visualEpisode(manifest),
         executionProvenance: {
             ...visualProvenance,
-            mode: "adapter-accelerated"
+            mode: "unknown-mode"
         }
     } as unknown as PlaytestEpisode;
     assert.throws(
         () =>
             buildPlaytestDiscoveryEvidencePacket({
                 ...packetInput,
-                episode: adapterEpisode
+                episode: foreignModeEpisode
             }),
-        /Adapter-accelerated episodes require/u
+        /unsupported value/u
     );
     assert.throws(
         () =>

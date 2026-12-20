@@ -2,6 +2,12 @@
 Idempotent ClickHouse tables for Playtesting evidence and launch receipts.
 */
 
+import {
+    PLAYTEST_EXECUTION_MODES,
+    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_FINDING_IDENTITY_SCHEMA
+} from "@simulatorlife/autodev-core";
+
 import { runParameterizedClickHouseStatement } from "../clickhouse/clickhouse-client.ts";
 import { PlaytestSourceUnavailableError } from "./errors.ts";
 
@@ -11,10 +17,6 @@ export const PLAYTEST_LAUNCH_INTENTS_TABLE = "playtest_launch_intents";
 export const PLAYTEST_EPISODES_TABLE = "playtest_episodes";
 export const PLAYTEST_FINDINGS_TABLE = "playtest_findings";
 export const PLAYTEST_REVIEWS_TABLE = "playtest_reviews";
-export const PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE = "playtest_cross_session_syntheses";
-export const PLAYTEST_COMPARISONS_TABLE = "playtest_comparisons";
-export const PLAYTEST_BENCHMARKS_TABLE = "playtest_benchmarks";
-export const PLAYTEST_EXPERIMENTS_TABLE = "playtest_experiments";
 export const PLAYTEST_HUMAN_STUDIES_TABLE = "playtest_human_studies";
 export const PLAYTEST_HUMAN_SUMMARIES_TABLE = "playtest_human_summaries";
 
@@ -64,11 +66,8 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_EPISODES_TABLE} (
   batch_id String,
   episode_id String,
   revision UInt32,
-  scenario String,
   policy String,
   assignment_id Nullable(String),
-  cohort String,
-  seed String,
   status String,
   game_outcome String,
   build_sha String,
@@ -132,7 +131,6 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_REVIEWS_TABLE} (
   review_id String,
   version UInt32,
   author_role String,
-  rubric_hash String,
   measurement_version String,
   created_at DateTime64(3),
   payload_json String
@@ -140,69 +138,11 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_REVIEWS_TABLE} (
 ORDER BY (workspace_id, episode_id, review_id, version)
 `;
 
-const CREATE_PLAYTEST_CROSS_SESSION_SYNTHESES = `
-CREATE TABLE IF NOT EXISTS ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} (
-  workspace_id String,
-  synthesis_id String,
-  analysis_id String,
-  version UInt32,
-  created_at DateTime64(3),
-  payload_json String
-) ENGINE = MergeTree
-ORDER BY (workspace_id, analysis_id, version)
-`;
-
-const CREATE_PLAYTEST_COMPARISONS = `
-CREATE TABLE IF NOT EXISTS ${PLAYTEST_COMPARISONS_TABLE} (
-  workspace_id String,
-  comparison_id String,
-  version UInt32,
-  benchmark_id String,
-  experiment_id Nullable(String),
-  baseline_id String,
-  baseline_version String,
-  candidate_id String,
-  candidate_version String,
-  measurement_version String,
-  decision String,
-  created_at DateTime64(3),
-  payload_json String
-) ENGINE = MergeTree
-ORDER BY (workspace_id, comparison_id, version)
-`;
-
-const CREATE_PLAYTEST_BENCHMARKS = `
-CREATE TABLE IF NOT EXISTS ${PLAYTEST_BENCHMARKS_TABLE} (
-  workspace_id String,
-  benchmark_id String,
-  version UInt32,
-  reference_build_sha String,
-  measurement_version String,
-  created_at DateTime64(3),
-  payload_json String
-) ENGINE = MergeTree
-ORDER BY (workspace_id, benchmark_id, version)
-`;
-
-const CREATE_PLAYTEST_EXPERIMENTS = `
-CREATE TABLE IF NOT EXISTS ${PLAYTEST_EXPERIMENTS_TABLE} (
-  workspace_id String,
-  experiment_id String,
-  version UInt32,
-  benchmark_id String,
-  state String,
-  created_at DateTime64(3),
-  payload_json String
-) ENGINE = MergeTree
-ORDER BY (workspace_id, experiment_id, version)
-`;
-
 const CREATE_PLAYTEST_HUMAN_STUDIES = `
 CREATE TABLE IF NOT EXISTS ${PLAYTEST_HUMAN_STUDIES_TABLE} (
   workspace_id String,
   study_id String,
   version UInt32,
-  benchmark_id String,
   instrument String,
   approved UInt8,
   created_at DateTime64(3),
@@ -216,7 +156,6 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_HUMAN_SUMMARIES_TABLE} (
   workspace_id String,
   study_id String,
   revision UInt32,
-  benchmark_id Nullable(String),
   build_sha Nullable(String),
   retained_participants UInt32,
   is_tombstone UInt8,
@@ -232,10 +171,6 @@ export const PLAYTEST_SCHEMA_STATEMENTS: readonly string[] = [
     CREATE_PLAYTEST_EPISODES,
     CREATE_PLAYTEST_FINDINGS,
     CREATE_PLAYTEST_REVIEWS,
-    CREATE_PLAYTEST_CROSS_SESSION_SYNTHESES,
-    CREATE_PLAYTEST_COMPARISONS,
-    CREATE_PLAYTEST_BENCHMARKS,
-    CREATE_PLAYTEST_EXPERIMENTS,
     CREATE_PLAYTEST_HUMAN_STUDIES,
     CREATE_PLAYTEST_HUMAN_SUMMARIES
 ];
@@ -271,6 +206,33 @@ export const PLAYTEST_LAUNCH_INTENT_SCHEMA_MIGRATIONS: readonly string[] = [
     `ALTER TABLE ${PLAYTEST_LAUNCH_INTENTS_TABLE} ` +
         `MODIFY COLUMN created_at DateTime64(3, 'UTC'), ` +
         `MODIFY COLUMN expires_at DateTime64(3, 'UTC')`
+];
+
+const VISUAL_EXECUTION_MODE = PLAYTEST_EXECUTION_MODES[0];
+
+/**
+One-time, idempotent retirement of the adapter-era evidence. Only
+autonomous-visual episodes and batches, unscored discovery reviews and
+findings built under the current identity schema describe records the
+product can still read, so every other row, every scored-comparison table
+and every index column that only served the retired execution paths is
+removed. Each statement is a no-op once applied. The repository then
+promotes the surviving pre-cut-over visual payloads to the current Core
+schema (see `PlaytestRepository.ensureSchema`).
+*/
+export const PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS: readonly string[] = [
+    "DROP TABLE IF EXISTS playtest_cross_session_syntheses",
+    "DROP TABLE IF EXISTS playtest_comparisons",
+    "DROP TABLE IF EXISTS playtest_benchmarks",
+    "DROP TABLE IF EXISTS playtest_experiments",
+    `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE JSONExtractString(payload_json, 'executionMode') != '${VISUAL_EXECUTION_MODE}'`,
+    `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE JSONExtractString(payload_json, 'executionProvenance', 'mode') != '${VISUAL_EXECUTION_MODE}'`,
+    `DELETE FROM ${PLAYTEST_REVIEWS_TABLE} WHERE JSONExtractString(payload_json, 'schema') != '${PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA}'`,
+    `DELETE FROM ${PLAYTEST_FINDINGS_TABLE} WHERE JSONExtractString(payload_json, 'identity', 'identitySchema') != '${PLAYTESTS_FINDING_IDENTITY_SCHEMA}'`,
+    `ALTER TABLE ${PLAYTEST_EPISODES_TABLE} DROP COLUMN IF EXISTS scenario, DROP COLUMN IF EXISTS cohort, DROP COLUMN IF EXISTS seed`,
+    `ALTER TABLE ${PLAYTEST_REVIEWS_TABLE} DROP COLUMN IF EXISTS rubric_hash`,
+    `ALTER TABLE ${PLAYTEST_HUMAN_STUDIES_TABLE} DROP COLUMN IF EXISTS benchmark_id`,
+    `ALTER TABLE ${PLAYTEST_HUMAN_SUMMARIES_TABLE} DROP COLUMN IF EXISTS benchmark_id`
 ];
 
 /**
@@ -341,4 +303,13 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
             }
         })
     );
+    // Sequential: the row deletions must land before the columns they read are dropped.
+    for (const statement of PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- each retirement statement depends on the previous one having applied.
+            await runParameterizedClickHouseStatement(endpoint, statement, {}, { ...(fetchImpl && { fetchImpl }) });
+        } catch (error) {
+            throw new PlaytestSourceUnavailableError("failed to retire adapter-era Playtesting rows", error);
+        }
+    }
 }

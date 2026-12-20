@@ -42,7 +42,6 @@ test("PlayerDebriefV1 accepts an evidence-linked self-report without claiming ga
     assert.doesNotThrow(() => assertPlaytestPlayerDebrief(completeReport()));
     assert.doesNotThrow(() =>
         assertPlaytestPlayerDebriefForEpisode({
-            executionMode: "autonomous-visual",
             policyId: "smart-direct",
             episodeStatus: "completed",
             playerDebrief: completeReport(),
@@ -52,7 +51,6 @@ test("PlayerDebriefV1 accepts an evidence-linked self-report without claiming ga
     assert.throws(
         () =>
             assertPlaytestPlayerDebriefForEpisode({
-                executionMode: "autonomous-visual",
                 policyId: "smart-direct",
                 episodeStatus: "started",
                 playerDebrief: completeReport(),
@@ -90,23 +88,11 @@ test("PlayerDebriefV1 distinguishes absent, pending, not-applicable and unavaila
     }
     assert.doesNotThrow(() =>
         assertPlaytestPlayerDebriefForEpisode({
-            executionMode: "adapter-accelerated",
-            policyId: "random",
+            policyId: "smart-direct",
             episodeStatus: "completed",
             playerDebrief: states[2]!,
             frames: []
         })
-    );
-    assert.throws(
-        () =>
-            assertPlaytestPlayerDebriefForEpisode({
-                executionMode: "autonomous-visual",
-                policyId: "smart-direct",
-                episodeStatus: "completed",
-                playerDebrief: states[2]!,
-                frames: []
-            }),
-        /requires a non-reflective policy/u
     );
 });
 
@@ -126,7 +112,6 @@ test("PlayerDebriefV1 accepts only an authored checkpoint for a partial report",
     assert.doesNotThrow(() => assertPlaytestPlayerDebrief(partial));
     assert.doesNotThrow(() =>
         assertPlaytestPlayerDebriefForEpisode({
-            executionMode: "autonomous-visual",
             policyId: "smart-direct",
             episodeStatus: "started",
             playerDebrief: partial,
@@ -136,7 +121,6 @@ test("PlayerDebriefV1 accepts only an authored checkpoint for a partial report",
     assert.throws(
         () =>
             assertPlaytestPlayerDebriefForEpisode({
-                executionMode: "autonomous-visual",
                 policyId: "smart-direct",
                 episodeStatus: "started",
                 playerDebrief: partial,

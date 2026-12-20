@@ -18,8 +18,8 @@ Fixtures for the stable PlaytestFinding identity/fingerprint contract
 Each test proves a specific property of docs/playtesting-target-state.md's
 "Finding identity and ownership" rule: the identity is built only from
 workspace/mechanic key, normalized failure signature and scope, and no
-excluded provenance field (seed/batch/episode/run ID/build SHA/policy
-ID/model ID/timestamps) can ever enter or influence it.
+excluded provenance field (batch/episode/run ID/build SHA/policy ID/model
+ID/timestamps) can ever enter or influence it.
 */
 
 function fingerprintOf(input: PlaytestFindingIdentityInput): string {
@@ -39,9 +39,8 @@ function chestInvariantInput(): PlaytestFindingIdentityInput {
             witness: "chest-does-not-open-after-key-pickup"
         },
         scope: {
-            scenarioFamily: "dungeon-vault",
             phase: "exploration",
-            modality: "headless"
+            modality: "browser"
         }
     };
 }
@@ -59,9 +58,8 @@ function jumpBufferInput(): PlaytestFindingIdentityInput {
             witness: "buffered-jump-dropped-at-ledge-edge"
         },
         scope: {
-            scenarioFamily: "platforming-tutorial",
             phase: "onboarding",
-            modality: "browser"
+            modality: "human-post-play"
         }
     };
 }
@@ -86,7 +84,6 @@ test("canonical hash input is key-order independent", () => {
 test("cross-build/cross-policy stability: differing provenance never changes the fingerprint", () => {
     const buildARecord = {
         identity: chestInvariantInput(),
-        seed: "seed-run-a",
         batchId: "batch-0001",
         episodeId: "episode-a-77",
         runId: "run-a-1",
@@ -97,7 +94,6 @@ test("cross-build/cross-policy stability: differing provenance never changes the
     };
     const buildBRecord = {
         identity: chestInvariantInput(),
-        seed: "seed-run-b-different",
         batchId: "batch-9999",
         episodeId: "episode-b-3",
         runId: "run-b-412",
@@ -106,7 +102,6 @@ test("cross-build/cross-policy stability: differing provenance never changes the
         modelId: "model-omega",
         generatedAt: "2026-10-10T12:34:56.000Z"
     };
-    assert.notEqual(buildARecord.seed, buildBRecord.seed);
     assert.notEqual(buildARecord.buildSha, buildBRecord.buildSha);
     assert.notEqual(buildARecord.policyId, buildBRecord.policyId);
     assert.notEqual(buildARecord.modelId, buildBRecord.modelId);
@@ -117,22 +112,17 @@ test("distinct invariant/scope fixtures produce distinct fingerprints", () => {
     assert.notEqual(fingerprintOf(chestInvariantInput()), fingerprintOf(jumpBufferInput()));
 });
 
-test("changing only scope (scenario family / phase / modality) changes the fingerprint", () => {
+test("changing only scope (phase / modality) changes the fingerprint", () => {
     const base = chestInvariantInput();
-    const differentFamily: PlaytestFindingIdentityInput = {
-        ...base,
-        scope: { ...base.scope, scenarioFamily: "surface-vault" }
-    };
     const differentPhase: PlaytestFindingIdentityInput = {
         ...base,
         scope: { ...base.scope, phase: "combat" }
     };
     const differentModality: PlaytestFindingIdentityInput = {
         ...base,
-        scope: { ...base.scope, modality: "native-visual" }
+        scope: { ...base.scope, modality: "human-post-play" }
     };
     const baseline = fingerprintOf(base);
-    assert.notEqual(fingerprintOf(differentFamily), baseline);
     assert.notEqual(fingerprintOf(differentPhase), baseline);
     assert.notEqual(fingerprintOf(differentModality), baseline);
 });
@@ -145,7 +135,7 @@ test("scope phase and modality are optional ('as applicable') and default to nul
             events: [],
             witness: "hazard-tick-applies-damage-through-shield"
         },
-        scope: { scenarioFamily: "environmental-hazards" }
+        scope: {}
     });
     assert.equal(identity.scope.phase, null);
     assert.equal(identity.scope.modality, null);
@@ -170,7 +160,7 @@ test("whitespace/case normalization is identifier-safe, not lossy rewriting", ()
     const noisy: PlaytestFindingIdentityInput = {
         ...base,
         workspaceId: "  Fixture/Synthetic-Game  ",
-        scope: { ...base.scope, scenarioFamily: "Dungeon-Vault" }
+        scope: { ...base.scope, phase: "Exploration" }
     };
     assert.equal(fingerprintOf(noisy), fingerprintOf(base));
 });
@@ -217,7 +207,7 @@ test("non-ASCII glyphs are rejected rather than silently normalized", () => {
         () =>
             buildPlaytestFindingIdentity({
                 ...base,
-                scope: { ...base.scope, scenarioFamily: "donjon-cavé" }
+                scope: { ...base.scope, phase: "donjon-cavé" }
             }),
         TypeError
     );
@@ -234,10 +224,6 @@ test("empty required fields are rejected", () => {
         (input: PlaytestFindingIdentityInput) => ({
             ...input,
             failureSignature: { ...input.failureSignature, witness: "" }
-        }),
-        (input: PlaytestFindingIdentityInput) => ({
-            ...input,
-            scope: { ...input.scope, scenarioFamily: "" }
         })
     ] as const) {
         assert.throws(() => buildPlaytestFindingIdentity(mutate(base)), TypeError);
@@ -302,7 +288,6 @@ test("changing excluded provenance on an otherwise-identical record cannot affec
         return { identity: jumpBufferInput(), ...provenance };
     }
     const recordOne = recordWithProvenance({
-        seed: "seed-1",
         batchId: "batch-1",
         episodeId: "ep-1",
         runId: "run-1",
@@ -312,7 +297,6 @@ test("changing excluded provenance on an otherwise-identical record cannot affec
         generatedAt: "2025-01-01T00:00:00.000Z"
     });
     const recordTwo = recordWithProvenance({
-        seed: "seed-2-entirely-different",
         batchId: "batch-2",
         episodeId: "ep-2",
         runId: "run-2",
