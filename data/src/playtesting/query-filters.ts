@@ -25,9 +25,17 @@ export interface BoundWhereClause {
 }
 
 /**
+The fixed workspace predicate plus mutable filters built onto it.
+*/
+interface MutableBoundWhereClause {
+    clauses: string[];
+    params: Record<string, ClickHouseParameterValue>;
+}
+
+/**
 workspace_id is required on every query; never optional.
 */
-function requireWorkspace(workspaceId: string): BoundWhereClause {
+function requireWorkspace(workspaceId: string): MutableBoundWhereClause {
     if (workspaceId.trim().length === 0) {
         throw new TypeError("workspaceId is required for every Playtesting query");
     }
@@ -38,11 +46,7 @@ function requireWorkspace(workspaceId: string): BoundWhereClause {
 }
 
 export function buildEpisodeWhereClause(filter: PlaytestEpisodeFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
+    const { clauses, params: parameters } = requireWorkspace(filter.workspaceId);
 
     if (filter.query !== undefined) {
         // The search is a substring match over the columns that identify the
@@ -95,11 +99,7 @@ export function buildEpisodeWhereClause(filter: PlaytestEpisodeFilter): BoundWhe
 }
 
 export function buildFindingWhereClause(filter: PlaytestFindingFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
+    const { clauses, params: parameters } = requireWorkspace(filter.workspaceId);
 
     if (filter.fingerprint !== undefined) {
         if (typeof filter.fingerprint !== "string" || !SHA256_PATTERN.test(filter.fingerprint)) {
@@ -135,11 +135,7 @@ export function buildFindingWhereClause(filter: PlaytestFindingFilter): BoundWhe
 }
 
 export function buildBatchWhereClause(filter: PlaytestBatchFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
+    const { clauses, params: parameters } = requireWorkspace(filter.workspaceId);
 
     if (filter.buildSha !== undefined) {
         clauses.push("build_sha = {buildSha:String}");
@@ -153,11 +149,7 @@ export function buildBatchWhereClause(filter: PlaytestBatchFilter): BoundWhereCl
 }
 
 export function buildHumanStudyWhereClause(filter: PlaytestHumanStudyFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
+    const { clauses, params: parameters } = requireWorkspace(filter.workspaceId);
 
     if (filter.instrument !== undefined) {
         clauses.push("instrument = {instrument:String}");
