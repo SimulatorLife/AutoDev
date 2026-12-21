@@ -76,6 +76,67 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
 });
 
+test("backend initialization uses a cold-start budget independent of ordinary requests", async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-initialize-timeout-"));
+    const script = path.join(temporary, "backend.mjs");
+    writeFileSync(
+        script,
+        String.raw`import { createInterface } from "node:readline";
+
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.method === "initialize") {
+    setTimeout(() => send({
+      id: request.id,
+      result: {
+        protocolVersion: request.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: "delayed-initialize-fixture", version: "1" }
+      }
+    }), 1250);
+  } else if (request.method === "tools/list") {
+    send({ id: request.id, result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } });
+  }
+});
+`,
+        "utf8"
+    );
+
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const client = new Client({ name: "delayed-initialize-fixture", version: "1.0.0" });
+    let transport: StreamableHTTPClientTransport | undefined;
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    fixture: {
+                        kind: "stdio",
+                        server: "fixture",
+                        command: process.execPath,
+                        args: [script],
+                        cwd: temporary,
+                        tools: ["echo"]
+                    }
+                }
+            },
+            { gatewayEnv: {}, requestTimeoutMs: 1000 }
+        );
+        transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/fixture`), {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        });
+        await client.connect(transport, { timeout: 5000 });
+        assert.deepEqual(
+            (await client.listTools()).tools.map((tool) => tool.name),
+            ["echo"]
+        );
+    } finally {
+        await Promise.allSettled([client.close(), transport?.close(), pool?.close()]);
+        rmSync(temporary, { recursive: true, force: true });
+    }
+});
+
 test("the pool injects GitHub's runtime credential only into its declared backend", async () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-github-credential-"));
     const script = path.join(temporary, "backend.mjs");
