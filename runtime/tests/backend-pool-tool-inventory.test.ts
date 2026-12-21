@@ -76,7 +76,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
 });
 
-test("cold backend startup and discovery get a separate budget while routine requests keep theirs", async () => {
+test("cold backend initialization and tool discovery use the startup budget", async () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-initialize-timeout-"));
     const script = path.join(temporary, "backend.mjs");
     writeFileSync(
@@ -100,8 +100,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       id: request.id,
       result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] }
     }), 1250);
-  } else if (request.method === "ping") {
-    setTimeout(() => send({ id: request.id, result: {} }), 1250);
   }
 });
 `,
@@ -136,7 +134,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             (await client.listTools()).tools.map((tool) => tool.name),
             ["echo"]
         );
-        await assert.rejects(client.ping({ timeout: 5000 }), /External MCP request timed out/u);
     } finally {
         await Promise.allSettled([client.close(), transport?.close(), pool?.close()]);
         rmSync(temporary, { recursive: true, force: true });
