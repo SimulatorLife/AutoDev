@@ -1,14 +1,15 @@
 /**
 Host integration helpers invoked after core runtime tree materialization:
-LaunchAgent rendering, MiniMax Code profile
-reconciliation, and Claude Code native telemetry enrollment.
+LaunchAgent rendering, MiniMax Code profile reconciliation, and native session
+enrollment for Claude Code and GitHub Copilot CLI.
 */
 import path from "node:path";
 
-import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { claudeCodeHeadersHelperCommand, reconcileClaudeCodeTelemetry } from "./claude-code-telemetry.ts";
+import { copilotNativeSessionHooksPath, reconcileCopilotNativeSessionHooks } from "./copilot-native-session-hooks.ts";
 import { type LaunchAgentPaths, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { reconcileMcodeProfiles } from "./mcode-profile.ts";
 
@@ -44,4 +45,21 @@ export function applyClaudeCodeTelemetryIfInstalled(
     if (options.materializeOnly || resolveCommandOnPath("claude") === null) return;
     const conflicts = reconcileClaudeCodeTelemetry(path.join(options.home, ".claude", "settings.json"), claudeCodeHeadersHelperCommand(autodevHome));
     for (const conflict of conflicts) writeLine(`Claude Code native telemetry left as the operator configured it: ${conflict}`);
+}
+
+/**
+Enroll Copilot CLI's standalone sessions through its user-level hook file.
+*/
+export function applyCopilotNativeSessionHooksIfInstalled(
+    options: { readonly home: string; readonly codexHome: string; readonly materializeOnly: boolean },
+    autodevHome: string
+): void {
+    const environment = { ...process.env, HOME: options.home };
+    if (options.materializeOnly || findCopilotBinary(environment) === null) return;
+    reconcileCopilotNativeSessionHooks(
+        copilotNativeSessionHooksPath(options.home, environment),
+        process.execPath,
+        path.join(autodevHome, "src", "hooks", "native-session.ts"),
+        options.codexHome
+    );
 }

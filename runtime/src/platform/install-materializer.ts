@@ -40,7 +40,12 @@ import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigra
 import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
 import { readCheckoutCommandCatalogue } from "./command-catalogue-install.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
-import { applyClaudeCodeTelemetryIfInstalled, applyMcodeProfiles, renderLaunchAgentsFor } from "./install-host-integrations.ts";
+import {
+    applyClaudeCodeTelemetryIfInstalled,
+    applyCopilotNativeSessionHooksIfInstalled,
+    applyMcodeProfiles,
+    renderLaunchAgentsFor
+} from "./install-host-integrations.ts";
 import { publishRuntimeSourceTree } from "./install-runtime-closure.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { runtimeDependencyClosure } from "./runtime-dependency-closure.ts";
@@ -1273,6 +1278,10 @@ export function materializeInstallation(options: MaterializeOptions): void {
         home: options.home
     });
     applyClaudeCodeTelemetryIfInstalled(options, autodevHome);
+    applyCopilotNativeSessionHooksIfInstalled(
+        { home: options.home, codexHome: options.codexHome, materializeOnly: options.materializeOnly },
+        autodevHome
+    );
 }
 
 /**

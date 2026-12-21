@@ -1,7 +1,7 @@
 /**
 The client surface a session was started from -- the Codex desktop app, the
 interactive Codex CLI, `codex exec`, the Codex VS Code extension, Claude Code,
-MiniMax Code, Antigravity IDE or ChatGPT.
+GitHub Copilot CLI, MiniMax Code, Antigravity IDE or ChatGPT.
 
 Codex names its own client in the `originator` it sends with every model
 request (the `originator` header, and the first token of its `User-Agent`)
@@ -28,6 +28,7 @@ export const CLIENT_SURFACES = [
     "codex_exec",
     "codex_vscode",
     "claude_code",
+    "copilot_cli",
     "minimax_code",
     "antigravity_ide",
     "chatgpt",
@@ -44,7 +45,13 @@ The host-native clients whose lifecycle hooks or authenticated gateway
 observations report sessions outside managed Runtime turns. Shared by the
 Runtime's intake schema and Data's evidence reader.
 */
-export const NATIVE_SESSION_CLIENTS = ["claude_code", "minimax_code", "antigravity_ide", "chatgpt"] as const satisfies readonly ClientSurface[];
+export const NATIVE_SESSION_CLIENTS = [
+    "claude_code",
+    "copilot_cli",
+    "minimax_code",
+    "antigravity_ide",
+    "chatgpt"
+] as const satisfies readonly ClientSurface[];
 
 /**
 A client surface that reports native session lifecycle observations.
@@ -145,11 +152,13 @@ The markers a host's own hook projection may declare with `--client=<marker>`.
 A projection that installs AutoDev's lifecycle hook knows which host it is
 projecting for, so the marker is a declaration by the host's owner rather than
 a guess made from a model, a provider or a hook payload. MiniMax Code's
-projection appends `mcode`; Claude Code is recognised by the launch
-environment it sets instead, because its projection is not AutoDev's.
+projection appends `mcode`, and GitHub Copilot CLI's projection appends
+`copilot_cli`. Claude Code is recognised by the launch environment it sets
+instead, because its projection is not AutoDev's.
 */
 export const NATIVE_SESSION_CLIENT_MARKERS = {
     claude_code: "claude_code",
+    copilot_cli: "copilot_cli",
     mcode: "minimax_code"
 } as const satisfies Readonly<Record<string, NativeSessionClient>>;
 
@@ -281,6 +290,7 @@ const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
     codex_exec: "codex exec",
     codex_vscode: "Codex VS Code extension",
     claude_code: "Claude Code",
+    copilot_cli: "GitHub Copilot CLI",
     minimax_code: "MiniMax Code",
     antigravity_ide: "Antigravity IDE",
     chatgpt: "ChatGPT",

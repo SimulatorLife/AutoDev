@@ -110,16 +110,30 @@ test("a hook reads the host's own transcript for the served model and provider",
         transcript,
         [
             JSON.stringify({ type: "assistant", message: { model: "older-model" } }),
-            JSON.stringify({ type: "api-request-route", provider: "anthropic", credential: "login" }),
+            JSON.stringify({
+                type: "api-request-route",
+                provider: "anthropic",
+                credential: "login"
+            }),
             JSON.stringify({ type: "user", message: { content: "hi" } }),
-            JSON.stringify({ type: "assistant", message: { model: "claude-opus-5-5" } }),
+            JSON.stringify({
+                type: "assistant",
+                message: { model: "claude-opus-5-5" }
+            }),
             "{ truncated"
         ].join("\n")
     );
-    assert.deepEqual(transcriptServing(transcript), { model: "claude-opus-5-5", provider: "anthropic" });
+    assert.deepEqual(transcriptServing(transcript), {
+        model: "claude-opus-5-5",
+        provider: "anthropic"
+    });
     // The prompt payload names no model, so the transcript supplies it.
     const observation = nativeHookObservation(
-        JSON.stringify({ session_id: "session-456", cwd: "/tmp/project", transcript_path: transcript }),
+        JSON.stringify({
+            session_id: "session-456",
+            cwd: "/tmp/project",
+            transcript_path: transcript
+        }),
         "prompt",
         { CLAUDECODE: "1" },
         []
@@ -127,7 +141,10 @@ test("a hook reads the host's own transcript for the served model and provider",
     assert.equal(observation?.model, "claude-opus-5-5");
     assert.equal(observation?.provider, "anthropic");
     // A relative path or a missing file is not read and reports nothing.
-    assert.deepEqual(transcriptServing("session.jsonl"), { model: null, provider: null });
+    assert.deepEqual(transcriptServing("session.jsonl"), {
+        model: null,
+        provider: null
+    });
     assert.deepEqual(transcriptServing(path.join(directory.path, "missing.jsonl")), { model: null, provider: null });
 });
 
@@ -138,6 +155,70 @@ test("a host's declared client marker names the client it projects for", () => {
     assert.equal(nativeHookObservation(input, "start", { CLAUDECODE: "1" }, ["--client=mcode"])?.client, "minimax_code");
     // An unrecognised marker names no client rather than guessing one.
     assert.equal(nativeHookObservation(input, "start", {}, ["--client=unknown"])?.client ?? null, null);
+});
+
+test("Copilot CLI lifecycle payloads produce content-free native session observations", () => {
+    const observation = nativeHookObservation(
+        JSON.stringify({
+            sessionId: "copilot-session-123",
+            cwd: "/workspace/copilot-project",
+            prompt: "private prompt text"
+        }),
+        "prompt",
+        {},
+        ["--client=copilot_cli"]
+    );
+    assert.deepEqual(observation, {
+        client: "copilot_cli",
+        sessionId: "copilot-session-123",
+        event: "prompt",
+        model: null,
+        provider: null,
+        workspace: "copilot-project"
+    });
+    assert.equal(JSON.stringify(observation).includes("private prompt text"), false);
+    assert.equal(nativeSessionIdentity(observation!), "native:copilot_cli:copilot-session-123");
+});
+
+test("Copilot CLI lifecycle observations appear in the shared live-session view", () => {
+    const tracker = createAgentActivityTracker();
+    const usage = new UsageTracker({ activityTracker: tracker });
+    const sessionId = "copilot-session-456";
+    const observe = (event: "start" | "prompt" | "stop" | "end") => {
+        const eventPayload = {
+            start: { source: "new", initialPrompt: "not retained" },
+            prompt: { prompt: "not retained" },
+            stop: {
+                transcriptPath: "/workspace/copilot-project/transcript.jsonl",
+                stopReason: "end_turn"
+            },
+            end: { reason: "complete" }
+        }[event];
+        const observation = nativeHookObservation(
+            JSON.stringify({
+                sessionId,
+                cwd: "/workspace/copilot-project",
+                ...eventPayload
+            }),
+            event,
+            {},
+            ["--client=copilot_cli"]
+        );
+        assert.ok(observation);
+        tracker.observeNativeSession(observation);
+        return nativeSessionIdentity(observation);
+    };
+
+    const identity = observe("prompt");
+    const row = usage.listLiveSessions()?.identitiesObserved.find((item) => item.sessionId === identity);
+    assert.equal(row?.clientSurface, "copilot_cli");
+    assert.equal(row?.state, "active");
+    assert.equal(tracker.getRecord(identity!)?.workspace, "copilot-project");
+    assert.equal(tracker.getRecord(identity!)?.model, null);
+    observe("stop");
+    assert.equal(tracker.getState(identity!), "user_wait");
+    observe("end");
+    assert.equal(tracker.getState(identity!), "finished");
 });
 
 test("standalone sessions share the live projection without becoming managed requests", () => {

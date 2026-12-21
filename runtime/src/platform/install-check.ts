@@ -30,6 +30,7 @@ import {
     checkClaudeCodeTelemetry,
     checkClaudeDesktopMcp,
     checkCommandCatalogue,
+    checkCopilotNativeSessionHooks,
     checkDependencies,
     checkManagedToolchain,
     checkMcodeProfile,
@@ -703,6 +704,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkRulesync(paths, failures);
         checkOtelIngress(paths, failures);
         checkClaudeCodeTelemetry(paths, failures);
+        checkCopilotNativeSessionHooks(paths, failures);
         checkClaudeDesktopMcp(paths, failures);
         checkObsoleteSkillPaths(paths, failures);
         checkAntigravityCli(paths, failures);

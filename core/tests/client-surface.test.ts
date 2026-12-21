@@ -56,6 +56,7 @@ test("names the client of a published surface from its coordinator namespace", (
 test("reads a host's declared client marker", () => {
     assert.equal(nativeSessionClientFromMarker("mcode"), "minimax_code");
     assert.equal(nativeSessionClientFromMarker("claude_code"), "claude_code");
+    assert.equal(nativeSessionClientFromMarker("copilot_cli"), "copilot_cli");
     assert.equal(nativeSessionClientFromMarker("MCode"), "minimax_code");
     assert.equal(nativeSessionClientFromMarker("codex"), null);
     assert.equal(nativeSessionClientFromMarker(""), null);
@@ -103,6 +104,20 @@ test("names the host-native identity a host id resolved to, and only that one", 
     assert.equal(nativeSessionIdentityForRequestedId("01a0ba14-d54c-78f2-9367-3f80e9a8f75f", hostId), null);
     assert.equal(nativeSessionIdentityForRequestedId(null, hostId), null);
     assert.equal(nativeSessionIdentityForRequestedId(undefined, hostId), null);
+});
+
+test("recognizes Copilot CLI session ids as native session aliases", () => {
+    const hostId = "copilot-session-123";
+    const recordedId = `native:copilot_cli:${hostId}`;
+
+    assert.equal(isClientSurface("copilot_cli"), true);
+    assert.equal(formatClientSurface("copilot_cli"), "GitHub Copilot CLI");
+    assert.deepEqual(parseNativeSessionIdentity(recordedId), {
+        client: "copilot_cli",
+        hostSessionId: hostId
+    });
+    assert.equal(nativeSessionHostId(recordedId), hostId);
+    assert.equal(nativeSessionIdentityForRequestedId(recordedId, hostId), recordedId);
 });
 
 test("recognizes Antigravity IDE conversation UUIDs as native session aliases", () => {

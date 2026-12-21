@@ -12,7 +12,7 @@ import path from "node:path";
 import { MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { catalogueDigest } from "../mcp/commands-main.ts";
@@ -20,6 +20,7 @@ import { antigravitySkillsStatus, missingAntigravityPermissions } from "./antigr
 import { claudeCodeHeadersHelperCommand, claudeCodeTelemetryDrift } from "./claude-code-telemetry.ts";
 import { claudeDesktopMcpCheck } from "./claude-desktop-mcp.ts";
 import { installedCommandCatalogueDigest, installedCommandCataloguePath, readCheckoutCommandCatalogue } from "./command-catalogue-install.ts";
+import { copilotNativeSessionHooksDrift, copilotNativeSessionHooksPath } from "./copilot-native-session-hooks.ts";
 import {
     checkAntigravity,
     checkCocoIndex,
@@ -77,6 +78,34 @@ export function checkClaudeCodeTelemetry(paths: RunInstallPaths, failures: { val
         return;
     }
     writeLine(`ok Claude Code native telemetry (${settingsPath})`);
+}
+
+/**
+Copilot CLI's AutoDev-owned user-level native session hooks.
+*/
+export function checkCopilotNativeSessionHooks(paths: RunInstallPaths, failures: { value: number }): void {
+    const environment = { ...process.env, HOME: paths.home };
+    if (!findCopilotBinary(environment)) return;
+    const hooksPath = copilotNativeSessionHooksPath(paths.home, environment);
+    let missing: readonly string[];
+    try {
+        missing = copilotNativeSessionHooksDrift(
+            hooksPath,
+            process.execPath,
+            path.join(autodevHome(environment, paths.home), "src", "hooks", "native-session.ts"),
+            paths.codexHome
+        );
+    } catch {
+        writeLine(`unreadable Copilot CLI hooks ${hooksPath}`);
+        failures.value = 1;
+        return;
+    }
+    if (missing.length > 0) {
+        writeLine(`missing-or-drifted Copilot CLI native session hooks: ${missing.join(", ")}`);
+        failures.value = 1;
+        return;
+    }
+    writeLine(`ok GitHub Copilot CLI native session hooks (${hooksPath})`);
 }
 
 /**
