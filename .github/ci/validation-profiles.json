@@ -107,7 +107,7 @@
         },
         "pnpm-node-unit": {
             "packageManager": "pnpm",
-            "install": "pnpm install --frozen-lockfile && if ! command -v dwebp >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y webp; elif command -v brew >/dev/null 2>&1; then brew install webp; else echo 'Install the libwebp tools (dwebp) before RacingGame validation.' >&2; exit 1; fi; fi",
+            "install": "pnpm install --frozen-lockfile && if ! command -v dwebp >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y webp; elif command -v brew >/dev/null 2>&1; then brew install webp; else echo 'Install the libwebp tools (dwebp) before RacingGame validation.' >&2; exit 1; fi; fi && mkdir -p node_modules/.cache",
             "commands": [
                 {
                     "name": "Format Check",
