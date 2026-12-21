@@ -195,6 +195,7 @@ export const CHATGPT_MCP_POOL_PORT_ENV = "AUTODEV_MCP_POOL_PORT";
 export const CHATGPT_MCP_POOL_TOKEN_ENV = "AUTODEV_MCP_POOL_TOKEN";
 const DEFAULT_BACKEND_IDLE_TIMEOUT_MS = 180_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+export const CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS = 30_000;
 const TOOL_CALL_TIMEOUT_MS = 60_000;
 // The scheduler bounds queueing plus execution by the approved definition.
 // Allow the executor's bounded process-tree/output settlement to finish.
@@ -588,7 +589,8 @@ export interface ChatgptBackendPoolOptions {
   */
     readonly toolCallTimeoutMs?: number;
     /**
-  Maximum duration for initialize/list/ping requests.
+  Maximum duration for routine backend requests. Cold initialization and tool discovery
+  use `CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS`.
   */
     readonly requestTimeoutMs?: number;
     /**
@@ -927,6 +929,7 @@ class PooledBackendController {
     private readonly idleTimeoutMs: number;
     private readonly toolCallTimeoutMs: number;
     private readonly requestTimeoutMs: number;
+    private readonly coldStartTimeoutMs: number;
     private readonly hostedResponseBudgetMs: number;
     private readonly localResponseBudgetMs: number;
     private readonly discoveryCache: CatalogueDiscoveryCache | null;
@@ -991,6 +994,7 @@ class PooledBackendController {
         this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BACKEND_IDLE_TIMEOUT_MS;
         this.toolCallTimeoutMs = options.toolCallTimeoutMs ?? TOOL_CALL_TIMEOUT_MS;
         this.requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+        this.coldStartTimeoutMs = Math.max(CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS, this.requestTimeoutMs);
         this.hostedResponseBudgetMs = options.hostedResponseBudgetMs ?? HOSTED_RESPONSE_BUDGET_MS;
         this.localResponseBudgetMs = options.localResponseBudgetMs ?? LOCAL_RESPONSE_BUDGET_MS;
         this.discoveryCache = discovery?.cache ?? null;
@@ -2220,7 +2224,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                     },
                     0,
                     null,
-                    this.requestTimeoutMs
+                    this.coldStartTimeoutMs
                 );
                 if (initResp.error || !isRecord(initResp.result)) {
                     throw new Error(
@@ -2333,7 +2337,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         const collected: unknown[] = [];
         const seenCursors = new Set<string>();
         const collectPage = async (cursor?: string): Promise<void> => {
-            const response = await this.sendRawRequest(backend, TOOLS_LIST_METHOD, cursor ? { cursor } : {}, 0, null, this.requestTimeoutMs);
+            const response = await this.sendRawRequest(backend, TOOLS_LIST_METHOD, cursor ? { cursor } : {}, 0, null, this.coldStartTimeoutMs);
             if (response.error || !isRecord(response.result)) {
                 throw new Error(
                     isRecord(response.error) && typeof response.error.message === "string"

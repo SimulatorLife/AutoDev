@@ -136,7 +136,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             (await client.listTools()).tools.map((tool) => tool.name),
             ["echo"]
         );
-        await assert.rejects(client.ping({}, { timeout: 5000 }), /External MCP request timed out/u);
+        await assert.rejects(client.ping({ timeout: 5000 }), /External MCP request timed out/u);
     } finally {
         await Promise.allSettled([client.close(), transport?.close(), pool?.close()]);
         rmSync(temporary, { recursive: true, force: true });

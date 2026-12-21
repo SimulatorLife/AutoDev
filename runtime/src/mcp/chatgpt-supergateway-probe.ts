@@ -39,6 +39,7 @@ import {
 } from "../shared/tool-names.ts";
 import { type McpBackendStartupFailure, readMcpBackendStartupFailure } from "./backend-startup-diagnostics.ts";
 import {
+    CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS,
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
     chatgptBackendPoolConfigSchema,
@@ -703,7 +704,8 @@ async function probeExternalSurface(options: {
     });
     try {
         reportPhase(`external surface ${label}: initialize`);
-        await Promise.all([primary.connect(transportA, { timeout: 20_000 }), secondary.connect(transportB, { timeout: 20_000 })]);
+        const startupTimeout = CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS + 5_000;
+        await Promise.all([primary.connect(transportA, { timeout: startupTimeout }), secondary.connect(transportB, { timeout: startupTimeout })]);
         if (!transportA.sessionId || !transportB.sessionId || transportA.sessionId === transportB.sessionId) {
             throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
         }
