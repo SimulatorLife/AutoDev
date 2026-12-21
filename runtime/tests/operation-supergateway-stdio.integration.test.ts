@@ -94,6 +94,37 @@ function materializeRuntimeSource(root: string, nodeModules = path.join(REPOSITO
     return runtimeSource;
 }
 
+async function verifyCanonicalRuntimeStatus(client: Client, listedTools: readonly string[], metadata?: Record<string, unknown>): Promise<void> {
+    assert.ok(
+        listedTools.includes(CANONICAL_RUNTIME_STATUS_OPERATION),
+        `the staged AutoDev MCP entrypoint must expose the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
+    );
+    const canonicalRead = CallToolResultSchema.parse(
+        await client.callTool({
+            name: CANONICAL_RUNTIME_STATUS_OPERATION,
+            arguments: {},
+            _meta: metadata
+        })
+    );
+    assert.notEqual(
+        canonicalRead.isError,
+        true,
+        `the staged AutoDev MCP entrypoint must execute the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
+    );
+    const canonicalData = canonicalRead.structuredContent;
+    assert.ok(canonicalData, `the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read must return structured operation data`);
+    const canonicalStatus = controlApiRuntimeResponseSchema.parse(canonicalData);
+    assert.equal(canonicalStatus.schema, CONTROL_API_RUNTIME_SCHEMA_ID, "the canonical read must return the canonical Runtime status envelope");
+    assert.deepEqual(canonicalData, canonicalStatus, "the canonical read must return exactly the canonical Runtime status data");
+    const canonicalText = canonicalRead.content.find((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text");
+    assert.ok(canonicalText, "the canonical read must return a text block");
+    assert.deepEqual(
+        JSON.parse(canonicalText.text),
+        canonicalData,
+        "the canonical text envelope and the structured content must carry the same data"
+    );
+}
+
 async function verifyStagedAutoDevelopmentInventory(
     command: string,
     arguments_: readonly string[],
@@ -130,33 +161,7 @@ async function verifyStagedAutoDevelopmentInventory(
             // Do not attach raw child or transport error messages to startup diagnostics.
             assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
         }
-        assert.ok(
-            listedTools.includes(CANONICAL_RUNTIME_STATUS_OPERATION),
-            `the staged AutoDev MCP entrypoint must expose the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
-        );
-        const canonicalRead = CallToolResultSchema.parse(
-            await client.callTool({
-                name: CANONICAL_RUNTIME_STATUS_OPERATION,
-                arguments: {}
-            })
-        );
-        assert.notEqual(
-            canonicalRead.isError,
-            true,
-            `the staged AutoDev MCP entrypoint must execute the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
-        );
-        const canonicalData = canonicalRead.structuredContent;
-        assert.ok(canonicalData, `the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read must return structured operation data`);
-        const canonicalStatus = controlApiRuntimeResponseSchema.parse(canonicalData);
-        assert.equal(canonicalStatus.schema, CONTROL_API_RUNTIME_SCHEMA_ID, "the canonical read must return the canonical Runtime status envelope");
-        assert.deepEqual(canonicalData, canonicalStatus, "the canonical read must return exactly the canonical Runtime status data");
-        const canonicalText = canonicalRead.content.find((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text");
-        assert.ok(canonicalText, "the canonical read must return a text block");
-        assert.deepEqual(
-            JSON.parse(canonicalText.text),
-            canonicalData,
-            "the canonical text envelope and the structured content must carry the same data"
-        );
+        await verifyCanonicalRuntimeStatus(client, listedTools);
     } finally {
         await Promise.allSettled([client.close(), transport.close()]);
     }
@@ -323,7 +328,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
         AUTODEV_DISABLE_KEYCHAIN: "1"
     };
-    const operationGrants = { [MCP_SERVER_AUTODEV]: ["list-model-providers", "update-provider-routing"] };
+    const operationGrants = { [MCP_SERVER_AUTODEV]: [CANONICAL_RUNTIME_STATUS_OPERATION, "list-model-providers", "update-provider-routing"] };
     const surface = { role: "orchestrator", grants: operationGrants, reviewed: operationGrants };
     const catalogue = {
         [MCP_SERVER_AUTODEV]: {
@@ -358,22 +363,6 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
             return { command: node, args: [autodevEntrypoint] };
         }
     });
-    const catalogueLaunch = admission.provision(MCP_SERVER_AUTODEV, "orchestrator", REPOSITORY_ROOT, undefined, "external");
-    await verifyStagedAutoDevelopmentInventory(
-        catalogueLaunch.command,
-        catalogueLaunch.args,
-        catalogueLaunch.cwd,
-        { ...environment, ...catalogueLaunch.env },
-        operationGrants[MCP_SERVER_AUTODEV]
-    );
-    assert.equal(existsSync(approvalRoot), false, "MCP discovery must not initialize unrelated playtest approval storage");
-    // A non-writable approval directory is valid for a provider-only MCP session.
-    mkdirSync(path.dirname(approvalRoot), { recursive: true, mode: 0o700 });
-    mkdirSync(approvalRoot, { mode: 0o500 });
-    const approvalMode = statSync(approvalRoot).mode;
-    // Node synthesizes mode bits on Windows; POSIX is the host where 0500
-    // expresses the non-writable directory fixture.
-    if (process.platform !== "win32") assert.equal(approvalMode & 0o777, 0o500);
     admitExternalWorkspace({
         codexHome,
         env: { HOME: home, CODEX_HOME: codexHome },
@@ -384,11 +373,16 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     });
 
     const parsedConfig = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configPath, "utf8")));
+    const expectedPublishedToolNames = [
+        `autodev__${CANONICAL_RUNTIME_STATUS_OPERATION}`,
+        "autodev__list-model-providers",
+        "autodev__update-provider-routing"
+    ];
     assert.deepEqual(
         Object.values(parsedConfig.mcpServers)
             .flatMap((server) => ("mcpServers" in server ? Object.values(server.mcpServers) : []))
             .flatMap(({ toolPrefix, tools }) => tools.map((tool) => toolPrefix + tool)),
-        ["autodev__list-model-providers", "autodev__update-provider-routing"]
+        expectedPublishedToolNames
     );
 
     const backendPool = await startChatgptBackendPool(JSON.parse(readFileSync(poolConfigPath, "utf8")), {
@@ -406,15 +400,26 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     try {
         await routeClient.connect(routeTransport);
         const routeTools = await routeClient.listTools();
+        const routeToolNames = routeTools.tools.map((tool) => tool.name);
         assert.deepEqual(
-            routeTools.tools.map((tool) => tool.name),
+            routeToolNames,
             operationGrants[MCP_SERVER_AUTODEV],
             "the production role-scoped AutoDev route must list its complete approved inventory"
         );
+        await verifyCanonicalRuntimeStatus(routeClient, routeToolNames, { "openai/session": conversationId });
+        assert.equal(existsSync(approvalRoot), false, "MCP discovery must not initialize unrelated playtest approval storage");
     } finally {
         await closeQuietly(() => routeClient.close());
         await closeQuietly(() => routeTransport.close());
     }
+
+    // A non-writable approval directory is valid for a provider-only MCP session.
+    mkdirSync(path.dirname(approvalRoot), { recursive: true, mode: 0o700 });
+    mkdirSync(approvalRoot, { mode: 0o500 });
+    const approvalMode = statSync(approvalRoot).mode;
+    // Node synthesizes mode bits on Windows; POSIX is the host where 0500
+    // expresses the non-writable directory fixture.
+    if (process.platform !== "win32") assert.equal(approvalMode & 0o777, 0o500);
 
     let logs = "";
     const executable = resolveSupergateway(path.join(REPOSITORY_ROOT, "runtime", "src"));
@@ -476,6 +481,6 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     assert.equal(statSync(approvalRoot).mode, approvalMode, "gateway discovery must not chmod the approval root");
     assert.deepEqual(
         tools.tools.map((tool) => tool.name),
-        ["autodev__list-model-providers", "autodev__update-provider-routing"]
+        expectedPublishedToolNames
     );
 });
