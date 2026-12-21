@@ -68,9 +68,7 @@
                 "src/cli/verify-control-api.ts!",
                 // The MCP gateway service's process entry point: launchd starts it and
                 // the installer reconciles it by path.
-                "src/cli/mcp-gateway-service.ts!",
-                // Spawned as child processes by the playtesting tests.
-                "tests/fixtures/**/*.mjs"
+                "src/cli/mcp-gateway-service.ts!"
             ],
             // Vendored upstream source sits outside the project on purpose.
             "project": ["src/**/*.ts!", "tests/**/*.{ts,mjs}"],

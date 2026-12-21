@@ -135,7 +135,7 @@ export class PlaytestReviewNarrativeValidationError extends Error {
     }
 }
 
-export class PlaytestReviewGroundingValidationError extends Error {
+class PlaytestReviewGroundingValidationError extends Error {
     constructor(detail: string) {
         super(`Review narrative is not grounded in the selected packet: ${detail}`);
         this.name = "PlaytestReviewGroundingValidationError";
@@ -420,7 +420,7 @@ Roles that may start and cancel a run.
 const RUNNER_ROLES = new Set(["playtester", "root", "orchestrator"]);
 export const REVIEWER_ROLE = "playtest-analyst" as const;
 export const RUN_STATUS_READER_ROLES = new Set([...RUNNER_ROLES, REVIEWER_ROLE, "validator", "operator", "control-viewer"]);
-export const ANALYSIS_READER_ROLES = new Set([REVIEWER_ROLE, "root", "orchestrator", "validator", "operator"]);
+const ANALYSIS_READER_ROLES = new Set([REVIEWER_ROLE, "root", "orchestrator", "validator", "operator"]);
 export const PLAYTEST_OWNER_ROLES = new Set(["root", "operator"]);
 const ANALYST_STATUS_READER_ROLES = new Set([...ANALYSIS_READER_ROLES, "control-viewer"]);
 const RUN_SHUTDOWN_GRACE_MS = 2000;
@@ -2554,7 +2554,7 @@ function authorizeRunnerWorkspace(
     return workspaceId;
 }
 
-export function requiredRunRepository(repository: PlaytestingRepositoryOps | undefined): PlaytestingRepositoryOps {
+function requiredRunRepository(repository: PlaytestingRepositoryOps | undefined): PlaytestingRepositoryOps {
     if (!repository) {
         throw new PlaytestMcpUnavailableError("Playtest Data storage is unavailable; the run cannot be recorded.");
     }
