@@ -20,8 +20,7 @@ const RUN_STATUS_ATTRIBUTE = "data-status";
 const ANALYSIS_STATUS_ATTRIBUTE = "data-analysis-status";
 const CANCEL_RUN_ROUTE_PATTERN = /\/api\/playtesting\/runs\/[^/]+\/cancel$/u;
 const LIVE_OR_IDLE_FRESHNESS_PATTERN = /live|idle/u;
-const VISUAL_DRIVER_UNAVAILABLE_LABEL = "Visual driver unavailable";
-const VISUAL_MODE_SELECTOR = '[data-playtesting-mode="autonomous-visual"]';
+const VISUAL_DRIVER_UNAVAILABLE_LABEL = "Visual browser driver unavailable";
 const LIVE_BATCH_URL_PATTERN = /liveBatch=batch-/u;
 const LAST_KNOWN_STATE_PATTERN = /not confirmed current state/iu;
 const FILTERS_SUMMARY_PATTERN = /^Filters/u;
@@ -45,11 +44,12 @@ const REVIEW_RECORDED_HEADING = "What the analyst recorded";
 const REVIEW_EVIDENCE_HEADING = "Evidence cited";
 const REVIEW_SELECTION_URL_PATTERN = /review=review-fixture-1/u;
 const REVIEW_DETAIL_SELECTOR = "[data-review-detail]";
-const MODE_STATUS_ATTRIBUTE = "data-mode-status";
-const VISUAL_LAUNCH_TEST_ID = "playtesting-visual-launch";
-const VISUAL_SUBMIT_SELECTOR = '[data-playtesting-visual-submit="true"]';
-const VISUAL_FOCUS_PLACEHOLDER_PATTERN = /visible controls.*do not assume hidden goals/u;
-const VISUAL_TARGET_NAME = "visual-fixture-target";
+const LAUNCH_FORM_TEST_ID = "playtesting-launch-form";
+const LAUNCH_READINESS_TEST_ID = "playtesting-launch-readiness";
+const LAUNCH_SUBMIT_SELECTOR = '[data-playtesting-launch-submit="true"]';
+const GAME_URL = "http://127.0.0.1:5173/";
+const EXPLORE_FOCUS_PATTERN = /visible controls.*do not assume hidden goals/u;
+const CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
 const RUNS_ENDPOINT_PATH = "/api/playtesting/runs";
 const LIVE_SESSION_LINKS_TEST_ID = "playtesting-live-session-links";
 const WATCH_SESSION_LINK_NAME = "Watch session";
@@ -73,13 +73,29 @@ async function openNewPlaytest(page: Page): Promise<Locator> {
 }
 
 /**
+Name the game to play and how many episodes, and return the button that starts it.
+*/
+async function fillLaunch(dialog: Locator, episodes: 1 | 2): Promise<Locator> {
+    const form = dialog.getByTestId(LAUNCH_FORM_TEST_ID);
+    await expect(form.getByRole("radio", { name: "Game at a URL" })).toBeChecked();
+    await form.getByLabel("Game URL").fill(GAME_URL);
+    if (episodes === 2) {
+        // The disclosure keeps the state a previous launch left it in.
+        const count = form.getByLabel("Episodes", { exact: true });
+        if (!(await count.isVisible())) await form.getByText("Budgets", { exact: true }).click();
+        await count.fill("2");
+    }
+    const submit = form.locator(LAUNCH_SUBMIT_SELECTOR);
+    await expect(submit).toBeEnabled();
+    return submit;
+}
+
+/**
 Launch one visual batch from the overview and return its status row.
 */
 async function launchVisualBatch(page: Page, episodes: 1 | 2): Promise<Locator> {
-    const dialog = await openNewPlaytest(page);
-    const visual = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID);
-    if (episodes === 2) await visual.getByRole("button", { name: "2 episodes" }).click();
-    await visual.locator(VISUAL_SUBMIT_SELECTOR).click();
+    const submit = await fillLaunch(await openNewPlaytest(page), episodes);
+    await submit.click();
     const row = page.getByRole("region", { name: RUN_STATUS_REGION_NAME }).getByTestId(ACTIVE_RUN_TEST_ID).first();
     await expect(row).toBeVisible();
     return row;
@@ -113,12 +129,14 @@ test("workspace overview shows the latest result and the blocked visual launch",
     const dialog = await openNewPlaytest(page);
     await expect(page.getByRole("dialog", { name: "New playtest" })).toBeVisible();
     await expect(dialog).toHaveAttribute("aria-labelledby", "playtesting-new-dialog-title");
-    await expect(dialog.locator(VISUAL_MODE_SELECTOR)).toContainText("No visual target approved");
-    const visualReadinessDetails = dialog.locator(VISUAL_MODE_SELECTOR).getByTestId("visual-readiness-details");
-    await visualReadinessDetails.locator("summary").click();
-    await expect(dialog.locator(VISUAL_MODE_SELECTOR)).toContainText(VISUAL_DRIVER_UNAVAILABLE_LABEL);
-    await expect(dialog.getByRole("link", { name: "Manage visual target permissions" })).toHaveAttribute("href", WORKSPACE_DETAIL_URL_PATTERN);
-    await expect(dialog.getByTestId(VISUAL_LAUNCH_TEST_ID).locator(VISUAL_SUBMIT_SELECTOR)).toBeDisabled();
+    const readiness = dialog.getByTestId(LAUNCH_READINESS_TEST_ID);
+    await expect(readiness).toContainText(VISUAL_DRIVER_UNAVAILABLE_LABEL);
+    await expect(readiness.locator('[data-reason="playtesting-grant-required"]')).toBeVisible();
+    await expect(readiness.getByRole("link", { name: "Open the workspace's Playtesting grant" })).toHaveAttribute(
+        "href",
+        WORKSPACE_DETAIL_URL_PATTERN
+    );
+    await expect(dialog.getByTestId(LAUNCH_FORM_TEST_ID).locator(LAUNCH_SUBMIT_SELECTOR)).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(page.getByText("fixture/game · disabled", { exact: false })).toHaveCount(0);
@@ -127,87 +145,88 @@ test("workspace overview shows the latest result and the blocked visual launch",
     await expect(page.getByText("Batches", { exact: true })).toHaveCount(0);
 });
 
-test("mobile Play dialog keeps the visual launch action visible and blocked without approval", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(PLAYTESTING_OVERVIEW_URL);
-    const dialog = await openNewPlaytest(page);
-    const launch = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID).locator(VISUAL_SUBMIT_SELECTOR);
+async function expectWithinPhoneViewport(launch: Locator): Promise<void> {
     await expect(launch).toBeInViewport();
     const launchBox = await launch.boundingBox();
     expect(launchBox).not.toBeNull();
     expect(launchBox!.y + launchBox!.height).toBeLessThanOrEqual(844);
+}
+
+test("mobile Play dialog keeps the launch action visible and blocked without a grant", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PLAYTESTING_OVERVIEW_URL);
+    const dialog = await openNewPlaytest(page);
+    const launch = dialog.locator(LAUNCH_SUBMIT_SELECTOR);
+    await expectWithinPhoneViewport(launch);
     await expect(launch).toBeDisabled();
-    await expect(launch).toContainText("No Target Selected");
-    await expect(dialog.getByTestId("visual-launch-summary")).toContainText("No approved visual target is available");
 });
 
-test("mobile approved Visual Play keeps the bounded launch action visible", async ({ page, request }) => {
+test("mobile Play under a grant keeps the launch action visible", async ({ page, request }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await setVisualReadiness(request, "ready");
     await page.goto(PLAYTESTING_OVERVIEW_URL);
     const dialog = await openNewPlaytest(page);
-    await dialog.locator(VISUAL_MODE_SELECTOR).click();
-    const visual = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID);
-    const launch = visual.locator(VISUAL_SUBMIT_SELECTOR);
-    await expect(launch).toBeEnabled();
-    await expect(launch).toBeInViewport();
-    const launchBox = await launch.boundingBox();
-    expect(launchBox).not.toBeNull();
-    expect(launchBox!.y + launchBox!.height).toBeLessThanOrEqual(844);
-    await expect(visual.getByTestId("visual-approved-budget-details").locator("summary")).toBeVisible();
+    await expectWithinPhoneViewport(await fillLaunch(dialog, 2));
+    expect(await dialog.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false);
 });
 
-test("visual Play submits the approved focus and budget without starting a game in the synthetic fixture", async ({ page, request }) => {
+test("Play submits the chosen source, player, focus and lowered budgets without starting a game in the synthetic fixture", async ({
+    page,
+    request
+}) => {
     await setVisualReadiness(request, "ready");
     await page.goto(PLAYTESTING_OVERVIEW_URL);
     const dialog = await openNewPlaytest(page);
-    const visual = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID);
-    await expect(dialog.locator(VISUAL_MODE_SELECTOR)).toHaveAttribute(MODE_STATUS_ATTRIBUTE, "ready");
-    await expect(visual.locator("#visual-focus-textarea")).toHaveValue(VISUAL_FOCUS_PLACEHOLDER_PATTERN);
-    await expect(visual).toContainText("Explore the Game");
-    const readinessDetails = dialog.getByTestId("visual-readiness-details");
-    await readinessDetails.locator("summary").click();
-    const approvedTargets = readinessDetails.getByRole("list", {
-        name: "Approved visual targets"
-    });
-    await expect(approvedTargets).toContainText(VISUAL_TARGET_NAME);
-    await expect(approvedTargets).toContainText("revision 1 · approval visual-fixture-approval");
-    await expect(visual.getByTestId("visual-target-identity")).toContainText(VISUAL_TARGET_NAME);
-    await expect(visual.getByTestId("visual-target-identity")).toContainText("revision 1");
-    await expect(visual.getByTestId("visual-target-build-identity")).toContainText("Build identity: Not observed (URL-only target)");
-    const budgetDetails = visual.getByTestId("visual-approved-budget-details");
-    await expect(budgetDetails).toContainText("Other approved per-episode limits");
-    await budgetDetails.locator("summary").click();
-    await expect(budgetDetails).toContainText("60,000 ms");
-    await expect(budgetDetails).toContainText("Smart requests");
-    await expect(budgetDetails).toContainText("Smart tokens");
-    await expect(budgetDetails).toContainText("1,000");
-    await expect(budgetDetails).toContainText("1 MiB");
-    await visual.locator("#visual-focus-textarea").fill("Inspect the setup menu; do not begin a race.");
-    await visual.getByRole("button", { name: "2 episodes" }).click();
-    await visual.getByRole("button", { name: "10 steps" }).click();
-    const launch = visual.locator(VISUAL_SUBMIT_SELECTOR);
-    await expect(launch).toBeEnabled();
+    await expect(dialog.getByTestId(LAUNCH_READINESS_TEST_ID)).toHaveCount(0);
+    const form = dialog.getByTestId(LAUNCH_FORM_TEST_ID);
+
+    // A source Runtime cannot launch is shown with its reason, not hidden.
+    await expect(form.getByRole("radio", { name: "Current commit" })).toBeDisabled();
+    await expect(form.getByRole("radio", { name: "Working tree" })).toBeDisabled();
+    await expect(form.getByTestId("playtesting-launch-source")).toContainText("cannot yet build and start");
+
+    // An address the player may not open never reaches Runtime.
+    const launch = form.locator(LAUNCH_SUBMIT_SELECTOR);
+    await expect(launch).toBeDisabled();
+    await form.getByLabel("Game URL").fill("http://games.example.test/");
+    await expect(launch).toBeDisabled();
+    await fillLaunch(dialog, 2);
+
+    await expect(form.getByRole("radio", { name: "README-informed player" })).toBeDisabled();
+    await form.getByRole("radio", { name: "Exploratory stress tester" }).check();
+    await form.getByRole("button", { name: "Explore the game" }).click();
+    const focus = form.getByLabel("What to focus on (optional)");
+    await expect(focus).toHaveValue(EXPLORE_FOCUS_PATTERN);
+    await focus.fill("Inspect the setup menu; do not begin a race.");
+
+    // A limit above the grant is refused by name, not clamped.
+    const time = form.getByLabel("Time per episode (seconds)");
+    await time.fill("61");
+    await launch.click();
+    await expect(form.getByRole("alert")).toContainText("Time per episode");
+    await time.fill("45");
+
     const submittedRequest = page.waitForRequest((candidate) => candidate.url().includes(RUNS_ENDPOINT_PATH) && candidate.method() === "POST");
     await launch.click();
     const submitted = await submittedRequest;
     const encoded = new URLSearchParams(submitted.postData() ?? "").get("launchRequest");
-    const launchRequest = JSON.parse(encoded ?? "null") as Record<string, unknown>;
-    expect(launchRequest).toMatchObject({
-        mode: "autonomous-visual",
+    const { requestId, capabilityRevision, ...chosen } = JSON.parse(encoded ?? "null") as Record<string, unknown>;
+    expect(requestId).toMatch(REQUEST_ID_PATTERN);
+    expect(capabilityRevision).toMatch(CAPABILITY_REVISION_PATTERN);
+    expect(chosen).toEqual({
+        schema: "autodev-playtest-launch-v2",
         workspaceId: FIXTURE_WORKSPACE_ID,
-        targetId: VISUAL_TARGET_NAME,
-        policyId: "smart-direct",
+        launchSource: { kind: "url", url: GAME_URL },
+        persona: "exploratory-stress-tester",
         areasOfFocus: "Inspect the setup menu; do not begin a race.",
-        capabilityRevision: "e".repeat(64),
         limits: {
             episodeCount: 2,
-            maxStepsPerEpisode: 10,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 4,
-            smartTokensPerEpisode: 1000,
-            screenshotCountPerEpisode: 10,
-            artifactBytesPerEpisode: 1_048_576
+            wallTimeMs: 45_000,
+            inputsPerEpisode: 10,
+            toolCallsPerEpisode: 100,
+            modelCostUsdCentsPerEpisode: 100,
+            artifactBytesPerEpisode: 67_108_864,
+            launchAttemptsPerEpisode: 1
         }
     });
     await expect(dialog.getByRole("alert")).toContainText("Synthetic launch request captured; no browser or game was started.");
@@ -217,13 +236,8 @@ test("visual Play can Watch its exact pending session after a refreshed active-r
     await setVisualReadiness(request, "run");
     await page.goto(PLAYTESTING_OVERVIEW_URL);
     const dialog = await openNewPlaytest(page);
-    await expect(dialog.locator(VISUAL_MODE_SELECTOR)).toHaveAttribute(MODE_STATUS_ATTRIBUTE, "ready");
-    const readinessDetails = dialog.getByTestId("visual-readiness-details");
-    await readinessDetails.locator("summary").click();
-    await expect(readinessDetails).toContainText(VISUAL_TARGET_NAME);
-    await expect(readinessDetails).toContainText("approval visual-fixture-approval");
-    const visual = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID);
-    await visual.locator(VISUAL_SUBMIT_SELECTOR).click();
+    const launch = await fillLaunch(dialog, 1);
+    await launch.click();
 
     const expectedEpisodeId = "ep-visual-live-001-vis-assign-visual-live-001-0";
     const liveLinks = page.getByTestId(LIVE_SESSION_LINKS_TEST_ID);
@@ -267,17 +281,18 @@ test("visual Play can Watch its exact pending session after a refreshed active-r
     await expect(pending).toHaveCount(0);
 });
 
-test("visual session debrief shows frozen focus and target without claiming objective completion", async ({ page }) => {
+test("visual session debrief shows what was launched without claiming objective completion", async ({ page }) => {
     await page.goto(`/playtesting/sessions/${VISUAL_DEBRIEF_EPISODE_ID}?workspaceId=${encodeURIComponent(FIXTURE_WORKSPACE_ID)}`);
     const debrief = page.getByTestId("visual-player-debrief");
     await expect(debrief).toBeVisible();
     await expect(debrief).toContainText("Explore the setup menu without starting a race.");
-    await expect(debrief).toContainText(VISUAL_TARGET_NAME);
-    await expect(debrief).toContainText("visual-fixture-approval");
+    await expect(debrief).toContainText("Game at a URL · http://127.0.0.1:5173");
+    await expect(debrief).toContainText("First-time player");
+    await expect(debrief).toContainText("fixture-grant");
     await expect(debrief).toContainText("revision 1");
     await expect(debrief).toContainText("Browser build identity");
     await expect(debrief).toContainText("Not observed");
-    await expect(debrief).toContainText("URL-only target");
+    await expect(debrief).toContainText("a game played at a URL");
     await expect(debrief).toContainText("Not independently verified");
     await expect(debrief).toContainText("Inspect the setup menu.");
     await expect(debrief).toContainText("Visible setup controls");
@@ -587,10 +602,9 @@ test("a Visual retry after a transient not-found reuses the exact request and re
 
     await page.goto(PLAYTESTING_OVERVIEW_URL);
     const dialog = await openNewPlaytest(page);
-    await expect(dialog.locator(VISUAL_MODE_SELECTOR)).toHaveAttribute(MODE_STATUS_ATTRIBUTE, "ready");
-    const visual = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID);
+    const launch = await fillLaunch(dialog, 1);
     const postStart = page.waitForRequest((candidate) => candidate.url().includes(RUNS_ENDPOINT_PATH) && candidate.method() === "POST");
-    await visual.locator(VISUAL_SUBMIT_SELECTOR).click();
+    await launch.click();
     const submitted = await postStart;
     const submittedPayload = new URLSearchParams(submitted.postData() ?? "").get("launchRequest");
 
@@ -643,10 +657,9 @@ test("a lost Visual Play acknowledgement recovers an accepted request and Watch 
 
     await page.goto(PLAYTESTING_OVERVIEW_URL);
     const dialog = await openNewPlaytest(page);
-    await expect(dialog.locator(VISUAL_MODE_SELECTOR)).toHaveAttribute(MODE_STATUS_ATTRIBUTE, "ready");
-    const visual = dialog.getByTestId(VISUAL_LAUNCH_TEST_ID);
+    const launch = await fillLaunch(dialog, 1);
     const postStart = page.waitForRequest((candidate) => candidate.url().includes(RUNS_ENDPOINT_PATH) && candidate.method() === "POST");
-    await visual.locator(VISUAL_SUBMIT_SELECTOR).click();
+    await launch.click();
     const submitted = await postStart;
     const submittedPayload = new URLSearchParams(submitted.postData() ?? "").get("launchRequest");
     const requestId = JSON.parse(submittedPayload ?? "null").requestId as string;

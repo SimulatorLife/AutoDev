@@ -12,6 +12,7 @@ import {
     CONTROL_API_MCPS_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
     emptyChangeAttributionScopeCounts,
@@ -96,16 +97,22 @@ test("Agents catalog reads the generated Incur operation", async () => {
 });
 
 test("Playtesting capability and active-run reads use generated Incur operations", async () => {
+    const unavailable = {
+        status: "unavailable",
+        reasons: [{ code: "launch-sandbox-unavailable", label: "Not available yet", message: "No sandbox.", severity: "unavailable" }]
+    };
     const capabilities = {
+        schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
         workspaceId: "owner/game",
-        capabilityRevision: "c".repeat(64),
         workspaceCatalog: "valid",
         workspaceEnabled: true,
         operatorActionsAvailable: true,
-        modeReadiness: {
-            "autonomous-visual": { status: "ready", reasons: [], targetStore: "available", targets: [], policies: [] }
-        },
-        runPreflight: "required-at-start"
+        grantStore: "available",
+        grant: null,
+        readiness: unavailable,
+        launchSources: { commit: unavailable, "working-tree": unavailable, url: unavailable },
+        runPreflight: "required-at-start",
+        capabilityRevision: "c".repeat(64)
     };
     const capabilitiesFetch = stubbedFetch(incurSuccess(capabilities));
     const fetchedCapabilities = await fetchPlaytestingCapabilities("owner/game", CONFIG, { fetchImpl: capabilitiesFetch.fetchImpl });

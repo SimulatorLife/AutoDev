@@ -5,12 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    type PlaytestBatch,
-    type PlaytestEpisode,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "@simulatorlife/autodev-core";
+import type { PlaytestBatch, PlaytestEpisode } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 
 import { didHandlePlaytestingControlApiRequest } from "../src/control-api/playtesting.ts";
@@ -22,12 +17,14 @@ import {
     type CodexDecisionUsage
 } from "../src/playtesting/codex-decision.ts";
 import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
-import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
+import type { PlaytestingRepositoryOps, PlaytestRunOwner } from "../src/playtesting/run-control.ts";
 import { SmartDirectVisualPolicy } from "../src/playtesting/smart-direct-policy.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
+import { grantStore, playtestingGrant, playtestingLimits } from "./support/playtesting-grant.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
+import { consoleOperatorSession, hostReadyRunControl, urlLaunchRequest } from "./support/playtesting-run-control.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";
 
@@ -43,39 +40,6 @@ function workspaceCatalog(): WorkspaceCatalogRead {
             }
         ]
     } as WorkspaceCatalogRead;
-}
-
-function approvedTarget(entryUrl: string): WorkspaceVisualPlaytestTargetApproval {
-    const origin = new URL(entryUrl).origin;
-    return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE,
-        targetId: "local-fixture",
-        revision: 1,
-        approvalId: "approval-fixture-1",
-        name: "Local visual fixture",
-        entryUrl,
-        allowedOrigins: [origin],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 4,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 4,
-            smartTokensPerEpisode: 4000,
-            screenshotCountPerEpisode: 5,
-            artifactBytesPerEpisode: 4 * 1024 * 1024
-        },
-        approvedAt: "2026-10-17T12:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
 }
 
 async function listen(server: ReturnType<typeof createServer>): Promise<number> {
@@ -280,17 +244,15 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             nextCursor: null
         })
     } as unknown as PlaytestingRepositoryOps;
-    const target = approvedTarget("http://127.0.0.1:" + String(gamePort) + "/");
-    const runControl = createPlaytestRunControl({
+    const launchSource = { kind: "url", url: "http://127.0.0.1:" + String(gamePort) + "/" } as const;
+    const grants = grantStore(playtestingGrant(WORKSPACE));
+    const runControl = hostReadyRunControl({
         artifactStoreForWorkspace: () => artifacts,
         playtestRepository: repository,
         launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
-        visualTargetRepository: {
-            read: (_workspaceId: string, targetId: string) => (targetId === target.targetId ? target : null),
-            list: () => [target]
-        } as unknown as NonNullable<Parameters<typeof createPlaytestRunControl>[0]["visualTargetRepository"]>,
+        grantRepository: grants,
         readWorkspaceCatalog: workspaceCatalog,
-        createVisualPolicy: ({ target: policyTarget, workspacePath }) => {
+        createVisualPolicy: ({ scope, budget, workspacePath }) => {
             const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
             routingPolicy.setDiscoveredProviderModels(
                 "codex",
@@ -299,41 +261,25 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
                     status: "observed"
                 }
             );
-            return new SmartDirectVisualPolicy(policyTarget, {
+            return new SmartDirectVisualPolicy(scope, budget, {
                 routingPolicy,
                 workspacePath,
                 runDecision
             });
         }
     });
-    const session = {
-        workspaceId: WORKSPACE,
-        role: "playtester",
-        actor: "playtester-1",
-        taskId: "task-1",
-        runId: "run-1"
-    };
-    let restartedRunControl: ReturnType<typeof createPlaytestRunControl> | null = null;
+    const session = consoleOperatorSession(WORKSPACE);
+    let restartedRunControl: PlaytestRunOwner | null = null;
     try {
-        const started = await runControl.startRun(session, {
-            schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-            mode: "autonomous-visual",
-            workspaceId: WORKSPACE,
-            requestId: "visual-live-watch-1",
-            capabilityRevision: "a".repeat(64),
-            targetId: target.targetId,
-            policyId: "smart-direct",
-            areasOfFocus: "Inspect the race setup screen.",
-            limits: {
-                ...target.limits,
-                maxStepsPerEpisode: 2,
-                wallTimeMs: 30_000,
-                smartRequestsPerEpisode: 2,
-                smartTokensPerEpisode: 500,
-                screenshotCountPerEpisode: 3,
-                artifactBytesPerEpisode: 2 * 1024 * 1024
-            }
-        });
+        const started = await runControl.startRun(
+            session,
+            await urlLaunchRequest(runControl, session, {
+                requestId: "visual-live-watch-1",
+                launchSource,
+                areasOfFocus: "Inspect the race setup screen.",
+                limits: playtestingLimits({ inputsPerEpisode: 2, wallTimeMs: 30_000, artifactBytesPerEpisode: 2 * 1024 * 1024 })
+            })
+        );
         assert.equal(started.assignmentCount, 1);
         assert.equal(started.status, "running");
         assert.ok(started.batchId);
@@ -500,17 +446,14 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
         const stopEntry = windowEntries[1]!;
         assert.equal((stopEntry.authoritativeOutcome as Record<string, unknown>).stopReason, "objective-achieved");
 
-        const interruptedRun = await runControl.startRun(session, {
-            schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-            mode: "autonomous-visual",
-            workspaceId: WORKSPACE,
-            requestId: "visual-live-watch-router-failure",
-            capabilityRevision: "a".repeat(64),
-            targetId: target.targetId,
-            policyId: "smart-direct",
-            areasOfFocus: "Inspect the race setup screen.",
-            limits: target.limits
-        });
+        const interruptedRun = await runControl.startRun(
+            session,
+            await urlLaunchRequest(runControl, session, {
+                requestId: "visual-live-watch-router-failure",
+                launchSource,
+                areasOfFocus: "Inspect the race setup screen."
+            })
+        );
         await withTimeout(thirdPolicySignal.requested, "The failure-injection Smart request was not called.");
         const failedDecision = heldDecisions[2];
         assert.ok(failedDecision);
@@ -599,14 +542,11 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
                 return { rows, total: rows.length, nextCursor: null };
             }
         };
-        restartedRunControl = createPlaytestRunControl({
+        restartedRunControl = hostReadyRunControl({
             artifactStoreForWorkspace: () => artifacts,
             playtestRepository: recoveryRepository,
             launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
-            visualTargetRepository: {
-                read: (_workspaceId: string, targetId: string) => (targetId === target.targetId ? target : null),
-                list: () => [target]
-            } as unknown as NonNullable<Parameters<typeof createPlaytestRunControl>[0]["visualTargetRepository"]>,
+            grantRepository: grants,
             readWorkspaceCatalog: workspaceCatalog
         });
         assert.deepEqual(await restartedRunControl.listActiveRuns(session, WORKSPACE), []);

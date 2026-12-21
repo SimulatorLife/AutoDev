@@ -28,7 +28,6 @@ export type {
     PlaytestVisualPolicyFactory
 } from "./run-control.ts";
 export {
-    assertVisualLaunchLimitsWithinApprovedTarget,
     createPlaytestRunControl,
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,

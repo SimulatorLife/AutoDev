@@ -14,9 +14,10 @@ evidence logic lives in its own files and is consumed through `./index.ts`.
 */
 
 import type { AgentRole } from "../agents/types.ts";
-import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting-contract.ts";
+import type { WorkspacePlaytestingLimits } from "../workspaces/playtesting-grant-contract.ts";
 import type { PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestFindingIdentity } from "./finding-identity.ts";
+import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
 import type { PlaytestVisualPolicyId } from "./visual-decision.ts";
 
 /**
@@ -33,43 +34,14 @@ Bounded, read-only analyst input artifact for autonomous-visual discovery
 sessions. Carries only player-visible observations, actual input
 receipts, pre-action predictions, missingness/quality and frame
 locators -- never scores, metrics or engine-invariant claims.
-*/
-export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v1" as const;
-/**
-v2 of the discovery evidence packet. v2 is the only version a Core
-builder may emit: it persists the episode's exact `PlayerDebriefV1`
-as `playerSelfReport` context, so an analyst can read what the
-autonomous player reported without mistaking the player-authored
-self-report for analyst evidence. The field is reference data, never
-an evidence citation; analyst citations remain bound to the packet's
-step evidence, frame locators and supplied artifacts. v1 packets
-remain valid and readable for historical artifacts and are never
-silently upgraded.
-*/
-export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2 = "autodev-playtest-discovery-evidence-packet-v2" as const;
-/**
-v3 of the discovery evidence packet. v3 is the only version a Core
-builder may emit.
 
-v3 fixes the packet's two unbounded carriers, so that a session of a real
-game fits the analyst's byte budget instead of being refused:
-
-- The per-step visible state is a bounded projection: every visible
-  control keeps its identity, role, enabled state and accessible name
-  (capped), the on-screen geometry is not carried (the captured frame is
-  the record of the layout), and the number of controls carried per step
-  is capped. The projection records what it condensed.
-- The step records cover the *selected* steps -- the steps the packet's
-  windows cite -- instead of every persisted step, so the packet's own
-  byte budget can shed ordinary-sample steps instead of failing. The
-  steps left out stay recorded in the packet's omitted windows.
-
-The redundant per-control affordance notes are gone: the visible state
-already indexes the affordances by control id, and the note ids were
-never citable. v1 and v2 packets remain valid and readable for historical
-artifacts and are never silently upgraded.
+It names what was launched, the workspace grant the launch ran under and the
+persona the player was given. The player's own debrief is reference data, never
+an evidence citation. Both the visible state of a step and the steps carried
+are bounded, so a session of a real game fits the analyst's byte budget; the
+packet records what it condensed and which steps it left out.
 */
-export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3 = "autodev-playtest-discovery-evidence-packet-v3" as const;
+export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v4" as const;
 
 /**
 Identifier for the v1 human-study import contract.
@@ -79,13 +51,14 @@ export const PLAYTESTS_HUMAN_STUDY_SCHEMA = "autodev-playtest-human-study-v1" as
 /**
 Content-hashed launch inventory frozen into every batch.
 */
-export const PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA = "autodev-playtest-visual-assignment-manifest-v1" as const;
+export const PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA = "autodev-playtest-visual-assignment-manifest-v2" as const;
 /**
-v5 batches and v9 episodes carry only the visual launch facts; the
-one-time Data migration promotes earlier visual rows onto them.
+v6 batches and v10 episodes carry the launch source, the workspace grant and
+the persona; the one-time Data migration promotes earlier visual rows onto
+them.
 */
-export const PLAYTESTS_BATCH_SCHEMA = "autodev-playtest-batch-v5" as const;
-export const PLAYTESTS_EPISODE_SCHEMA = "autodev-playtest-episode-v9" as const;
+export const PLAYTESTS_BATCH_SCHEMA = "autodev-playtest-batch-v6" as const;
+export const PLAYTESTS_EPISODE_SCHEMA = "autodev-playtest-episode-v10" as const;
 
 /**
 Runtime-owned reason an episode stopped, separate from its execution state.
@@ -276,27 +249,51 @@ export interface PlaytestVisualBatchAssignment {
 }
 
 /**
-Canonical launch inventory for autonomous visual sessions. The grant is
-bound by target approval identity/revision and origin only; the entry URL
-path and engine state are deliberately not copied into it.
+Limits as a launch recorded them. A budget is null when the launch predates
+the grant that introduced it: nothing capped it, and no value is invented.
+*/
+export type PlaytestRecordedLimits = Omit<
+    WorkspacePlaytestingLimits,
+    "toolCallsPerEpisode" | "modelCostUsdCentsPerEpisode" | "launchAttemptsPerEpisode"
+> & {
+    readonly toolCallsPerEpisode: number | null;
+    readonly modelCostUsdCentsPerEpisode: number | null;
+    readonly launchAttemptsPerEpisode: number | null;
+};
+
+/**
+The internal budget Runtime gave the decision policy of one episode.
+*/
+export interface PlaytestDecisionBudget {
+    readonly requestsPerEpisode: number;
+    readonly tokensPerEpisode: number;
+    readonly screenshotsPerEpisode: number;
+}
+
+/**
+Canonical launch inventory for autonomous visual sessions. A URL source is
+recorded by origin only; the entry path and engine state are deliberately not
+copied into it.
 */
 export interface PlaytestAssignmentManifest {
     readonly schema: typeof PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA;
     readonly mode: "autonomous-visual";
     readonly batchId: string;
     readonly workspaceId: string;
-    readonly targetId: string;
-    readonly targetApprovalId: string;
-    readonly targetRevision: number;
-    readonly targetOrigin: string;
+    readonly launchSource: PlaytestRecordedLaunchSource;
+    /**
+  Null when the launch predates the workspace Playtesting grant.
+  */
+    readonly grant: PlaytestGrantReference | null;
+    /**
+  Null when the launch predates personas.
+  */
+    readonly persona: PlaytestPersona | null;
     readonly policyId: PlaytestVisualPolicyId;
     readonly policyVersion: string;
-    /**
-  Null until a validated player persona/cohort is explicitly assigned.
-  */
-    readonly cohortId: string | null;
     readonly areasOfFocus: string | null;
-    readonly limits: WorkspaceVisualPlaytestLimits;
+    readonly limits: PlaytestRecordedLimits;
+    readonly decisionBudget: PlaytestDecisionBudget;
     readonly createdAt: string;
     readonly assignments: readonly PlaytestVisualBatchAssignment[];
     readonly contentHash: string;

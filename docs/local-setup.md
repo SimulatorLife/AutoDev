@@ -1573,46 +1573,52 @@ needed by the Next.js server.
 
 ### Running a live visual playtest
 
-The visual mode needs two things the operator provides: a target approved for
-the workspace, and the game reachable at that target's approved origin. The
-Console's Playtesting view reads both from the Runtime's own readiness, so a
-run that is refused says which of the two is missing — the target store, the
-browser, or the decision backend — instead of failing inside the episode.
+A playtest needs a **Playtesting grant** for the workspace and a game to play.
+An operator approves the grant once, on the workspace's page under
+**Playtesting grant**: how many episodes, how long each may run, how many
+inputs it may send, how much evidence it may store, which inputs it may use
+and whether it may play a game already served at a URL. The grant covers every
+playtest of that workspace until it is revoked. Revoking it cancels queued and
+running playtests and stops the next input. Approvals stored by earlier
+releases under `$CODEX_HOME/workspaces` do not count as a grant and are not
+read.
 
-**Playtesting → Play** starts the run: pick the approved target, the decision
-backend, the areas of focus, and the episode and step counts. The request is a
-versioned launch request, and the Runtime owns the approval, the budgets and
-the mode; the Console never substitutes another mode when the Runtime refuses
-one. **Sessions** lists what ran, and a session page carries the four recorded
+**Playtesting → Play** starts the run. Choose what to play, who plays it (a
+first-time player, a player who read the README, or an exploratory stress
+tester), what to focus on, and budgets, which can only be lowered from the
+grant's. Runtime cannot build and start a game yet, so **Current commit** and
+**Working tree** are shown as unavailable, and the one playable source is
+**Game at a URL**: start the game yourself, enter its address, and make sure
+the grant permits it. The address must be HTTPS, or HTTP on this machine, and
+the player stays on its exact origin. Only an operator can start one; agents and
+MCP callers are refused. When a run cannot start, the dialog says why. Tool
+call, model cost and launch attempt limits are recorded on the grant and the
+run but nothing enforces them yet; the pages mark them.
+
+**Sessions** lists what ran, and a session page carries the four recorded
 dimensions side by side — the game outcome, the execution status, the replay
 integrity and the evidence completeness — because a run that produced no
-outcome is not a run that failed.
+outcome is not a run that failed. It also names what was launched, the player
+and the grant it ran under.
 
-The binding budget is the per-episode Smart token budget, not the step cap: a
-vision decision costs several thousand tokens, so the approved 20 000 tokens
-pay for about four decisions and the episode then ends `budget-truncated` with
-the reason `usage-budget`. Raising that ceiling is the operator's call.
+An episode ends when it has sent its inputs, used its time, or spent the
+decision tokens Runtime allows it; the last ends it `budget-truncated` with
+the reason `usage-budget`.
 
-A target's approval carries two more thresholds, under **No-progress
-thresholds**: how many consecutive decisions may pass without the game
-advancing, and how long it may go without advancing. The Runtime compares
-what the player sees now with what they saw before — the screen, the progress
-the page reports, and the controls it offers — and a page that is still
-loading does not count against either number. When the game has not advanced
-for as long as the thresholds allow, the episode ends with the reason
-`no-progress` rather than spending the rest of its budget, and the decision
-backend is told what the Runtime measured so it can choose differently
-instead of proposing the same action again. Leave the fields blank and the
-run is never cut short for not advancing: the Runtime still measures the run
-and still reports what it measured, but it does not end a run for not
-advancing unless the operator asked it to, and a run ends on its own budgets
-instead.
+An episode also ends, with the reason `no-progress`, when the game stops
+advancing. The Runtime compares what the player sees now with what they saw
+before — the screen, the progress the page reports, and the controls it
+offers. A page that is still loading does not count. The thresholds are one
+versioned Runtime policy, 100 decisions or 30 minutes without a change, and
+each episode records the version that applied. The decision backend is told
+what the Runtime measured, so it can choose differently instead of proposing
+the same action again.
 
 The session page's spectator shows what each step did: the frame the decision
 was taken from, the action that was selected, and whether the action reached
 the game. A refused action is recorded with the reason it was refused. When the
 refusal says the page moved under the observation, the episode observes again
-and decides with that refusal in its history, bounded by the approved budgets;
+and decides with that refusal in its history, bounded by the run's budgets;
 when the refusal is final — the action was not allowed, the game needs setup,
 or the episode is out of budget — the episode ends with the termination reason
 `action-refused`, which the badge reads as "Action refused" rather than as a

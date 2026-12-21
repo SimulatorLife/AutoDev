@@ -10,7 +10,7 @@ import {
     type ControlApiConfig,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
-import { ConfigRepository, type EvaluationRepository, type WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data";
+import { ConfigRepository, type EvaluationRepository } from "@simulatorlife/autodev-data";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -60,7 +60,6 @@ export interface ControlApiRequestOptions {
   Must be the same Runtime run-control instance exposed by the MCP facade.
   */
     readonly playtestingRunControl?: PlaytestRunControl;
-    readonly workspaceVisualPlaytestTargetRepository?: WorkspaceVisualPlaytestTargetRepository;
     /**
   In-process seam for authenticated dispatcher tests; requests cannot provide
   or override this factory.
@@ -255,6 +254,15 @@ function actorForControlRequest(request: IncomingMessage, response: ServerRespon
     return authorizeRequest(request, response, method, pathname);
 }
 
+/**
+Everything about an actor that decides what it may do. A cached CLI is bound
+to one actor, so two actors that differ in any of this never share one: a
+scoped service credential can carry the same name and role as a person.
+*/
+function actorAuthority(actor: ControlApiActor): readonly unknown[] {
+    return [actor.actor, actor.role, actor.hostAdmin === true, actor.playtestingService === true, actor.playtestingServiceRole ?? null];
+}
+
 type CachedAutoDevelopmentCli = {
     readonly configuration: string;
     readonly cli: ReturnType<typeof createAutoDevelopmentControlCli>;
@@ -311,10 +319,6 @@ function controlApiOperationsCli(
         overrides: {
             sessionProvider,
             playtestRunControl: requestOptions.playtestingRunControl ?? getDefaultPlaytestRunControl(),
-            capabilityActor: { actor: actor.actor, role: actor.role },
-            ...(requestOptions.workspaceVisualPlaytestTargetRepository !== undefined && {
-                capabilityVisualTargetRepository: requestOptions.workspaceVisualPlaytestTargetRepository
-            }),
             readWorkspaceCatalog: () => workspaceConfig.readWorkspaceCatalog()
         }
     });
@@ -337,8 +341,7 @@ function controlApiOperationsCli(
                 environment.HOME ?? "",
                 environment.XACPX_ORCHESTRATION_SOCKET ?? "",
                 environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET ?? "",
-                actor.role,
-                actor.actor
+                actorAuthority(actor)
             ])
         )
         .digest("hex");
@@ -363,7 +366,7 @@ export async function didHandleControlApiRequest(
     if (pathname === CONTROL_API_OPERATIONS_PATH || pathname.startsWith(CONTROL_API_OPERATIONS_PATH + "/")) {
         const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
         const coordinatorSession = `control-api-${createHash("sha256")
-            .update(`${actor.actor}:${actor.role}:${actor.hostAdmin === true ? "host-admin" : "standard"}`)
+            .update(JSON.stringify(actorAuthority(actor)))
             .digest("hex")
             .slice(0, 32)}`;
         const environment: NodeJS.ProcessEnv = {

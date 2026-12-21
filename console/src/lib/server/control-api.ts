@@ -70,6 +70,7 @@ import {
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
@@ -161,6 +162,8 @@ import {
     controlApiToolsResponseSchema,
     type ControlApiWorkspaceCodeGraphStatusResponse,
     controlApiWorkspaceCodeGraphStatusResponseSchema,
+    type ControlApiWorkspacePlaytestingGrantResponse,
+    controlApiWorkspacePlaytestingGrantResponseSchema,
     controlApiWorkspacesResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
@@ -766,15 +769,12 @@ export type ProviderHostUpdateInput = ProviderHostUpdateOperation["requestBody"]
 type ProviderHostUpdateResponse = ProviderHostUpdateOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderSettingsResetOperation = AutoDevelopmentOperations["postResetProviderSettings"];
 type ProviderSettingsResetResponse = ProviderSettingsResetOperation["responses"][200]["content"]["application/json"]["data"];
-type WorkspaceVisualPlaytestTargetsListOperation = AutoDevelopmentOperations["getListWorkspaceVisualPlaytestTargets"];
-type WorkspaceVisualPlaytestTargetApproveOperation = AutoDevelopmentOperations["postApproveWorkspaceVisualPlaytestTarget"];
-type WorkspaceVisualPlaytestTargetRevokeOperation = AutoDevelopmentOperations["postRevokeWorkspaceVisualPlaytestTarget"];
-export type WorkspaceVisualPlaytestTargetsResponse =
-    WorkspaceVisualPlaytestTargetsListOperation["responses"][200]["content"]["application/json"]["data"];
-type WorkspaceVisualPlaytestTargetApproveInput = WorkspaceVisualPlaytestTargetApproveOperation["requestBody"]["content"]["application/json"];
-export type WorkspaceVisualPlaytestTargetApproveSubmission = Omit<WorkspaceVisualPlaytestTargetApproveInput, "workspaceId">;
-type WorkspaceVisualPlaytestTargetRevokeInput = WorkspaceVisualPlaytestTargetRevokeOperation["requestBody"]["content"]["application/json"];
-export type WorkspaceVisualPlaytestTargetRevokeSubmission = Omit<WorkspaceVisualPlaytestTargetRevokeInput, "workspaceId">;
+type WorkspacePlaytestingGrantApproveInput =
+    AutoDevelopmentOperations["postApproveWorkspacePlaytestingGrant"]["requestBody"]["content"]["application/json"];
+export type WorkspacePlaytestingGrantApproveSubmission = Omit<WorkspacePlaytestingGrantApproveInput, "workspaceId">;
+type WorkspacePlaytestingGrantRevokeInput =
+    AutoDevelopmentOperations["postRevokeWorkspacePlaytestingGrant"]["requestBody"]["content"]["application/json"];
+export type WorkspacePlaytestingGrantRevokeSubmission = Omit<WorkspacePlaytestingGrantRevokeInput, "workspaceId">;
 
 type AutoDevelopmentOperationRequestBody<Operation extends keyof AutoDevelopmentOperations> = AutoDevelopmentOperations[Operation] extends {
     readonly requestBody: { readonly content: { readonly "application/json": infer Body } };
@@ -960,12 +960,11 @@ export async function fetchPlaytestingEpisodeDetail(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPlaytestingEpisodeDetailResponse>> {
-    type PlaytestingEpisodeDetailResponse = PlaytestingReadEpisodeOperation["responses"][200]["content"]["application/json"]["data"];
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
         return invalidResponse("Playtesting episode", CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID);
     }
 
-    const result = await fetchIncurOperation<PlaytestingEpisodeDetailResponse>(
+    const result = await fetchIncurOperation<unknown>(
         (client, signal) => client.GET("/playtesting/readEpisode", { params: { query: request }, signal }),
         config,
         options
@@ -1913,41 +1912,38 @@ export function updateWorkspaceCatalogEntry(
 }
 
 const WORKSPACE_CODE_GRAPH_STATUS_TIMEOUT_MS = 12_000;
-const WORKSPACE_VISUAL_TARGETS_INVALID_CODE = "autodev_control_api_invalid_workspace_visual_targets";
-const WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE = "AutoDev Control API returned an incompatible Workspace visual targets response.";
 
 /**
-Every visual target operation answers with the workspace's own target list; a
-response for another workspace is refused.
+Every Playtesting grant operation answers with the workspace's own grant; a
+response that is malformed or about another workspace is refused.
 */
-async function requestWorkspaceVisualTargets(
+async function requestWorkspacePlaytestingGrant(
     workspaceId: string,
-    call: IncurOperationRequest<WorkspaceVisualPlaytestTargetsResponse>,
+    call: IncurOperationRequest<unknown>,
     config: ControlApiConfig,
     options: FetchControlApiOptions
-): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
-    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(call, config, options);
-    return result.kind !== "ok" || result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
-              message: WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE
-          };
+): Promise<ControlApiResult<ControlApiWorkspacePlaytestingGrantResponse>> {
+    const result = await fetchIncurOperation<unknown>(call, config, options);
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiWorkspacePlaytestingGrantResponseSchema.safeParse(result.data);
+    if (!parsed.success || parsed.data.workspaceId !== workspaceId) {
+        return invalidResponse("Workspace Playtesting grant", CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID);
+    }
+    return { kind: "ok", data: parsed.data };
 }
 
 /**
-One workspace's visual target approvals. The Workspaces page fans this read
-out across workspaces, so it keeps the extended Playtesting read budget.
+One workspace's Playtesting grant. The Workspaces page fans this read out
+across workspaces, so it keeps the extended Playtesting read budget.
 */
-export function fetchWorkspaceVisualPlaytestTargets(
+export function fetchWorkspacePlaytestingGrant(
     workspaceId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
-    return requestWorkspaceVisualTargets(
+): Promise<ControlApiResult<ControlApiWorkspacePlaytestingGrantResponse>> {
+    return requestWorkspacePlaytestingGrant(
         workspaceId,
-        (client, signal) => client.GET("/list-workspace-visual-playtest-targets", { params: { query: { workspaceId } }, signal }),
+        (client, signal) => client.GET("/list-workspace-playtesting-grant", { params: { query: { workspaceId } }, signal }),
         config,
         { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
     );
@@ -1975,31 +1971,31 @@ export async function fetchWorkspaceCodeGraphStatus(
     return { kind: "ok", data: parsed.data };
 }
 
-export function postWorkspaceVisualPlaytestTarget(
+export function postWorkspacePlaytestingGrant(
     workspaceId: string,
-    payload: WorkspaceVisualPlaytestTargetApproveSubmission,
+    terms: WorkspacePlaytestingGrantApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
-    const body: WorkspaceVisualPlaytestTargetApproveInput = { ...payload, workspaceId };
-    return requestWorkspaceVisualTargets(
+): Promise<ControlApiResult<ControlApiWorkspacePlaytestingGrantResponse>> {
+    const body: WorkspacePlaytestingGrantApproveInput = { ...terms, workspaceId };
+    return requestWorkspacePlaytestingGrant(
         workspaceId,
-        (client, signal) => client.POST("/approve-workspace-visual-playtest-target", { body, signal }),
+        (client, signal) => client.POST("/approve-workspace-playtesting-grant", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
     );
 }
 
-export function postWorkspaceVisualPlaytestTargetRevocation(
+export function postWorkspacePlaytestingGrantRevocation(
     workspaceId: string,
-    payload: WorkspaceVisualPlaytestTargetRevokeSubmission,
+    revocation: WorkspacePlaytestingGrantRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
-    const body: WorkspaceVisualPlaytestTargetRevokeInput = { ...payload, workspaceId };
-    return requestWorkspaceVisualTargets(
+): Promise<ControlApiResult<ControlApiWorkspacePlaytestingGrantResponse>> {
+    const body: WorkspacePlaytestingGrantRevokeInput = { ...revocation, workspaceId };
+    return requestWorkspacePlaytestingGrant(
         workspaceId,
-        (client, signal) => client.POST("/revoke-workspace-visual-playtest-target", { body, signal }),
+        (client, signal) => client.POST("/revoke-workspace-playtesting-grant", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
     );

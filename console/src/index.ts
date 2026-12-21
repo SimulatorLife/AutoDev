@@ -79,7 +79,7 @@ export {
     usageSessionHref,
     workspaceConfigPath,
     workspacePath,
-    WORKSPACES_PATH,
-    workspaceVisualPlaytestTargetRevocationPath,
-    workspaceVisualPlaytestTargetsPath
+    workspacePlaytestingGrantPath,
+    workspacePlaytestingGrantRevocationPath,
+    WORKSPACES_PATH
 } from "./lib/routes.ts";

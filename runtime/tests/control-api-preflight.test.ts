@@ -15,6 +15,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { readControlApiConfig, verifyControlApiCompatibility } from "../src/shared/control-api-preflight.ts";
+import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 
 const config = {
     baseUrl: "http://control-api.test",
@@ -26,13 +27,7 @@ const providersOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PRO
 const providerModelsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`;
 const playtestingCapabilitiesOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`;
 const playtestingReadinessOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/readDataReadiness`;
-const playtestingCapabilitiesData = {
-    schema: "autodev-control-playtesting-capabilities-v4",
-    workspaceId: "autodev-dev-probe/not-configured",
-    modeReadiness: {
-        "autonomous-visual": { status: "unavailable", reasons: [], targetStore: "available", targets: [], policies: [] }
-    }
-};
+const playtestingCapabilitiesData = readyPlaytestingCapabilities("autodev-dev-probe/not-configured", { grant: null });
 
 /**
 A response body can be read once, and the startup wait probes the Control API

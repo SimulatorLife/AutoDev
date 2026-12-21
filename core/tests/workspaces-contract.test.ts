@@ -8,18 +8,18 @@ import {
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_LIST_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID
 } from "../src/control-api/workspace-constants.ts";
 import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspaceCodeGraphStatusResponseSchema,
+    controlApiWorkspacePlaytestingGrantResponseSchema,
     controlApiWorkspacesResponseSchema,
-    controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     workspaceCatalogEntryInputSchema,
     workspaceCatalogRemoveInputSchema,
     type workspaceCatalogStatusSchema,
@@ -27,13 +27,13 @@ import {
     workspaceCatalogUpsertInputSchema,
     workspaceCodeGraphStatusInputSchema,
     type workspaceConfigHealthSchema,
-    type workspaceRuntimeAvailabilitySchema,
-    workspaceVisualPlaytestTargetApproveInputSchema,
-    workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetsListInputSchema
+    workspacePlaytestingGrantApproveInputSchema,
+    workspacePlaytestingGrantListInputSchema,
+    workspacePlaytestingGrantRevokeInputSchema,
+    type workspaceRuntimeAvailabilitySchema
 } from "../src/control-api/workspaces.ts";
+import { WORKSPACE_PLAYTESTING_GRANT_SCHEMA } from "../src/workspaces/playtesting-grant-contract.ts";
 import type { WorkspaceCatalogStatus, WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "../src/workspaces/types.ts";
-import { WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA } from "../src/workspaces/visual-playtesting-contract.ts";
 
 const RECONCILIATION = {
     status: {
@@ -161,137 +161,69 @@ test("workspace catalog upsert schemas derive conditional defaults and leave pat
     );
 });
 
-test("workspace playtesting operations define strict contracts and concrete response schemas", () => {
+test("the Playtesting grant operations define strict contracts for one grant per workspace", () => {
     assert.deepEqual(
         [
-            CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
-            CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
-            CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME
+            CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_LIST_OPERATION_NAME,
+            CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME,
+            CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_REVOKE_OPERATION_NAME
         ],
-        ["list-workspace-visual-playtest-targets", "approve-workspace-visual-playtest-target", "revoke-workspace-visual-playtest-target"]
+        ["list-workspace-playtesting-grant", "approve-workspace-playtesting-grant", "revoke-workspace-playtesting-grant"]
     );
-
-    const visualTargetInput = {
-        workspaceId: "owner/repo",
-        expectedRevision: null,
-        targetId: "demo",
-        name: "Demo",
-        entryUrl: "http://127.0.0.1:3000/",
-        allowedOrigins: ["http://127.0.0.1:3000"],
-        inputCapabilities: ["keyboard"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
+    const terms = {
         limits: {
             episodeCount: 1,
-            maxStepsPerEpisode: 1,
             wallTimeMs: 1000,
-            smartRequestsPerEpisode: 0,
-            smartTokensPerEpisode: 0,
-            screenshotCountPerEpisode: 1,
-            artifactBytesPerEpisode: 1024
+            inputsPerEpisode: 1,
+            toolCallsPerEpisode: 1,
+            modelCostUsdCentsPerEpisode: 1,
+            artifactBytesPerEpisode: 1024,
+            launchAttemptsPerEpisode: 1
         },
-        progressPolicy: { maxUnchangedDecisions: 3, maxUnchangedMs: 1000 }
+        inputKinds: ["keyboard"],
+        allowRegistryInstall: false,
+        allowRunningUrl: true,
+        evidenceRetentionDays: 14,
+        issueReporting: "off"
     } as const;
+    const approval = { workspaceId: "owner/repo", expectedRevision: null, ...terms };
+    assert.equal(workspacePlaytestingGrantListInputSchema.safeParse({ workspaceId: "owner/repo" }).success, true);
+    assert.equal(workspacePlaytestingGrantListInputSchema.safeParse({ workspaceId: "owner repo" }).success, false);
+    assert.equal(workspacePlaytestingGrantApproveInputSchema.safeParse(approval).success, true);
+    for (const invalid of [
+        { ...approval, shellCommand: ["node"] },
+        // The caller names terms; it never names who approved them or which grant they become.
+        { ...approval, approvedBy: "operator-1" },
+        { ...approval, grantId: "grant-1" },
+        { ...approval, inputKinds: ["gamepad"] },
+        { ...approval, limits: { ...terms.limits, episodeCount: 0 } }
+    ]) {
+        assert.equal(workspacePlaytestingGrantApproveInputSchema.safeParse(invalid).success, false, JSON.stringify(invalid));
+    }
+    const revocation = { workspaceId: "owner/repo", expectedRevision: 1, grantId: "grant-1", reason: "Retiring access." };
+    assert.equal(workspacePlaytestingGrantRevokeInputSchema.safeParse(revocation).success, true);
+    assert.equal(workspacePlaytestingGrantRevokeInputSchema.safeParse({ ...revocation, expectedRevision: 0 }).success, false);
+    assert.equal(workspacePlaytestingGrantRevokeInputSchema.safeParse({ ...revocation, reason: " " }).success, false);
 
-    assert.equal(workspaceVisualPlaytestTargetsListInputSchema.safeParse({ workspaceId: "owner/repo" }).success, true);
-    assert.equal(workspaceVisualPlaytestTargetApproveInputSchema.safeParse(visualTargetInput).success, true);
-    assert.equal(
-        workspaceVisualPlaytestTargetRevokeInputSchema.safeParse({
-            workspaceId: "owner/repo",
-            targetId: "demo",
-            expectedRevision: 1,
-            approvalId: "approval-1",
-            reason: "Retiring access."
-        }).success,
-        true
-    );
-
-    assert.equal(workspaceVisualPlaytestTargetsListInputSchema.safeParse({ workspaceId: "owner repo" }).success, false);
-    assert.equal(
-        workspaceVisualPlaytestTargetApproveInputSchema.safeParse({
-            ...visualTargetInput,
-            entryUrl: "https://example.com/path?secret=value"
-        }).success,
-        false
-    );
-    assert.equal(workspaceVisualPlaytestTargetApproveInputSchema.safeParse({ ...visualTargetInput, shellCommand: ["node"] }).success, false);
-    assert.equal(
-        workspaceVisualPlaytestTargetRevokeInputSchema.safeParse({
-            workspaceId: "owner/repo",
-            targetId: "demo",
-            expectedRevision: 0,
-            approvalId: "approval-1",
-            reason: "Retiring access."
-        }).success,
-        false
-    );
-
-    const target = {
-        schema: WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
+    const grant = {
+        schema: WORKSPACE_PLAYTESTING_GRANT_SCHEMA,
         workspaceId: "owner/repo",
-        targetId: "demo",
         revision: 1,
-        approvalId: "visual-approval-1",
-        name: "Demo",
-        entryUrl: "http://127.0.0.1:3000/",
-        allowedOrigins: ["http://127.0.0.1:3000"],
-        inputCapabilities: ["keyboard"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: visualTargetInput.limits,
-        progressPolicy: visualTargetInput.progressPolicy,
+        grantId: "grant-1",
+        ...terms,
         approvedAt: "2026-11-27T08:00:00.000Z",
         approvedBy: "operator-1",
         revokedAt: null,
         revokedBy: null,
         revocationReason: null
     };
-
-    const visualTargetsResponse = {
-        schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
-        workspaceId: "owner/repo",
-        workspaceEnabled: true,
-        targets: [target]
-    };
-    assert.equal(controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse(visualTargetsResponse).success, true);
-    assert.equal(
-        controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
-            ...visualTargetsResponse,
-            targets: [{ ...target, extra: true }]
-        }).success,
-        false
-    );
-    assert.equal(
-        controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
-            ...visualTargetsResponse,
-            targets: [{ ...target, workspaceId: "other/repo" }]
-        }).success,
-        false
-    );
-
-    function hasJsonSchemaProperty(value: unknown, property: string): boolean {
-        if (typeof value !== "object" || value === null) return false;
-        const record = value as Record<string, unknown>;
-        const properties = record.properties;
-        if (typeof properties === "object" && properties !== null && Object.hasOwn(properties, property)) return true;
-        return Object.values(record).some((child) => hasJsonSchemaProperty(child, property));
-    }
-
-    assert.equal(hasJsonSchemaProperty(z.toJSONSchema(controlApiWorkspaceVisualPlaytestTargetsResponseSchema), "entryUrl"), true);
-});
-
-test("workspace visual target schemas allow an empty target list", () => {
-    assert.equal(
-        controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
-            schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
-            workspaceId: "owner/repo",
-            workspaceEnabled: true,
-            targets: []
-        }).success,
-        true
-    );
+    const response = { schema: CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID, workspaceId: "owner/repo", workspaceEnabled: true, grant };
+    const isResponse = (value: unknown) => controlApiWorkspacePlaytestingGrantResponseSchema.safeParse(value).success;
+    assert.equal(isResponse(response), true);
+    assert.equal(isResponse({ ...response, grant: null }), true);
+    assert.equal(isResponse({ ...response, grant: { ...grant, extra: true } }), false);
+    assert.equal(isResponse({ ...response, grant: { ...grant, workspaceId: "other/repo" } }), false);
+    assert.match(JSON.stringify(z.toJSONSchema(controlApiWorkspacePlaytestingGrantResponseSchema)), /"allowRunningUrl"/u);
 });
 
 type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;

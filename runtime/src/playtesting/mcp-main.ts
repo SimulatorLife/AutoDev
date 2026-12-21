@@ -153,9 +153,6 @@ type PlaytestingOperationOverrides = Partial<
         | "restrictedHumanResponseRepository"
         | "humanStudyPreferenceStatistics"
         | "readWorkspaceCatalog"
-        | "capabilityVisualTargetRepository"
-        | "capabilityActor"
-        | "visualReadinessProbes"
         | "playtestingDataReadiness"
     >
 >;
@@ -200,11 +197,6 @@ export function createPlaytestingOperationOptions({
             humanStudyPreferenceStatistics: overrides.humanStudyPreferenceStatistics
         }),
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog()),
-        ...(overrides.capabilityVisualTargetRepository !== undefined && {
-            capabilityVisualTargetRepository: overrides.capabilityVisualTargetRepository
-        }),
-        ...(overrides.capabilityActor !== undefined && { capabilityActor: overrides.capabilityActor }),
-        ...(overrides.visualReadinessProbes !== undefined && { visualReadinessProbes: overrides.visualReadinessProbes }),
         ...(overrides.playtestingDataReadiness !== undefined && { playtestingDataReadiness: overrides.playtestingDataReadiness })
     };
 }

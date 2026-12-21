@@ -14,7 +14,6 @@ import {
     playtestAssignmentManifestHashInput,
     type PlaytestDiscoveryEvidencePacket,
     playtestDiscoveryEvidencePacketHashInput,
-    type PlaytestDiscoveryEvidencePacketV3,
     type PlaytestDiscoveryVisibleControl,
     type PlaytestDiscoveryVisibleState,
     type PlaytestEpisode,
@@ -23,8 +22,6 @@ import {
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
     PLAYTESTS_DISCOVERY_MAX_CONTROLS_PER_STEP,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
@@ -41,23 +38,22 @@ function visualManifest(): PlaytestAssignmentManifest {
         mode: "autonomous-visual" as const,
         batchId: BATCH_ID,
         workspaceId: WORKSPACE,
-        targetId: "racing-game-local",
-        targetApprovalId: "approval-racinggame-1",
-        targetRevision: 1,
-        targetOrigin: "http://127.0.0.1:5173",
+        launchSource: { kind: "url" as const, origin: "http://127.0.0.1:5173" },
+        grant: { grantId: "grant-racinggame-1", revision: 1 },
+        persona: "first-time-player" as const,
         policyId: "smart-direct" as const,
         policyVersion: "1",
-        cohortId: null,
         areasOfFocus: "Explore the race setup screen.",
         limits: {
             episodeCount: 1,
-            maxStepsPerEpisode: 2,
             wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 4,
-            smartTokensPerEpisode: 1000,
-            screenshotCountPerEpisode: 4,
-            artifactBytesPerEpisode: 1024 * 1024
+            inputsPerEpisode: 2,
+            toolCallsPerEpisode: 100,
+            modelCostUsdCentsPerEpisode: 50,
+            artifactBytesPerEpisode: 1024 * 1024,
+            launchAttemptsPerEpisode: 1
         },
+        decisionBudget: { requestsPerEpisode: 4, tokensPerEpisode: 1000, screenshotsPerEpisode: 4 },
         createdAt: "2026-10-17T12:00:00.000Z",
         assignments: [{ assignmentId: "vis-assign-1", ordinal: 0, maxSteps: 2 }]
     };
@@ -82,13 +78,16 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
                 revision: null,
                 revisionConfidence: "not-applicable",
                 checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: manifest.targetId,
-                targetOrigin: manifest.targetOrigin
+                artifactFingerprint: null
             },
             observationSource: "browser-ui",
             actionSource: "browser-input"
         },
+        launchSource: manifest.launchSource,
+        grant: manifest.grant,
+        persona: manifest.persona,
+        launchReceipt: null,
+        stuckPolicy: null,
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
             status: "unavailable",
@@ -223,7 +222,7 @@ function stepEvidence(step: number, frameId: string) {
     };
 }
 
-function buildPacket(overrides: Partial<Parameters<typeof buildPlaytestDiscoveryEvidencePacket>[0]> = {}): PlaytestDiscoveryEvidencePacketV3 {
+function buildPacket(overrides: Partial<Parameters<typeof buildPlaytestDiscoveryEvidencePacket>[0]> = {}): PlaytestDiscoveryEvidencePacket {
     const manifest = visualManifest();
     const episode = visualEpisode(manifest);
     const frames = [frame("frame-visual-0", 0, "1".repeat(64)), frame("frame-visual-1", 1, "2".repeat(64))];
@@ -250,56 +249,30 @@ function buildPacket(overrides: Partial<Parameters<typeof buildPlaytestDiscovery
     });
 }
 
-test("discovery packet v3 bounds the visible state and keeps v1/v2 artifacts readable", () => {
+test("a discovery packet names the launch and refuses fields outside its contract", () => {
     const packet = buildPacket();
-    assert.equal(packet.schema, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3);
+    assert.equal(packet.schema, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA);
     assert.deepEqual(packet.playerSelfReport, visualEpisode().playerDebrief);
-    // A v1/v2 artifact carries the recorded observation and the affordance
-    // index; the historical readers still accept it.
-    const legacyStepEvidence = packet.stepEvidence.map((step) => ({
-        ...step,
-        visibleObservation: {
-            phase: step.phaseId,
-            controls: step.visibleObservation.controls
-        },
-        affordanceNotes: []
-    }));
-    const legacy = {
-        ...packet,
-        stepEvidence: legacyStepEvidence
-    };
-    const { playerSelfReport: _selfReport, ...historical } = legacy;
-    const v1 = {
-        ...historical,
-        schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA
-    };
-    assert.doesNotThrow(() => assertPlaytestDiscoveryEvidencePacket(v1));
-    const { areasOfFocus: _focus, ...immutableV1 } = historical;
-    assert.doesNotThrow(() =>
-        assertPlaytestDiscoveryEvidencePacket({
-            ...immutableV1,
-            schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA
-        })
-    );
-    assert.doesNotThrow(() =>
-        assertPlaytestDiscoveryEvidencePacket({
-            ...legacy,
-            schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2
-        })
-    );
-    assert.throws(
-        () =>
-            assertPlaytestDiscoveryEvidencePacket({
-                ...v1,
-                playerSelfReport: packet.playerSelfReport
-            }),
-        /unknown or missing fields/u
-    );
+    const { launch, playerSelfReport: _playerSelfReport, ...rest } = packet;
+    for (const incomplete of [
+        { ...rest, launch },
+        { ...packet, extra: true },
+        { ...packet, schema: "autodev-playtest-discovery-evidence-packet-v5" }
+    ]) {
+        assert.throws(() => assertPlaytestDiscoveryEvidencePacket(incomplete), /unknown or missing fields/u);
+    }
+    for (const malformed of [
+        { ...launch, persona: "expert" },
+        { ...launch, grant: { grantId: "grant-racinggame-1" } },
+        { ...launch, source: { kind: "url", origin: "http://127.0.0.1:5173/private" } }
+    ]) {
+        assert.throws(() => assertPlaytestDiscoveryEvidencePacket({ ...packet, launch: malformed }), /launch identity is malformed/u);
+    }
 });
 
-test("v2 hash covers playerSelfReport and validates report states and frame receipts", () => {
+test("the packet hash covers playerSelfReport and validates report states and frame receipts", () => {
     const packet = buildPacket();
-    const hash = (value: PlaytestDiscoveryEvidencePacketV3) =>
+    const hash = (value: PlaytestDiscoveryEvidencePacket) =>
         createHash("sha256").update(playtestDiscoveryEvidencePacketHashInput(value)).digest("hex");
     assert.equal(hash(packet), packet.packetHash);
     assert.notEqual(
@@ -429,7 +402,11 @@ test("visual discovery packet is content-addressed, hypothesis-only, and contain
     assertPlaytestDiscoveryEvidencePacket(packet);
     assert.match(packet.packetHash, /^[a-f0-9]{64}$/u);
     assert.equal(packet.analysisKind, "discovery");
-    assert.equal(packet.target.targetId, "racing-game-local");
+    assert.deepEqual(packet.launch, {
+        source: { kind: "url", origin: "http://127.0.0.1:5173" },
+        grant: { grantId: "grant-racinggame-1", revision: 1 },
+        persona: "first-time-player"
+    });
     assert.equal(packet.model.modelId, "autodev/smart");
     assert.equal(packet.model.modelRevision, null);
     assert.equal(packet.stepEvidence.length, 2);
@@ -545,7 +522,7 @@ test("the packet refuses a visible state outside its bounded contract", () => {
     );
 });
 
-test("discovery packet rejects adapter episodes and mismatched target/assignment identity", () => {
+test("discovery packet rejects adapter episodes and a manifest that names another launch", () => {
     const manifest = visualManifest();
     const packetInput = {
         packetId: "packet-discovery-visual-1",
@@ -586,20 +563,20 @@ test("discovery packet rejects adapter episodes and mismatched target/assignment
             }),
         /unsupported value/u
     );
-    assert.throws(
-        () =>
-            buildPlaytestDiscoveryEvidencePacket({
-                ...packetInput,
-                visualBatch: {
-                    ...packetInput.visualBatch,
-                    assignmentManifest: {
-                        ...manifest,
-                        targetId: "other-target"
-                    }
-                }
-            }),
-        /target binding/u
-    );
+    for (const other of [
+        { launchSource: { kind: "url" as const, origin: "http://127.0.0.1:5174" } },
+        { grant: { grantId: "grant-racinggame-1", revision: 2 } },
+        { persona: "exploratory-stress-tester" as const }
+    ]) {
+        assert.throws(
+            () =>
+                buildPlaytestDiscoveryEvidencePacket({
+                    ...packetInput,
+                    visualBatch: { ...packetInput.visualBatch, assignmentManifest: { ...manifest, ...other } }
+                }),
+            /does not match the frozen manifest's launch/u
+        );
+    }
 });
 
 test("discovery packet rejects mismatched frame hash and invalid packet citations", () => {
@@ -771,23 +748,22 @@ function nullFocusManifest(): PlaytestAssignmentManifest {
         mode: "autonomous-visual" as const,
         batchId: BATCH_ID,
         workspaceId: WORKSPACE,
-        targetId: "racing-game-local",
-        targetApprovalId: "approval-racinggame-1",
-        targetRevision: 1,
-        targetOrigin: "http://127.0.0.1:5173",
+        launchSource: { kind: "url" as const, origin: "http://127.0.0.1:5173" },
+        grant: { grantId: "grant-racinggame-1", revision: 1 },
+        persona: "first-time-player" as const,
         policyId: "smart-direct" as const,
         policyVersion: "1",
-        cohortId: null,
         areasOfFocus: null,
         limits: {
             episodeCount: 1,
-            maxStepsPerEpisode: 2,
             wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 4,
-            smartTokensPerEpisode: 1000,
-            screenshotCountPerEpisode: 4,
-            artifactBytesPerEpisode: 1024 * 1024
+            inputsPerEpisode: 2,
+            toolCallsPerEpisode: 100,
+            modelCostUsdCentsPerEpisode: 50,
+            artifactBytesPerEpisode: 1024 * 1024,
+            launchAttemptsPerEpisode: 1
         },
+        decisionBudget: { requestsPerEpisode: 4, tokensPerEpisode: 1000, screenshotsPerEpisode: 4 },
         createdAt: "2026-10-17T12:00:00.000Z",
         assignments: [{ assignmentId: "vis-assign-1", ordinal: 0, maxSteps: 2 }]
     };

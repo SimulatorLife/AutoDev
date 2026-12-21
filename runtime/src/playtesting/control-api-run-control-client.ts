@@ -3,11 +3,11 @@ MCP-side client for the single Runtime Control API run owner.
 */
 import {
     asRecord,
-    assertWorkspaceVisualPlaytestTargetApproval,
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     controlApiPlaytestingAnalysesResponseSchema,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
+    controlApiPlaytestingCapabilitiesResponseSchema,
     type PlaytestSessionReference,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
@@ -16,18 +16,19 @@ import { PLAYTEST_PROCESS_SESSION_HEADER } from "../control-api/playtesting-sess
 import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
     playtestActiveRunsOutputSchema,
-    playtestCapabilitiesOutputSchema,
     playtestRunCancellationOutputSchema,
     playtestRunRequestLookupOutputSchema,
     playtestRunStartedOutputSchema,
     playtestRunStatusOutputSchema
 } from "./operation-output-schemas.ts";
 import {
+    isPlaytestLaunchRefusal,
     type PlaytestAnalystDispatchReceipt,
     type PlaytestAnalystPacketReference,
     type PlaytestAnalystReviewBudget,
     type PlaytestAnalystReviewDispatch,
     type PlaytestAnalystReviewRun,
+    PlaytestLaunchRefusedError,
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
     type PlaytestMcpSession,
@@ -40,11 +41,9 @@ import {
 
 const PLAYTESTING_OPERATIONS_PATH = CONTROL_API_OPERATIONS_PATH + "/playtesting";
 const ACTOR_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
-const CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
 const ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const PLAYTEST_CONTROL_ROLES = new Set(["playtester", "playtest-analyst", "validator", "root", "operator"]);
-const CAPABILITY_READINESS_STATUSES: ReadonlySet<unknown> = new Set(["ready", "check-required", "unavailable"]);
 const MAX_RESPONSE_BYTES = 1_000_000;
 const MAX_ACTIVE_RUNS = 64;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -147,11 +146,9 @@ function errorForResponse(status: number, value: unknown): Error {
     const details = asRecord(asRecord(value)?.error);
     const code = typeof details?.code === "string" ? details.code : "";
     const message = typeof details?.message === "string" ? details.message : "The Runtime Control API request failed.";
+    if (isPlaytestLaunchRefusal(code)) return new PlaytestLaunchRefusedError(code, message);
     if (status === 403 || code.includes("forbidden") || code.includes("operator_required")) {
         return new PlaytestMcpAuthorizationError(message);
-    }
-    if (code.includes("capability_revision_changed")) {
-        return new PlaytestMcpValidationError(message);
     }
     if (status === 400 || status === 404 || code.includes("invalid_request")) {
         return new PlaytestMcpValidationError(message);
@@ -259,46 +256,11 @@ export function createPlaytestControlApiRunClient(
         },
         async getCapabilities(session, workspaceId): Promise<PlaytestRunCapabilities> {
             const envelope = asRecord(await request("POST", PLAYTESTING_OPERATIONS_PATH + "/capabilities", session, { workspaceId }));
-            const parsed = playtestCapabilitiesOutputSchema.safeParse(envelope?.data);
+            const parsed = controlApiPlaytestingCapabilitiesResponseSchema.safeParse(envelope?.data);
             if (envelope?.ok !== true || !parsed.success || parsed.data.workspaceId !== workspaceId) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
             }
-            const response = parsed.data;
-            const visual = asRecord(asRecord(response.modeReadiness)?.["autonomous-visual"]);
-            if (
-                !visual ||
-                typeof response.capabilityRevision !== "string" ||
-                !CAPABILITY_REVISION_PATTERN.test(response.capabilityRevision) ||
-                !CAPABILITY_READINESS_STATUSES.has(visual.status) ||
-                !Array.isArray(visual.reasons)
-            ) {
-                throw new PlaytestMcpUnavailableError("The Runtime Control API returned incomplete playtesting mode readiness.");
-            }
-            if ((visual.targetStore !== "available" && visual.targetStore !== "unavailable") || !Array.isArray(visual.targets)) {
-                throw new PlaytestMcpUnavailableError("The Runtime Control API returned incomplete visual target readiness.");
-            }
-            const targetIds = new Set<string>();
-            for (const targetReadiness of visual.targets) {
-                const entry = asRecord(targetReadiness);
-                const target = entry?.target;
-                try {
-                    assertWorkspaceVisualPlaytestTargetApproval(target);
-                } catch {
-                    throw new PlaytestMcpUnavailableError("The Runtime Control API returned malformed visual target readiness.");
-                }
-                if (
-                    !entry ||
-                    target.workspaceId !== workspaceId ||
-                    target.revokedAt !== null ||
-                    targetIds.has(target.targetId) ||
-                    (entry.eligibility !== "supported" && entry.eligibility !== "unsupported") ||
-                    !Array.isArray(entry.reasons)
-                ) {
-                    throw new PlaytestMcpUnavailableError("The Runtime Control API returned mismatched visual target readiness.");
-                }
-                targetIds.add(target.targetId);
-            }
-            return response;
+            return parsed.data;
         },
         async startRun(session, requestBody) {
             const envelope = asRecord(await request("POST", PLAYTESTING_OPERATIONS_PATH + "/run", session, { launchRequest: requestBody }));

@@ -5,12 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    admitPlaytestVisualAction,
-    type PlaytestVisualControl,
-    type PlaytestVisualObservation,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "@simulatorlife/autodev-core";
+import { admitPlaytestVisualAction, type PlaytestVisualControl, type PlaytestVisualObservation } from "@simulatorlife/autodev-core";
 
 import {
     buildVisualCandidates,
@@ -34,38 +29,6 @@ test.after(() => {
     rmSync(IMAGE_ROOT, { recursive: true, force: true });
 });
 
-function target(): WorkspaceVisualPlaytestTargetApproval {
-    return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE_ID,
-        targetId: "racing-target",
-        revision: 2,
-        approvalId: "approval-racing-target",
-        name: "RacingGame local UI",
-        entryUrl: ORIGIN + "/",
-        allowedOrigins: [ORIGIN],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 2,
-            maxStepsPerEpisode: 20,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 8,
-            smartTokensPerEpisode: 4000,
-            screenshotCountPerEpisode: 20,
-            artifactBytesPerEpisode: 8 * 1024 * 1024
-        },
-        approvedAt: "2026-10-17T12:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-}
-
 function control(overrides: Partial<PlaytestVisualControl> & { readonly controlId: string }): PlaytestVisualControl {
     return {
         role: "button",
@@ -80,10 +43,9 @@ function control(overrides: Partial<PlaytestVisualControl> & { readonly controlI
 
 function observation(overrides: Partial<PlaytestVisualObservation> = {}): PlaytestVisualObservation {
     return {
-        schema: "autodev-playtest-visual-observation-v1",
+        schema: "autodev-playtest-visual-observation-v2",
         observationId: "observation-1",
         workspaceId: WORKSPACE_ID,
-        targetId: "racing-target",
         episodeId: "episode-1",
         origin: ORIGIN,
         capturedAt: "2026-10-17T12:00:00.000Z",
@@ -206,7 +168,13 @@ test("every candidate action is admitted by the Runtime's own admission check", 
     assert.equal(candidates.length, 3);
     for (const candidate of candidates) {
         const admission = admitPlaytestVisualAction({
-            target: target(),
+            scope: {
+                workspaceId: WORKSPACE_ID,
+                origin: ORIGIN,
+                inputKinds: ["keyboard", "pointer"],
+                wallTimeMs: 60_000,
+                artifactBytes: 8 * 1024 * 1024
+            },
             observation: observed,
             action: candidate.action,
             runtimeSupportedInputs: ["keyboard", "pointer"],

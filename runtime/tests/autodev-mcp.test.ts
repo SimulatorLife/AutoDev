@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -25,12 +25,6 @@ import {
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-    playtestAssignmentManifestHashInput,
-    type PlaytestBatch,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-    PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_MEASUREMENT_VERSION,
     playtestVisualEpisodeRecordId,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT,
@@ -63,7 +57,9 @@ import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
+import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
+import { visualBatchRecord, visualEpisodeRecord } from "./support/playtesting-visual-records.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -2129,12 +2125,7 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
             repositoryRoot: null
         }),
         playtestRunControl: {
-            getCapabilities: async () => ({
-                workspaceId: "owner/game",
-                workspaceEnabled: true,
-                workspaceCatalog: "valid" as const,
-                runPreflight: "required-at-start" as const
-            }),
+            getCapabilities: async () => readyPlaytestingCapabilities("owner/game"),
             listActiveRuns: async () => []
         } as unknown as PlaytestRunControl,
         playtestRepository: {
@@ -2250,83 +2241,12 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         rmSync(codexHome, { recursive: true, force: true });
     });
 
-    const visualManifestDraft = {
-        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-        mode: "autonomous-visual" as const,
-        batchId,
+    const visualBatch = visualBatchRecord({
         workspaceId,
-        targetId: "visual-parity-target",
-        targetApprovalId: "visual-parity-approval",
-        targetRevision: 1,
-        targetOrigin: "http://127.0.0.1:5173",
-        policyId: "smart-direct" as const,
-        policyVersion: "1",
-        cohortId: null,
-        areasOfFocus: "Inspect race setup choices.",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 1,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 1,
-            smartTokensPerEpisode: 2000,
-            screenshotCountPerEpisode: 1,
-            artifactBytesPerEpisode: 1024 * 1024
-        },
-        createdAt: fixedTime,
-        assignments: [{ assignmentId, ordinal: 0, maxSteps: 1 }]
-    };
-    const visualManifest = {
-        ...visualManifestDraft,
-        contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(visualManifestDraft)).digest("hex")
-    };
-    const visualBatch = {
-        schema: PLAYTESTS_BATCH_SCHEMA,
         batchId,
-        revision: 2,
-        workspaceId,
-        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-        policyIds: ["smart-direct"],
-        cohortIds: [],
-        unobservedAssignments: [],
-        status: "truncated",
-        cancellationReason: null,
-        failureReason: null,
-        counts: {
-            assigned: 1,
-            started: 1,
-            completed: 0,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 1,
-            reviewed: 0,
-            eligible: 0
-        },
-        budget: {
-            assignedEpisodes: 1,
-            maxStepsPerEpisode: 1,
-            wallTimeMs: 60_000,
-            critiqueBudget: 0,
-            actualCritiques: 0
-        },
-        startedAt: fixedTime,
-        completedAt: "2026-10-17T12:00:10.000Z",
-        createdAt: fixedTime,
-        provenance: {
-            workspaceId,
-            buildSha: null,
-            measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-            generatedAt: fixedTime
-        },
-        evaluationIds: [],
-        spanIds: [],
-        executionMode: "autonomous-visual",
-        buildSha: null,
-        assignmentInventory: {
-            status: "frozen-visual",
-            manifest: visualManifest
-        }
-    } as unknown as PlaytestBatch;
+        assignmentIds: [assignmentId],
+        areasOfFocus: "Inspect race setup choices."
+    });
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr0sAAAAASUVORK5CYII=", "base64");
     const artifactsRoot = path.join(codexHome, "playtesting", "artifacts");
     mkdirSync(artifactsRoot, { recursive: true });
@@ -2398,84 +2318,15 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             }
         ]
     }).reference;
-    const episode = {
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        episodeId,
-        revision: 5,
+    const episode = visualEpisodeRecord({
+        workspaceId,
         batchId,
         assignmentId,
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "visual-parity-target",
-                targetOrigin: "http://127.0.0.1:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input"
-        },
-        playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
-            status: "unavailable",
-            reason: "player-report-not-authored"
-        },
-        identity: {
-            workspaceId,
-            repository: null,
-            buildSha: null,
-            gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: "1",
-            modelId: "autodev/smart",
-            modelRevision: null,
-            observationSchemaHash: "a".repeat(64),
-            actionSchemaHash: "b".repeat(64),
-            eventSchemaHash: "c".repeat(64),
-            runtimeVersion: "runtime-operation-parity",
-            environmentHash: "d".repeat(64)
-        },
-        strategy: "smart-direct-visual",
-        status: "budget-truncated",
-        termination: { reason: "step-limit", step: 1 },
-        outcome: "unknown",
-        completionCounts: {
-            assigned: 1,
-            started: 1,
-            completed: 0,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 1,
-            reviewed: 0,
-            eligible: 0
-        },
-        replayStatus: "unavailable",
-        trace: { kind: "replay-segment", id: traceReference.artifactId },
-        frames: [
-            {
-                kind: "frame",
-                id: frameReference.artifactId,
-                step: 0,
-                frameIndex: 0
-            }
-        ],
-        stepCount: 1,
-        findingIds: [],
-        assignedAt: fixedTime,
-        startedAt: fixedTime,
-        completedAt: "2026-10-17T12:00:10.000Z",
-        simulationWallMs: 10_000,
-        logicalTicks: null,
-        policyInferenceMs: 1500,
-        nativeDurationMs: null,
-        completeness: "partial",
-        missingReasons: ["budget-truncated"]
-    } as never;
+        overrides: {
+            trace: { kind: "replay-segment", id: traceReference.artifactId },
+            frames: [{ kind: "frame", id: frameReference.artifactId, step: 0, frameIndex: 0 }]
+        }
+    });
 
     let activeOperation = "";
     let latestDiscoveryReview: unknown = null;

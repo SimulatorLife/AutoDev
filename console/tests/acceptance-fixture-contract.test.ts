@@ -16,8 +16,9 @@ import {
     fetchMcps,
     fetchPlaytestingActiveRuns,
     fetchPlaytestingAnalystRuns,
+    fetchPlaytestingCapabilities,
+    fetchWorkspacePlaytestingGrant,
     fetchWorkspaces,
-    fetchWorkspaceVisualPlaytestTargets,
     lookupPlaytestingRequest,
     patchMcpServer,
     startPlaytestingRun,
@@ -88,9 +89,9 @@ test("the browser acceptance fixture serves the actual Console operation client"
     assert.equal(github.kind, "ok", JSON.stringify(github));
     assert.equal(github.data.runtimeFactsAvailable, false);
 
-    const unapproved = await fetchWorkspaceVisualPlaytestTargets(WORKSPACE_ID, config);
+    const unapproved = await fetchWorkspacePlaytestingGrant(WORKSPACE_ID, config);
     assert.equal(unapproved.kind, "ok", JSON.stringify(unapproved));
-    assert.deepEqual(unapproved.data.targets, []);
+    assert.equal(unapproved.data.grant, null);
 
     const analysis = await dispatchPlaytestingAnalysis({ workspaceId: WORKSPACE_ID, episodeIds: ["episode-17"] }, config);
     assert.equal(analysis.kind, "ok", JSON.stringify(analysis));
@@ -101,23 +102,24 @@ test("the browser acceptance fixture serves the actual Console operation client"
 
     const ready = await fetch(`${baseUrl}/fixture/visual-readiness?mode=run`);
     assert.equal(ready.status, 200);
-    const targets = await fetchWorkspaceVisualPlaytestTargets(WORKSPACE_ID, config);
-    assert.equal(targets.kind, "ok", JSON.stringify(targets));
-    const target = targets.data.targets[0];
-    assert.ok(target);
+    const granted = await fetchWorkspacePlaytestingGrant(WORKSPACE_ID, config);
+    assert.equal(granted.kind, "ok", JSON.stringify(granted));
+    const capabilities = await fetchPlaytestingCapabilities(WORKSPACE_ID, config);
+    assert.equal(capabilities.kind, "ok", JSON.stringify(capabilities));
+    const { grant } = granted.data;
+    assert.ok(grant);
     const requestId = "contract-run-1";
     const launch = await startPlaytestingRun(
         {
             launchRequest: {
                 schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-                mode: "autonomous-visual",
                 workspaceId: WORKSPACE_ID,
                 requestId,
-                capabilityRevision: "e".repeat(64),
-                targetId: target.targetId,
-                policyId: "smart-direct",
+                capabilityRevision: capabilities.data.capabilityRevision,
+                launchSource: { kind: "url", url: "http://127.0.0.1:5173/" },
+                persona: "first-time-player",
                 areasOfFocus: null,
-                limits: { ...target.limits, episodeCount: 1 }
+                limits: { ...grant.limits, episodeCount: 1 }
             }
         },
         config

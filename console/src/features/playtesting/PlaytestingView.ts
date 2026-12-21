@@ -33,6 +33,7 @@ import {
     evidenceStatusLabel,
     findingSeverityLabel,
     findingStatusLabel,
+    launchSourceLabel,
     reviewClaimStatusLabel,
     reviewHeadlineText,
     reviewSummaryLine
@@ -623,7 +624,7 @@ function overview(data: PlaytestingOverviewData, scope: PlaytestingScope): React
     const latestSourceLabel =
         latest === undefined
             ? null
-            : `Autonomous visual · ${latest.assignmentInventory.manifest.targetOrigin} · Commit not applicable · ${latest.measurementVersion} · ${latest.batchId}`;
+            : `${launchSourceLabel(latest.assignmentInventory.manifest.launchSource)} · ${latest.measurementVersion} · ${latest.batchId}`;
     const recentEpisodes = data.latestEpisodes.slice(0, 4);
 
     const summaryMetrics = React.createElement(

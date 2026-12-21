@@ -9,10 +9,12 @@ import path from "node:path";
 import {
     admitPlaytestVisualAction,
     assertPlaytestVisualObservation,
-    assertWorkspaceVisualPlaytestTargetApproval,
+    assertPlaytestVisualScope,
     PLAYTEST_VISUAL_CONTROL_ROLES,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
+    playtestLaunchUrlOrigin,
     PLAYTESTS_CONTROL_CHANGED_REFUSAL,
+    PLAYTESTS_GRANT_REVOKED_REFUSAL,
     PLAYTESTS_STALE_OBSERVATION_REFUSAL,
     PLAYTESTS_VISUAL_LOADING_WARNING,
     type PlaytestVisualAction,
@@ -20,15 +22,23 @@ import {
     type PlaytestVisualControl,
     type PlaytestVisualControlRole,
     type PlaytestVisualObservation,
-    type PlaytestVisualViewport,
-    type WorkspaceVisualPlaytestTargetApproval
+    type PlaytestVisualScope,
+    type PlaytestVisualViewport
 } from "@simulatorlife/autodev-core";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_MAX_BYTES } from "./artifact-store.ts";
-import { hasPageRenderedInBrowser, pageReadInBrowser, type PageReadInput, type RawControl, type RawPageReport } from "./visual-browser-page.ts";
+import {
+    hasPageRenderedInBrowser,
+    isElementReachableInBrowser,
+    pageReadInBrowser,
+    type PageReadInput,
+    type RawControl,
+    type RawPageReport
+} from "./visual-browser-page.ts";
 import { withoutControlCharacters } from "./visual-candidates.ts";
+import { openVisualOriginProxy, type VisualOriginProxy } from "./visual-origin-proxy.ts";
 
 /**
 The Chromium revision the pinned `playwright-core` launches, or null when it
@@ -116,6 +126,13 @@ already failed, and the episode still has to report that failure. The wait
 is bounded so a wedged browser costs the episode this much and no more.
 */
 const BROWSER_CLOSE_TIMEOUT_MS = 5000;
+/**
+How long the click itself may take once the control was found reachable.
+
+The grant is read between the two, so this is also the longest an input can
+still be in flight after a revocation.
+*/
+const CONFIRMED_CLICK_TIMEOUT_MS = 1000;
 const VISUAL_EVENT_SCHEMA = "autodev-playtest-visual-event-v1" as const;
 
 type PageControl = RawControl<PlaytestVisualControlRole>;
@@ -146,18 +163,19 @@ export type PlaytestVisualObservationBlockReason =
     | "capture-budget-exhausted"
     | "event-budget-exhausted"
     | "wall-time-limit"
-    | "origin-escape";
+    | "origin-escape"
+    | typeof PLAYTESTS_GRANT_REVOKED_REFUSAL;
 
 /**
-The game left the origin the operator approved.
+The game left the origin the launch is bound to.
 */
 const ORIGIN_ESCAPE = "origin-escape";
 /**
-The episode spent the wall time the operator approved.
+The episode spent its wall time.
 */
 const WALL_TIME_LIMIT = "wall-time-limit";
 /**
-The episode spent the event window the operator approved.
+The episode spent its event window.
 */
 const EVENT_BUDGET_EXHAUSTED = "event-budget-exhausted";
 /**
@@ -165,7 +183,7 @@ The screen holds something the Runtime cannot redact.
 */
 const SENSITIVE_VISUAL_UNREDACTABLE = "sensitive-visual-unredactable";
 /**
-The action would take the game outside the approved origin.
+The action would take the game outside the bound origin.
 */
 const ORIGIN_NOT_APPROVED = "origin-not-approved";
 
@@ -199,7 +217,16 @@ export type PlaytestVisualActionReceipt =
       };
 
 export interface PlaytestVisualBrowserDriverOptions {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly scope: PlaytestVisualScope;
+    /**
+  The page the episode opens on; its origin is the scope's.
+  */
+    readonly entryUrl: string;
+    /**
+  Whether the grant the episode runs under is still in force. Read again
+  immediately before every input, so a revocation refuses the next one.
+  */
+    readonly isGrantLive: () => boolean;
     readonly episodeId: string;
     readonly artifacts: PlaytestArtifactStore;
     readonly viewport: PlaytestVisualViewport;
@@ -230,7 +257,7 @@ export interface PlaytestVisualEpisodeDriver {
     act(action: PlaytestVisualAction): Promise<PlaytestVisualActionReceipt>;
     close(): Promise<unknown>;
     /**
-  Milliseconds left in the approved per-episode wall-time budget.
+  Milliseconds left in the per-episode wall-time budget.
   */
     remainingWallTimeMs(): number;
 }
@@ -284,7 +311,7 @@ final.
 export class PlaytestVisualBrowserDriverError extends Error {
     readonly code:
         | "driver-unavailable"
-        | "target-not-runnable"
+        | "grant-revoked"
         | "source-unavailable"
         | "browser-open-timeout"
         | "origin-escape"
@@ -302,7 +329,7 @@ export class PlaytestVisualBrowserDriverError extends Error {
 The failure a failed open reports.
 
 An open that ran out of time is not a missing game: the browser did not
-answer inside the approved budget. Every other failure is reported as the
+answer inside the episode budget. Every other failure is reported as the
 source being unavailable, which is what the driver can honestly say about
 a page it could not open.
 */
@@ -341,10 +368,10 @@ async function closeWithinDeadline(closeables: readonly ({ close(): Promise<unkn
 }
 
 /**
-Run one step of the open under the approved episode budget.
+Run one step of the open under the episode budget.
 
 The open touches a browser, a context and a page, and each of those steps
-has its own timeout or none at all. Only the approved wall-time budget
+has its own timeout or none at all. Only the wall-time budget
 covers the whole open, so every step runs under the same absolute deadline:
 a browser that never answers costs the episode its budget and not one
 millisecond more.
@@ -352,12 +379,12 @@ millisecond more.
 function withinOpenBudget<T>(operation: Promise<T>, deadlineAt: number, now: () => number): Promise<T> {
     const remainingMs = deadlineAt - now();
     if (remainingMs <= 0) {
-        throw new PlaytestVisualBrowserDriverError("browser-open-timeout", "The approved episode budget was spent before the visual browser opened.");
+        throw new PlaytestVisualBrowserDriverError("browser-open-timeout", "The episode budget was spent before the visual browser opened.");
     }
     return rejectAfter(
         operation,
         remainingMs,
-        () => new PlaytestVisualBrowserDriverError("browser-open-timeout", "The approved episode budget was spent before the visual browser opened.")
+        () => new PlaytestVisualBrowserDriverError("browser-open-timeout", "The episode budget was spent before the visual browser opened.")
     );
 }
 
@@ -582,14 +609,12 @@ function browserProcessEnvironment(profileRoot: string): NodeJS.ProcessEnv {
 
 export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver {
     static async open(options: PlaytestVisualBrowserDriverOptions): Promise<PlaytestVisualBrowserDriver> {
-        assertWorkspaceVisualPlaytestTargetApproval(options.target);
-        if (options.target.revokedAt !== null || options.target.entryRequirements !== "none" || options.target.controlTimingClass === "continuous") {
-            throw new PlaytestVisualBrowserDriverError(
-                "target-not-runnable",
-                "The approved target is revoked, gated, or requires continuous control."
-            );
+        assertPlaytestVisualScope(options.scope);
+        const isBoundOrigin = (origin: string | null): boolean => origin === options.scope.origin;
+        if (!isBoundOrigin(playtestLaunchUrlOrigin(options.entryUrl))) {
+            throw new TypeError("Visual driver entry URL is outside the bound origin.");
         }
-        if (options.artifacts.boundWorkspaceId() !== options.target.workspaceId || !options.episodeId.trim()) {
+        if (options.artifacts.boundWorkspaceId() !== options.scope.workspaceId || !options.episodeId.trim()) {
             throw new TypeError("Visual driver workspace or episode identity mismatches.");
         }
         if (!isValidViewport(options.viewport)) {
@@ -598,15 +623,11 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         if (
             !Number.isSafeInteger(options.actionTimeoutMs) ||
             options.actionTimeoutMs < 1 ||
-            options.actionTimeoutMs > options.target.limits.wallTimeMs ||
+            options.actionTimeoutMs > options.scope.wallTimeMs ||
             !Number.isSafeInteger(options.maxSteps) ||
-            options.maxSteps < 1 ||
-            options.maxSteps > options.target.limits.maxStepsPerEpisode
+            options.maxSteps < 1
         ) {
             throw new PlaytestVisualBrowserDriverError("visual-step-budget-invalid", "Visual browser action limits are invalid.");
-        }
-        if (options.target.inputCapabilities.every((capability) => !SUPPORTED_INPUTS.includes(capability as (typeof SUPPORTED_INPUTS)[number]))) {
-            throw new PlaytestVisualBrowserDriverError("driver-unavailable", "Runtime has no installed driver for the target's approved inputs.");
         }
         const browserType = options.browserType ?? chromium;
         const executable = resolveChromiumExecutablePath(browserType);
@@ -614,18 +635,27 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             throw new PlaytestVisualBrowserDriverError("driver-unavailable", "The isolated Chromium executable is not installed.");
         }
 
+        if (!options.isGrantLive()) {
+            throw new PlaytestVisualBrowserDriverError(PLAYTESTS_GRANT_REVOKED_REFUSAL, "The Playtesting grant is no longer in force.");
+        }
+
         let browser: Browser | null = null;
+        let proxy: VisualOriginProxy | null = null;
         let context: BrowserContext | null = null;
         let driver: PlaytestVisualBrowserDriver | null = null;
         let browserProfileRoot: string | null = null;
         let earlyBlockedRequests = 0;
-        // The approved episode budget bounds the open as well as the steps that
+        // The episode budget bounds the open as well as the steps that
         // follow it. The browser, the context and the page each have their own
         // timeout or none at all; only the budget covers the whole open, so the
         // open runs under it.
         const now = options.now ?? Date.now;
-        const openDeadlineAt = now() + options.target.limits.wallTimeMs;
+        const openDeadlineAt = now() + options.scope.wallTimeMs;
         const openTimeoutMs = (): number => Math.max(1, openDeadlineAt - now());
+        const countBlockedRequest = (): void => {
+            if (driver) driver.noteBlockedRequest();
+            else earlyBlockedRequests += 1;
+        };
         try {
             browserProfileRoot = mkdtempSync(path.join(tmpdir(), "autodev-visual-browser-"));
             chmodSync(browserProfileRoot, 0o700);
@@ -637,11 +667,15 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                 recursive: true,
                 mode: 0o700
             });
+            proxy = await openVisualOriginProxy(options.scope.origin);
             browser = await withinOpenBudget(
                 browserType.launch({
                     executablePath: executable,
                     headless: true,
                     env: browserProcessEnvironment(browserProfileRoot),
+                    proxy: { server: proxy.server },
+                    // WebRTC would otherwise send UDP past the proxy.
+                    args: ["--webrtc-ip-handling-policy=disable_non_proxied_udp"],
                     timeout: openTimeoutMs()
                 }),
                 openDeadlineAt,
@@ -665,28 +699,34 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             await context.route("**/*", async (route) => {
                 const request = route.request();
                 const origin = safeOrigin(request.url());
-                if (origin && options.target.allowedOrigins.includes(origin)) {
+                if (isBoundOrigin(origin)) {
                     await route.continue();
                     return;
                 }
-                if (driver) driver.noteBlockedRequest();
-                else earlyBlockedRequests += 1;
-                const mainFrameNavigation = request.isNavigationRequest() && page !== null && request.frame() === page.mainFrame();
+                countBlockedRequest();
+                const mainFrameNavigation = page !== null && request.isNavigationRequest() && request.frame() === page.mainFrame();
                 if (mainFrameNavigation) driver?.noteOriginEscape();
                 await route.abort("blockedbyclient");
                 if (mainFrameNavigation) driver?.closeForOriginEscape();
             });
+            // Routing never sees a redirect hop; the proxy refuses the connection,
+            // and this is what reports it. A main frame sent elsewhere has left the
+            // game.
+            context.on("request", (request) => {
+                if (request.redirectedFrom() === null || isBoundOrigin(safeOrigin(request.url()))) return;
+                countBlockedRequest();
+                if (page !== null && request.isNavigationRequest() && request.frame() === page.mainFrame()) driver?.blockForOriginEscape();
+            });
             await context.routeWebSocket("**/*", (socket) => {
                 const origin = websocketOrigin(socket.url());
-                if (origin && options.target.allowedOrigins.includes(origin)) {
+                if (isBoundOrigin(origin)) {
                     socket.connectToServer();
                     return;
                 }
-                if (driver) driver.noteBlockedRequest();
-                else earlyBlockedRequests += 1;
+                countBlockedRequest();
                 void socket.close({
                     code: 1008,
-                    reason: "Target origin is not approved."
+                    reason: "Origin is not permitted."
                 });
             });
             const mainPage = await withinOpenBudget(context.newPage(), openDeadlineAt, now);
@@ -698,6 +738,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                 browser,
                 context,
                 page: mainPage,
+                proxy,
                 browserProfileRoot,
                 blockedRequestsBeforeReady: earlyBlockedRequests
             });
@@ -709,7 +750,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             mainPage.on("framenavigated", (frame) => {
                 if (!driver?.entryLoaded || frame !== mainPage.mainFrame()) return;
                 const origin = safeOrigin(frame.url());
-                if (!origin || !options.target.allowedOrigins.includes(origin)) {
+                if (!isBoundOrigin(origin)) {
                     driver?.blockForOriginEscape();
                     return;
                 }
@@ -717,7 +758,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                 if (driver) driver.rendered = false;
             });
             await withinOpenBudget(
-                mainPage.goto(options.target.entryUrl, {
+                mainPage.goto(options.entryUrl, {
                     // The document is what navigation owes the driver. Whether the game
                     // has painted is the observation's business, and the driver answers
                     // that from the page itself (see waitForRenderedGame). Waiting for
@@ -738,9 +779,9 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             // lets the game move on before the frame the player is looking at is
             // taken.
             const origin = safeOrigin(mainPage.url());
-            if (!origin || !options.target.allowedOrigins.includes(origin)) {
+            if (!isBoundOrigin(origin)) {
                 driver.blockForOriginEscape();
-                throw new PlaytestVisualBrowserDriverError(ORIGIN_ESCAPE, "The game navigated outside its approved origin.");
+                throw new PlaytestVisualBrowserDriverError(ORIGIN_ESCAPE, "The game navigated outside its bound origin.");
             }
             driver.entryLoaded = true;
             return driver;
@@ -748,7 +789,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             // The browser has to be given back, and the episode has to be able to
             // report its own failure: a browser that cannot be closed is bounded
             // here rather than allowed to hold the episode open.
-            await closeWithinDeadline([context, browser]);
+            await closeWithinDeadline([context, browser, proxy]);
             if (browserProfileRoot !== null) {
                 try {
                     rmSync(browserProfileRoot, { recursive: true, force: true });
@@ -761,13 +802,14 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             }
             if (error instanceof PlaytestVisualBrowserDriverError) throw error;
             if (driver?.originEscape) {
-                throw new PlaytestVisualBrowserDriverError(ORIGIN_ESCAPE, "The game redirected outside its approved origin.");
+                throw new PlaytestVisualBrowserDriverError(ORIGIN_ESCAPE, "The game redirected outside its bound origin.");
             }
-            throw new PlaytestVisualBrowserDriverError(openFailureCode(error), "Runtime could not open the approved visual game target.");
+            throw new PlaytestVisualBrowserDriverError(openFailureCode(error), "Runtime could not open the game.");
         }
     }
 
-    private readonly target: WorkspaceVisualPlaytestTargetApproval;
+    private readonly scope: PlaytestVisualScope;
+    private readonly isGrantLive: () => boolean;
     private readonly episodeId: string;
     private readonly artifacts: PlaytestArtifactStore;
     private readonly viewport: PlaytestVisualViewport;
@@ -779,6 +821,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
     private readonly browser: Browser;
     private readonly context: BrowserContext;
     private readonly page: Page;
+    private readonly proxy: VisualOriginProxy;
     private readonly browserProfileRoot: string;
     private readonly startedAt: number;
     private readonly events: PlaytestVisualBrowserEvent[] = [];
@@ -814,10 +857,12 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         readonly browser: Browser;
         readonly context: BrowserContext;
         readonly page: Page;
+        readonly proxy: VisualOriginProxy;
         readonly browserProfileRoot: string;
         readonly blockedRequestsBeforeReady: number;
     }) {
-        this.target = input.options.target;
+        this.scope = input.options.scope;
+        this.isGrantLive = input.options.isGrantLive;
         this.episodeId = input.options.episodeId;
         this.artifacts = input.options.artifacts;
         this.viewport = input.options.viewport;
@@ -829,6 +874,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         this.browser = input.browser;
         this.context = input.context;
         this.page = input.page;
+        this.proxy = input.proxy;
         this.browserProfileRoot = input.browserProfileRoot;
         this.startedAt = this.now();
         this.blockedRequestCount = input.blockedRequestsBeforeReady;
@@ -962,31 +1008,8 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         try {
             switch (action.kind) {
                 case "activate-control": {
-                    const promised = this.controlIndexes.get(action.controlId);
-                    if (promised === undefined) {
-                        return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
-                    }
-                    // The page is read again before the input is dispatched, so the
-                    // control the observation promised may have moved. It is the same
-                    // control when the page still offers a control with that identity,
-                    // wherever it now sits; only a control that is gone, or no longer
-                    // offers what the observation promised, is a refusal.
-                    const matches = latest.controls.filter((control) => controlIdentity(control) === promised.identity);
-                    const current = matches[promised.ordinal];
-                    if (!current || !current.enabled || current.inputKind !== "none") {
-                        return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
-                    }
-                    const capturedDestination = this.controlNavigationOrigins.get(action.controlId);
-                    if (
-                        current.role === "link" &&
-                        (current.navigationOrigin !== capturedDestination ||
-                            !current.navigationOrigin ||
-                            !this.target.allowedOrigins.includes(current.navigationOrigin))
-                    ) {
-                        this.blockForOriginEscape();
-                        return this.refuseAction(action, step, ORIGIN_NOT_APPROVED);
-                    }
-                    await this.page.locator(CONTROL_SELECTOR).nth(current.index).click({ timeout: this.actionTimeoutMs });
+                    const refused = await this.activateControl(action, step, latest);
+                    if (refused !== null) return refused;
                     break;
                 }
                 case "pointer-click": {
@@ -994,6 +1017,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                     if (sha256(currentFrame) !== observation.frame.sha256) {
                         return this.refuseAction(action, step, PLAYTESTS_STALE_OBSERVATION_REFUSAL);
                     }
+                    if (!this.isGrantLive()) return this.refuseForRevokedGrant(action, step);
                     await this.page.mouse.click(action.x, action.y);
                     break;
                 }
@@ -1002,16 +1026,54 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                     if (inputKindForCurrentFocus(focused?.inputKind) !== "none") {
                         return this.refuseAction(action, step, "text-entry-not-supported");
                     }
+                    if (!this.isGrantLive()) return this.refuseForRevokedGrant(action, step);
                     await this.page.keyboard.press(keyForBrowser(action.key));
                     break;
-                }
-                case "gamepad-press": {
-                    return this.refuseAction(action, step, "input-unsupported");
                 }
             }
         } catch {
             return this.refuseAction(action, step, this.originEscape ? ORIGIN_NOT_APPROVED : PLAYTESTS_CONTROL_CHANGED_REFUSAL);
         }
+        return null;
+    }
+
+    /**
+  Click the control the observation promised, wherever the page has it now.
+  */
+    private async activateControl(
+        action: Extract<PlaytestVisualAction, { readonly kind: "activate-control" }>,
+        step: number,
+        latest: RawPageRead
+    ): Promise<PlaytestVisualActionReceipt | null> {
+        const promised = this.controlIndexes.get(action.controlId);
+        if (promised === undefined) {
+            return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
+        }
+        // The page is read again before the input is dispatched, so the
+        // control the observation promised may have moved. It is the same
+        // control when the page still offers a control with that identity,
+        // wherever it now sits; only a control that is gone, or no longer
+        // offers what the observation promised, is a refusal.
+        const matches = latest.controls.filter((control) => controlIdentity(control) === promised.identity);
+        const current = matches[promised.ordinal];
+        if (!current || !current.enabled || current.inputKind !== "none") {
+            return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
+        }
+        const capturedDestination = this.controlNavigationOrigins.get(action.controlId);
+        if (current.role === "link" && (current.navigationOrigin !== capturedDestination || current.navigationOrigin !== this.scope.origin)) {
+            this.blockForOriginEscape();
+            return this.refuseAction(action, step, ORIGIN_NOT_APPROVED);
+        }
+        // A click waits for its control. That wait is spent here, without
+        // sending the page anything, so the grant is read after it and
+        // directly before the input. A trial click is no substitute: it
+        // moves the real mouse and the game can see it.
+        const target = await this.page.locator(CONTROL_SELECTOR).nth(current.index).elementHandle({ timeout: this.actionTimeoutMs });
+        if (target === null) return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
+        await target.scrollIntoViewIfNeeded({ timeout: this.actionTimeoutMs });
+        await this.page.waitForFunction(isElementReachableInBrowser, target, { timeout: this.actionTimeoutMs });
+        if (!this.isGrantLive()) return this.refuseForRevokedGrant(action, step);
+        await target.click({ timeout: Math.min(CONFIRMED_CLICK_TIMEOUT_MS, this.actionTimeoutMs) });
         return null;
     }
 
@@ -1027,6 +1089,16 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         return { status: "refused", step, reason };
     }
 
+    /**
+  Refuse an input because the grant is gone. Nothing after it may act, so
+  the session is blocked and not only this input.
+  */
+    private refuseForRevokedGrant(action: PlaytestVisualAction, step: number): PlaytestVisualActionReceipt {
+        this.terminalBlock = PLAYTESTS_GRANT_REVOKED_REFUSAL;
+        this.captureIncomplete = true;
+        return this.refuseAction(action, step, PLAYTESTS_GRANT_REVOKED_REFUSAL);
+    }
+
     private actionRefusalForBlock(): PlaytestVisualActionRefusalReason {
         switch (this.terminalBlock) {
             case ORIGIN_ESCAPE: {
@@ -1037,6 +1109,9 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             }
             case EVENT_BUDGET_EXHAUSTED: {
                 return EVENT_BUDGET_EXHAUSTED;
+            }
+            case PLAYTESTS_GRANT_REVOKED_REFUSAL: {
+                return PLAYTESTS_GRANT_REVOKED_REFUSAL;
             }
             default: {
                 return "driver-state-unavailable";
@@ -1074,7 +1149,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
     }
 
     /**
-  Milliseconds left in the approved per-episode wall-time budget.
+  Milliseconds left in the per-episode wall-time budget.
   
   The driver owns that budget — it enforces the same ceiling before every
   observation and before every action — so a caller that must not outlive the
@@ -1082,7 +1157,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
   clock against the same limit.
   */
     remainingWallTimeMs(): number {
-        return Math.max(0, this.target.limits.wallTimeMs - this.elapsedMs());
+        return Math.max(0, this.scope.wallTimeMs - this.elapsedMs());
     }
 
     async observe(): Promise<PlaytestVisualObservationResult> {
@@ -1093,17 +1168,20 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         if (this.originEscape || this.closed) {
             return this.blockObservation(ORIGIN_ESCAPE);
         }
-        if (this.elapsedMs() >= this.target.limits.wallTimeMs) {
+        if (!this.isGrantLive()) {
+            return this.blockObservation(PLAYTESTS_GRANT_REVOKED_REFUSAL);
+        }
+        if (this.elapsedMs() >= this.scope.wallTimeMs) {
             return this.blockObservation(WALL_TIME_LIMIT);
         }
         if (this.events.length >= PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS - 1) {
             return this.blockObservation(EVENT_BUDGET_EXHAUSTED);
         }
-        if (this.captureCount >= this.target.limits.screenshotCountPerEpisode) {
+        if (this.captureCount >= this.maxSteps) {
             return this.blockObservation("capture-budget-exhausted");
         }
         const origin = this.currentOrigin();
-        if (!origin || !this.target.allowedOrigins.includes(origin)) {
+        if (origin !== this.scope.origin) {
             this.blockForOriginEscape();
             return this.blockObservation(ORIGIN_ESCAPE);
         }
@@ -1122,7 +1200,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         } catch {
             return this.blockObservation(SENSITIVE_VISUAL_UNREDACTABLE);
         }
-        if (png.byteLength > PLAYTESTS_ARTIFACT_MAX_BYTES || this.capturedBytes + png.byteLength > this.target.limits.artifactBytesPerEpisode) {
+        if (png.byteLength > PLAYTESTS_ARTIFACT_MAX_BYTES || this.capturedBytes + png.byteLength > this.scope.artifactBytes) {
             return this.blockObservation("capture-budget-exhausted");
         }
         let frame: PlaytestVisualObservation["frame"];
@@ -1159,7 +1237,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         });
         const visibleWarnings = [
             ...(pageRead.truncatedControls ? ["The visible control list was truncated at its evidence bound."] : []),
-            ...(this.blockedRequestCount > 0 ? ["Some outbound requests were blocked by the approved-origin policy."] : []),
+            ...(this.blockedRequestCount > 0 ? ["Some outbound requests were blocked by the origin policy."] : []),
             // A loading page is not a stuck page. The episode reads this and does
             // not count the step against its no-progress budget.
             ...(pageRead.loading ? [PLAYTESTS_VISUAL_LOADING_WARNING] : [])
@@ -1167,8 +1245,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         const observation: PlaytestVisualObservation = {
             schema: PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
             observationId,
-            workspaceId: this.target.workspaceId,
-            targetId: this.target.targetId,
+            workspaceId: this.scope.workspaceId,
             episodeId: this.episodeId,
             origin,
             capturedAt: new Date(this.now()).toISOString(),
@@ -1181,7 +1258,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             progressEvidence: pageRead.progress
         };
         try {
-            assertPlaytestVisualObservation(observation, this.target);
+            assertPlaytestVisualObservation(observation, this.scope);
         } catch {
             this.artifacts.remove(frame);
             this.captureCount -= 1;
@@ -1213,7 +1290,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         if (this.inputAttempts > this.maxSteps) {
             return this.refuseAction(action, step, "action-budget-exhausted");
         }
-        if (this.elapsedMs() >= this.target.limits.wallTimeMs) {
+        if (this.elapsedMs() >= this.scope.wallTimeMs) {
             return this.refuseAction(action, step, WALL_TIME_LIMIT);
         }
         if (this.closed || this.originEscape || this.lastObservation === null) {
@@ -1224,7 +1301,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             return this.refuseAction(action, step, ORIGIN_NOT_APPROVED);
         }
         const admission = admitPlaytestVisualAction({
-            target: this.target,
+            scope: this.scope,
             observation: this.lastObservation,
             action,
             runtimeSupportedInputs: SUPPORTED_INPUTS,
@@ -1232,13 +1309,13 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             currentViewport: this.viewport,
             nowMs: this.now(),
             // An observation is trusted for as long as the episode may run. The
-            // approved wall-time budget is the only clock the episode has, and a
+            // wall-time budget is the only clock the episode has, and a
             // model that needs most of it to answer is still answering inside the
-            // budget the operator approved. What the action must match is the
+            // budget. What the action must match is the
             // latest observation, and that is checked by observation id; what it
             // must still find on the screen is re-read from the page before the
             // input is dispatched.
-            maxObservationAgeMs: this.target.limits.wallTimeMs
+            maxObservationAgeMs: this.scope.wallTimeMs
         });
         if (!admission.admitted) {
             return this.refuseAction(action, step, admission.reason);
@@ -1324,10 +1401,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         let browserProfileCleanup: "removed" | "failed" = "removed";
         try {
             const encodedBytes = new TextEncoder().encode(this.events.map((event) => JSON.stringify(event)).join("\n") + "\n").byteLength;
-            if (
-                this.events.length > PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS ||
-                this.capturedBytes + encodedBytes > this.target.limits.artifactBytesPerEpisode
-            ) {
+            if (this.events.length > PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS || this.capturedBytes + encodedBytes > this.scope.artifactBytes) {
                 eventMissingReason = "event-window-unavailable";
             } else {
                 events = this.artifacts.writeWindow({
@@ -1348,6 +1422,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         } catch {
             // Best effort: the episode's own outcome is already recorded.
         }
+        await this.proxy.close();
         try {
             rmSync(this.browserProfileRoot, { recursive: true, force: true });
         } catch {

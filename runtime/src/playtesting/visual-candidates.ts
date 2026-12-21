@@ -211,7 +211,6 @@ function activateControl(observation: PlaytestVisualObservation, controlId: stri
     return {
         schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
         workspaceId: observation.workspaceId,
-        targetId: observation.targetId,
         episodeId: observation.episodeId,
         observationId: observation.observationId,
         kind: "activate-control",
@@ -233,9 +232,6 @@ function isSameAction(left: PlaytestVisualAction, right: PlaytestVisualAction): 
         }
         case "key-press": {
             return right.kind === "key-press" && left.key === right.key;
-        }
-        case "gamepad-press": {
-            return right.kind === "gamepad-press" && left.button === right.button;
         }
         default: {
             // Every action kind is a case above, so this is unreachable with the

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ControlApiWorkspaceRecord, ReconciliationView } from "@simulatorlife/autodev-core";
+import type { ControlApiWorkspaceRecord, ReconciliationView, WorkspacePlaytestingGrant } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
@@ -16,18 +16,14 @@ import { workspacePath } from "../../lib/routes.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
+import { WorkspacePlaytestingGrantManager, type WorkspacePlaytestingGrantUnavailable } from "./WorkspacePlaytestingGrantManager.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
-import {
-    type ConsoleWorkspaceVisualPlaytestTargetApproval,
-    WorkspaceVisualPlaytestTargetManager,
-    type WorkspaceVisualTargetUnavailable
-} from "./WorkspaceVisualPlaytestTargetManager.ts";
 
 export interface WorkspaceDetailViewProperties {
     readonly workspace: ControlApiWorkspaceRecord;
     readonly codeGraphSection?: React.ReactNode;
-    readonly visualTargets?: readonly ConsoleWorkspaceVisualPlaytestTargetApproval[] | null | undefined;
-    readonly visualTargetsUnavailable?: WorkspaceVisualTargetUnavailable | undefined;
+    readonly playtestingGrant?: WorkspacePlaytestingGrant | null | undefined;
+    readonly playtestingGrantUnavailable?: WorkspacePlaytestingGrantUnavailable | undefined;
     /**
   This workspace's logical-request count over the last 24 hours.
   
@@ -102,8 +98,8 @@ function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRec
 export function WorkspaceDetailView({
     workspace,
     codeGraphSection,
-    visualTargets,
-    visualTargetsUnavailable,
+    playtestingGrant,
+    playtestingGrantUnavailable,
     controlFailed,
     refusal,
     revision = null,
@@ -161,13 +157,11 @@ export function WorkspaceDetailView({
             workspaceConfigBody
         ),
         codeGraphSection ?? null,
-        React.createElement(WorkspaceVisualPlaytestTargetManager, {
+        React.createElement(WorkspacePlaytestingGrantManager, {
             workspaceId: workspace.id,
             workspaceEnabled: workspace.enabled,
-            initialTargets: visualTargets ?? [],
-            ...(visualTargetsUnavailable !== undefined && {
-                unavailable: visualTargetsUnavailable
-            })
+            initialGrant: playtestingGrant ?? null,
+            unavailable: playtestingGrantUnavailable
         })
     );
 }

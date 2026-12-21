@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID } from "@simulatorlife/autodev-core";
+
 import {
-    postWorkspaceVisualPlaytestTarget,
-    postWorkspaceVisualPlaytestTargetRevocation,
+    postWorkspacePlaytestingGrant,
+    postWorkspacePlaytestingGrantRevocation,
     refreshProvider,
     resetProviderSettings,
     updateModelEnablement,
     updateProviderHost,
     updateProviderLimits,
     updateProviderRouting,
-    type WorkspaceVisualPlaytestTargetApproveSubmission,
-    type WorkspaceVisualPlaytestTargetRevokeSubmission
+    type WorkspacePlaytestingGrantApproveSubmission,
+    type WorkspacePlaytestingGrantRevokeSubmission
 } from "../src/lib/server/control-api.ts";
+import { PLAYTESTING_LIMITS } from "./support/workspace-playtesting-grant.ts";
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
@@ -80,35 +83,24 @@ test("provider and workspace mutations reject responses outside their operation 
         actor: "autodev-local"
     });
     const workspaceApi = stubFetch({
-        schema: "autodev-control-workspace-visual-playtest-targets-v1",
+        schema: CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
         workspaceId: "SimulatorLife/OtherRepo",
         workspaceEnabled: true,
-        targets: []
+        grant: null
     });
     const workspaceId = "SimulatorLife/AutoDev";
-    const approval: WorkspaceVisualPlaytestTargetApproveSubmission = {
+    const approval: WorkspacePlaytestingGrantApproveSubmission = {
         expectedRevision: null,
-        targetId: "fixture-browser",
-        name: "Fixture browser",
-        entryUrl: "http://localhost:5173/",
-        allowedOrigins: ["http://localhost:5173"],
-        inputCapabilities: ["keyboard"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 10,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 10,
-            smartTokensPerEpisode: 10_000,
-            screenshotCountPerEpisode: 20,
-            artifactBytesPerEpisode: 1024 * 1024
-        }
+        limits: PLAYTESTING_LIMITS,
+        inputKinds: ["keyboard"],
+        allowRegistryInstall: false,
+        allowRunningUrl: true,
+        evidenceRetentionDays: 14,
+        issueReporting: "off"
     };
-    const revoke: WorkspaceVisualPlaytestTargetRevokeSubmission = {
-        targetId: "fixture-browser",
+    const revoke: WorkspacePlaytestingGrantRevokeSubmission = {
         expectedRevision: 1,
-        approvalId: "approval-stale",
+        grantId: "grant-stale",
         reason: "stale"
     };
 
@@ -118,8 +110,8 @@ test("provider and workspace mutations reject responses outside their operation 
         updateProviderHost({ provider: "codex", host: null }, CONFIG, { fetchImpl: api.fetchImpl }),
         resetProviderSettings(CONFIG, { fetchImpl: api.fetchImpl }),
         updateProviderRouting({ provider: "codex", enabled: false }, CONFIG, { fetchImpl: api.fetchImpl }),
-        postWorkspaceVisualPlaytestTarget(workspaceId, approval, CONFIG, { fetchImpl: workspaceApi.fetchImpl }),
-        postWorkspaceVisualPlaytestTargetRevocation(workspaceId, revoke, CONFIG, { fetchImpl: workspaceApi.fetchImpl })
+        postWorkspacePlaytestingGrant(workspaceId, approval, CONFIG, { fetchImpl: workspaceApi.fetchImpl }),
+        postWorkspacePlaytestingGrantRevocation(workspaceId, revoke, CONFIG, { fetchImpl: workspaceApi.fetchImpl })
     ]);
 
     assert.deepEqual(
@@ -140,7 +132,7 @@ test("provider and workspace mutations reject responses outside their operation 
     );
     assert.deepEqual(
         workspaceApi.requests.map(({ request }) => new URL(request.url).pathname).sort(compareRequestPaths),
-        ["/control/operations/approve-workspace-visual-playtest-target", "/control/operations/revoke-workspace-visual-playtest-target"].sort(
+        ["/control/operations/approve-workspace-playtesting-grant", "/control/operations/revoke-workspace-playtesting-grant"].sort(
             compareRequestPaths
         )
     );

@@ -4,13 +4,15 @@ import type { PlaytestEpisode, PlaytestEpisodeIdentity } from "./artifacts.ts";
 import { PLAYTEST_EXECUTION_MODES, type PlaytestExecutionMode } from "./launch-request.ts";
 import { assertPlaytestPlayerDebriefForEpisode } from "./player-debrief.ts";
 
+const NOT_APPLICABLE = "not-applicable";
+
 export const PLAYTEST_EXECUTION_SOURCE_KINDS = ["repo-checkout", "deployed-build", "URL-only", "native-install", "unknown"] as const;
 export type PlaytestExecutionSourceKind = (typeof PLAYTEST_EXECUTION_SOURCE_KINDS)[number];
 
-export const PLAYTEST_EXECUTION_REVISION_CONFIDENCE = ["verified", "unknown", "not-applicable"] as const;
+export const PLAYTEST_EXECUTION_REVISION_CONFIDENCE = ["verified", "unknown", NOT_APPLICABLE] as const;
 export type PlaytestExecutionRevisionConfidence = (typeof PLAYTEST_EXECUTION_REVISION_CONFIDENCE)[number];
 
-export const PLAYTEST_EXECUTION_CHECKOUT_STATES = ["clean", "dirty", "untracked", "mixed", "unknown", "not-applicable"] as const;
+export const PLAYTEST_EXECUTION_CHECKOUT_STATES = ["clean", "dirty", "untracked", "mixed", "unknown", NOT_APPLICABLE] as const;
 export type PlaytestExecutionCheckoutState = (typeof PLAYTEST_EXECUTION_CHECKOUT_STATES)[number];
 
 export const PLAYTEST_EXECUTION_OBSERVATION_SOURCES = ["browser-ui"] as const;
@@ -31,8 +33,6 @@ export interface PlaytestExecutionProvenance {
         readonly revisionConfidence: PlaytestExecutionRevisionConfidence;
         readonly checkoutState: PlaytestExecutionCheckoutState;
         readonly artifactFingerprint: string | null;
-        readonly targetId: string | null;
-        readonly targetOrigin: string | null;
     };
     readonly observationSource: PlaytestExecutionObservationSource;
     readonly actionSource: PlaytestExecutionActionSource;
@@ -40,9 +40,7 @@ export interface PlaytestExecutionProvenance {
 
 const RECORD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const COMMIT_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
-const ORIGIN_PATTERN = /^https?:\/\/[^/\s]+$/u;
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-const NOT_APPLICABLE = "not-applicable" as const;
 
 function isNonEmptyText(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
@@ -93,22 +91,11 @@ export function assertPlaytestExecutionProvenance(value: unknown): asserts value
     for (const [field, sourceValue] of [
         ["repository", source.repository],
         ["revision", source.revision],
-        ["artifactFingerprint", source.artifactFingerprint],
-        ["targetId", source.targetId],
-        ["targetOrigin", source.targetOrigin]
+        ["artifactFingerprint", source.artifactFingerprint]
     ] as const) {
         if (sourceValue !== null && (!isNonEmptyText(sourceValue) || sourceValue.length > 2048)) {
             throw new TypeError(`Execution provenance ${field} is invalid.`);
         }
-    }
-    if (
-        source.targetOrigin !== null &&
-        (typeof source.targetOrigin !== "string" || source.targetOrigin.length > 2048 || !ORIGIN_PATTERN.test(source.targetOrigin))
-    ) {
-        throw new TypeError("Execution provenance target origin is invalid.");
-    }
-    if (typeof source.targetId !== "string" || typeof source.targetOrigin !== "string") {
-        throw new TypeError("Autonomous visual provenance requires its approved browser target.");
     }
     assertSourceRevision(source);
 }
@@ -157,12 +144,17 @@ Validate the episode's provenance-bound facts outside EpisodeIdentity.
 */
 export function assertPlaytestEpisodeModeFacts(input: {
     readonly executionProvenance: PlaytestEpisode["executionProvenance"];
+    readonly launchSource: PlaytestEpisode["launchSource"];
     readonly identity: Pick<PlaytestEpisodeIdentity, "policyId">;
     readonly status: PlaytestEpisode["status"];
     readonly playerDebrief: PlaytestEpisode["playerDebrief"];
     readonly frames: PlaytestEpisode["frames"];
 }): void {
     assertPlaytestExecutionProvenance(input.executionProvenance);
+    const isRepositoryLaunch = input.launchSource.kind !== "url";
+    if (isRepositoryLaunch !== (input.executionProvenance.source.kind === "repo-checkout")) {
+        throw new TypeError("Episode launch source contradicts the source its execution provenance names.");
+    }
     assertPlaytestPlayerDebriefForEpisode({
         policyId: input.identity.policyId,
         episodeStatus: input.status,

@@ -8,11 +8,13 @@ import test from "node:test";
 
 import {
     admitPlaytestVisualAction,
+    type PlaytestDecisionBudget,
+    type PlaytestPersona,
     PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
+    PLAYTESTS_VISUAL_STUCK_POLICY,
     type PlaytestVisualDecisionProgress,
     type PlaytestVisualObservation,
-    type WorkspaceVisualPlaytestTargetApproval
+    type PlaytestVisualScope
 } from "@simulatorlife/autodev-core";
 
 import {
@@ -44,38 +46,20 @@ test.after(() => {
     rmSync(POLICY_WORKSPACE_ROOT, { recursive: true, force: true });
 });
 
-function target(overrides: Partial<WorkspaceVisualPlaytestTargetApproval> = {}): WorkspaceVisualPlaytestTargetApproval {
-    return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE_ID,
-        targetId: "racing-target",
-        revision: 2,
-        approvalId: "approval-racing-target",
-        name: "RacingGame local UI",
-        entryUrl: ORIGIN + "/",
-        allowedOrigins: [ORIGIN],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 2,
-            maxStepsPerEpisode: 20,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 8,
-            smartTokensPerEpisode: 4000,
-            screenshotCountPerEpisode: 20,
-            artifactBytesPerEpisode: 8 * 1024 * 1024
-        },
-        approvedAt: "2026-10-17T12:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null,
-        ...overrides
-    };
-}
+const SCOPE: PlaytestVisualScope = {
+    workspaceId: WORKSPACE_ID,
+    origin: ORIGIN,
+    inputKinds: ["keyboard", "pointer"],
+    wallTimeMs: 60_000,
+    artifactBytes: 8 * 1024 * 1024
+};
+const BUDGET: PlaytestDecisionBudget = { requestsPerEpisode: 8, tokensPerEpisode: 4000, screenshotsPerEpisode: 20 };
+
+/**
+The parts of a decision request that are the same for every decision of an
+episode.
+*/
+const EPISODE = { scope: SCOPE, persona: "first-time-player", signal: new AbortController().signal } as const;
 
 /**
 The progress reading a decision request carries.
@@ -86,21 +70,19 @@ care about the reading pass their own.
 function progressReading(): PlaytestVisualDecisionProgress {
     return {
         version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
-        stuckPolicyVersion: PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
         advanced: true,
         loading: false,
         unchangedSteps: 0,
         unchangedMs: 0,
-        policy: { maxUnchangedDecisions: 5, maxUnchangedMs: 60_000 }
+        policy: PLAYTESTS_VISUAL_STUCK_POLICY
     };
 }
 
 function observation(overrides: Partial<PlaytestVisualObservation> = {}): PlaytestVisualObservation {
     return {
-        schema: "autodev-playtest-visual-observation-v1",
+        schema: "autodev-playtest-visual-observation-v2",
         observationId: "observation-1",
         workspaceId: WORKSPACE_ID,
-        targetId: "racing-target",
         episodeId: "episode-1",
         origin: ORIGIN,
         capturedAt: "2026-10-17T12:00:00.000Z",
@@ -167,17 +149,13 @@ function stopDecision(focusReport: Record<string, unknown>) {
 
 function createPolicy(options: {
     readonly runDecision: CodexDecisionRunner;
-    readonly limits?: Partial<WorkspaceVisualPlaytestTargetApproval["limits"]>;
+    readonly budget?: Partial<PlaytestDecisionBudget>;
     readonly now?: () => number;
     readonly workspacePath?: string | null;
 }): SmartDirectVisualPolicy {
     return new SmartDirectVisualPolicy(
-        target({
-            limits: {
-                ...target().limits,
-                ...options.limits
-            }
-        }),
+        SCOPE,
+        { ...BUDGET, ...options.budget },
         {
             model: "gpt-6-sol",
             runDecision: options.runDecision,
@@ -210,7 +188,7 @@ test("Smart-direct sends only the redacted observation to its Codex turn and bin
     });
 
     const decision = await policy.decide({
-        target: target(),
+        ...EPISODE,
         observation: observed,
         frameBytes: FRAME_BYTES,
         areasOfFocus: "Explore the first race screen.",
@@ -224,9 +202,8 @@ test("Smart-direct sends only the redacted observation to its Codex turn and bin
     if (decision.status !== "act") return;
     assert.equal(decision.selfReport, null);
     assert.deepEqual(decision.action, {
-        schema: "autodev-playtest-visual-action-v1",
+        schema: "autodev-playtest-visual-action-v2",
         workspaceId: WORKSPACE_ID,
-        targetId: "racing-target",
         episodeId: "episode-1",
         observationId: "observation-1",
         kind: "activate-control",
@@ -271,7 +248,7 @@ test("Smart-direct refuses to decide without a private workspace instead of runn
 
     await assert.rejects(
         policy.decide({
-            target: target(),
+            ...EPISODE,
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: "Explore the first race screen.",
@@ -299,7 +276,7 @@ test("Smart-direct states the action vocabulary the Runtime parses", async () =>
     });
 
     await policy.decide({
-        target: target(),
+        ...EPISODE,
         observation: observation(),
         frameBytes: FRAME_BYTES,
         areasOfFocus: "Explore the first race screen.",
@@ -341,7 +318,7 @@ test("Smart-direct stop returns a bounded self-report in the existing request an
     });
 
     const decision = await policy.decide({
-        target: target(),
+        ...EPISODE,
         observation: observation(),
         frameBytes: FRAME_BYTES,
         areasOfFocus: "Inspect the setup menu and stop before starting a race.",
@@ -374,7 +351,7 @@ test("Smart-direct no-focus stop remains unattempted and cites only the current 
             )
     });
     const decision = await policy.decide({
-        target: target(),
+        ...EPISODE,
         observation: observation(),
         frameBytes: FRAME_BYTES,
         areasOfFocus: null,
@@ -407,7 +384,7 @@ test("Smart-direct rejects a focus report that cites a step outside the visible 
 
     await assert.rejects(
         policy.decide({
-            target: target(),
+            ...EPISODE,
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: "Inspect the setup menu.",
@@ -458,7 +435,7 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
         });
         await assert.rejects(
             policy.decide({
-                target: target(),
+                ...EPISODE,
                 observation: observation({ controls: [candidate.control] }),
                 frameBytes: FRAME_BYTES,
                 areasOfFocus: null,
@@ -480,7 +457,7 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
     });
     const currentObservation = observation();
     const proposal = await coordinatePolicy.decide({
-        target: target(),
+        ...EPISODE,
         observation: currentObservation,
         frameBytes: FRAME_BYTES,
         areasOfFocus: null,
@@ -492,7 +469,7 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
     assert.equal(proposal.status, "act");
     if (proposal.status !== "act") return;
     const admitted = admitPlaytestVisualAction({
-        target: target(),
+        scope: SCOPE,
         observation: currentObservation,
         action: proposal.action,
         runtimeSupportedInputs: ["keyboard", "pointer"],
@@ -509,19 +486,12 @@ test("Smart-direct rejects ungrounded and sensitive controls; ActionAdmission re
 
 test("Smart-direct enforces request/token/deadline budgets without silent fallback", async () => {
     const policy = createPolicy({
-        limits: { smartRequestsPerEpisode: 1, smartTokensPerEpisode: 300 },
+        budget: { requestsPerEpisode: 1, tokensPerEpisode: 300 },
         runDecision: async () => response(actDecision())
     });
-    const baseTargetLimits = target().limits;
     await assert.rejects(
         policy.decide({
-            target: target({
-                limits: {
-                    ...baseTargetLimits,
-                    smartRequestsPerEpisode: 1,
-                    smartTokensPerEpisode: 300
-                }
-            }),
+            ...EPISODE,
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: null,
@@ -537,17 +507,14 @@ test("Smart-direct enforces request/token/deadline budgets without silent fallba
     assert.equal(policy.usage().decisionsReturned, 0);
 
     const noCall = createPolicy({
-        limits: { smartRequestsPerEpisode: 0 },
+        budget: { requestsPerEpisode: 0 },
         runDecision: async () => {
             throw new Error("must not call provider");
         }
     });
-    const noCallTargetLimits = target().limits;
     await assert.rejects(
         noCall.decide({
-            target: target({
-                limits: { ...noCallTargetLimits, smartRequestsPerEpisode: 0 }
-            }),
+            ...EPISODE,
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: null,
@@ -561,13 +528,13 @@ test("Smart-direct enforces request/token/deadline budgets without silent fallba
     assert.equal(noCall.usage().requestsAttempted, 0);
 });
 
-test("Smart-direct fails closed when usage is absent or target/frame identity changed", async () => {
+test("Smart-direct fails closed when usage is absent or scope/frame identity changed", async () => {
     const missingUsage = createPolicy({
         runDecision: async () => response(actDecision(), null)
     });
     await assert.rejects(
         missingUsage.decide({
-            target: target(),
+            ...EPISODE,
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: null,
@@ -585,7 +552,8 @@ test("Smart-direct fails closed when usage is absent or target/frame identity ch
     });
     await assert.rejects(
         policy.decide({
-            target: target({ revision: 3 }),
+            ...EPISODE,
+            scope: { ...SCOPE, origin: "http://127.0.0.1:5174" },
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: null,
@@ -594,11 +562,11 @@ test("Smart-direct fails closed when usage is absent or target/frame identity ch
             deadlineMonotonicMs: performance.now() + 5000,
             progress: progressReading()
         }),
-        (error: unknown) => error instanceof SmartDirectPolicyError && error.code === "target-unavailable"
+        (error: unknown) => error instanceof SmartDirectPolicyError && error.code === "scope-changed"
     );
     await assert.rejects(
         policy.decide({
-            target: target(),
+            ...EPISODE,
             observation: observation(),
             frameBytes: new TextEncoder().encode("wrong frame bytes"),
             areasOfFocus: null,
@@ -617,7 +585,7 @@ test("Smart-direct reports the decision contract: its backend, no fallback, no c
     });
 
     const decision = await policy.decide({
-        target: target(),
+        ...EPISODE,
         observation: observation(),
         frameBytes: FRAME_BYTES,
         areasOfFocus: "Explore the first race screen.",
@@ -666,7 +634,7 @@ test("Smart-direct tells the backend which refusals continue the episode and whi
     });
 
     await policy.decide({
-        target: target(),
+        ...EPISODE,
         observation: observation(),
         frameBytes: FRAME_BYTES,
         areasOfFocus: null,
@@ -702,7 +670,7 @@ test("Smart-direct reports each way its Codex turn can fail under its own code",
         });
         await assert.rejects(
             policy.decide({
-                target: target(),
+                ...EPISODE,
                 observation: observation(),
                 frameBytes: FRAME_BYTES,
                 areasOfFocus: null,
@@ -756,7 +724,7 @@ test("an unspecified Router effort leaves the decision turn's own default alone"
         model: "gpt-6-sol"
     });
     const requests: CodexDecisionRequest[] = [];
-    const policy = new SmartDirectVisualPolicy(target(), {
+    const policy = new SmartDirectVisualPolicy(SCOPE, BUDGET, {
         routingPolicy,
         workspacePath: POLICY_WORKSPACE,
         runDecision: async (request) => {
@@ -767,7 +735,7 @@ test("an unspecified Router effort leaves the decision turn's own default alone"
     COOLDOWNS.clear("codex");
     try {
         const decision = await policy.decide({
-            target: target(),
+            ...EPISODE,
             observation: observation(),
             frameBytes: FRAME_BYTES,
             areasOfFocus: null,
@@ -811,7 +779,7 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     });
     const requests: CodexDecisionRequest[] = [];
     const makePolicy = (model?: string) =>
-        new SmartDirectVisualPolicy(target(), {
+        new SmartDirectVisualPolicy(SCOPE, BUDGET, {
             routingPolicy,
             ...(model !== undefined && { model }),
             workspacePath: POLICY_WORKSPACE,
@@ -821,7 +789,7 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
             }
         });
     const input = {
-        target: target(),
+        ...EPISODE,
         observation: observation(),
         frameBytes: FRAME_BYTES,
         areasOfFocus: null,
@@ -905,7 +873,7 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
         // A completed tool-less decision releases the same provider slot.
         await (await routingPolicy.reserveManagedTurn({ provider: "codex", model: "gpt-6-sol" }, "next-turn", "another-episode")).release(true);
 
-        const uncertain = new SmartDirectVisualPolicy(target(), {
+        const uncertain = new SmartDirectVisualPolicy(SCOPE, BUDGET, {
             routingPolicy,
             workspacePath: POLICY_WORKSPACE,
             runDecision: async () => {
@@ -918,4 +886,52 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     } finally {
         COOLDOWNS.clear("codex");
     }
+});
+
+test("Smart-direct plays the persona it was given and stops waiting when the episode is cancelled", async () => {
+    const requests: CodexDecisionRequest[] = [];
+    const decide = (persona: PlaytestPersona) =>
+        createPolicy({
+            runDecision: async (request) => {
+                requests.push(request);
+                return response(actDecision());
+            }
+        }).decide({
+            ...EPISODE,
+            persona,
+            observation: observation(),
+            frameBytes: FRAME_BYTES,
+            areasOfFocus: null,
+            history: [],
+            candidates: [],
+            deadlineMonotonicMs: performance.now() + 5000,
+            progress: progressReading()
+        });
+    await decide("first-time-player");
+    await decide("exploratory-stress-tester");
+    assert.notEqual(requests[0]?.instructions, requests[1]?.instructions);
+
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const held = createPolicy({
+        runDecision: (request) => {
+            started.resolve();
+            return new Promise((_resolve, reject) => {
+                request.signal.addEventListener("abort", () => reject(new CodexDecisionError("aborted", "aborted")), { once: true });
+            });
+        }
+    }).decide({
+        ...EPISODE,
+        signal: controller.signal,
+        observation: observation(),
+        frameBytes: FRAME_BYTES,
+        areasOfFocus: null,
+        history: [],
+        candidates: [],
+        deadlineMonotonicMs: performance.now() + 60_000,
+        progress: progressReading()
+    });
+    await started.promise;
+    controller.abort();
+    await assert.rejects(held, SmartDirectPolicyError);
 });

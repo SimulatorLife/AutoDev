@@ -1,22 +1,44 @@
-import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting-contract.ts";
-import type { PlaytestVisualPolicyId } from "./visual-decision.ts";
+import type { WorkspacePlaytestingLimits } from "../workspaces/playtesting-grant-contract.ts";
 
 /**
 Versioned, game-neutral request accepted by the single Runtime launch owner.
 */
-export const PLAYTEST_LAUNCH_REQUEST_SCHEMA = "autodev-playtest-launch-v1" as const;
+export const PLAYTEST_LAUNCH_REQUEST_SCHEMA = "autodev-playtest-launch-v2" as const;
 
+/**
+How a recorded episode was played. Recorded evidence, never a launch input.
+*/
 export const PLAYTEST_EXECUTION_MODES = ["autonomous-visual"] as const;
 
 export type PlaytestExecutionMode = (typeof PLAYTEST_EXECUTION_MODES)[number];
 
+export const PLAYTEST_LAUNCH_SOURCE_KINDS = ["commit", "working-tree", "url"] as const;
+export type PlaytestLaunchSourceKind = (typeof PLAYTEST_LAUNCH_SOURCE_KINDS)[number];
+
 /**
-One launch request. Visual budgets may only reduce the operator-approved
-target limits; Runtime remains authoritative at launch.
+What the operator asked to have played.
+*/
+export type PlaytestLaunchSource = { readonly kind: "commit" } | { readonly kind: "working-tree" } | { readonly kind: "url"; readonly url: string };
+
+export const PLAYTEST_DEFAULT_LAUNCH_SOURCE: PlaytestLaunchSource = { kind: "commit" };
+
+/**
+The source as evidence records it. A URL source keeps its exact origin only:
+the path an operator typed is not evidence and is not copied into artifacts.
+*/
+export type PlaytestRecordedLaunchSource =
+    { readonly kind: "commit" } | { readonly kind: "working-tree" } | { readonly kind: "url"; readonly origin: string };
+
+export const PLAYTEST_PERSONAS = ["first-time-player", "readme-informed-player", "exploratory-stress-tester"] as const;
+export type PlaytestPersona = (typeof PLAYTEST_PERSONAS)[number];
+export const PLAYTEST_DEFAULT_PERSONA: PlaytestPersona = "first-time-player";
+
+/**
+One launch request. Its limits may only lower the workspace grant's; Runtime
+remains authoritative at launch.
 */
 export interface PlaytestLaunchRequest {
     readonly schema: typeof PLAYTEST_LAUNCH_REQUEST_SCHEMA;
-    readonly mode: PlaytestExecutionMode;
     readonly workspaceId: string;
     /**
   Client-generated key, stable across uncertain acceptance retries.
@@ -26,8 +48,83 @@ export interface PlaytestLaunchRequest {
   SHA-256 revision returned by the same server-authoritative preflight.
   */
     readonly capabilityRevision: string;
-    readonly targetId: string;
-    readonly policyId: PlaytestVisualPolicyId;
+    readonly launchSource: PlaytestLaunchSource;
+    readonly persona: PlaytestPersona;
     readonly areasOfFocus: string | null;
-    readonly limits: WorkspaceVisualPlaytestLimits;
+    readonly limits: WorkspacePlaytestingLimits;
+}
+
+/**
+The grant a launch ran under.
+*/
+export interface PlaytestGrantReference {
+    readonly grantId: string;
+    readonly revision: number;
+}
+
+const MAX_LAUNCH_URL_LENGTH = 2048;
+const MAX_ORIGIN_LENGTH = 512;
+
+function isLoopbackHost(hostname: string): boolean {
+    const host = hostname.toLowerCase();
+    if (host === "localhost" || host === "[::1]") return true;
+    const segments = host.split(".");
+    return (
+        segments.length === 4 &&
+        segments[0] === "127" &&
+        segments.every(
+            (segment) =>
+                segment.length > 0 && segment.length <= 3 && [...segment].every((digit) => digit >= "0" && digit <= "9") && Number(segment) <= 255
+        )
+    );
+}
+
+const QUERY_OR_FRAGMENT_PATTERN = /[?#]/u;
+
+function parsePlayableUrl(value: unknown, maximumLength: number): URL | null {
+    if (typeof value !== "string" || value.length > maximumLength) return null;
+    let url: URL;
+    try {
+        url = new URL(value);
+    } catch {
+        return null;
+    }
+    const isAllowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+    return isAllowedScheme && url.username === "" && url.password === "" && !QUERY_OR_FRAGMENT_PATTERN.test(value) && !url.hostname.includes("*")
+        ? url
+        : null;
+}
+
+/**
+The exact origin a launch URL may stay on, or null when the URL is not one
+Runtime will open: it must be canonical, HTTPS or loopback HTTP, and carry no
+credentials, query or fragment.
+*/
+export function playtestLaunchUrlOrigin(value: unknown): string | null {
+    const url = parsePlayableUrl(value, MAX_LAUNCH_URL_LENGTH);
+    return url !== null && url.href === value ? url.origin : null;
+}
+
+/**
+True for an exact origin a URL launch can be bound to.
+*/
+export function isPlaytestLaunchOrigin(value: unknown): value is string {
+    const url = parsePlayableUrl(value, MAX_ORIGIN_LENGTH);
+    return url !== null && url.origin === value;
+}
+
+/**
+The evidence form of a requested source.
+*/
+export function recordedPlaytestLaunchSource(source: PlaytestLaunchSource): PlaytestRecordedLaunchSource {
+    if (source.kind !== "url") return { kind: source.kind };
+    const origin = playtestLaunchUrlOrigin(source.url);
+    if (origin === null) {
+        throw new TypeError("A playtest URL must be canonical, HTTPS or loopback HTTP, and carry no credentials, query or fragment.");
+    }
+    return { kind: "url", origin };
+}
+
+export function isPlaytestPersona(value: unknown): value is PlaytestPersona {
+    return (PLAYTEST_PERSONAS as readonly unknown[]).includes(value);
 }

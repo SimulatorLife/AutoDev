@@ -10,16 +10,12 @@ input boundary.
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import { isBoundedText as isText } from "../shared/text-guards.ts";
-import {
-    assertWorkspaceVisualPlaytestTargetApproval,
-    WORKSPACE_VISUAL_PLAYTEST_INPUTS,
-    type WorkspaceVisualPlaytestInput,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "../workspaces/visual-playtesting-contract.ts";
+import { WORKSPACE_PLAYTESTING_INPUT_KINDS, type WorkspacePlaytestingInputKind } from "../workspaces/playtesting-grant-contract.ts";
 import type { PlaytestArtifactReference } from "./evidence-locator.ts";
+import { isPlaytestLaunchOrigin } from "./launch-request.ts";
 
-export const PLAYTEST_VISUAL_OBSERVATION_SCHEMA = "autodev-playtest-visual-observation-v1" as const;
-export const PLAYTEST_VISUAL_ACTION_SCHEMA = "autodev-playtest-visual-action-v1" as const;
+export const PLAYTEST_VISUAL_OBSERVATION_SCHEMA = "autodev-playtest-visual-observation-v2" as const;
+export const PLAYTEST_VISUAL_ACTION_SCHEMA = "autodev-playtest-visual-action-v2" as const;
 
 export const PLAYTEST_VISUAL_CONTROL_ROLES = [
     "button",
@@ -53,24 +49,18 @@ export const PLAYTEST_VISUAL_SAFE_KEYS = [
 
 export type PlaytestVisualSafeKey = (typeof PLAYTEST_VISUAL_SAFE_KEYS)[number];
 
-export const PLAYTEST_VISUAL_GAMEPAD_BUTTONS = [
-    "a",
-    "b",
-    "x",
-    "y",
-    "lb",
-    "rb",
-    "lt",
-    "rt",
-    "start",
-    "select",
-    "dpad-up",
-    "dpad-down",
-    "dpad-left",
-    "dpad-right"
-] as const;
-
-export type PlaytestVisualGamepadButton = (typeof PLAYTEST_VISUAL_GAMEPAD_BUTTONS)[number];
+/**
+What one episode may touch: the exact origin it is bound to and the inputs
+and budgets its launch was admitted with. Runtime derives it from the grant
+and the launch request; it is never supplied by a player or a page.
+*/
+export interface PlaytestVisualScope {
+    readonly workspaceId: string;
+    readonly origin: string;
+    readonly inputKinds: readonly WorkspacePlaytestingInputKind[];
+    readonly wallTimeMs: number;
+    readonly artifactBytes: number;
+}
 
 export interface PlaytestVisualViewport {
     readonly width: number;
@@ -105,7 +95,6 @@ export interface PlaytestVisualObservation {
     readonly schema: typeof PLAYTEST_VISUAL_OBSERVATION_SCHEMA;
     readonly observationId: string;
     readonly workspaceId: string;
-    readonly targetId: string;
     readonly episodeId: string;
     /**
   Origin only: paths, query values, and fragments are intentionally absent.
@@ -127,7 +116,6 @@ export interface PlaytestVisualObservation {
 interface PlaytestVisualActionBase {
     readonly schema: typeof PLAYTEST_VISUAL_ACTION_SCHEMA;
     readonly workspaceId: string;
-    readonly targetId: string;
     readonly episodeId: string;
     /**
   Every action is admitted against the exact fresh observation it cites.
@@ -149,10 +137,6 @@ export type PlaytestVisualAction =
     | (PlaytestVisualActionBase & {
           readonly kind: "key-press";
           readonly key: PlaytestVisualSafeKey;
-      })
-    | (PlaytestVisualActionBase & {
-          readonly kind: "gamepad-press";
-          readonly button: PlaytestVisualGamepadButton;
       });
 
 /**
@@ -172,9 +156,13 @@ The control is gone, disabled, or no longer the same control.
 */
 export const PLAYTESTS_CONTROL_CHANGED_REFUSAL = "control-changed" as const;
 
+/**
+The refusal that says the workspace grant the episode ran under is no longer
+in force. It ends the episode and the batch.
+*/
+export const PLAYTESTS_GRANT_REVOKED_REFUSAL = "grant-revoked" as const;
+
 export type PlaytestVisualActionAdmissionReason =
-    | "unsupported-target"
-    | "target-revoked"
     | "session-mismatch"
     | "origin-not-approved"
     | typeof PLAYTESTS_STALE_OBSERVATION_REFUSAL
@@ -206,6 +194,7 @@ it is.
 */
 export type PlaytestVisualActionRefusalReason =
     | PlaytestVisualActionAdmissionReason
+    | typeof PLAYTESTS_GRANT_REVOKED_REFUSAL
     | "auth-or-setup-required"
     | "sensitive-visual-unredactable"
     | "action-budget-exhausted"
@@ -321,18 +310,32 @@ function assertVisualControl(value: unknown, viewport: PlaytestVisualViewport): 
 }
 
 /**
+Validate the scope Runtime derived for an episode before anything runs in it.
+*/
+export function assertPlaytestVisualScope(scope: PlaytestVisualScope): void {
+    if (
+        !WORKSPACE_ID_PATTERN.test(scope.workspaceId) ||
+        !isPlaytestLaunchOrigin(scope.origin) ||
+        scope.inputKinds.length === 0 ||
+        scope.inputKinds.some((kind) => !WORKSPACE_PLAYTESTING_INPUT_KINDS.includes(kind)) ||
+        !Number.isSafeInteger(scope.wallTimeMs) ||
+        scope.wallTimeMs < 1 ||
+        !Number.isSafeInteger(scope.artifactBytes) ||
+        scope.artifactBytes < 1
+    ) {
+        throw new TypeError("Playtest episode scope is invalid.");
+    }
+}
+
+/**
 Validate a player-visible observation before storage or model exposure.
 */
-export function assertPlaytestVisualObservation(
-    value: unknown,
-    target: WorkspaceVisualPlaytestTargetApproval
-): asserts value is PlaytestVisualObservation {
-    assertWorkspaceVisualPlaytestTargetApproval(target);
+export function assertPlaytestVisualObservation(value: unknown, scope: PlaytestVisualScope): asserts value is PlaytestVisualObservation {
+    assertPlaytestVisualScope(scope);
     const fields = [
         "schema",
         "observationId",
         "workspaceId",
-        "targetId",
         "episodeId",
         "origin",
         "capturedAt",
@@ -352,16 +355,14 @@ export function assertPlaytestVisualObservation(
         value.schema !== PLAYTEST_VISUAL_OBSERVATION_SCHEMA ||
         typeof value.observationId !== "string" ||
         !ID_PATTERN.test(value.observationId) ||
-        value.workspaceId !== target.workspaceId ||
-        value.targetId !== target.targetId ||
+        value.workspaceId !== scope.workspaceId ||
         !isText(value.episodeId, 128) ||
-        typeof value.origin !== "string" ||
-        !target.allowedOrigins.includes(value.origin) ||
+        value.origin !== scope.origin ||
         !isText(value.capturedAt, 40) ||
         !Number.isFinite(Date.parse(value.capturedAt)) ||
         new Date(value.capturedAt).toISOString() !== value.capturedAt ||
         !isValidViewport(viewport) ||
-        !isValidArtifactReference(value.frame, target.limits.artifactBytesPerEpisode) ||
+        !isValidArtifactReference(value.frame, scope.artifactBytes) ||
         (value.privacyState !== "clear" && value.privacyState !== "redacted") ||
         !Array.isArray(value.controls) ||
         value.controls.length > 256 ||
@@ -399,8 +400,6 @@ export function assertPlaytestVisualAction(value: unknown): asserts value is Pla
     if (
         typeof value.workspaceId !== "string" ||
         !WORKSPACE_ID_PATTERN.test(value.workspaceId) ||
-        typeof value.targetId !== "string" ||
-        !ID_PATTERN.test(value.targetId) ||
         !isText(value.episodeId, 128) ||
         typeof value.observationId !== "string" ||
         !ID_PATTERN.test(value.observationId)
@@ -410,7 +409,7 @@ export function assertPlaytestVisualAction(value: unknown): asserts value is Pla
     switch (value.kind) {
         case "activate-control": {
             if (
-                !hasOnlyKeys(value, ["schema", "workspaceId", "targetId", "episodeId", "observationId", "kind", "controlId"]) ||
+                !hasOnlyKeys(value, ["schema", "workspaceId", "episodeId", "observationId", "kind", "controlId"]) ||
                 typeof value.controlId !== "string" ||
                 !ID_PATTERN.test(value.controlId)
             ) {
@@ -420,7 +419,7 @@ export function assertPlaytestVisualAction(value: unknown): asserts value is Pla
         }
         case "pointer-click": {
             if (
-                !hasOnlyKeys(value, ["schema", "workspaceId", "targetId", "episodeId", "observationId", "kind", "frameArtifactId", "x", "y"]) ||
+                !hasOnlyKeys(value, ["schema", "workspaceId", "episodeId", "observationId", "kind", "frameArtifactId", "x", "y"]) ||
                 typeof value.frameArtifactId !== "string" ||
                 !ID_PATTERN.test(value.frameArtifactId) ||
                 !isFiniteNumber(value.x) ||
@@ -432,19 +431,10 @@ export function assertPlaytestVisualAction(value: unknown): asserts value is Pla
         }
         case "key-press": {
             if (
-                !hasOnlyKeys(value, ["schema", "workspaceId", "targetId", "episodeId", "observationId", "kind", "key"]) ||
+                !hasOnlyKeys(value, ["schema", "workspaceId", "episodeId", "observationId", "kind", "key"]) ||
                 !(PLAYTEST_VISUAL_SAFE_KEYS as readonly unknown[]).includes(value.key)
             ) {
                 throw new TypeError("Visual key action is malformed.");
-            }
-            return;
-        }
-        case "gamepad-press": {
-            if (
-                !hasOnlyKeys(value, ["schema", "workspaceId", "targetId", "episodeId", "observationId", "kind", "button"]) ||
-                !(PLAYTEST_VISUAL_GAMEPAD_BUTTONS as readonly unknown[]).includes(value.button)
-            ) {
-                throw new TypeError("Visual gamepad action is malformed.");
             }
             return;
         }
@@ -455,13 +445,13 @@ export function assertPlaytestVisualAction(value: unknown): asserts value is Pla
 }
 
 export interface PlaytestVisualActionAdmissionInput {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly scope: PlaytestVisualScope;
     readonly observation: PlaytestVisualObservation;
     readonly action: PlaytestVisualAction;
     /**
   Actual driver support; grants alone must never imply a tool is installed.
   */
-    readonly runtimeSupportedInputs: readonly WorkspaceVisualPlaytestInput[];
+    readonly runtimeSupportedInputs: readonly WorkspacePlaytestingInputKind[];
     /**
   The live page facts re-read immediately before dispatch.
   */
@@ -492,12 +482,11 @@ function controlAt(observation: PlaytestVisualObservation, x: number, y: number)
 Deterministic permission/freshness gate immediately before browser input.
 */
 export function admitPlaytestVisualAction(input: PlaytestVisualActionAdmissionInput): PlaytestVisualActionAdmission {
-    assertWorkspaceVisualPlaytestTargetApproval(input.target);
-    assertPlaytestVisualObservation(input.observation, input.target);
+    assertPlaytestVisualObservation(input.observation, input.scope);
     assertPlaytestVisualAction(input.action);
     assertValidFreshnessBudget(input);
     assertValidRuntimeInputCapabilities(input);
-    const reason = targetGateReason(input) ?? inputCapabilityReason(input) ?? actionKindReason(input.action, input.observation);
+    const reason = sessionGateReason(input) ?? inputCapabilityReason(input) ?? actionKindReason(input.action, input.observation);
     if (reason !== null) {
         return { admitted: false, reason };
     }
@@ -509,7 +498,7 @@ function assertValidFreshnessBudget(input: PlaytestVisualActionAdmissionInput): 
         !Number.isSafeInteger(input.nowMs) ||
         !Number.isSafeInteger(input.maxObservationAgeMs) ||
         input.maxObservationAgeMs <= 0 ||
-        input.maxObservationAgeMs > input.target.limits.wallTimeMs
+        input.maxObservationAgeMs > input.scope.wallTimeMs
     ) {
         throw new TypeError("Visual action freshness budget is invalid.");
     }
@@ -518,7 +507,7 @@ function assertValidFreshnessBudget(input: PlaytestVisualActionAdmissionInput): 
 function assertValidRuntimeInputCapabilities(input: PlaytestVisualActionAdmissionInput): void {
     if (
         !Array.isArray(input.runtimeSupportedInputs) ||
-        input.runtimeSupportedInputs.some((capability) => !(WORKSPACE_VISUAL_PLAYTEST_INPUTS as readonly string[]).includes(capability)) ||
+        input.runtimeSupportedInputs.some((capability) => !(WORKSPACE_PLAYTESTING_INPUT_KINDS as readonly string[]).includes(capability)) ||
         new Set(input.runtimeSupportedInputs).size !== input.runtimeSupportedInputs.length
     ) {
         throw new TypeError("Runtime visual input capabilities are invalid.");
@@ -526,25 +515,17 @@ function assertValidRuntimeInputCapabilities(input: PlaytestVisualActionAdmissio
 }
 
 /**
-Target, session, origin, freshness and viewport gates, in admission order.
+Session, origin, freshness and viewport gates, in admission order.
 */
-function targetGateReason(input: PlaytestVisualActionAdmissionInput): PlaytestVisualActionAdmissionReason | null {
-    if (input.target.revokedAt !== null) {
-        return "target-revoked";
-    }
-    if (input.target.entryRequirements !== "none" || input.target.controlTimingClass === "continuous") {
-        return "unsupported-target";
-    }
+function sessionGateReason(input: PlaytestVisualActionAdmissionInput): PlaytestVisualActionAdmissionReason | null {
     if (
         input.action.workspaceId !== input.observation.workspaceId ||
-        input.action.targetId !== input.observation.targetId ||
         input.action.episodeId !== input.observation.episodeId ||
-        input.target.workspaceId !== input.observation.workspaceId ||
-        input.target.targetId !== input.observation.targetId
+        input.scope.workspaceId !== input.observation.workspaceId
     ) {
         return "session-mismatch";
     }
-    if (!input.target.allowedOrigins.includes(input.currentOrigin)) {
+    if (input.currentOrigin !== input.scope.origin) {
         return "origin-not-approved";
     }
     if (input.currentOrigin !== input.observation.origin) {
@@ -564,11 +545,11 @@ function targetGateReason(input: PlaytestVisualActionAdmissionInput): PlaytestVi
 }
 
 /**
-Granted-input gates: the target grant first, then the live driver support.
+Granted-input gates: the workspace grant first, then the live driver support.
 */
 function inputCapabilityReason(input: PlaytestVisualActionAdmissionInput): PlaytestVisualActionAdmissionReason | null {
     const requiredInput = actionInput(input.action);
-    if (!input.target.inputCapabilities.includes(requiredInput)) {
+    if (!input.scope.inputKinds.includes(requiredInput)) {
         return "input-not-approved";
     }
     if (!input.runtimeSupportedInputs.includes(requiredInput)) {
@@ -638,13 +619,12 @@ function keyPressReason(observation: PlaytestVisualObservation): PlaytestVisualA
 /**
 The input device each action kind needs, so grants can name one.
 */
-const ACTION_INPUT_BY_KIND: Readonly<Record<PlaytestVisualAction["kind"], "keyboard" | "pointer" | "gamepad">> = {
+const ACTION_INPUT_BY_KIND: Readonly<Record<PlaytestVisualAction["kind"], WorkspacePlaytestingInputKind>> = {
     "activate-control": "pointer",
     "pointer-click": "pointer",
-    "key-press": "keyboard",
-    "gamepad-press": "gamepad"
+    "key-press": "keyboard"
 };
 
-function actionInput(action: PlaytestVisualAction): "keyboard" | "pointer" | "gamepad" {
+function actionInput(action: PlaytestVisualAction): WorkspacePlaytestingInputKind {
     return ACTION_INPUT_BY_KIND[action.kind];
 }

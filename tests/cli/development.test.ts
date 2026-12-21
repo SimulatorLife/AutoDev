@@ -37,6 +37,7 @@ import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-s
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
 import { readControlApiConfig, verifyControlApiCompatibility } from "../../runtime/src/shared/control-api-preflight.ts";
+import { readyPlaytestingCapabilities } from "../../runtime/tests/support/playtesting-grant.ts";
 import { createScriptedAcpManager } from "../../runtime/tests/support/xacpx-ipc.ts";
 
 interface RecordedCommand {
@@ -193,26 +194,7 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
         }),
         Response.json({
             ok: true,
-            data: {
-                schema: "autodev-control-playtesting-capabilities-v4",
-                workspaceId: "autodev-dev-probe/not-configured",
-                modeReadiness: {
-                    "autonomous-visual": {
-                        status: "unavailable",
-                        reasons: [
-                            {
-                                code: "visual-driver-unavailable",
-                                label: "Visual driver unavailable",
-                                message: "Runtime does not yet have the isolated browser gameplay driver.",
-                                severity: "unavailable"
-                            }
-                        ],
-                        targetStore: "available",
-                        targets: [],
-                        policies: []
-                    }
-                }
-            }
+            data: readyPlaytestingCapabilities("autodev-dev-probe/not-configured", { grant: null, isDriverAvailable: false })
         }),
         Response.json({
             ok: true,
@@ -265,26 +247,7 @@ test("dev Control API probe rejects a Runtime without the current contract hands
         if (url.endsWith(`${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`)) {
             return Response.json({ ok: true, data: providersResponseBody("copilot") });
         }
-        return Response.json({
-            schema: "autodev-control-playtesting-capabilities-v3",
-            workspaceId: "autodev-dev-probe/not-configured",
-            modeReadiness: {
-                "autonomous-visual": {
-                    status: "unavailable",
-                    reasons: [
-                        {
-                            code: "visual-driver-unavailable",
-                            label: "Visual driver unavailable",
-                            message: "Runtime does not yet have the isolated browser gameplay driver.",
-                            severity: "unavailable"
-                        }
-                    ],
-                    targetStore: "available",
-                    targets: [],
-                    policies: []
-                }
-            }
-        });
+        return Response.json(readyPlaytestingCapabilities("autodev-dev-probe/not-configured"));
     };
 
     await assert.rejects(

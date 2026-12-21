@@ -3,6 +3,7 @@ Authenticated Playtesting session context carried across the local Control API b
 */
 import { createHash } from "node:crypto";
 
+import type { ControlApiActor } from "@simulatorlife/autodev-core";
 import { z } from "zod/v4";
 
 import { type PlaytestMcpSession, PlaytestSessionContextError } from "../playtesting/run-control.ts";
@@ -25,9 +26,24 @@ const processSessionSchema = z.strictObject({
         .optional()
 });
 
+/**
+The session of an actor who called without one. Only a request authenticated
+as an operator's own, and not relayed by the scoped service credential an
+agent session runs under, carries the operator's authority to launch.
+*/
+function directActorSession(actor: Pick<ControlApiActor, "actor" | "role" | "playtestingService">, workspaceId: string): PlaytestMcpSession {
+    const identity = createHash("sha256").update(actor.actor).digest("hex");
+    return {
+        workspaceId,
+        role: actor.role === "operator" ? "operator" : "control-viewer",
+        actor: "control-api:" + identity,
+        ...(actor.role === "operator" && actor.playtestingService !== true && { operatorAuthenticated: true as const })
+    };
+}
+
 export function resolvePlaytestingSessionContext(input: {
     readonly rawHeader: string | readonly string[] | null | undefined;
-    readonly actor: { readonly actor: string; readonly role: "viewer" | "operator" };
+    readonly actor: Pick<ControlApiActor, "actor" | "role" | "playtestingService">;
     readonly workspaceId?: string;
     readonly requiresSessionHeader: boolean;
     readonly trustedSessionRole?: string;
@@ -48,12 +64,7 @@ export function resolvePlaytestingSessionContext(input: {
                 "A valid workspaceId is required for this Playtesting operation."
             );
         }
-        const identity = createHash("sha256").update(actor.actor).digest("hex");
-        return {
-            workspaceId,
-            role: actor.role === "operator" ? "operator" : "control-viewer",
-            actor: "control-api:" + identity
-        };
+        return directActorSession(actor, workspaceId);
     }
     if (typeof rawHeader !== "string" || rawHeader.length === 0 || rawHeader.length > 2048 || !BASE64URL_HEADER_PATTERN.test(rawHeader)) {
         throw new PlaytestSessionContextError(

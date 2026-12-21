@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, PLAYTESTS_MAX_BATCH_ASSIGNMENTS } from "@simulatorlife/autodev-core";
+import { type PlaytestLaunchRequest, PLAYTESTS_MAX_BATCH_ASSIGNMENTS } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 
+import { playtestingLimits } from "../../runtime/tests/support/playtesting-grant.ts";
+import { visualLaunchRequest } from "../../runtime/tests/support/playtesting-launch.ts";
 import { POST as POST_CANCEL } from "../app/api/playtesting/runs/[batchId]/cancel/route.ts";
 import { GET as GET_STATUS } from "../app/api/playtesting/runs/[batchId]/route.ts";
 import { GET as GET_REQUEST } from "../app/api/playtesting/runs/by-request/route.ts";
@@ -41,26 +43,13 @@ async function readOperationRequest(
     };
 }
 
-function launchRequest(episodeCount = 1): Record<string, unknown> {
-    return {
-        schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-        mode: "autonomous-visual",
+function launchRequest(episodeCount = 1): PlaytestLaunchRequest {
+    return visualLaunchRequest({
         workspaceId: WORKSPACE_ID,
         requestId: "console-run-request-1",
         capabilityRevision: "a".repeat(64),
-        targetId: "game-local",
-        policyId: "smart-direct",
-        areasOfFocus: null,
-        limits: {
-            episodeCount,
-            maxStepsPerEpisode: 20,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 20,
-            smartTokensPerEpisode: 1000,
-            screenshotCountPerEpisode: 20,
-            artifactBytesPerEpisode: 1_048_576
-        }
-    };
+        limits: playtestingLimits({ episodeCount })
+    });
 }
 
 function postRunRequest(launch: unknown): NextRequest {

@@ -8,10 +8,12 @@ SHA-256 of {@link playtestAssignmentManifestHashInput}; Data re-verifies it.
 
 import { z } from "zod";
 
-import { workspaceVisualPlaytestLimitsSchema } from "../workspaces/visual-playtesting.ts";
+import { workspacePlaytestingLimitsSchema } from "../workspaces/playtesting-grant.ts";
 import type { PlaytestBatchState } from "./artifacts.ts";
 import { PLAYTESTS_ASSIGNMENT_ID_PATTERN, PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES, PLAYTESTS_MAX_BATCH_ASSIGNMENTS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
+import { PLAYTEST_PERSONAS } from "./launch-request.ts";
+import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import {
     type PlaytestAssignmentManifest,
     type PlaytestAssignmentManifestDraft,
@@ -38,7 +40,6 @@ function isText(value: unknown, maximum = MAX_ASSIGNMENT_TEXT): boolean {
 }
 
 const manifestTextSchema = (maximum = MAX_ASSIGNMENT_TEXT) => z.string().refine((value) => isText(value, maximum));
-const requiredUnknownSchema = z.unknown().refine((value) => value !== undefined);
 const safeIntegerSchema = (minimum: number) => z.number().refine((value) => Number.isSafeInteger(value) && value >= minimum);
 const validTimestampSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)));
 const sha256Schema = z.string().regex(SHA256_PATTERN);
@@ -48,15 +49,22 @@ const assignmentManifestSchema = z.strictObject({
     mode: z.literal("autonomous-visual"),
     batchId: manifestTextSchema(128),
     workspaceId: manifestTextSchema(),
-    targetId: manifestTextSchema(128),
-    targetApprovalId: manifestTextSchema(128),
-    targetRevision: safeIntegerSchema(1),
-    targetOrigin: z.string().refine((value) => approvedOrigin(value) === value),
+    launchSource: playtestRecordedLaunchSourceSchema,
+    grant: playtestGrantReferenceSchema.nullable(),
+    persona: z.enum(PLAYTEST_PERSONAS).nullable(),
     policyId: z.custom<PlaytestVisualPolicyId>(isPlaytestVisualPolicyId),
     policyVersion: manifestTextSchema(),
-    cohortId: manifestTextSchema().nullable(),
     areasOfFocus: manifestTextSchema(2000).nullable(),
-    limits: requiredUnknownSchema,
+    limits: workspacePlaytestingLimitsSchema.extend({
+        toolCallsPerEpisode: workspacePlaytestingLimitsSchema.shape.toolCallsPerEpisode.nullable(),
+        modelCostUsdCentsPerEpisode: workspacePlaytestingLimitsSchema.shape.modelCostUsdCentsPerEpisode.nullable(),
+        launchAttemptsPerEpisode: workspacePlaytestingLimitsSchema.shape.launchAttemptsPerEpisode.nullable()
+    }),
+    decisionBudget: z.strictObject({
+        requestsPerEpisode: safeIntegerSchema(0),
+        tokensPerEpisode: safeIntegerSchema(0),
+        screenshotsPerEpisode: safeIntegerSchema(1)
+    }),
     createdAt: validTimestampSchema,
     assignments: z.array(z.unknown()).min(1).max(PLAYTESTS_MAX_BATCH_ASSIGNMENTS),
     contentHash: sha256Schema
@@ -98,12 +106,10 @@ function assertManifestInventory(manifest: Record<string, unknown>): void {
     const parsedManifest = assignmentManifestSchema.safeParse(manifest);
     if (!parsedManifest.success) throw new TypeError("Assignment manifest is malformed.");
 
-    const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(parsedManifest.data.limits);
-    if (!parsedLimits.success) throw new TypeError("Assignment manifest limits are malformed.");
-    const limits = parsedLimits.data;
+    const { limits } = parsedManifest.data;
     const { assignments } = parsedManifest.data;
     if (assignments.length > limits.episodeCount) {
-        throw new TypeError("Assignment inventory exceeds its approved episode count.");
+        throw new TypeError("Assignment inventory exceeds its admitted episode count.");
     }
 
     const ids = new Set<string>();
@@ -111,43 +117,10 @@ function assertManifestInventory(manifest: Record<string, unknown>): void {
         const parsedAssignment = batchAssignmentSchema.safeParse(value);
         if (!parsedAssignment.success) throw new TypeError("Batch assignment is malformed.");
         const { assignmentId, ordinal, maxSteps } = parsedAssignment.data;
-        if (ordinal !== index || ids.has(assignmentId) || maxSteps > limits.maxStepsPerEpisode) {
+        if (ordinal !== index || ids.has(assignmentId) || maxSteps > limits.inputsPerEpisode) {
             throw new TypeError("Batch assignment is malformed.");
         }
         ids.add(assignmentId);
-    }
-}
-
-function approvedOrigin(value: string): string | null {
-    try {
-        const url = new URL(value);
-        const hostname = url.hostname.toLowerCase();
-        const octets = hostname.split(".");
-        const loopbackIpv4 =
-            octets.length === 4 &&
-            octets[0] === "127" &&
-            octets
-                .slice(1)
-                .every(
-                    (octet) =>
-                        octet.length > 0 && octet.length <= 3 && [...octet].every((digit) => digit >= "0" && digit <= "9") && Number(octet) <= 255
-                );
-        const loopback = hostname === "localhost" || hostname === "[::1]" || loopbackIpv4;
-        if (
-            (url.protocol !== "https:" && url.protocol !== "http:") ||
-            (!loopback && url.protocol === "http:") ||
-            url.username !== "" ||
-            url.password !== "" ||
-            url.pathname !== "/" ||
-            url.search !== "" ||
-            url.hash !== "" ||
-            url.origin !== value
-        ) {
-            return null;
-        }
-        return url.origin;
-    } catch {
-        return null;
     }
 }
 

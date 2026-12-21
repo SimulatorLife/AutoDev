@@ -55,9 +55,9 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
     "workspace goals": WORKSPACE_GOAL_TOOL_NAMES,
     "workspace approval and scripts": [
         "get-workspace-code-graph-status",
-        "list-workspace-visual-playtest-targets",
-        "approve-workspace-visual-playtest-target",
-        "revoke-workspace-visual-playtest-target",
+        "list-workspace-playtesting-grant",
+        "approve-workspace-playtesting-grant",
+        "revoke-workspace-playtesting-grant",
         "manage-workspace-command-scripts"
     ],
     "playtesting lifecycle": [

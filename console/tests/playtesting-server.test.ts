@@ -75,13 +75,12 @@ function response(payload: unknown): Response {
 }
 
 const EPISODE_RECORD = visualEpisodeRecord({ workspaceId, batchId: "batch-1", assignmentId: "a-0001", overrides: { episodeId: "episode-1" } });
-const VISUAL_ASSIGNMENT = {
-    targetId: "fixture-target",
-    targetApprovalId: "fixture-approval",
-    targetRevision: 1,
-    targetOrigin: "http://127.0.0.1:5173",
+const EPISODE_LAUNCH = {
+    source: EPISODE_RECORD.launchSource,
+    grant: EPISODE_RECORD.grant,
+    persona: EPISODE_RECORD.persona,
     areasOfFocus: null
-} as const;
+};
 
 test("Playtesting readiness validates workspace and reports schema startup without waiting for Data", async () => {
     let requested = "";
@@ -519,13 +518,13 @@ test("Playtesting episode detail uses the generated operation and preserves the 
         status: "hypothesis"
     };
     const detail = {
-        schema: "autodev-control-playtesting-detail-v5",
+        schema: "autodev-control-playtesting-detail-v6",
         workspaceId,
         resource: "episode",
         readOnly: true,
         record: episode,
         latestDiscoveryReview: discoveryReview,
-        visualAssignment: VISUAL_ASSIGNMENT
+        launch: EPISODE_LAUNCH
     };
     const result = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async (input) => {
@@ -541,7 +540,7 @@ test("Playtesting episode detail uses the generated operation and preserves the 
         assert.deepEqual(result.data, detail);
         assert.deepEqual(result.data.record, episode);
         assert.deepEqual(result.data.latestDiscoveryReview, discoveryReview);
-        assert.deepEqual(result.data.visualAssignment, VISUAL_ASSIGNMENT);
+        assert.deepEqual(result.data.launch, EPISODE_LAUNCH);
     }
     const url = new URL(requested);
     assert.equal(url.pathname, "/control/operations/playtesting/readEpisode");
@@ -578,32 +577,32 @@ test("Playtesting episode detail validates workspace and rejects incompatible Co
     });
     assert.equal(stale.kind, "invalid-response");
     if (stale.kind === "invalid-response") {
-        assert.match(stale.message, /detail-v5/u);
+        assert.match(stale.message, /detail-v6/u);
     }
 
-    const withoutAssignment = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
+    const withoutLaunch = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async () =>
             response({
                 ok: true,
                 data: {
-                    schema: "autodev-control-playtesting-detail-v5",
+                    schema: "autodev-control-playtesting-detail-v6",
                     workspaceId,
                     resource: "episode",
                     readOnly: true,
                     record: EPISODE_RECORD,
                     latestDiscoveryReview: null,
-                    visualAssignment: null
+                    launch: null
                 }
             })) as typeof fetch
     });
-    assert.equal(withoutAssignment.kind, "invalid-response");
+    assert.equal(withoutLaunch.kind, "invalid-response");
 });
 
 test("Playtesting episode detail preserves generated operation failures", async () => {
     const unavailable = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async () =>
             Response.json(
-                { error: { code: "autodev_control_playtesting_visual_assignment_unavailable", message: "Assignment unavailable." } },
+                { error: { code: "autodev_control_playtesting_episode_launch_unavailable", message: "Launch unavailable." } },
                 { status: 503 }
             )) as typeof fetch
     });
@@ -613,7 +612,7 @@ test("Playtesting episode detail preserves generated operation failures", async 
     }
 
     assert.equal(unavailable.status, 503);
-    assert.equal(unavailable.code, "autodev_control_playtesting_visual_assignment_unavailable");
+    assert.equal(unavailable.code, "autodev_control_playtesting_episode_launch_unavailable");
 });
 
 test("Playtesting window fetch uses the generated operation path and query contract", async () => {

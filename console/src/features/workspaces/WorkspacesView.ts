@@ -27,12 +27,11 @@ import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 
 /**
-Each workspace's visual playtest target approvals, keyed by workspace id.
-`"unavailable"` is distinct from an empty list: the Control API failing to
-answer this workspace's read is not the same claim as it answering "no
-target is approved".
+Each workspace's Playtesting grant, keyed by workspace id. `"unavailable"` is
+distinct from null: the Control API failing to answer this workspace's read is
+not the same claim as it answering "no grant was approved".
 */
-export type WorkspaceApprovalLookup = ReadonlyMap<string, readonly { readonly revokedAt: string | null }[] | "unavailable">;
+export type WorkspaceApprovalLookup = ReadonlyMap<string, "unavailable" | { readonly revokedAt: string | null } | null>;
 
 /**
 One workspace's approval state, read the way the table row reads it.
@@ -43,11 +42,8 @@ the Control API could not answer is `unavailable` in the badge and in the
 count, never "not approved" in one place and "unreadable" in the other.
 */
 function workspaceApprovalOf(approvals: WorkspaceApprovalLookup, workspaceId: string): WorkspaceApprovalStatus {
-    const targets = approvals.get(workspaceId);
-    if (targets === undefined || targets === "unavailable") {
-        return "unavailable";
-    }
-    return workspaceApprovalStatus(targets);
+    const grant = approvals.get(workspaceId);
+    return grant === undefined || grant === "unavailable" ? "unavailable" : workspaceApprovalStatus(grant);
 }
 
 /**
@@ -66,8 +62,8 @@ reads `Idle`, because missing evidence and a measured zero are different
 claims.
 
 Playtesting approval is a *different* fact, and one this view can report:
-Workspaces owns the visual target approvals a playtest runs under, and the
-Control API answers them per workspace, so each row's badge is a
+Workspaces owns the grant a playtest runs under, and the Control API
+answers it per workspace, so each row's badge is a
 server-fetched, per-workspace read rather than an inferred summary.
 
 Aggregate usage is a fourth fact, from a fourth authority: the Usage
@@ -290,7 +286,7 @@ export function WorkspacesView({
             React.createElement(StatCard, {
                 title: "Approved for Playtesting",
                 value: approvedValue,
-                subtitle: approvedCount.observed ? "Workspaces with an active visual target" : "Approval state was not observed"
+                subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state was not observed"
             }),
             React.createElement(StatCard, {
                 title: "Tenancy Model",

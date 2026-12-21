@@ -9,7 +9,7 @@ import {
     type PlaytestBatch,
     type PlaytestDiscoveryActionReceipt,
     type PlaytestDiscoveryEvidenceFrame,
-    type PlaytestDiscoveryEvidencePacketV3,
+    type PlaytestDiscoveryEvidencePacket,
     type PlaytestDiscoveryOmissionReason,
     type PlaytestDiscoveryStepEvidence,
     type PlaytestDiscoveryVisibleState,
@@ -24,7 +24,7 @@ import {
 import { type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_WINDOW_MEDIA_TYPE } from "./artifact-store.ts";
 
 export interface PreparedPlaytestDiscoveryPacket {
-    readonly packet: PlaytestDiscoveryEvidencePacketV3;
+    readonly packet: PlaytestDiscoveryEvidencePacket;
     readonly artifact: PlaytestArtifactReference;
 }
 

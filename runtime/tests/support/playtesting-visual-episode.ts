@@ -4,7 +4,7 @@ The harness for a visual episode that runs against a scripted browser.
 The Runtime's episode loop is exercised through the same MCP run control the
 product uses, with the browser and the Codex decision turn replaced by fixtures.
 What is left is the product's own machinery: the launch request, the
-approval, the budgets, the loop, the trace and the persisted episode.
+grant, the budgets, the loop, the trace and the persisted episode.
 */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,20 +13,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+    type PlaytestBatch,
     type PlaytestEpisode,
-    type PlaytestLaunchRequest,
     PLAYTESTS_VISUAL_LOADING_WARNING,
     type PlaytestVisualActionRefusalReason,
     type PlaytestVisualObservation,
-    type WorkspaceVisualPlaytestTargetApproval
+    type PlaytestVisualScope,
+    type WorkspacePlaytestingLimits
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
-import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../../src/playtesting/artifact-store.ts";
 import type { CodexDecisionRequest, CodexDecisionRunner } from "../../src/playtesting/codex-decision.ts";
-import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../../src/playtesting/run-control.ts";
+import { type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../../src/playtesting/run-control.ts";
 import { SmartDirectVisualPolicy } from "../../src/playtesting/smart-direct-policy.ts";
 import type {
     PlaytestVisualActionReceipt,
@@ -35,130 +34,34 @@ import type {
 } from "../../src/playtesting/visual-browser-driver.ts";
 import { RoutingPolicy } from "../../src/router/routing.ts";
 import { ROUTING_POLICY } from "../../src/router/routing-state.ts";
+import { grantStore, playtestingGrant, playtestingLimits } from "./playtesting-grant.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./playtesting-launch-intents.ts";
+import { consoleOperatorSession, hostReadyRunControl, urlLaunchRequest } from "./playtesting-run-control.ts";
+
+function temporaryDirectory(prefix: string): string {
+    const directory = mkdtempSync(path.join(tmpdir(), prefix));
+    return realpathSync(directory);
+}
 
 const WORKSPACE_ID = "fixture/visual-episode";
-const TARGET_ID = "racing-game-local";
-const ORIGIN = "http://127.0.0.1:5173";
 
 /**
-An approval with the budgets the harness runs against.
-*/
-function approval(
-    limits: WorkspaceVisualPlaytestTargetApproval["limits"],
-    progressPolicy?: WorkspaceVisualPlaytestTargetApproval["progressPolicy"]
-): WorkspaceVisualPlaytestTargetApproval {
-    return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE_ID,
-        targetId: TARGET_ID,
-        revision: 1,
-        approvalId: "visual-approval-episode-1",
-        name: "Visual episode fixture",
-        entryUrl: ORIGIN + "/",
-        allowedOrigins: [ORIGIN],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits,
-        ...(progressPolicy !== undefined && { progressPolicy }),
-        approvedAt: "2026-10-20T00:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-}
-
-/**
-The budgets the harness runs against.
-*/
-function targetLimits(overrides: Partial<WorkspaceVisualPlaytestTargetApproval["limits"]> = {}): WorkspaceVisualPlaytestTargetApproval["limits"] {
-    return {
-        episodeCount: 1,
-        maxStepsPerEpisode: 4,
-        wallTimeMs: 20_000,
-        smartRequestsPerEpisode: 6,
-        smartTokensPerEpisode: 20_000,
-        screenshotCountPerEpisode: 10,
-        artifactBytesPerEpisode: 1_073_741_824,
-        ...overrides
-    };
-}
-
-function enabledWorkspaceCatalog(): () => WorkspaceCatalogRead {
-    return () => ({
-        status: "valid",
-        workspaces: [
-            {
-                id: WORKSPACE_ID,
-                baseBranch: "main",
-                enabled: true,
-                agentRoles: null
-            }
-        ]
-    });
-}
-
-function session(): PlaytestMcpSession {
-    return {
-        workspaceId: WORKSPACE_ID,
-        role: "playtester",
-        actor: "operator-1"
-    };
-}
-
-/**
-The fixture a visual episode test runs against.
-
-The approval, the catalog, the session and the repository an episode reads
-and writes are the same in every visual episode test; only the workspace,
-the approval's own name and its budgets differ. One owner keeps them from
-drifting apart.
+What a suite that runs one visual episode needs around it: the grant, the
+catalog, the operator's session and the repository the episode is written to.
 */
 export interface VisualEpisodeFixture {
-    readonly workspaceId: string;
-    readonly targetId: string;
-    readonly origin: string;
-    readonly approval: () => WorkspaceVisualPlaytestTargetApproval;
+    readonly grants: ReturnType<typeof grantStore>;
     readonly workspaceCatalog: () => WorkspaceCatalogRead;
-    readonly session: () => PlaytestMcpSession;
-    readonly repository: (episodes: PlaytestEpisode[]) => PlaytestingRepositoryOps;
+    readonly session: PlaytestMcpSession;
+    readonly repository: (episodes: PlaytestEpisode[], batches?: PlaytestBatch[]) => PlaytestingRepositoryOps;
 }
 
 export function visualEpisodeFixture(options: {
     readonly workspaceId: string;
-    readonly approvalId: string;
-    readonly name: string;
-    readonly limits: WorkspaceVisualPlaytestTargetApproval["limits"];
+    readonly limits: Partial<WorkspacePlaytestingLimits>;
 }): VisualEpisodeFixture {
     return {
-        workspaceId: options.workspaceId,
-        targetId: TARGET_ID,
-        origin: ORIGIN,
-        approval: () => ({
-            schema: "autodev-workspace-visual-playtest-target-v1",
-            workspaceId: options.workspaceId,
-            targetId: TARGET_ID,
-            revision: 1,
-            approvalId: options.approvalId,
-            name: options.name,
-            entryUrl: ORIGIN + "/",
-            allowedOrigins: [ORIGIN],
-            inputCapabilities: ["keyboard", "pointer"],
-            controlTimingClass: "turn-based",
-            entryRequirements: "none",
-            sandboxProfile: "transient-browser-profile",
-            capturePolicy: "screenshots-only-redact-or-refuse",
-            limits: options.limits,
-            approvedAt: "2026-10-20T00:00:00.000Z",
-            approvedBy: "operator-1",
-            revokedAt: null,
-            revokedBy: null,
-            revocationReason: null
-        }),
+        grants: grantStore(playtestingGrant(options.workspaceId, { limits: playtestingLimits(options.limits) })),
         workspaceCatalog: () => ({
             status: "valid",
             workspaces: [
@@ -170,21 +73,17 @@ export function visualEpisodeFixture(options: {
                 }
             ]
         }),
-        session: () => ({
-            workspaceId: options.workspaceId,
-            role: "playtester",
-            actor: "operator-1"
-        }),
-        repository: (episodes) => inMemoryRepository(episodes)
+        session: consoleOperatorSession(options.workspaceId),
+        repository: (episodes, batches = []) => inMemoryRepository(episodes, batches)
     };
 }
 
 /**
 The repository an episode writes to, with nothing else in it.
 */
-function inMemoryRepository(episodes: PlaytestEpisode[]): PlaytestingRepositoryOps {
+function inMemoryRepository(episodes: PlaytestEpisode[], batches: PlaytestBatch[]): PlaytestingRepositoryOps {
     return {
-        getBatch: async () => null,
+        getBatch: async () => batches.at(-1) ?? null,
         listBatches: async () => ({ rows: [], total: 0, nextCursor: null }),
         listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
         listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
@@ -194,7 +93,9 @@ function inMemoryRepository(episodes: PlaytestEpisode[]): PlaytestingRepositoryO
         insertDiscoveryReview: async () => {},
         getFinding: async () => null,
         getLatestFindingByFingerprint: async () => null,
-        insertBatch: async () => {},
+        insertBatch: async (batch) => {
+            batches.push(batch);
+        },
         insertEpisode: async (episode) => {
             episodes.push(episode);
         },
@@ -216,7 +117,7 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
 
     private readonly artifacts: PlaytestArtifactStore;
 
-    private readonly target: WorkspaceVisualPlaytestTargetApproval;
+    private readonly scope: PlaytestVisualScope;
 
     private readonly episodeId: string;
 
@@ -239,7 +140,7 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
 
     constructor(
         artifacts: PlaytestArtifactStore,
-        target: WorkspaceVisualPlaytestTargetApproval,
+        scope: PlaytestVisualScope,
         episodeId: string,
         budgetMs: number,
         script: readonly (PlaytestVisualActionRefusalReason | null)[],
@@ -247,7 +148,7 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
         loading: readonly boolean[] = []
     ) {
         this.artifacts = artifacts;
-        this.target = target;
+        this.scope = scope;
         this.episodeId = episodeId;
         this.budgetMs = budgetMs;
         this.script = script;
@@ -275,12 +176,11 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
         // a fixture can say "the page is still loading from here on".
         const loading = this.loading.length === 0 ? false : (this.loading[Math.min(this.observations - 1, this.loading.length - 1)] ?? false);
         const observation: PlaytestVisualObservation = {
-            schema: "autodev-playtest-visual-observation-v1",
+            schema: "autodev-playtest-visual-observation-v2",
             observationId: "observation-" + String(this.observations),
-            workspaceId: this.target.workspaceId,
-            targetId: this.target.targetId,
+            workspaceId: this.scope.workspaceId,
             episodeId: this.episodeId,
-            origin: ORIGIN,
+            origin: this.scope.origin,
             capturedAt: new Date().toISOString(),
             viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
             frame: {
@@ -335,13 +235,17 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
 A stand-in for the Codex decision turn, so no provider is ever contacted. It
 answers the scripted decisions in order and repeats the last one.
 */
-function scriptedDecisions(decisions: readonly unknown[]): {
+function scriptedDecisions(
+    decisions: readonly unknown[],
+    duringDecision: (request: CodexDecisionRequest) => void | Promise<void>
+): {
     readonly runDecision: CodexDecisionRunner;
     readonly requests: CodexDecisionRequest[];
 } {
     const requests: CodexDecisionRequest[] = [];
     const runDecision: CodexDecisionRunner = async (request) => {
         requests.push(request);
+        await duringDecision(request);
         const decision = decisions[requests.length - 1] ?? decisions.at(-1);
         return {
             text: JSON.stringify(decision),
@@ -387,6 +291,10 @@ export const STOP_DECISION = {
 
 export interface EpisodeRun {
     readonly episode: PlaytestEpisode;
+    /**
+  The final revision of the batch the episode belongs to.
+  */
+    readonly batch: PlaytestBatch;
     readonly driver: ScriptedVisualDriver;
     readonly decisionRequests: CodexDecisionRequest[];
     readonly traceSteps: readonly Record<string, unknown>[];
@@ -401,49 +309,43 @@ export async function runVisualEpisode(options: {
     readonly decisions: readonly unknown[];
     readonly phases?: readonly (string | null)[];
     readonly loading?: readonly boolean[];
-    readonly limits?: WorkspaceVisualPlaytestTargetApproval["limits"];
-    readonly progressPolicy?: WorkspaceVisualPlaytestTargetApproval["progressPolicy"];
+    readonly limits?: Partial<WorkspacePlaytestingLimits>;
+    /**
+  Runs while a decision is in flight, before the scripted answer returns.
+  */
+    readonly duringDecision?: (request: CodexDecisionRequest, grants: VisualEpisodeFixture["grants"]) => void | Promise<void>;
 }): Promise<EpisodeRun> {
-    // The approval repository refuses a root that resolves through a symlink,
-    // and the operating system's temporary directory is one on macOS. The
-    // roots are resolved first so the repositories are given the directories
-    // they will actually use.
-    const visualDirectory = path.join(tmpdir(), "visual-episode-target-");
-    const visualRoot = realpathSync(mkdtempSync(visualDirectory));
-    const artifactDirectory = path.join(tmpdir(), "visual-episode-artifacts-");
-    const artifactRoot = realpathSync(mkdtempSync(artifactDirectory));
-    const decisions = scriptedDecisions(options.decisions);
+    const artifactRoot = temporaryDirectory("visual-episode-artifacts-");
     const episodes: PlaytestEpisode[] = [];
+    const batches: PlaytestBatch[] = [];
     let driver: ScriptedVisualDriver | null = null;
+    const fixture = visualEpisodeFixture({ workspaceId: WORKSPACE_ID, limits: { wallTimeMs: 20_000, ...options.limits } });
+    const decisions = scriptedDecisions(options.decisions, (request) => options.duringDecision?.(request, fixture.grants));
     try {
-        const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository(visualRoot);
-        const limits = options.limits ?? targetLimits();
-        visualTargetRepository.approve(approval(limits, options.progressPolicy), null);
         const artifacts = new PlaytestArtifactStore({
             workspaceId: WORKSPACE_ID,
             rootDirectory: artifactRoot
         });
-        const repository: PlaytestingRepositoryOps = inMemoryRepository(episodes);
         const openVisualDriver: PlaytestVisualDriverOpener = async (driverOptions) => {
             driver = new ScriptedVisualDriver(
                 driverOptions.artifacts,
-                driverOptions.target,
+                driverOptions.scope,
                 driverOptions.episodeId,
-                limits.wallTimeMs,
+                driverOptions.scope.wallTimeMs,
                 options.script,
                 options.phases ?? [],
                 options.loading ?? []
             );
             return driver;
         };
-        const control = createPlaytestRunControl({
+        const control = hostReadyRunControl({
             artifactStoreForWorkspace: () => artifacts,
-            playtestRepository: repository,
+            playtestRepository: fixture.repository(episodes, batches),
             launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
-            visualTargetRepository,
-            readWorkspaceCatalog: enabledWorkspaceCatalog(),
+            grantRepository: fixture.grants,
+            readWorkspaceCatalog: fixture.workspaceCatalog,
             openVisualDriver,
-            createVisualPolicy: ({ target, workspacePath }) => {
+            createVisualPolicy: ({ scope, budget, workspacePath }) => {
                 const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
                 routingPolicy.setDiscoveredProviderModels(
                     "codex",
@@ -452,39 +354,30 @@ export async function runVisualEpisode(options: {
                         status: "observed"
                     }
                 );
-                return new SmartDirectVisualPolicy(target, {
+                return new SmartDirectVisualPolicy(scope, budget, {
                     routingPolicy,
                     workspacePath,
                     runDecision: decisions.runDecision
                 });
             }
         });
-        const request: PlaytestLaunchRequest = {
-            schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-            mode: "autonomous-visual",
-            workspaceId: WORKSPACE_ID,
-            requestId: "request-visual-episode-1",
-            capabilityRevision: "b".repeat(64),
-            targetId: TARGET_ID,
-            policyId: "smart-direct",
-            areasOfFocus: "Explore the visible controls.",
-            limits
-        };
-        const receipt = await control.startRun(session(), request);
-        await control.waitForRun(session(), WORKSPACE_ID, receipt.batchId, 20_000);
+        const request = await urlLaunchRequest(control, fixture.session, { areasOfFocus: "Explore the visible controls." });
+        const receipt = await control.startRun(fixture.session, request);
+        await control.waitForRun(fixture.session, WORKSPACE_ID, receipt.batchId, 30_000);
         assert.ok(episodes.length > 0);
         assert.ok(driver);
         const episode = episodes.at(-1);
-        assert.ok(episode);
+        const batch = batches.at(-1);
+        assert.ok(episode && batch);
         return {
             // Every revision of the one episode is persisted; the last one is final.
             episode,
+            batch,
             driver,
             decisionRequests: decisions.requests,
             traceSteps: readTraceSteps(artifactRoot, episode)
         };
     } finally {
-        rmSync(visualRoot, { recursive: true, force: true });
         rmSync(artifactRoot, { recursive: true, force: true });
     }
 }

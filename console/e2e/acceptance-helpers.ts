@@ -117,7 +117,7 @@ about underneath it, so the heading here is the resource's rather than the
 item's.
 
 The workspace detail is not among them: its page reads the Playtesting
-visual target panel, and that surface belongs to the session working on
+grant panel, and that surface belongs to the session working on
 Playtesting, so a sweep that judged it would be answering for work that is
 not this one's to judge.
 */
@@ -218,7 +218,7 @@ export const SWEEP_SURFACES: readonly CanonicalRoute[] = [
         section: "",
         heading: "Page not found"
     },
-    // The workspace detail page. It reads the Playtesting visual target panel, and
+    // The workspace detail page. It reads the Playtesting grant panel, and
     // that panel belongs to the session working on Playtesting -- but a sweep
     // that measures whether a page is legible and operable is not judging who
     // owns the work behind it, and an operator lands on this page as surely as

@@ -1,8 +1,9 @@
 import {
+    canonicalPlaytestJson,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     type ControlApiPlaytestingEpisodeDetailResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
-    type ControlApiPlaytestingVisualAssignment,
+    type ControlApiPlaytestingEpisodeLaunch,
     type PlaytestBatch,
     type PlaytestEpisode,
     playtestVisualEpisodeRecordId
@@ -13,47 +14,45 @@ import { PlaytestSessionContextError } from "./run-control.ts";
 
 type PlaytestingEpisodeDetailRepository = Pick<PlaytestRepository, "getEpisode" | "getBatch" | "getLatestDiscoveryReviewForEpisode">;
 
-class PlaytestVisualAssignmentUnavailableError extends PlaytestSessionContextError {
+class PlaytestEpisodeLaunchUnavailableError extends PlaytestSessionContextError {
     constructor(message: string) {
-        super(503, "autodev_control_playtesting_visual_assignment_unavailable", message);
-        this.name = "PlaytestVisualAssignmentUnavailableError";
+        super(503, "autodev_control_playtesting_episode_launch_unavailable", message);
+        this.name = "PlaytestEpisodeLaunchUnavailableError";
     }
 }
 
-class PlaytestVisualAssignmentMismatchError extends PlaytestSessionContextError {
+class PlaytestEpisodeLaunchMismatchError extends PlaytestSessionContextError {
     constructor(message: string) {
-        super(500, "autodev_control_playtesting_visual_assignment_mismatch", message);
-        this.name = "PlaytestVisualAssignmentMismatchError";
+        super(500, "autodev_control_playtesting_episode_launch_mismatch", message);
+        this.name = "PlaytestEpisodeLaunchMismatchError";
     }
 }
 
-function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestEpisode, workspaceId: string): ControlApiPlaytestingVisualAssignment {
+function resolveEpisodeLaunch(batch: PlaytestBatch | null, episode: PlaytestEpisode, workspaceId: string): ControlApiPlaytestingEpisodeLaunch {
     if (batch === null) {
-        throw new PlaytestVisualAssignmentUnavailableError("The episode's visual assignment manifest batch could not be read.");
+        throw new PlaytestEpisodeLaunchUnavailableError("The episode's launch manifest batch could not be read.");
     }
     if (batch.workspaceId !== workspaceId || batch.batchId !== episode.batchId) {
-        throw new PlaytestVisualAssignmentMismatchError("The episode's visual batch does not match the requested workspace or batch.");
+        throw new PlaytestEpisodeLaunchMismatchError("The episode's batch does not match the requested workspace or batch.");
     }
     const manifest = batch.assignmentInventory.manifest;
     const assignmentId = episode.assignmentId;
     const assignment = assignmentId === null ? undefined : manifest.assignments.find((entry) => entry.assignmentId === assignmentId);
-    const provenance = episode.executionProvenance;
     if (
         assignmentId === null ||
         assignment === undefined ||
         episode.episodeId !== playtestVisualEpisodeRecordId(episode.batchId, assignmentId) ||
         manifest.workspaceId !== workspaceId ||
         manifest.batchId !== episode.batchId ||
-        provenance.source.targetId !== manifest.targetId ||
-        provenance.source.targetOrigin !== manifest.targetOrigin
+        canonicalPlaytestJson([episode.launchSource, episode.grant, episode.persona]) !==
+            canonicalPlaytestJson([manifest.launchSource, manifest.grant, manifest.persona])
     ) {
-        throw new PlaytestVisualAssignmentMismatchError("The episode's visual assignment manifest does not match its recorded identity.");
+        throw new PlaytestEpisodeLaunchMismatchError("The episode's launch manifest does not match its recorded identity.");
     }
     return {
-        targetId: manifest.targetId,
-        targetApprovalId: manifest.targetApprovalId,
-        targetRevision: manifest.targetRevision,
-        targetOrigin: manifest.targetOrigin,
+        source: manifest.launchSource,
+        grant: manifest.grant,
+        persona: manifest.persona,
         areasOfFocus: manifest.areasOfFocus
     };
 }
@@ -70,7 +69,7 @@ export async function readPlaytestingEpisodeDetail(
         repository.getLatestDiscoveryReviewForEpisode(workspaceId, episodeId),
         repository.getBatch(workspaceId, record.batchId)
     ]);
-    const visualAssignment = resolveVisualAssignment(batch, record, workspaceId);
+    const launch = resolveEpisodeLaunch(batch, record, workspaceId);
 
     return controlApiPlaytestingEpisodeDetailResponseSchema.parse({
         schema: CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
@@ -79,6 +78,6 @@ export async function readPlaytestingEpisodeDetail(
         readOnly: true,
         record,
         latestDiscoveryReview,
-        visualAssignment
+        launch
     });
 }

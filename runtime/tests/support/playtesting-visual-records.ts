@@ -8,17 +8,14 @@ import {
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
+    PLAYTESTS_VISUAL_STUCK_POLICY,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
 
 const RECORDED_AT = "2026-10-17T12:00:00.000Z";
 
-interface FixtureTarget {
-    readonly targetId: string;
-    readonly targetOrigin: string;
-}
-
-const DEFAULT_TARGET: FixtureTarget = { targetId: "fixture-target", targetOrigin: "http://127.0.0.1:5173" };
+const LAUNCH_SOURCE = { kind: "url", origin: "http://127.0.0.1:5173" } as const;
+const GRANT = { grantId: "fixture-grant", revision: 1 } as const;
 
 /**
 One persisted visual batch with its frozen assignment manifest. The counts
@@ -30,7 +27,6 @@ export function visualBatchRecord(input: {
     readonly batchId: string;
     readonly assignmentIds: readonly string[];
     readonly areasOfFocus?: string | null;
-    readonly target?: FixtureTarget;
     readonly overrides?: Partial<PlaytestBatch>;
 }): PlaytestBatch {
     const assigned = input.assignmentIds.length;
@@ -39,22 +35,22 @@ export function visualBatchRecord(input: {
         mode: "autonomous-visual" as const,
         batchId: input.batchId,
         workspaceId: input.workspaceId,
-        ...(input.target ?? DEFAULT_TARGET),
-        targetApprovalId: "fixture-approval",
-        targetRevision: 1,
+        launchSource: LAUNCH_SOURCE,
+        grant: GRANT,
+        persona: "first-time-player" as const,
         policyId: "smart-direct" as const,
         policyVersion: "1",
-        cohortId: null,
         areasOfFocus: input.areasOfFocus ?? null,
         limits: {
             episodeCount: assigned,
-            maxStepsPerEpisode: 2,
             wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 2,
-            smartTokensPerEpisode: 2000,
-            screenshotCountPerEpisode: 2,
-            artifactBytesPerEpisode: 1_048_576
+            inputsPerEpisode: 2,
+            toolCallsPerEpisode: 100,
+            modelCostUsdCentsPerEpisode: 100,
+            artifactBytesPerEpisode: 1_048_576,
+            launchAttemptsPerEpisode: 1
         },
+        decisionBudget: { requestsPerEpisode: 2, tokensPerEpisode: 2000, screenshotsPerEpisode: 2 },
         createdAt: RECORDED_AT,
         assignments: input.assignmentIds.map((assignmentId, ordinal) => ({ assignmentId, ordinal, maxSteps: 2 }))
     };
@@ -65,7 +61,6 @@ export function visualBatchRecord(input: {
         workspaceId: input.workspaceId,
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
         policyIds: ["smart-direct"],
-        cohortIds: [],
         unobservedAssignments: [],
         status: "truncated",
         cancellationReason: null,
@@ -119,7 +114,6 @@ export function visualEpisodeRecord(input: {
     readonly workspaceId: string;
     readonly batchId: string;
     readonly assignmentId: string;
-    readonly target?: FixtureTarget;
     readonly overrides?: Partial<PlaytestEpisode>;
 }): PlaytestEpisode {
     return {
@@ -136,12 +130,16 @@ export function visualEpisodeRecord(input: {
                 revision: null,
                 revisionConfidence: "not-applicable",
                 checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                ...(input.target ?? DEFAULT_TARGET)
+                artifactFingerprint: null
             },
             observationSource: "browser-ui",
             actionSource: "browser-input"
         },
+        launchSource: LAUNCH_SOURCE,
+        grant: GRANT,
+        persona: "first-time-player",
+        launchReceipt: null,
+        stuckPolicy: PLAYTESTS_VISUAL_STUCK_POLICY,
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
             status: "unavailable",

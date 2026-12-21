@@ -7,12 +7,15 @@ import {
     controlApiPlaytestingRunRequestLookupOperationOutputSchema,
     controlApiPlaytestingRunStartedOperationOutputSchema,
     controlApiPlaytestingRunStatusResponseSchema,
+    PLAYTEST_PERSONAS,
     playtestArtifactReferenceSchema,
     playtestExecutionProvenanceSchema,
     type PlaytestFinding,
+    playtestGrantReferenceSchema,
     playtestJsonValueSchema as jsonValueSchema,
     playtestPlayerDebriefSchema,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
+    playtestRecordedLaunchSourceSchema,
+    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_OMISSION_REASONS,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
@@ -227,7 +230,7 @@ const omittedDiscoveryPacketFrameOutputSchema = z.object({
 
 const discoveryPacketOutputSchema = z
     .object({
-        schema: z.literal(PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3),
+        schema: z.literal(PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA),
         packetId: nonEmptyStringSchema,
         packetHash: z.string().regex(/^[a-f0-9]{64}$/iu),
         analysisKind: z.literal("discovery"),
@@ -237,16 +240,14 @@ const discoveryPacketOutputSchema = z
         episodeRevision: nonNegativeIntegerSchema,
         assignmentId: nonEmptyStringSchema,
         areasOfFocus: z.string().nullable(),
-        target: z.object({
-            targetId: nonEmptyStringSchema,
-            targetApprovalId: nonEmptyStringSchema,
-            targetRevision: nonNegativeIntegerSchema,
-            targetOrigin: nonEmptyStringSchema
+        launch: z.object({
+            source: playtestRecordedLaunchSourceSchema,
+            grant: playtestGrantReferenceSchema.nullable(),
+            persona: z.enum(PLAYTEST_PERSONAS).nullable()
         }),
         policy: z.object({
             policyId: z.enum(PLAYTESTS_VISUAL_POLICY_IDS),
-            policyVersion: nonEmptyStringSchema,
-            cohortId: z.string().nullable()
+            policyVersion: nonEmptyStringSchema
         }),
         model: z.object({
             modelId: z.string().nullable(),

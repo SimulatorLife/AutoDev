@@ -12,7 +12,8 @@ import {
     singleQueryValue,
     workspaceConfigPath,
     workspacePath,
-    workspaceVisualPlaytestTargetRevocationPath
+    workspacePlaytestingGrantPath,
+    workspacePlaytestingGrantRevocationPath
 } from "../src/lib/routes.ts";
 
 test("provider URLs share one canonical builder and constrain return destinations", () => {
@@ -35,10 +36,8 @@ test("workspace URLs use canonical owner/repository segments and same-origin API
     assert.ok(isWorkspaceId(workspaceId));
     assert.equal(workspacePath(workspaceId), "/workspaces/Acme/Fixture");
     assert.equal(workspaceConfigPath(workspaceId), "/api/workspaces/Acme/Fixture");
-    assert.equal(
-        workspaceVisualPlaytestTargetRevocationPath(workspaceId, "target id"),
-        "/api/workspaces/Acme/Fixture/playtesting-visual-targets/target%20id/revoke"
-    );
+    assert.equal(workspacePlaytestingGrantPath(workspaceId), "/api/workspaces/Acme/Fixture/playtesting-grant");
+    assert.equal(workspacePlaytestingGrantRevocationPath(workspaceId), "/api/workspaces/Acme/Fixture/playtesting-grant/revoke");
 
     assert.ok(isWorkspacesReturnPath("/workspaces"));
     assert.ok(isWorkspacesReturnPath(workspacePath(workspaceId)));

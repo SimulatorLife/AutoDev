@@ -9,17 +9,12 @@ import {
     assertPlaytestDiscoverySessionReview,
     canonicalPlaytestJson,
     type PlaytestArtifactReference,
-    playtestAssignmentManifestHashInput,
     type PlaytestBatch,
-    type PlaytestDiscoveryEvidencePacketV3,
+    type PlaytestDiscoveryEvidencePacket,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-    PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_MEASUREMENT_VERSION
+    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 
@@ -28,6 +23,7 @@ import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "../src/playtesting/discovery-review.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
+import { visualBatchRecord, visualEpisodeRecord } from "./support/playtesting-visual-records.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";
 const BATCH_ID = "batch-0123456789abcdef-rest";
@@ -36,162 +32,21 @@ const EPISODE_ID = "ep-0123456789abcdef-vis-assign-1";
 const NOW = "2026-10-17T12:00:00.000Z";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr0sAAAAASUVORK5CYII=", "base64");
 
-function manifest() {
-    const draft = {
-        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-        mode: "autonomous-visual" as const,
-        batchId: BATCH_ID,
-        workspaceId: WORKSPACE,
-        targetId: "racing-game-local",
-        targetApprovalId: "approval-racing-1",
-        targetRevision: 1,
-        targetOrigin: "http://127.0.0.1:5173",
-        policyId: "smart-direct" as const,
-        policyVersion: "1",
-        cohortId: null,
-        areasOfFocus: "Inspect race setup choices.",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 2,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 2,
-            smartTokensPerEpisode: 2000,
-            screenshotCountPerEpisode: 2,
-            artifactBytesPerEpisode: 1024 * 1024
-        },
-        createdAt: NOW,
-        assignments: [{ assignmentId: ASSIGNMENT_ID, ordinal: 0, maxSteps: 2 }]
-    };
-    return {
-        ...draft,
-        contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(draft)).digest("hex")
-    };
-}
-
-function visualBatch(): PlaytestBatch {
-    const frozenManifest = manifest();
-    return {
-        schema: PLAYTESTS_BATCH_SCHEMA,
-        batchId: BATCH_ID,
-        revision: 2,
-        workspaceId: WORKSPACE,
-        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-        policyIds: ["smart-direct"],
-        cohortIds: [],
-        unobservedAssignments: [],
-        status: "truncated",
-        cancellationReason: null,
-        failureReason: null,
-        counts: {
-            assigned: 1,
-            started: 1,
-            completed: 0,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 1,
-            reviewed: 0,
-            eligible: 0
-        },
-        budget: {
-            assignedEpisodes: 1,
-            maxStepsPerEpisode: 2,
-            wallTimeMs: 60_000,
-            critiqueBudget: 0,
-            actualCritiques: 0
-        },
-        startedAt: NOW,
-        completedAt: "2026-10-17T12:00:10.000Z",
-        createdAt: NOW,
-        provenance: {
-            workspaceId: WORKSPACE,
-            buildSha: null,
-            measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-            generatedAt: NOW
-        },
-        evaluationIds: [],
-        spanIds: [],
-        executionMode: "autonomous-visual",
-        buildSha: null,
-        assignmentInventory: {
-            status: "frozen-visual",
-            manifest: frozenManifest
-        }
-    };
+function visualBatch(areasOfFocus: string | null = "Inspect race setup choices."): PlaytestBatch {
+    return visualBatchRecord({ workspaceId: WORKSPACE, batchId: BATCH_ID, assignmentIds: [ASSIGNMENT_ID], areasOfFocus });
 }
 
 function visualEpisode(traceId: string, frameId: string): PlaytestEpisode {
-    return {
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        episodeId: EPISODE_ID,
-        revision: 5,
+    return visualEpisodeRecord({
+        workspaceId: WORKSPACE,
         batchId: BATCH_ID,
         assignmentId: ASSIGNMENT_ID,
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://127.0.0.1:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input"
-        },
-        playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
-            status: "unavailable",
-            reason: "player-report-not-authored"
-        },
-        identity: {
-            workspaceId: WORKSPACE,
-            repository: null,
-            buildSha: null,
-            gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: "1",
-            modelId: "autodev/smart",
-            modelRevision: null,
-            observationSchemaHash: "a".repeat(64),
-            actionSchemaHash: "b".repeat(64),
-            eventSchemaHash: "c".repeat(64),
-            runtimeVersion: "runtime-test",
-            environmentHash: "d".repeat(64)
-        },
-        strategy: "smart-direct-visual",
-        status: "budget-truncated",
-        termination: { reason: "step-limit", step: 1 },
-        outcome: "unknown",
-        completionCounts: {
-            assigned: 1,
-            started: 1,
-            completed: 0,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 1,
-            reviewed: 0,
-            eligible: 0
-        },
-        replayStatus: "unavailable",
-        trace: { kind: "replay-segment", id: traceId },
-        frames: [{ kind: "frame", id: frameId, step: 0, frameIndex: 0 }],
-        stepCount: 1,
-        findingIds: [],
-        assignedAt: NOW,
-        startedAt: NOW,
-        completedAt: "2026-10-17T12:00:10.000Z",
-        simulationWallMs: 10_000,
-        logicalTicks: null,
-        policyInferenceMs: 1500,
-        nativeDurationMs: null,
-        completeness: "partial",
-        missingReasons: ["budget-truncated"]
-    };
+        overrides: {
+            episodeId: EPISODE_ID,
+            trace: { kind: "replay-segment", id: traceId },
+            frames: [{ kind: "frame", id: frameId, step: 0, frameIndex: 0 }]
+        }
+    });
 }
 
 function catalog(): WorkspaceCatalogRead {
@@ -353,7 +208,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
         });
         const prepare = await (mcp as any)._registeredTools["playtest.prepareReview"].handler({ episodeId: episode.episodeId });
         const prepared = mcpResult(prepare) as {
-            readonly packet: PlaytestDiscoveryEvidencePacketV3;
+            readonly packet: PlaytestDiscoveryEvidencePacket;
             readonly packetArtifact: PlaytestArtifactReference;
         };
         assert.equal(prepared.packet.analysisKind, "discovery");
@@ -745,35 +600,7 @@ test("runtime-prepared discovery packet keeps a null operator focus null and bin
                 }
             ]
         }).reference;
-        const frozenManifest = manifest();
-        const nullFocusDraft = {
-            schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA as typeof frozenManifest.schema,
-            mode: "autonomous-visual" as const,
-            batchId: frozenManifest.batchId,
-            workspaceId: frozenManifest.workspaceId,
-            targetId: frozenManifest.targetId,
-            targetApprovalId: frozenManifest.targetApprovalId,
-            targetRevision: frozenManifest.targetRevision,
-            targetOrigin: frozenManifest.targetOrigin,
-            policyId: frozenManifest.policyId,
-            policyVersion: frozenManifest.policyVersion,
-            cohortId: frozenManifest.cohortId,
-            areasOfFocus: null,
-            limits: frozenManifest.limits,
-            createdAt: frozenManifest.createdAt,
-            assignments: frozenManifest.assignments
-        };
-        const nullFocusManifest = {
-            ...nullFocusDraft,
-            contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(nullFocusDraft)).digest("hex")
-        };
-        const batch: PlaytestBatch = {
-            ...visualBatch(),
-            assignmentInventory: {
-                status: "frozen-visual",
-                manifest: nullFocusManifest
-            }
-        };
+        const batch = visualBatch(null);
         const episode = visualEpisode(trace.artifactId, frameReference.artifactId);
         const prepared = preparePlaytestDiscoveryEvidencePacket({
             workspaceId: WORKSPACE,
@@ -795,7 +622,7 @@ test("runtime-prepared discovery packet keeps a null operator focus null and bin
             hashInput,
             "Runtime-prepared packet hash must remain reproducible from the packet value, including areasOfFocus."
         );
-        const tamperedNull: PlaytestDiscoveryEvidencePacketV3 = {
+        const tamperedNull: PlaytestDiscoveryEvidencePacket = {
             ...prepared.packet,
             areasOfFocus: "Inspect race setup choices."
         };

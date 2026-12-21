@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, PLAYTEST_PERSONAS, WORKSPACE_PLAYTESTING_LIMITS } from "@simulatorlife/autodev-core";
 import { readRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 
 import { assertReportSections } from "./support/playtesting-sections.ts";
@@ -108,11 +109,11 @@ test("playtest-analyst is granted none of smart's capabilities", () => {
     }
 });
 
-test("playtester prompt requires the exact authorized workspace/target gate and explicit report format", () => {
+test("playtester prompt requires the exact authorized workspace/grant gate and explicit report format", () => {
     const prompt = rolePrompt("playtester");
 
-    // Workspace and target gate:
-    assert.match(prompt, /authorized workspace and target gate/i, "playtester prompt must mention the authorized workspace and target gate");
+    // Workspace and grant gate:
+    assert.match(prompt, /authorized workspace and grant gate/i, "playtester prompt must mention the authorized workspace and grant gate");
     assert.match(
         prompt,
         /workspace enablement alone is not run approval/i,
@@ -177,7 +178,7 @@ test("game-playtesting skill enforces workspace gate, explicit report format, an
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
 
     // Authorized workspace/target gate:
-    assert.match(skillText, /## Workspace and target authorization gate/i, "skill must include workspace authorization section");
+    assert.match(skillText, /## Workspace and grant authorization gate/i, "skill must include workspace authorization section");
     assert.match(skillText, /workspace enablement alone is not run approval/i, "skill must state workspace enablement alone is not run approval");
 
     // Negative trigger examples:
@@ -237,7 +238,7 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
     assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/human-validation.md", repositoryRoot)));
 });
 
-test("playtester prompt states the visual target identity, preflight, and launch request", () => {
+test("playtester prompt states the grant, preflight, and launch request", () => {
     const prompt = rolePrompt("playtester");
 
     assert.match(prompt, /one execution mode, `autonomous-visual`/u);
@@ -247,29 +248,20 @@ test("playtester prompt states the visual target identity, preflight, and launch
     assert.match(prompt, /explicit exact operator approval/u, "playtester prompt must require explicit exact operator approval");
     assert.match(prompt, /operator authorization/u);
 
-    // Visual preflight must confirm capabilityRevision + target identity + readiness.
+    // Preflight confirms capabilityRevision, the grant in force and the source's readiness.
     assert.match(prompt, /capabilityRevision/u, "playtester prompt must mention capabilityRevision");
-    assert.match(prompt, /targetId/u);
-    assert.match(prompt, /targetRevision/u);
-    assert.match(prompt, /approvalId/u);
-    assert.match(prompt, /`origin`/u);
-    assert.match(prompt, /capabilityRevision/u);
-    assert.match(prompt, /`smart-direct`/u);
-    assert.match(prompt, /If there is a typed blocker, the mode is not ready,[^.]*report the exact blocker and stop/u);
+    assert.match(prompt, /`grantId`/u);
+    assert.match(prompt, /You cannot approve, widen, or revoke a grant/u);
+    assert.match(prompt, /served at a URL is started by an operator in Console, never by an agent/u);
+    assert.match(prompt, /If there is a typed blocker, the source is not ready,[^.]*report the exact blocker and stop/u);
 
-    // Visual DTO uses the versioned schema, explicit mode, and the seven limits.
-    assert.match(prompt, /autodev-playtest-launch-v1/u);
+    // The request is the current schema: source, persona, focus and every limit.
+    assert.match(prompt, new RegExp(PLAYTEST_LAUNCH_REQUEST_SCHEMA, "u"));
+    for (const persona of PLAYTEST_PERSONAS) assert.match(prompt, new RegExp(persona, "u"));
+    assert.match(prompt, /may only lower the grant's limits/u);
     assert.match(prompt, /`areasOfFocus`/u);
-    for (const limit of [
-        "episodeCount",
-        "maxStepsPerEpisode",
-        "wallTimeMs",
-        "smartRequestsPerEpisode",
-        "smartTokensPerEpisode",
-        "screenshotCountPerEpisode",
-        "artifactBytesPerEpisode"
-    ]) {
-        assert.match(prompt, new RegExp(limit, "u"), `playtester prompt missing visual limit: ${limit}`);
+    for (const limit of WORKSPACE_PLAYTESTING_LIMITS) {
+        assert.match(prompt, new RegExp(limit, "u"), `playtester prompt missing limit: ${limit}`);
     }
 
     // URL-only visual must stay Build unknown / Commit not applicable and never
@@ -278,13 +270,13 @@ test("playtester prompt states the visual target identity, preflight, and launch
     assert.match(prompt, /Commit not applicable/u);
     assert.match(prompt, /never inherit.{0,40}(?:HEAD|checkout)/iu, "playtester prompt must forbid inheriting any checkout HEAD");
 
-    assert.match(prompt, /not-ready.{0,200}typed refusal/is, "playtester prompt must treat a not-ready target as a typed refusal");
+    assert.match(prompt, /not-ready.{0,200}typed refusal/is, "playtester prompt must treat a not-ready launch as a typed refusal");
     assert.match(prompt, /never look for another way to run/u);
     assert.match(prompt, /It carries no other fields/u);
     assert.match(
         prompt,
-        /Never fabricate a build SHA, target approval, origin,[\s\S]{0,80}request budget/u,
-        "playtester prompt must forbid fabricating build SHA/approval/origin/budget"
+        /Never fabricate a build SHA, grant, origin,[\s\S]{0,80}request budget/u,
+        "playtester prompt must forbid fabricating build SHA/grant/origin/budget"
     );
 
     // Analysis stays separate: playtester reads traces; operator triggers
@@ -297,48 +289,40 @@ test("playtester prompt states the visual target identity, preflight, and launch
     assert.match(prompt, /never mint a new ID/u);
 });
 
-test("playtester prompt treats a URL target as having no known build", () => {
+test("playtester prompt treats a game at a URL as having no known build", () => {
     const prompt = rolePrompt("playtester");
     assert.match(prompt, /`?Build unknown \/ Commit not applicable`?/u);
-    assert.match(prompt, /never inherit this AutoDev checkout/u, "the target gate must forbid inheriting this AutoDev checkout");
+    assert.match(prompt, /never inherit this AutoDev checkout/u, "the grant gate must forbid inheriting this AutoDev checkout");
     assert.match(
         prompt,
         /1\. Workspace & build authorization[\s\S]{0,800}Build unknown/u,
-        "report-format section 1 must include Build unknown for the URL target"
+        "report-format section 1 must include Build unknown for a game at a URL"
     );
 });
 
-test("game-playtesting skill states the visual target identity, preflight, and launch request", () => {
+test("game-playtesting skill states the grant, preflight, and launch request", () => {
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
 
     assert.match(skillText, /one execution mode, `autonomous-visual`/u);
     assert.match(skillText, /typed refusal/u, "skill must treat unavailable visual as a typed refusal");
 
-    // Visual preflight: capabilityRevision + target ID/revision/approval/origin
-    // + permitted inputs + per-episode ceilings + smart-direct readiness.
+    // Preflight: capabilityRevision, the grant in force, permitted inputs, limits
+    // and the source's readiness.
     assert.match(skillText, /capabilityRevision/u);
-    assert.match(skillText, /targetId/u);
-    assert.match(skillText, /targetRevision/u);
-    assert.match(skillText, /approvalId/u);
-    assert.match(skillText, /origin/u);
-    assert.match(skillText, /`smart-direct`/u);
+    assert.match(skillText, /grantId/u);
+    assert.match(skillText, /You cannot approve, widen, or revoke a grant/u);
+    assert.match(skillText, /served at a URL is started by an operator in Console, never by an agent/u);
     assert.match(skillText, /readiness/u);
 
-    // Visual DTO uses the seven limits and the verbatim areasOfFocus.
-    for (const limit of [
-        "episodeCount",
-        "maxStepsPerEpisode",
-        "wallTimeMs",
-        "smartRequestsPerEpisode",
-        "smartTokensPerEpisode",
-        "screenshotCountPerEpisode",
-        "artifactBytesPerEpisode"
-    ]) {
-        assert.match(skillText, new RegExp(limit, "u"), `skill missing visual limit: ${limit}`);
+    // The request is the current schema: source, persona, every limit and the verbatim areasOfFocus.
+    assert.match(skillText, new RegExp(PLAYTEST_LAUNCH_REQUEST_SCHEMA, "u"));
+    for (const persona of PLAYTEST_PERSONAS) assert.match(skillText, new RegExp(persona, "u"));
+    for (const limit of WORKSPACE_PLAYTESTING_LIMITS) {
+        assert.match(skillText, new RegExp(limit, "u"), `skill missing limit: ${limit}`);
     }
     assert.match(skillText, /areasOfFocus/u);
 
-    assert.match(skillText, /Never fabricate or relax a target approval, origin,[\s\S]{0,100}build SHA/u);
+    assert.match(skillText, /Never fabricate or relax a grant, origin,[\s\S]{0,100}build SHA/u);
 
     // Same-request idempotency/recovery rules.
     assert.match(skillText, /[Ss]ame-request idempotency|[Ss]ame.{0,10}request idempotency/u);
@@ -357,7 +341,7 @@ test("game-playtesting skill states the visual target identity, preflight, and l
     assert.match(skillText, /`playtest-analyst` independently/u);
 
     // Existing required strings still appear.
-    assert.match(skillText, /## Workspace and target authorization gate/u);
+    assert.match(skillText, /## Workspace and grant authorization gate/u);
     assert.match(skillText, /workspace enablement alone is not run approval/iu);
     assert.match(skillText, /### Negative trigger examples/u);
     assert.match(skillText, /"fix this code so the build passes"/u);
@@ -370,15 +354,15 @@ test("game-playtesting skill states the visual target identity, preflight, and l
     assert.match(skillText, /Observed anomalies & failures/u);
 });
 
-test("game-playtesting skill treats a URL target as having no known build", () => {
+test("game-playtesting skill treats a game at a URL as having no known build", () => {
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
     assert.match(skillText, /Build unknown \/ Commit not applicable/u);
     assert.match(skillText, /never inherit this AutoDev checkout's HEAD/u, "skill must forbid inheriting this AutoDev checkout's HEAD");
     assert.match(skillText, /The request carries no other fields/u);
 });
 
-test("both playtester documents gate a run on visual readiness", () => {
+test("both playtester documents gate a run on the readiness of its source", () => {
     for (const text of [rolePrompt("playtester"), readText(".rulesync/skills/game-playtesting/SKILL.md")]) {
-        assert.match(text, /modeReadiness\["autonomous-visual"\]\.status\s*=\s*ready/u);
+        assert.match(text, /readiness\.status = ready, a grant, and launchSources\[<source>\]\.status = ready/u);
     }
 });

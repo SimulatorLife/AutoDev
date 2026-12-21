@@ -5,7 +5,8 @@ Read this when a task asks to run, review, or verify a game playtest.
 Keep execution, interpretation, verification and publication separate:
 
 - Delegate an explicitly requested, operator-authorized run to `playtester`;
-  require the exact workspace/target approval and bounded budget first.
+  require the exact approval for the workspace and launch source, and a bounded
+  budget, first.
   Workspace enablement alone is not run approval. If there is no exact
   approval, do not run a game or substitute a fixture; report the missing gate.
 - Delegate review of completed, workspace-scoped evidence to
@@ -20,8 +21,8 @@ Keep execution, interpretation, verification and publication separate:
 - The root retains workspace approval, experiment authorization, issue publication, and owner-promotion decisions. Preserve incomplete, negative,
   contradictory and unavailable evidence.
 
-Playtest requires Runtime-bound authorization, an approved target, and exact
-budgets; never pass credentials or invent run context. Use Console Play/Watch
+Playtest requires Runtime-bound authorization, a Playtesting grant in force, and
+exact budgets; never pass credentials or invent run context. Use Console Play/Watch
 for the supported end-to-end workflow.
 
 ## MCP boundary

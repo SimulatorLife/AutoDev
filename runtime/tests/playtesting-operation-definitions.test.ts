@@ -35,6 +35,7 @@ import {
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
+import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { visualBatchRecord, visualEpisodeRecord } from "./support/playtesting-visual-records.ts";
@@ -48,7 +49,7 @@ const REAL_TEMPORARY_DIRECTORY = realpathSync(tmpdir());
 
 function assertPlaytestingCapabilitiesOpenApiSchema(apiPaths: Record<string, Record<string, unknown>>): void {
     const capabilitiesOpenApi = JSON.stringify(apiPaths["/playtesting/capabilities"]);
-    for (const field of ["capabilityRevision", "operatorActionsAvailable", "modeReadiness", "targetStore", "eligibility", "policies"]) {
+    for (const field of ["capabilityRevision", "operatorActionsAvailable", "grantStore", "grant", "readiness", "launchSources"]) {
         assert.ok(capabilitiesOpenApi.includes(JSON.stringify(field)), "playtest.capabilities OpenAPI includes " + field);
     }
 }
@@ -89,16 +90,16 @@ function assertPlaytestingActiveRunsOpenApiSchema(
 
 function assertReadEpisodeOpenApiSchema(apiPaths: Record<string, Record<string, unknown>>): void {
     const readEpisodeOpenApi = JSON.stringify(apiPaths["/playtesting/readEpisode"]);
-    for (const field of ["record", "latestDiscoveryReview", "visualAssignment"]) {
+    for (const field of ["record", "latestDiscoveryReview", "launch"]) {
         assert.ok(readEpisodeOpenApi.includes(JSON.stringify(field)), "playtest.readEpisode OpenAPI includes " + field);
     }
 
     const latestDiscoveryReviewSchemaStart = readEpisodeOpenApi.indexOf(JSON.stringify("latestDiscoveryReview"));
-    const visualAssignmentSchemaStart = readEpisodeOpenApi.indexOf(JSON.stringify("visualAssignment"));
+    const launchSchemaStart = readEpisodeOpenApi.indexOf(JSON.stringify("launch"));
     assert.notEqual(latestDiscoveryReviewSchemaStart, -1);
-    assert.ok(visualAssignmentSchemaStart > latestDiscoveryReviewSchemaStart);
+    assert.ok(launchSchemaStart > latestDiscoveryReviewSchemaStart);
 
-    const latestDiscoveryReviewSchema = readEpisodeOpenApi.slice(latestDiscoveryReviewSchemaStart, visualAssignmentSchemaStart);
+    const latestDiscoveryReviewSchema = readEpisodeOpenApi.slice(latestDiscoveryReviewSchemaStart, launchSchemaStart);
     for (const field of ["analysisKind", "evidencePacket", "hypothesisId", "experiments", "evidenceRefs"]) {
         assert.ok(latestDiscoveryReviewSchema.includes(JSON.stringify(field)), "latestDiscoveryReview OpenAPI schema includes " + field);
     }
@@ -443,12 +444,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             recordAuthority("cancel", session, workspaceId);
             return { batchId, cancellationRequested: true };
         },
-        getCapabilities: async (_session: PlaytestMcpSession, workspaceId: string) => ({
-            workspaceId,
-            workspaceEnabled: true,
-            workspaceCatalog: "valid" as const,
-            runPreflight: "required-at-start" as const
-        })
+        getCapabilities: async (_session: PlaytestMcpSession, workspaceId: string) => readyPlaytestingCapabilities(workspaceId)
     } as unknown as PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch>;
     const readinessCalls = { startIfIdle: 0, retry: 0 };
     const playtestingOptions = {
@@ -469,12 +465,6 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             retry: () => {
                 readinessCalls.retry += 1;
             }
-        },
-        capabilityActor: { actor: TRUSTED_ACTOR, role: "operator" as const },
-        capabilityVisualTargetRepository: { list: () => [] },
-        visualReadinessProbes: {
-            visualDriverAvailable: () => true,
-            smartDirectPolicyAvailable: async () => true
         },
         artifactStoreForWorkspace: (workspaceId: string) => {
             assert.equal(workspaceId, WORKSPACE_ID);
@@ -610,7 +600,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     assert.equal(capabilitiesHttpResult.data.operatorActionsAvailable, true);
     assert.deepEqual(await cliPlaytestingOperationOutput("capabilities"), capabilitiesHttpResult.data);
     assert.match(String(capabilitiesHttpResult.data.capabilityRevision), /^[a-f\d]{64}$/u);
-    assert.deepEqual(Object.keys(capabilitiesHttpResult.data.modeReadiness as Record<string, unknown>), ["autonomous-visual"]);
+    assert.deepEqual(Object.keys(capabilitiesHttpResult.data.launchSources as Record<string, unknown>), ["commit", "working-tree", "url"]);
     const capabilitiesMcpResult = await registeredTools["playtest.capabilities"]!.handler({ workspaceId: WORKSPACE_ID });
     assert.deepEqual(JSON.parse(capabilitiesMcpResult.content[0]!.text), capabilitiesHttpResult.data);
 
@@ -1116,12 +1106,11 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             assert.equal(detail.workspaceId, WORKSPACE_ID);
             assert.ok(Object.hasOwn(detail, "record"));
             assert.ok(Object.hasOwn(detail, "latestDiscoveryReview"));
-            assert.ok(Object.hasOwn(detail, "visualAssignment"));
-            assert.deepEqual(detail.visualAssignment, {
-                targetId: "fixture-target",
-                targetApprovalId: "fixture-approval",
-                targetRevision: 1,
-                targetOrigin: "http://127.0.0.1:5173",
+            assert.ok(Object.hasOwn(detail, "launch"));
+            assert.deepEqual(detail.launch, {
+                source: { kind: "url", origin: "http://127.0.0.1:5173" },
+                grant: { grantId: "fixture-grant", revision: 1 },
+                persona: "first-time-player",
                 areasOfFocus: "Inspect race setup choices."
             });
         }
@@ -1314,17 +1303,17 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         try {
             batches.delete(DISCOVERY_BATCH_ID);
             const unavailable = await gatewayOperationResult(visualReadOperation, 503);
-            assert.match(unavailable.body, /autodev_control_playtesting_visual_assignment_unavailable/u);
+            assert.match(unavailable.body, /autodev_control_playtesting_episode_launch_unavailable/u);
             const unavailableMcp = await registeredTools[visualReadOperation.mcpName]!.handler(visualReadOperation.input);
             assert.equal(unavailableMcp.isError, true);
-            assert.match(unavailableMcp.content[0]?.text ?? "", /autodev_control_playtesting_visual_assignment_unavailable/u);
+            assert.match(unavailableMcp.content[0]?.text ?? "", /autodev_control_playtesting_episode_launch_unavailable/u);
 
             batches.set(DISCOVERY_BATCH_ID, {
                 ...originalVisualBatch,
                 workspaceId: "other/game"
             } as PlaytestBatch);
             const mismatch = await gatewayOperationResult(visualReadOperation, 500);
-            assert.match(mismatch.body, /autodev_control_playtesting_visual_assignment_mismatch/u);
+            assert.match(mismatch.body, /autodev_control_playtesting_episode_launch_mismatch/u);
 
             sessionState.current = { ...originalSession, role: "playtester" };
             const crossWorkspaceOperation = {

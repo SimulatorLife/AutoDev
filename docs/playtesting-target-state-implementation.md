@@ -20,25 +20,25 @@ These current owners carry over, adapted where noted:
 
 Phase A (2026-12-20) deleted everything that only served the game-declared execution paths. Runtime, Core, Data, the Console and the RuleSync roles describe one execution mode, `autonomous-visual`, and one analyst output, the unscored discovery review.
 
-| Area                                                             | Status                                         | What is left                                                                                                                                                                                                                                                                                         |
-| ---------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace game config                                            | Done                                           | Nothing. No workspace file is read for Playtesting.                                                                                                                                                                                                                                                  |
-| Game protocol and container sandbox                              | Done                                           | Nothing. Z1 builds the game-session sandbox from the target, not from earlier code.                                                                                                                                                                                                                  |
-| Game-specific command line                                       | Done                                           | Nothing. Game launch discovery and execution belong to the Runtime Playtesting tools.                                                                                                                                                                                                                |
-| Game-declared scenarios, seeds and branching                     | Done                                           | `core/src/playtesting/cadence.ts` still keys triggers by `benchmarkId` and has no caller; Z4 re-keys it with comparisons.                                                                                                                                                                            |
-| Scored review path                                               | Done                                           | Z4 adds the [observational measures](playtesting-measurement-contract.md#2-observational-measures).                                                                                                                                                                                                  |
-| Comparisons, benchmarks, experiments and cross-session synthesis | Done                                           | Z4 rebuilds comparisons on matched launch conditions ([measurement §4](playtesting-measurement-contract.md#4-build-comparisons)); see below.                                                                                                                                                         |
-| Runtime decision policies                                        | Partly done                                    | `smart-direct-policy.ts`, `codex-decision.ts` and `policy-workspace.ts` still choose the action for each step. Z3 deletes them; the playtester agent plays.                                                                                                                                          |
-| Launch modes                                                     | Partly done                                    | One mode remains. Z0 replaces the launch request with workspace, launch source, persona, focus and budgets, and removes the mode field.                                                                                                                                                              |
-| Approvals                                                        | Partly done                                    | The `list-`/`approve-`/`revoke-workspace-visual-playtest-target` operations, `core/src/workspaces/visual-playtesting-contract.ts` and the Workspace detail target manager. Z0 replaces them with one Workspaces Playtesting grant ([target §5](playtesting-target-state.md#5-approval-and-budgets)). |
-| Fixtures                                                         | Done                                           | Keep Playtesting fixtures as plain games without AutoDev-specific declarations.                                                                                                                                                                                                                      |
-| Persisted rows                                                   | Done in source; not yet run on a live database | `PlaytestRepository.ensureSchema` retires unreadable rows and promotes stored visual rows on the first Runtime start with this release.                                                                                                                                                              |
+| Area                                                             | Status                                         | What is left                                                                                                                                                |
+| ---------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace game config                                            | Done                                           | Nothing. No workspace file is read for Playtesting.                                                                                                         |
+| Game protocol and container sandbox                              | Done                                           | Nothing. Z1 builds the game-session sandbox from the target, not from earlier code.                                                                         |
+| Game-specific command line                                       | Done                                           | Nothing. Game launch discovery and execution belong to the Runtime Playtesting tools.                                                                       |
+| Game-declared scenarios, seeds and branching                     | Done                                           | `core/src/playtesting/cadence.ts` still keys triggers by `benchmarkId` and has no caller; Z4 re-keys it with comparisons.                                   |
+| Scored review path                                               | Done                                           | Z4 adds the [observational measures](playtesting-measurement-contract.md#2-observational-measures).                                                         |
+| Comparisons, benchmarks, experiments and cross-session synthesis | Done                                           | Z4 rebuilds comparisons on matched launch conditions ([measurement §4](playtesting-measurement-contract.md#4-build-comparisons)); see below.                |
+| Runtime decision policies                                        | Partly done                                    | `smart-direct-policy.ts`, `codex-decision.ts` and `policy-workspace.ts` still choose the action for each step. Z3 deletes them; the playtester agent plays. |
+| Launch modes                                                     | Done                                           | Nothing. A launch names a workspace, launch source, persona, focus and limits.                                                                              |
+| Approvals                                                        | Done                                           | Nothing. Workspaces holds one Playtesting grant per workspace. Approvals stored by earlier releases are neither read nor deleted, and none becomes a grant. |
+| Fixtures                                                         | Done                                           | Keep Playtesting fixtures as plain games without AutoDev-specific declarations.                                                                             |
+| Persisted rows                                                   | Done in source; not yet run on a live database | `PlaytestRepository.ensureSchema` retires unreadable rows and promotes stored visual rows on the first Runtime start with this release.                     |
 
-**Persisted rows.** `PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS` names the exact retired schemas it deletes, so a current row, a visual row awaiting promotion and a row written by a later release are never matched. Visual batches and episodes and every human-study row are promoted to the current contract. A stored visual or human row that cannot be promoted stops the migration with its table and key in the error, and is kept.
+**Persisted rows.** `PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS` names the exact retired schemas it deletes, so a current row, a visual row awaiting promotion and a row written by a later release are never matched. Visual batches and episodes and every human-study row are promoted to the current contract. A promoted episode is a URL launch from its recorded origin; its grant, persona and stuck policy are null, because none was recorded, and its earlier target and approval identifiers are not carried over. A stored visual or human row that cannot be promoted stops the migration with its table and key in the error, and is kept.
 
 **What Z4 rebuilds for [measurement §4](playtesting-measurement-contract.md#4-build-comparisons).** Core contracts for a benchmark (frozen launch conditions, persona mix, budgets and primary measures), a comparison and an experiment; compatibility checks between two builds' launch receipts; pairing and persona-mix standardisation; the comparison run over the statistics worker, whose interval methods remain; storage, list and decision operations; packet preparation, claims and measure aggregation across sessions; finding creation from a reproduced episode; and a Console comparison view.
 
-Workspaces that still carry a `playtest` section (RacingGame's section, its manifest scripts and adapter entry module) are inert once AutoDev stops reading them; removing them is that repository owner's change, not part of AutoDev's.
+A game's `autodev.jsonc` may still carry a `playtest` section (RacingGame's does, with manifest scripts and an adapter entry module). The strict `autodev.jsonc` parser rejects unknown sections, so AutoDev cannot read that workspace's file until its owner removes the section. That removal is the repository's change, not part of AutoDev's.
 
 ## Gap: build
 
@@ -51,18 +51,41 @@ Workspaces that still carry a `playtest` section (RacingGame's section, its mani
 | **Z4 Evidence, reproduction and Console** | Launch receipt in Watch and session detail; Play dialog without a policy field; reproduction episodes replaying admitted inputs; observational measures; comparisons rebuilt on matched launch conditions.                                                                                                                                    | Console E2E for Play → Watch → debrief → analyst hypotheses → reproduction → finding → issue draft.                                                              |
 | **Z5 Live qualification**                 | A real workspace game playtested with nothing added to its repository, through XACPX/ACP and the shared MCP gateway.                                                                                                                                                                                                                          | Source-confirmed episodes, analyst review and a reproduced finding on a real game.                                                                               |
 
-The remaining remove-table rows land with the gate that replaces them (Z0 for approvals and the launch request; Z3 for the Runtime decision policy), so no gate leaves two paths behind.
+The remaining remove-table row lands with the gate that replaces it (Z3 for the Runtime decision policy), so no gate leaves two paths behind.
+
+## Z0 evidence
+
+A launch request (`autodev-playtest-launch-v2`) carries workspace, request ID, capability revision, launch source, persona, focus and limits, and nothing else. The grant is `autodev-workspace-playtesting-grant-v1`; the operations are `list-`, `approve-` and `revoke-workspace-playtesting-grant`.
+
+- **Only an operator acts.** Runtime takes the actor from the authenticated request. The approve and revoke operations are not exposed over MCP, and a URL launch is refused for an agent session, an MCP caller and the scoped Playtesting service credential, whatever role they state.
+- **The grant is checked at every step.** It is read when a launch is admitted, before each episode, every second while an episode runs, and directly before each input. A missing, revoked, replaced or unreadable grant stops the run and refuses the input. An input already being delivered when the grant is revoked can still land, for at most one second.
+- **A URL launch stays on its origin.** The browser reaches the network only through a Runtime proxy that forwards the launch origin and refuses every other host, port and redirect hop.
+- **`commit` and `working-tree` are refused** as `launch-sandbox-unavailable` until Z1.
+- **Personas are recorded**, on the manifest and the episode. `readme-informed-player` is refused for a URL, which has no README snapshot.
+
+What the grant records and nothing enforces yet:
+
+| Term                                                 | Enforced by |
+| ---------------------------------------------------- | ----------- |
+| Launch attempts per episode; package registry access | Z1          |
+| Tool calls per episode                               | Z2          |
+| Model cost per episode                               | Z3          |
+| Issue reporting mode                                 | Z4          |
+
+Episode count, wall time, inputs and evidence bytes per episode are enforced now. Core names the unenforced limits in `WORKSPACE_PLAYTESTING_UNENFORCED_LIMITS`, and the Console marks them. A gate that starts enforcing one removes it from that list.
+
+Not yet evidenced: the row promotion has not run on a live database, and no launch has been made against a real game or the installed Runtime.
 
 ## Acceptance ledger
 
-| Gate                                  | Status | Evidence |
-| ------------------------------------- | ------ | -------- |
-| Z0 Contracts                          | Open   | —        |
-| Z1 Game-session sandbox               | Open   | —        |
-| Z2 Game-session tools                 | Open   | —        |
-| Z3 Agent-driven episodes              | Open   | —        |
-| Z4 Evidence, reproduction and Console | Open   | —        |
-| Z5 Live qualification                 | Open   | —        |
+| Gate                                  | Status                                                   | Evidence                                                                                                                                             |
+| ------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Z0 Contracts                          | Done in source; promotion not yet run on a live database | [Z0 evidence](#z0-evidence): Core, Data, Runtime and Console tests and the `workspaces-playtesting-grant` and `playtesting-usability` browser specs. |
+| Z1 Game-session sandbox               | Open                                                     | —                                                                                                                                                    |
+| Z2 Game-session tools                 | Open                                                     | —                                                                                                                                                    |
+| Z3 Agent-driven episodes              | Open                                                     | —                                                                                                                                                    |
+| Z4 Evidence, reproduction and Console | Open                                                     | —                                                                                                                                                    |
+| Z5 Live qualification                 | Open                                                     | —                                                                                                                                                    |
 
 Update a row only with links to real, not fixture-only, evidence where the gate requires it.
 

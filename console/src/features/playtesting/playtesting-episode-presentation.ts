@@ -1,16 +1,23 @@
-import type { PlaytestEpisode, PlaytestExecutionProvenance, PlaytestGameOutcomeKind } from "@simulatorlife/autodev-core";
+import type { PlaytestEpisode, PlaytestGameOutcomeKind } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
-import { buildLabel, executionModeLabel, executionStateLabel, executionStateTone, gameOutcomeBadgeLabel, policyLabel } from "./playtesting-labels.ts";
+import {
+    buildLabel,
+    executionModeLabel,
+    executionStateLabel,
+    executionStateTone,
+    gameOutcomeBadgeLabel,
+    launchSourceLabel,
+    policyLabel
+} from "./playtesting-labels.ts";
 
 const LOOP_GUARD_STOP_REASON = "loop-guard" as const;
 
-export function executionSourceSummary(provenance: PlaytestExecutionProvenance): string {
-    const { source } = provenance;
+export function executionSourceSummary(episode: Pick<PlaytestEpisode, "executionProvenance" | "launchSource">): string {
+    const { source } = episode.executionProvenance;
     const repository = source.repository ? ` · ${source.repository}` : "";
-    const target = source.targetOrigin ? ` · ${source.targetOrigin}` : "";
-    return `${source.kind}${repository}${target} · ${buildLabel(source)}`;
+    return `${launchSourceLabel(episode.launchSource)}${repository} · ${buildLabel(source)}`;
 }
 
 /**
@@ -58,13 +65,13 @@ The fields here are the ones that tell one session from another: the
 execution mode, the decision backend, how much of the episode ran, the
 and the build the session actually ran against.
 */
-export function sessionMetaLine(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance" | "stepCount">): string {
+export function sessionMetaLine(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance" | "launchSource" | "stepCount">): string {
     const steps = `${String(episode.stepCount)} ${episode.stepCount === 1 ? "step" : "steps"}`;
     return [
         executionModeLabel(episode.executionProvenance.mode),
         policyLabel(episode.identity.policyId),
         steps,
-        executionSourceSummary(episode.executionProvenance)
+        executionSourceSummary(episode)
     ].join(" · ");
 }
 

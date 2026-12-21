@@ -7,12 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
-    playtestVisualProgressPolicy,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "@simulatorlife/autodev-core";
+import { PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY, type PlaytestVisualScope } from "@simulatorlife/autodev-core";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { SmartDirectVisualPolicy } from "../src/playtesting/smart-direct-policy.ts";
@@ -24,35 +19,13 @@ import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 const WORKSPACE_ID = "fixture/visual-game";
 const EPISODE_ID = "visual-smart-episode";
 
-function approval(origin: string): WorkspaceVisualPlaytestTargetApproval {
+function visualScope(origin: string): PlaytestVisualScope {
     return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
         workspaceId: WORKSPACE_ID,
-        targetId: "visual-target-1",
-        revision: 1,
-        approvalId: "visual-approval-1",
-        name: "Visual loop fixture",
-        entryUrl: origin + "/",
-        allowedOrigins: [origin],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 2,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 2,
-            smartTokensPerEpisode: 2000,
-            screenshotCountPerEpisode: 2,
-            artifactBytesPerEpisode: 16 * 1024 * 1024
-        },
-        approvedAt: "2026-10-17T12:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
+        origin,
+        inputKinds: ["keyboard", "pointer"],
+        wallTimeMs: 60_000,
+        artifactBytes: 16 * 1024 * 1024
     };
 }
 
@@ -68,7 +41,7 @@ test("[host] a Smart-direct response drives one admitted action through the isol
     const address = game.address();
     assert.ok(address && typeof address !== "string");
     const origin = `http://127.0.0.1:${address.port}`;
-    const target = approval(origin);
+    const scope = visualScope(origin);
     const artifactRoot = mkdtempSync(path.join(tmpdir(), "smart-direct-visual-loop-"));
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -79,7 +52,9 @@ test("[host] a Smart-direct response drives one admitted action through the isol
     let driver: PlaytestVisualBrowserDriver | null = null;
     try {
         driver = await PlaytestVisualBrowserDriver.open({
-            target,
+            scope,
+            entryUrl: origin + "/",
+            isGrantLive: () => true,
             episodeId: EPISODE_ID,
             artifacts,
             viewport: { width: 640, height: 480, deviceScaleFactor: 1 },
@@ -97,37 +72,43 @@ test("[host] a Smart-direct response drives one admitted action through the isol
         routingPolicy.setDiscoveredProviderModels("codex", [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }], {
             status: "observed"
         });
-        const policy = new SmartDirectVisualPolicy(target, {
-            routingPolicy,
-            model: "gpt-6-sol",
-            // The decision turn runs in a private, source-empty directory.
-            workspacePath: policyWorkspace,
-            runDecision: async (request) => {
-                policyRequests.push(request.prompt);
-                const visibleState = JSON.parse(request.prompt) as {
-                    readonly controls: readonly { readonly controlId: string }[];
-                };
-                const startControl = visibleState.controls.find((control) => control.controlId);
-                return {
-                    usage: { inputTokens: 300, outputTokens: 40 },
-                    text: JSON.stringify({
-                        decision: "act",
-                        intention: "Start a race to inspect the game screen.",
-                        prediction: "The title button will change to the active race screen.",
-                        reasonCode: "begin-play",
-                        action: {
-                            kind: "activate-control",
-                            controlId: startControl?.controlId
-                        },
-                        stopReason: null,
-                        focusReport: null
-                    })
-                };
+        const policy = new SmartDirectVisualPolicy(
+            scope,
+            { requestsPerEpisode: 2, tokensPerEpisode: 2000, screenshotsPerEpisode: 2 },
+            {
+                routingPolicy,
+                model: "gpt-6-sol",
+                // The decision turn runs in a private, source-empty directory.
+                workspacePath: policyWorkspace,
+                runDecision: async (request) => {
+                    policyRequests.push(request.prompt);
+                    const visibleState = JSON.parse(request.prompt) as {
+                        readonly controls: readonly { readonly controlId: string }[];
+                    };
+                    const startControl = visibleState.controls.find((control) => control.controlId);
+                    return {
+                        usage: { inputTokens: 300, outputTokens: 40 },
+                        text: JSON.stringify({
+                            decision: "act",
+                            intention: "Start a race to inspect the game screen.",
+                            prediction: "The title button will change to the active race screen.",
+                            reasonCode: "begin-play",
+                            action: {
+                                kind: "activate-control",
+                                controlId: startControl?.controlId
+                            },
+                            stopReason: null,
+                            focusReport: null
+                        })
+                    };
+                }
             }
-        });
+        );
         const frameBytes = artifacts.readArtifact(first.observation.frame).bytes;
         const decision = await policy.decide({
-            target,
+            scope,
+            persona: "first-time-player",
+            signal: new AbortController().signal,
             observation: first.observation,
             frameBytes,
             areasOfFocus: "Inspect the first game screen.",
@@ -136,12 +117,11 @@ test("[host] a Smart-direct response drives one admitted action through the isol
             candidates: buildVisualCandidates(first.observation),
             progress: {
                 version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
-                stuckPolicyVersion: PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
                 advanced: true,
                 loading: false,
                 unchangedSteps: 0,
                 unchangedMs: 0,
-                policy: playtestVisualProgressPolicy(target)
+                policy: PLAYTESTS_VISUAL_STUCK_POLICY
             }
         });
         assert.equal(decision.status, "act");

@@ -50,6 +50,7 @@ import {
 import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
 import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
 import { PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
+import { WORKSPACE_PLAYTESTING_GRANT_SCHEMA } from "../src/workspaces/playtesting-grant-contract.ts";
 
 test("playtesting preflight contracts validate readiness and visual mode capabilities", () => {
     assert.equal(
@@ -72,14 +73,9 @@ test("playtesting preflight contracts validate readiness and visual mode capabil
         controlApiPlaytestingCapabilitiesPreflightSchema.safeParse({
             schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
             workspaceId: "owner/repo",
-            modeReadiness: {
-                "autonomous-visual": {
-                    status: "check-required",
-                    reasons: [],
-                    targetStore: "available",
-                    targets: [{ target: {}, eligibility: "supported", reasons: [] }]
-                }
-            }
+            grantStore: "available",
+            readiness: { status: "check-required", reasons: [] },
+            launchSources: {}
         }).success,
         true
     );
@@ -194,34 +190,63 @@ test("playtesting run control contracts validate launch, lookup, status, active 
 });
 
 test("playtesting capabilities, analysis, review, page, episode detail, and human-study contracts enforce invariants", () => {
-    assert.equal(
-        controlApiPlaytestingCapabilitiesResponseSchema.safeParse({
-            schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-            workspaceId: "owner/game",
-            capabilityRevision: "a".repeat(64),
-            workspaceCatalog: "valid",
-            workspaceEnabled: true,
-            operatorActionsAvailable: true,
-            modeReadiness: {
-                "autonomous-visual": {
-                    status: "unavailable",
-                    reasons: [
-                        {
-                            code: "driver-unavailable",
-                            label: "Driver unavailable",
-                            message: "No driver running.",
-                            severity: "unavailable"
-                        }
-                    ],
-                    targetStore: "unavailable",
-                    targets: [],
-                    policies: [{ policyId: "smart-direct", status: "ready", reasons: [] }]
-                }
-            },
-            runPreflight: "required-at-start"
-        }).success,
-        true
-    );
+    const unavailable = {
+        status: "unavailable",
+        reasons: [{ code: "driver-unavailable", label: "Driver unavailable", message: "No driver running.", severity: "unavailable" }]
+    };
+    const ready = { status: "ready", reasons: [] };
+    const grant = {
+        schema: WORKSPACE_PLAYTESTING_GRANT_SCHEMA,
+        workspaceId: "owner/game",
+        revision: 1,
+        grantId: "grant-1",
+        limits: {
+            episodeCount: 1,
+            wallTimeMs: 60_000,
+            inputsPerEpisode: 10,
+            toolCallsPerEpisode: 10,
+            modelCostUsdCentsPerEpisode: 10,
+            artifactBytesPerEpisode: 1024,
+            launchAttemptsPerEpisode: 1
+        },
+        inputKinds: ["keyboard"],
+        allowRegistryInstall: false,
+        allowRunningUrl: true,
+        evidenceRetentionDays: 14,
+        issueReporting: "off",
+        approvedAt: "2026-10-16T12:00:00.000Z",
+        approvedBy: "operator-1",
+        revokedAt: null,
+        revokedBy: null,
+        revocationReason: null
+    };
+    const capabilities = {
+        schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
+        workspaceId: "owner/game",
+        capabilityRevision: "a".repeat(64),
+        workspaceCatalog: "valid",
+        workspaceEnabled: true,
+        operatorActionsAvailable: true,
+        grantStore: "available",
+        grant,
+        readiness: ready,
+        launchSources: { commit: unavailable, "working-tree": unavailable, url: ready },
+        runPreflight: "required-at-start"
+    };
+    const isCapabilities = (value: unknown) => controlApiPlaytestingCapabilitiesResponseSchema.safeParse(value).success;
+    assert.equal(isCapabilities(capabilities), true);
+    assert.equal(isCapabilities({ ...capabilities, grantStore: "unavailable", grant: null }), true);
+    for (const invalid of [
+        { ...capabilities, grantStore: "unavailable" },
+        { ...capabilities, grant: { ...grant, workspaceId: "owner/other" } },
+        {
+            ...capabilities,
+            grant: { ...grant, revokedAt: "2026-10-16T13:00:00.000Z", revokedBy: "operator-1", revocationReason: "Withdrawn." }
+        },
+        { ...capabilities, launchSources: { url: ready } }
+    ]) {
+        assert.equal(isCapabilities(invalid), false, JSON.stringify(invalid));
+    }
 
     assert.equal(
         controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse({
@@ -418,14 +443,17 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
                 revisionConfidence: "not-applicable",
                 checkoutState: "not-applicable",
                 artifactFingerprint: null,
-                targetId: "target-1",
-                targetOrigin: "http://localhost:5173",
                 runtimeTarget: "browser-1"
             },
             observationSource: "browser-ui",
             actionSource: "browser-input",
             provenanceRevision: 2
         },
+        launchSource: { kind: "url", origin: "http://localhost:5173" },
+        grant: { grantId: "grant-1", revision: 1 },
+        persona: "first-time-player",
+        launchReceipt: null,
+        stuckPolicy: null,
         playerDebrief: {
             schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
             status: "not-applicable",
@@ -495,7 +523,13 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         false
     );
 
-    assert.equal(
+    const launch = {
+        source: { kind: "url", origin: "http://localhost:5173" },
+        grant: { grantId: "grant-1", revision: 1 },
+        persona: "first-time-player",
+        areasOfFocus: null
+    };
+    const isDetail = (value: unknown) =>
         controlApiPlaytestingEpisodeDetailResponseSchema.safeParse({
             schema: CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
             workspaceId: "owner/game",
@@ -503,16 +537,12 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             readOnly: true,
             record: episodeRecord,
             latestDiscoveryReview: null,
-            visualAssignment: {
-                targetId: "target-1",
-                targetApprovalId: "approval-1",
-                targetRevision: 1,
-                targetOrigin: "http://localhost:5173",
-                areasOfFocus: null
-            }
-        }).success,
-        true
-    );
+            launch: value
+        }).success;
+    assert.equal(isDetail(launch), true);
+    assert.equal(isDetail({ ...launch, persona: "exploratory-stress-tester" }), false);
+    assert.equal(isDetail({ ...launch, grant: { grantId: "grant-1", revision: 2 } }), false);
+    assert.equal(isDetail({ ...launch, source: { kind: "url", origin: "http://localhost:5174" } }), false);
 });
 
 type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;

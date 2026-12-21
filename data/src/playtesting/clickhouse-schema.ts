@@ -207,16 +207,22 @@ export const PLAYTEST_LAUNCH_INTENT_SCHEMA_MIGRATIONS: readonly string[] = [
 const VISUAL_EXECUTION_MODE = PLAYTEST_EXECUTION_MODES[0];
 
 /**
-The retired artifact schemas that autonomous-visual runs were stored under.
-The repository promotes these rows; the statements below never delete one.
+Schemas that held autonomous-visual runs beside runs no product path can read.
 */
-export const PLAYTEST_PROMOTABLE_BATCH_SCHEMAS = ["autodev-playtest-batch-v4"] as const;
-export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [
+const MIXED_MODE_BATCH_SCHEMAS = ["autodev-playtest-batch-v4"] as const;
+const MIXED_MODE_EPISODE_SCHEMAS = [
     "autodev-playtest-episode-v5",
     "autodev-playtest-episode-v6",
     "autodev-playtest-episode-v7",
     "autodev-playtest-episode-v8"
 ] as const;
+
+/**
+The retired artifact schemas that autonomous-visual runs were stored under.
+The repository promotes these rows; the statements below never delete one.
+*/
+export const PLAYTEST_PROMOTABLE_BATCH_SCHEMAS = [...MIXED_MODE_BATCH_SCHEMAS, "autodev-playtest-batch-v5"] as const;
+export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [...MIXED_MODE_EPISODE_SCHEMAS, "autodev-playtest-episode-v9"] as const;
 
 function sqlStrings(values: readonly string[]): string {
     return `(${values.map((value) => `'${value}'`).join(", ")})`;
@@ -249,10 +255,10 @@ export const PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS: readonly string[] = 
     "DROP TABLE IF EXISTS playtest_benchmarks",
     "DROP TABLE IF EXISTS playtest_experiments",
     `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE ${storedSchemaIn(schemaVersions("batch", [1, 2, 3]))}`,
-    `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE ${storedSchemaIn(PLAYTEST_PROMOTABLE_BATCH_SCHEMAS)} ` +
+    `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE ${storedSchemaIn(MIXED_MODE_BATCH_SCHEMAS)} ` +
         `AND JSONExtractString(payload_json, 'executionMode') != '${VISUAL_EXECUTION_MODE}'`,
     `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${storedSchemaIn(schemaVersions("episode", [1, 2, 3, 4]))}`,
-    `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${storedSchemaIn(PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS)} ` +
+    `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${storedSchemaIn(MIXED_MODE_EPISODE_SCHEMAS)} ` +
         `AND JSONExtractString(payload_json, 'executionProvenance', 'mode') != '${VISUAL_EXECUTION_MODE}'`,
     `DELETE FROM ${PLAYTEST_REVIEWS_TABLE} WHERE ${storedSchemaIn(schemaVersions("session-review", [1, 2, 3, 4, 5, 6]))}`,
     `DELETE FROM ${PLAYTEST_FINDINGS_TABLE} WHERE JSONExtractString(payload_json, 'identity', 'identitySchema') IN ` +

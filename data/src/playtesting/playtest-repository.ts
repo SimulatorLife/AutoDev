@@ -300,7 +300,7 @@ export class PlaytestRepository {
     }
 
     /**
-  Promote the rows stored before the autonomous-visual cut-over before
+  Promote the rows stored under a retired schema before
   Runtime exposes reads. The first pass checks every stale row; only then
   are the promoted rows appended and the stale ones deleted, so a refused
   row leaves the table unchanged. Promoted rows never match the predicate,

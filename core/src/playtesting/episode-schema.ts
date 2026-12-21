@@ -25,7 +25,8 @@ import {
     PLAYTEST_EXECUTION_SOURCE_KINDS,
     type PlaytestExecutionProvenance
 } from "./execution-provenance.ts";
-import { PLAYTEST_EXECUTION_MODES } from "./launch-request.ts";
+import { PLAYTEST_EXECUTION_MODES, PLAYTEST_PERSONAS } from "./launch-request.ts";
+import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import {
     PLAYTEST_PLAYER_CHECKPOINT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_ABSENT_REASONS,
@@ -145,9 +146,7 @@ export const playtestExecutionProvenanceSchema: z.ZodType<PlaytestExecutionProve
                 revision: z.string().nullable(),
                 revisionConfidence: z.enum(PLAYTEST_EXECUTION_REVISION_CONFIDENCE),
                 checkoutState: z.enum(PLAYTEST_EXECUTION_CHECKOUT_STATES),
-                artifactFingerprint: z.string().nullable(),
-                targetId: z.string().nullable(),
-                targetOrigin: z.string().nullable()
+                artifactFingerprint: z.string().nullable()
             })
             .readonly(),
         observationSource: z.enum(PLAYTEST_EXECUTION_OBSERVATION_SOURCES),
@@ -214,6 +213,18 @@ const playtestEpisodeShapeSchema = z
         batchId: nonEmptyStringSchema,
         assignmentId: nonEmptyStringSchema,
         executionProvenance: playtestExecutionProvenanceSchema,
+        launchSource: playtestRecordedLaunchSourceSchema,
+        grant: playtestGrantReferenceSchema.nullable(),
+        persona: z.enum(PLAYTEST_PERSONAS).nullable(),
+        launchReceipt: z.null(),
+        stuckPolicy: z
+            .strictObject({
+                version: nonEmptyStringSchema,
+                maxUnchangedDecisions: z.number().int().positive(),
+                maxUnchangedMs: z.number().int().positive()
+            })
+            .readonly()
+            .nullable(),
         playerDebrief: playtestPlayerDebriefSchema,
         identity: playtestEpisodeIdentitySchema,
         strategy: z.string(),

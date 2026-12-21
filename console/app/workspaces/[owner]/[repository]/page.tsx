@@ -14,8 +14,8 @@ import { editorBaseRevisionFromQuery } from "../../../../src/lib/server/canonica
 import {
     controlApiFailureCode,
     fetchWorkspaceCodeGraphStatus,
-    fetchWorkspaces,
-    fetchWorkspaceVisualPlaytestTargets
+    fetchWorkspacePlaytestingGrant,
+    fetchWorkspaces
 } from "../../../../src/lib/server/control-api.ts";
 import { readRuntimeLiveProjection } from "../../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
@@ -59,9 +59,9 @@ export default async function WorkspaceDetailPage({
     // aggregation that answers a question about one cell rather than about the
     // page, and it is the most expensive read the Console makes; the browser
     // reads it and the cell fills in when it answers.
-    const [workspacesResult, visualTargetsResult, liveProjectionResult] = await Promise.all([
+    const [workspacesResult, grantResult, liveProjectionResult] = await Promise.all([
         fetchWorkspaces(config),
-        fetchWorkspaceVisualPlaytestTargets(id, config),
+        fetchWorkspacePlaytestingGrant(id, config),
         readRuntimeLiveProjection(config)
     ]);
 
@@ -103,13 +103,13 @@ export default async function WorkspaceDetailPage({
     const detailView = React.createElement(WorkspaceDetailView, {
         workspace,
         codeGraphSection,
-        visualTargets: visualTargetsResult.kind === "ok" ? visualTargetsResult.data.targets : null,
-        visualTargetsUnavailable:
-            visualTargetsResult.kind === "ok"
+        playtestingGrant: grantResult.kind === "ok" ? grantResult.data.grant : null,
+        playtestingGrantUnavailable:
+            grantResult.kind === "ok"
                 ? undefined
                 : {
-                      code: controlApiFailureCode(visualTargetsResult),
-                      message: visualTargetsResult.message
+                      code: controlApiFailureCode(grantResult),
+                      message: grantResult.message
                   },
         controlFailed: isControlFailure(query.control),
         refusal: readControlRefusal(query.refusal),

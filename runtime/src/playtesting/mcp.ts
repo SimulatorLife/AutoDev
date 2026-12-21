@@ -32,6 +32,7 @@ import {
     type PlaytestDiscoveryReviewDraft,
     type PlaytestDiscoverySessionReview,
     type PlaytestEvidenceLocator,
+    playtestLaunchRequestSchema,
     PLAYTESTS_BATCH_STATES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
@@ -56,14 +57,12 @@ import {
 import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
-import { type PlaytestingCapabilitiesActor, type PlaytestingCapabilitiesOptions, projectPlaytestingCapabilities } from "./capabilities.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import {
     type PlaytestingHumanStudyOperationOptions,
     type PlaytestingHumanStudyRepository,
     registerPlaytestingHumanStudyOperations
 } from "./human-study-operations.ts";
-import { playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import {
     PLAYTEST_EVIDENCE_STATUSES,
     playtestActiveRunsOutputSchema,
@@ -82,6 +81,7 @@ import {
     assertPlaytestToolRole,
     authorizeWorkspace,
     LAUNCH_INTENT_REQUEST_ID_PATTERN,
+    PLAYTEST_LAUNCH_REFUSAL_STATUSES,
     PLAYTEST_OWNER_ROLES,
     PLAYTEST_REPLAY_SEGMENT_KIND,
     type PlaytestAnalystPacketReference,
@@ -159,17 +159,22 @@ export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     scheduler. Analyst status and operator dispatch use its scoped review methods.
     */
     readonly playtestRunControl: (PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>>) | null;
-    readonly capabilityVisualTargetRepository?: Pick<NonNullable<PlaytestRunControlOptions["visualTargetRepository"]>, "list">;
     readonly playtestingHumanStudyRepository?: PlaytestingHumanStudyRepository;
     readonly restrictedHumanResponseRepository?: PlaytestingHumanStudyOperationOptions["responses"];
     readonly humanStudyPreferenceStatistics?: PlaytestingHumanStudyOperationOptions["preferenceStatistics"];
-    readonly capabilityActor?: PlaytestingCapabilitiesActor;
-    readonly visualReadinessProbes?: PlaytestingCapabilitiesOptions["visualReadinessProbes"];
     readonly playtestingDataReadiness?: {
         readonly status: () => "initializing" | "ready" | "unavailable";
         readonly startIfIdle: () => void;
         readonly retry: () => void;
     };
+}
+
+/**
+The session of an MCP call. Whoever's credential carries it, a tool call is
+an agent's and never the Console operator's own choice.
+*/
+function withoutOperatorAuthority({ operatorAuthenticated: _operatorAuthenticated, ...session }: PlaytestMcpSession): PlaytestMcpSession {
+    return session;
 }
 
 function requirePlaytestRunControl(control: PlaytestRunControl | null): PlaytestRunControl {
@@ -282,6 +287,22 @@ const PLAYTEST_PAGE_HTTP_ERROR_STATUSES = {
     autodev_control_playtesting_unavailable: 503,
     playtest_forbidden: 403,
     playtest_invalid_request: 400,
+    playtest_data_source_unavailable: 503,
+    playtest_unavailable: 503
+} as const;
+/**
+How the run operations answer a caller they refuse.
+*/
+const PLAYTEST_RUN_HTTP_ERROR_STATUSES = {
+    autodev_control_playtesting_session_required: 401,
+    autodev_control_playtesting_invalid_session: 400,
+    autodev_control_playtesting_invalid_request: 400,
+    autodev_control_playtesting_forbidden: 403,
+    autodev_control_playtesting_workspace_catalog_unavailable: 503,
+    autodev_control_playtesting_workspace_not_found: 404,
+    playtest_forbidden: 403,
+    playtest_invalid_request: 400,
+    playtest_request_id_conflict: 409,
     playtest_data_source_unavailable: 503,
     playtest_unavailable: 503
 } as const;
@@ -412,6 +433,10 @@ const activeRunsOptionsSchema = z.object({
 const lookupRequestOptionsSchema = z.strictObject({
     workspaceId: z.string().min(1).max(256).optional(),
     requestId: z.string().regex(LAUNCH_INTENT_REQUEST_ID_PATTERN)
+});
+const cancelOptionsSchema = z.strictObject({
+    workspaceId: z.string().min(1).max(256).optional(),
+    batchId: z.string().min(1).max(256)
 });
 const waitOptionsSchema = z.strictObject({
     workspaceId: z.string().min(1).max(256).optional(),
@@ -608,45 +633,45 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     // 1. playtest.capabilities
     cli.command("capabilities", {
-        description: "Inspect playtesting capabilities, budget limits, approved visual targets and policies for a workspace.",
-        options: registerAutoDevelopmentOperationPolicy(capabilitiesOptionsSchema, { readOnly: true }),
+        description:
+            "Read what may be launched in a workspace now: its Playtesting grant and limits, which launch sources are available, and the reason for anything that is not.",
+        options: registerAutoDevelopmentOperationPolicy(capabilitiesOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_RUN_HTTP_ERROR_STATUSES
+        }),
         mcp: { name: "playtest.capabilities", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestCapabilitiesOutputSchema,
-        run: ({ options: { workspaceId }, error, request }) =>
+        run: ({ options: { workspaceId }, error, request, mcp }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                const visualTargetRepository = options.capabilityVisualTargetRepository ?? options.visualTargetRepository;
-                const capabilityResponse = await projectPlaytestingCapabilities({
-                    session,
-                    actor: options.capabilityActor ?? {
-                        actor: session.actor,
-                        role: session.role === "operator" ? "operator" : "viewer"
-                    },
-                    workspaceId: targetWorkspaceId,
-                    options: {
-                        ...(visualTargetRepository !== undefined && { visualTargetRepository }),
-                        ...(options.visualReadinessProbes !== undefined && { visualReadinessProbes: options.visualReadinessProbes })
-                    },
-                    runControl: requirePlaytestRunControl(playtestRunControl)
-                });
-                return playtestCapabilitiesOutputSchema.parse(capabilityResponse);
+                const capabilities = await requirePlaytestRunControl(playtestRunControl).getCapabilities(
+                    mcp === undefined ? session : withoutOperatorAuthority(session),
+                    targetWorkspaceId
+                );
+                return playtestCapabilitiesOutputSchema.parse(capabilities);
             })
     });
 
     // 2. playtest.run
     cli.command("run", {
         description:
-            "Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. mode=autonomous-visual requires a Workspaces-approved target and policyId=smart-direct.",
-        options: z.strictObject({
-            launchRequest: playtestLaunchRequestSchema
-        }),
+            "Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. The launch runs under the workspace's Playtesting grant, and its limits may only lower the grant's. Only a Console operator may launch a URL source.",
+        options: registerAutoDevelopmentOperationPolicy(
+            z.strictObject({
+                launchRequest: playtestLaunchRequestSchema
+            }),
+            { httpErrorStatuses: { ...PLAYTEST_RUN_HTTP_ERROR_STATUSES, ...PLAYTEST_LAUNCH_REFUSAL_STATUSES } }
+        ),
         mcp: { name: "playtest.run", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
         output: playtestRunStartedOutputSchema,
-        run: ({ options: { launchRequest }, error, request }) =>
+        run: ({ options: { launchRequest }, error, request, mcp }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, launchRequest.workspaceId);
-                return requirePlaytestRunControl(playtestRunControl).startRun(session, launchRequest);
+                return requirePlaytestRunControl(playtestRunControl).startRun(
+                    mcp === undefined ? session : withoutOperatorAuthority(session),
+                    launchRequest
+                );
             })
     });
 
@@ -654,7 +679,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // operation is registered; these tools poll, wait for, or cancel that run.
     cli.command("activeRuns", {
         description: "List active run identifiers in the caller's authorized workspace.",
-        options: registerAutoDevelopmentOperationPolicy(activeRunsOptionsSchema, { readOnly: true }),
+        options: registerAutoDevelopmentOperationPolicy(activeRunsOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_RUN_HTTP_ERROR_STATUSES
+        }),
         mcp: { name: "playtest.activeRuns", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestActiveRunsOutputSchema,
         run: ({ options: { workspaceId }, error, request }) =>
@@ -670,7 +698,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("lookupRequest", {
         description:
             "Recover a launch with its original requestId after an uncertain POST; lookup is scoped to the trusted actor and workspace and never starts a new run.",
-        options: registerAutoDevelopmentOperationPolicy(lookupRequestOptionsSchema, { readOnly: true }),
+        options: registerAutoDevelopmentOperationPolicy(lookupRequestOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_RUN_HTTP_ERROR_STATUSES
+        }),
         mcp: { name: "playtest.lookupRequest", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestRunRequestLookupOutputSchema,
         run: ({ options: { workspaceId, requestId }, error, request }) =>
@@ -683,7 +714,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     cli.command("wait", {
         description: "Read run status immediately or wait a bounded duration for its result.",
-        options: registerAutoDevelopmentOperationPolicy(waitOptionsSchema, { readOnly: true }),
+        options: registerAutoDevelopmentOperationPolicy(waitOptionsSchema, { readOnly: true, httpErrorStatuses: PLAYTEST_RUN_HTTP_ERROR_STATUSES }),
         mcp: { name: "playtest.wait", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestRunStatusOutputSchema,
         run: ({ options: { workspaceId, batchId, waitMs }, error, request, mcp }) =>
@@ -702,10 +733,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     cli.command("cancel", {
         description: "Cancel one active batch by its server-generated immutable batch id; every in-flight assignment stops.",
-        options: z.strictObject({
-            workspaceId: z.string().min(1).max(256).optional(),
-            batchId: z.string().min(1).max(256)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(cancelOptionsSchema, { httpErrorStatuses: PLAYTEST_RUN_HTTP_ERROR_STATUSES }),
         mcp: { name: "playtest.cancel", annotations: PLAYTEST_CANCELLATION_ANNOTATIONS },
         output: playtestRunCancellationOutputSchema,
         run: ({ options: { workspaceId, batchId }, error, request }) =>
@@ -898,8 +926,8 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             readOnly: true,
             httpErrorStatuses: {
                 autodev_control_playtesting_episode_not_found: 404,
-                autodev_control_playtesting_visual_assignment_unavailable: 503,
-                autodev_control_playtesting_visual_assignment_mismatch: 500,
+                autodev_control_playtesting_episode_launch_unavailable: 503,
+                autodev_control_playtesting_episode_launch_mismatch: 500,
                 playtest_data_source_unavailable: 503,
                 playtest_unavailable: 503
             }

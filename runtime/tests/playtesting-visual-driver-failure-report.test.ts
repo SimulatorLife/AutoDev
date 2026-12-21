@@ -14,41 +14,27 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, type PlaytestEpisode, type PlaytestLaunchRequest } from "@simulatorlife/autodev-core";
+import type { PlaytestEpisode } from "@simulatorlife/autodev-core";
 import { PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
-import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { createPlaytestRunControl } from "../src/playtesting/run-control.ts";
 import { PlaytestVisualBrowserDriverError, type PlaytestVisualDriverOpener } from "../src/playtesting/visual-browser-driver.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
+import { hostReadyRunControl, urlLaunchRequest } from "./support/playtesting-run-control.ts";
 import { visualEpisodeFixture } from "./support/playtesting-visual-episode.ts";
 
 const WORKSPACE_ID = "fixture/visual-driver-failure";
-const TARGET_ID = "racing-game-local";
 
 /**
-The fixture this suite runs against: the approval, the catalog, the session
+The fixture this suite runs against: the grant, the catalog, the session
 and the repository, with the budgets the episode never gets to spend.
 */
 const FIXTURE = visualEpisodeFixture({
     workspaceId: WORKSPACE_ID,
-    approvalId: "visual-approval-driver-failure-1",
-    name: "Visual driver failure fixture",
-    limits: {
-        episodeCount: 1,
-        maxStepsPerEpisode: 3,
-        wallTimeMs: 5000,
-        smartRequestsPerEpisode: 5,
-        smartTokensPerEpisode: 20_000,
-        screenshotCountPerEpisode: 10,
-        artifactBytesPerEpisode: 1_073_741_824
-    }
+    limits: { inputsPerEpisode: 3, wallTimeMs: 5000 }
 });
 
 test("a visual episode that could not start reports why", async () => {
-    const visualTemporary = tmpdir();
-    const visualRoot = realpathSync(mkdtempSync(path.join(visualTemporary, "visual-driver-failure-")));
     const artifactTemporary = tmpdir();
     const artifactRoot = realpathSync(mkdtempSync(path.join(artifactTemporary, "visual-driver-failure-artifacts-")));
     const episodes: PlaytestEpisode[] = [];
@@ -59,17 +45,12 @@ test("a visual episode that could not start reports why", async () => {
         return true;
     }) as typeof process.stderr.write;
     try {
-        const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository(visualRoot);
-        visualTargetRepository.approve(FIXTURE.approval(), null);
         const artifacts = new PlaytestArtifactStore({
             workspaceId: WORKSPACE_ID,
             rootDirectory: artifactRoot
         });
         const openVisualDriver: PlaytestVisualDriverOpener = async () => {
-            throw new PlaytestVisualBrowserDriverError(
-                "browser-open-timeout",
-                "The approved episode budget was spent before the visual browser opened."
-            );
+            throw new PlaytestVisualBrowserDriverError("browser-open-timeout", "The episode budget was spent before the visual browser opened.");
         };
         const repository = FIXTURE.repository(episodes);
         const writeFailure = new PlaytestSourceUnavailableError("Batch write failed");
@@ -77,36 +58,26 @@ test("a visual episode that could not start reports why", async () => {
         repository.insertBatch = async () => {
             if (isInitialWriteUnavailable) throw writeFailure;
         };
-        const control = createPlaytestRunControl({
+        const control = hostReadyRunControl({
             artifactStoreForWorkspace: () => artifacts,
             playtestRepository: repository,
             launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
-            visualTargetRepository,
+            grantRepository: FIXTURE.grants,
             readWorkspaceCatalog: FIXTURE.workspaceCatalog,
             openVisualDriver
         });
-        const request: PlaytestLaunchRequest = {
-            schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-            mode: "autonomous-visual",
-            workspaceId: WORKSPACE_ID,
-            requestId: "request-visual-driver-failure-1",
-            capabilityRevision: "a".repeat(64),
-            targetId: TARGET_ID,
-            policyId: "smart-direct",
-            areasOfFocus: "Explore the visible controls.",
-            limits: FIXTURE.approval().limits
-        };
-        await assert.rejects(control.startRun(FIXTURE.session(), request), writeFailure);
-        const pending = await control.lookupRunByRequest(FIXTURE.session(), WORKSPACE_ID, request.requestId);
+        const request = await urlLaunchRequest(control, FIXTURE.session);
+        await assert.rejects(control.startRun(FIXTURE.session, request), writeFailure);
+        const pending = await control.lookupRunByRequest(FIXTURE.session, WORKSPACE_ID, request.requestId);
         assert.equal(pending.state, "pending");
-        assert.deepEqual(await control.listActiveRuns(FIXTURE.session(), WORKSPACE_ID), []);
+        assert.deepEqual(await control.listActiveRuns(FIXTURE.session, WORKSPACE_ID), []);
 
         isInitialWriteUnavailable = false;
-        const receipt = await control.startRun(FIXTURE.session(), request);
+        const receipt = await control.startRun(FIXTURE.session, request);
         assert.equal(receipt.batchId, pending.batchId);
         assert.equal(receipt.createdAt, pending.createdAt);
         assert.equal(receipt.assignmentCount, 1);
-        const terminal = await control.waitForRun(FIXTURE.session(), WORKSPACE_ID, receipt.batchId, 20_000);
+        const terminal = await control.waitForRun(FIXTURE.session, WORKSPACE_ID, receipt.batchId, 20_000);
         assert.equal(terminal.status, "failed");
         assert.equal(terminal.error, null);
 
@@ -130,7 +101,6 @@ test("a visual episode that could not start reports why", async () => {
         assert.equal(event.failureCode, "visual-driver:browser-open-timeout", "the report must carry the same typed tag the episode uses");
     } finally {
         process.stderr.write = originalWrite;
-        rmSync(visualRoot, { recursive: true, force: true });
         rmSync(artifactRoot, { recursive: true, force: true });
     }
 });

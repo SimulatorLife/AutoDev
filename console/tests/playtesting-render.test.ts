@@ -65,19 +65,13 @@ function episode(): PlaytestEpisode {
 
 function detail(record = episode()): ControlApiPlaytestingEpisodeDetailResponse {
     return {
-        schema: "autodev-control-playtesting-detail-v5",
+        schema: "autodev-control-playtesting-detail-v6",
         workspaceId: WORKSPACE,
         resource: "episode",
         readOnly: true,
         record,
         latestDiscoveryReview: null,
-        visualAssignment: {
-            targetId: "fixture-target",
-            targetApprovalId: "fixture-approval",
-            targetRevision: 1,
-            targetOrigin: "http://127.0.0.1:5173",
-            areasOfFocus: null
-        }
+        launch: { source: record.launchSource, grant: record.grant, persona: record.persona, areasOfFocus: null }
     };
 }
 
@@ -151,7 +145,7 @@ test("overview renders visual batches without fabricating a source commit", () =
             }
         })
     );
-    assert.match(html, /Autonomous visual · http:\/\/127\.0\.0\.1:5173 · Commit not applicable/u);
+    assert.match(html, /Game at a URL · http:\/\/127\.0\.0\.1:5173 · /u);
     assert.match(html, /0 of 1 sessions completed/u);
     assert.doesNotMatch(html, /Human validation/u);
 });
@@ -1134,13 +1128,7 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
             detail: {
                 ...detail(visual),
                 latestDiscoveryReview: discoveryReview,
-                visualAssignment: {
-                    targetId: "racing-game-local",
-                    targetApprovalId: "approval-racinggame-1",
-                    targetRevision: 1,
-                    targetOrigin: "http://127.0.0.1:5173",
-                    areasOfFocus: "Explore the race setup screen."
-                }
+                launch: { ...detail(visual).launch, areasOfFocus: "Explore the race setup screen." }
             },
             scope: scope({ view: "sessions" }),
             window: null
@@ -1151,7 +1139,9 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
     assert.match(html, /Explore the race setup screen/u);
     assert.match(html, /No player debrief was persisted/u);
     assert.doesNotMatch(html, /Explore the setup menu\./u);
-    assert.match(html, /approval-racinggame-1/u);
+    assert.match(html, /Game at a URL · http:\/\/127\.0\.0\.1:5173/u);
+    assert.match(html, /fixture-grant · revision 1/u);
+    assert.match(html, /First-time player/u);
     assert.match(html, /Not independently verified/u);
     assert.match(html, /step=0/u);
     assert.match(html, /Visual Discovery Review/u);
@@ -1467,13 +1457,13 @@ test("session detail and session list render recorded highlight GIFs and thumbna
     const detailHtml = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
             detail: {
-                schema: "autodev-control-playtesting-detail-v5",
+                schema: "autodev-control-playtesting-detail-v6",
                 workspaceId: WORKSPACE,
                 resource: "episode",
                 readOnly: true,
                 record: withHighlights,
                 latestDiscoveryReview: null,
-                visualAssignment: detail().visualAssignment
+                launch: detail(withHighlights).launch
             },
             scope: scope({ view: "sessions" }),
             window: null

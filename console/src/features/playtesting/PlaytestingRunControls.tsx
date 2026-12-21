@@ -4,10 +4,13 @@ import {
     type ControlApiPlaytestingCapabilitiesOperationOutput,
     type ControlApiPlaytestingRunRequestLookupOperationOutput,
     type ControlApiPlaytestingRunStartedOperationOutput,
+    isPlaytestPersona,
     isRecord,
-    isWorkspaceVisualPlaytestLimits,
+    isWorkspacePlaytestingLimits,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    type PlaytestLaunchRequest
+    type PlaytestLaunchRequest,
+    type PlaytestLaunchSource,
+    playtestLaunchUrlOrigin
 } from "@simulatorlife/autodev-core";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
@@ -17,6 +20,7 @@ import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "./playtesting-client-guards.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
+import type { PlaytestLaunchRequestDraft } from "./PlaytestingLaunchForm.ts";
 
 type PlaytestingCapabilitiesOutput = ControlApiPlaytestingCapabilitiesOperationOutput;
 
@@ -45,8 +49,23 @@ const PENDING_LAUNCH_STORAGE_PREFIX = "autodev.playtesting.pending-launch.";
 const LAST_ACCEPTED_LAUNCH_STORAGE_PREFIX = "autodev.playtesting.last-accepted.";
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
-const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-export type PlaytestLaunchRequestDraft = Omit<PlaytestLaunchRequest, "requestId">;
+const LAUNCH_REQUEST_FIELDS: ReadonlySet<string> = new Set([
+    "schema",
+    "workspaceId",
+    "requestId",
+    "capabilityRevision",
+    "launchSource",
+    "persona",
+    "areasOfFocus",
+    "limits"
+]);
+
+function isLaunchSource(value: unknown): value is PlaytestLaunchSource {
+    if (!isRecord(value)) return false;
+    return value.kind === "url"
+        ? Object.keys(value).length === 2 && playtestLaunchUrlOrigin(value.url) !== null
+        : Object.keys(value).length === 1 && (value.kind === "commit" || value.kind === "working-tree");
+}
 
 function restorePendingLaunch(serialized: string, workspaceId: string): PlaytestLaunchRequest | null {
     let value: unknown;
@@ -63,31 +82,15 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Playtest
         !REQUEST_ID_PATTERN.test(value.requestId) ||
         typeof value.capabilityRevision !== "string" ||
         !CAPABILITY_REVISION_PATTERN.test(value.capabilityRevision) ||
-        value.mode !== "autonomous-visual"
-    )
-        return null;
-    const allowedKeys = new Set([
-        "schema",
-        "mode",
-        "workspaceId",
-        "requestId",
-        "capabilityRevision",
-        "targetId",
-        "policyId",
-        "areasOfFocus",
-        "limits"
-    ]);
-    if (
-        Object.keys(value).length !== allowedKeys.size ||
-        Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-        typeof value.targetId !== "string" ||
-        !TARGET_ID_PATTERN.test(value.targetId) ||
-        value.policyId !== "smart-direct" ||
-        (value.areasOfFocus !== null && (typeof value.areasOfFocus !== "string" || value.areasOfFocus.length > 2000))
+        !isLaunchSource(value.launchSource) ||
+        !isPlaytestPersona(value.persona) ||
+        (value.areasOfFocus !== null && (typeof value.areasOfFocus !== "string" || value.areasOfFocus.length > 2000)) ||
+        !isWorkspacePlaytestingLimits(value.limits) ||
+        Object.keys(value).length !== LAUNCH_REQUEST_FIELDS.size ||
+        Object.keys(value).some((key) => !LAUNCH_REQUEST_FIELDS.has(key))
     ) {
         return null;
     }
-    if (!isWorkspaceVisualPlaytestLimits(value.limits)) return null;
     return value as unknown as PlaytestLaunchRequest;
 }
 

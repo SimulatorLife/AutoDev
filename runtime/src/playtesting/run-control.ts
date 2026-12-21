@@ -8,6 +8,7 @@ import path from "node:path";
 import {
     assertPlaytestAssignmentManifest,
     canonicalPlaytestJson,
+    type ControlApiPlaytestingCapabilitiesResponse,
     isPlaytestActionRefusalFromPageMovement,
     isPlaytestVisualProgressStuck,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
@@ -24,7 +25,8 @@ import {
     playtestBatchCountsFromAssignments,
     playtestBatchTerminalState,
     type PlaytestCompletionCounts,
-    type PlaytestDiscoveryEvidencePacketV3,
+    type PlaytestDecisionBudget,
+    type PlaytestDiscoveryEvidencePacket,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestEpisodeState,
@@ -33,7 +35,9 @@ import {
     type PlaytestFinding,
     type PlaytestJsonValue,
     type PlaytestLaunchRequest,
+    playtestLaunchRequestSchema,
     type PlaytestMissingReason,
+    type PlaytestPersona,
     type PlaytestPlayerDebriefV1,
     type PlaytestPlayerEvidenceReference,
     type PlaytestRunAssignmentOutcome,
@@ -42,24 +46,25 @@ import {
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
+    PLAYTESTS_VISUAL_STUCK_POLICY,
     type PlaytestSessionReference,
     type PlaytestVisualAction,
     type PlaytestVisualBatchAssignment,
     type PlaytestVisualDecision,
     type PlaytestVisualDecisionProgress,
+    type PlaytestVisualDecisionRequest,
     playtestVisualEpisodeRecordId,
     type PlaytestVisualHistoryEntry,
     type PlaytestVisualObservation,
     type PlaytestVisualPolicy as CorePlaytestVisualPolicy,
-    type PlaytestVisualPolicyId,
     type PlaytestVisualProgressOutcome,
     playtestVisualProgressOutcome,
-    playtestVisualProgressPolicy,
     type PlaytestVisualProgressState,
     playtestVisualProgressState,
-    type WorkspaceVisualPlaytestLimits,
-    type WorkspaceVisualPlaytestTargetApproval
+    type PlaytestVisualScope,
+    recordedPlaytestLaunchSource,
+    type WorkspacePlaytestingGrant,
+    workspacePlaytestingLimitsAbove
 } from "@simulatorlife/autodev-core";
 import { ConfigRepository, type WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import {
@@ -68,7 +73,7 @@ import {
     type PlaytestRepository,
     PlaytestSourceUnavailableError
 } from "@simulatorlife/autodev-data/playtesting";
-import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
+import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import type { PlaytestingReadRepository } from "../control-api/playtesting.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
@@ -78,11 +83,17 @@ import { resolveRuntimePackageManifest, resolveRuntimeSourceRoot } from "../shar
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "./analyst-process.ts";
 import { type PlaytestArtifactStore } from "./artifact-store.ts";
+import { projectPlaytestingCapabilities, SANDBOX_UNAVAILABLE_REASON } from "./capabilities.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "./discovery-review.ts";
-import { playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import { createPlaytestPolicyWorkspace, type PlaytestPolicyWorkspace, removePlaytestPolicyWorkspace } from "./policy-workspace.ts";
-import { SMART_DIRECT_POLICY_VERSION, SmartDirectPolicyError, SmartDirectVisualPolicy } from "./smart-direct-policy.ts";
 import {
+    isSmartDirectVisualPolicyAvailable,
+    SMART_DIRECT_POLICY_VERSION,
+    SmartDirectPolicyError,
+    SmartDirectVisualPolicy
+} from "./smart-direct-policy.ts";
+import {
+    isPlaytestVisualBrowserDriverAvailable,
     PlaytestVisualBrowserDriver,
     PlaytestVisualBrowserDriverError,
     type PlaytestVisualDriverOpener,
@@ -116,6 +127,34 @@ export class PlaytestSessionContextError extends Error {
         this.status = status;
         this.code = code;
         this.name = "PlaytestSessionContextError";
+    }
+}
+
+/**
+Why an authorized, well-formed launch was refused, and the HTTP status each
+refusal answers with.
+*/
+export const PLAYTEST_LAUNCH_REFUSAL_STATUSES = {
+    autodev_control_playtesting_capability_revision_changed: 409,
+    autodev_control_playtesting_launch_source_unavailable: 409,
+    autodev_control_playtesting_grant_required: 409,
+    autodev_control_playtesting_grant_store_unavailable: 503,
+    autodev_control_playtesting_url_not_granted: 403,
+    autodev_control_playtesting_url_operator_required: 403,
+    autodev_control_playtesting_limits_above_grant: 400,
+    autodev_control_playtesting_persona_unavailable: 400
+} as const;
+
+export type PlaytestLaunchRefusal = keyof typeof PLAYTEST_LAUNCH_REFUSAL_STATUSES;
+
+export function isPlaytestLaunchRefusal(code: string): code is PlaytestLaunchRefusal {
+    return Object.hasOwn(PLAYTEST_LAUNCH_REFUSAL_STATUSES, code);
+}
+
+export class PlaytestLaunchRefusedError extends PlaytestSessionContextError {
+    constructor(code: PlaytestLaunchRefusal, message: string) {
+        super(PLAYTEST_LAUNCH_REFUSAL_STATUSES[code], code, message);
+        this.name = "PlaytestLaunchRefusedError";
     }
 }
 
@@ -166,6 +205,12 @@ export interface PlaytestRunControlActor {
 
 export interface PlaytestMcpSession extends PlaytestRunControlActor {
     readonly repositoryRoot?: string | null;
+    /**
+  Set only by the Control API when it authenticated a Console operator
+  itself. A role the caller names, a scoped service credential or an MCP
+  call never sets it; choosing a URL to play requires it.
+  */
+    readonly operatorAuthenticated?: true;
     /**
   Runtime-bound packet selection for a dispatched analyst task.
   */
@@ -278,7 +323,7 @@ export interface PlaytestAnalystDispatchReceipt {
 export interface PlaytestAnalystDispatchPacket {
     readonly episodeId: string;
     readonly batchId: string;
-    readonly packet: PlaytestDiscoveryEvidencePacketV3;
+    readonly packet: PlaytestDiscoveryEvidencePacket;
     readonly artifact: PlaytestArtifactReference;
 }
 
@@ -319,19 +364,10 @@ Shared Runtime-owned run/cancellation surface. The Control API hosts the
 process singleton; the stdio MCP facade calls it through the scoped,
 loopback-only Control API client instead of creating a second run registry.
 */
-export interface PlaytestRunCapabilities {
-    readonly workspaceId: string;
-    /**
-  Revision returned by authenticated Control API preflight when present.
-  */
-    readonly capabilityRevision?: string | undefined;
-    readonly workspaceEnabled: boolean;
-    readonly workspaceCatalog: WorkspaceCatalogRead["status"];
-    readonly runPreflight: "required-at-start";
-}
+export type PlaytestRunCapabilities = ControlApiPlaytestingCapabilitiesResponse;
 
 export interface PlaytestRunControl {
-    getCapabilities(session: PlaytestMcpSession, workspaceId: string): PlaytestRunCapabilities | Promise<PlaytestRunCapabilities>;
+    getCapabilities(session: PlaytestMcpSession, workspaceId: string): Promise<PlaytestRunCapabilities>;
     startRun(session: PlaytestMcpSession, request: PlaytestLaunchRequest): Promise<PlaytestRunStartReceipt>;
     lookupRunByRequest(session: PlaytestRunControlActor, workspaceId: string, requestId: string): Promise<PlaytestRunRequestLookup>;
     listActiveRuns(
@@ -374,13 +410,17 @@ export interface PlaytestingRepositoryOps extends PlaytestingReadRepository, Pic
 }
 
 export interface PlaytestRunControlOptions {
-    readonly artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore;
+    /**
+  The workspace's artifact store. A launch names how long the evidence it
+  writes is kept; a reader does not.
+  */
+    readonly artifactStoreForWorkspace: (workspaceId: string, retentionMs?: number) => PlaytestArtifactStore;
     readonly playtestRepository?: PlaytestingRepositoryOps | undefined;
     /**
   Durable Data owner; required at launch, omitted only for read-only test owners.
   */
     readonly launchIntentRepository?: PlaytestLaunchIntentRepository | undefined;
-    readonly visualTargetRepository?: WorkspaceVisualPlaytestTargetRepository | undefined;
+    readonly grantRepository?: Pick<WorkspacePlaytestingGrantRepository, "read"> | undefined;
     /**
   Overridable for tests; defaults to the real canonical workspace catalog.
   */
@@ -395,6 +435,12 @@ export interface PlaytestRunControlOptions {
   overridable so the episode loop is testable without a live router.
   */
     readonly createVisualPolicy?: PlaytestVisualPolicyFactory;
+    /**
+  Overridable for tests; default to the installed browser and the Router's
+  own allocation.
+  */
+    readonly isVisualDriverAvailable?: () => boolean;
+    readonly isPlayerAvailable?: () => boolean;
 }
 
 /**
@@ -403,15 +449,12 @@ The visual policy surface the episode loop depends on.
 export type PlaytestVisualPolicy = CorePlaytestVisualPolicy;
 
 /**
-Builds the policy for one approved visual episode.
+Builds the policy for one visual episode.
 */
 export type PlaytestVisualPolicyFactory = (input: {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly scope: PlaytestVisualScope;
+    readonly budget: PlaytestDecisionBudget;
     readonly workspacePath: string;
-    /**
-  The decision backend the launch asked for.
-  */
-    readonly policyId: PlaytestVisualPolicyId;
 }) => PlaytestVisualPolicy;
 
 /**
@@ -442,7 +485,7 @@ The Runtime's own measurement says the game has not advanced.
 
 This is not the decision backend reporting that it is stuck; it is the
 Runtime comparing what the player sees now with what they saw before, and
-finding the game where it was, for as long as the operator allowed.
+finding the game where it was, for as long as the stuck policy allows.
 */
 const PLAYTEST_VISUAL_NO_PROGRESS_KIND = "no-progress" as const;
 const PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND = "wall-time-limit" as const;
@@ -520,6 +563,11 @@ function analystReviewRunError(input: {
     return `The analyst submitted ${String(input.reviews.length)} of ${String(input.run.packets.length)} selected reviews.${diagnostic ? ` The analyst reported: ${boundedAnalystDiagnostic(diagnostic)}` : ""}`;
 }
 
+/**
+Why a live run is cancelled: someone asked for it, or its grant is gone.
+*/
+type LiveCancellationReason = Extract<PlaytestBatchCancellationReason, "cancelled" | "approval-revoked">;
+
 interface ActivePlaytestRun {
     readonly batchId: string;
     readonly workspaceId: string;
@@ -536,7 +584,7 @@ interface ActivePlaytestRun {
     readonly outcomes: Map<string, PlaytestRunAssignmentOutcome>;
     readonly controller: AbortController;
     phase: "running" | "persisting";
-    reason: PlaytestBatchCancellationReason | null;
+    reason: LiveCancellationReason | null;
     readonly completion: Promise<PlaytestRunStatus>;
     readonly resolveCompletion: (status: PlaytestRunStatus) => void;
 }
@@ -656,9 +704,8 @@ function currentRuntimeVersion(): string {
 
 export const RUNTIME_VERSION = currentRuntimeVersion();
 
-function didCancelActiveRun(run: ActivePlaytestRun): boolean {
+function didCancelActiveRun(run: ActivePlaytestRun, reason: LiveCancellationReason = "cancelled"): boolean {
     if (run.phase !== "running" || run.reason !== null) return false;
-    const reason = "cancelled";
     run.reason = reason;
     run.controller.abort(reason);
     return true;
@@ -1046,59 +1093,103 @@ function unobservedAssignmentOutcomes(outcomes: readonly PlaytestRunAssignmentOu
 }
 
 /**
-Refuse (never clamp) a visual launch that requests any limit above the
-approved target's own ceiling. Admission must fail closed: a caller that
-wants a smaller run can just ask for one, but nothing here silently
-substitutes the approved limit for a larger requested one.
+How often a live run reads its grant again. Every input is checked on its
+own; this only bounds how long a run goes on waiting for the player model
+after a revocation.
 */
-export function assertVisualLaunchLimitsWithinApprovedTarget(
-    requested: WorkspaceVisualPlaytestLimits,
-    approved: WorkspaceVisualPlaytestLimits
-): void {
-    const fields: readonly (keyof WorkspaceVisualPlaytestLimits)[] = [
-        "episodeCount",
-        "maxStepsPerEpisode",
-        "wallTimeMs",
-        "smartRequestsPerEpisode",
-        "smartTokensPerEpisode",
-        "screenshotCountPerEpisode",
-        "artifactBytesPerEpisode"
-    ];
-    for (const field of fields) {
-        if (requested[field] > approved[field]) {
-            throw new PlaytestMcpValidationError(
-                'Requested limit "' +
-                    field +
-                    '" (' +
-                    String(requested[field]) +
-                    ") exceeds the approved target's limit (" +
-                    String(approved[field]) +
-                    ")."
-            );
-        }
+const GRANT_POLL_INTERVAL_MS = 1000;
+const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+/**
+The decision backend of every visual episode. It is Runtime's own choice and
+not part of a launch.
+*/
+const VISUAL_POLICY_ID = "smart-direct" as const;
+/**
+The tokens one episode's decisions may use. The grant caps inputs and wall
+time; this only stops a decision loop those do not.
+*/
+const DECISION_TOKENS_PER_EPISODE = 1_000_000;
+
+interface AdmittedLaunch {
+    readonly grant: WorkspacePlaytestingGrant;
+    readonly entryUrl: string;
+}
+
+/**
+Admit a launch against the capabilities published to the same caller, or say
+why not. Nothing is lowered or substituted: a request above its grant is
+refused.
+*/
+function admitLaunch(session: PlaytestMcpSession, request: PlaytestLaunchRequest, capabilities: PlaytestRunCapabilities): AdmittedLaunch {
+    if (capabilities.grantStore === "unavailable") {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_grant_store_unavailable",
+            "Runtime could not read this workspace's Playtesting grant."
+        );
     }
+    const { grant } = capabilities;
+    if (grant === null) {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_grant_required",
+            "This workspace has no Playtesting grant in force. An operator must approve one in Workspaces."
+        );
+    }
+    if (request.capabilityRevision !== capabilities.capabilityRevision) {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_capability_revision_changed",
+            "Playtesting capabilities changed since this launch was prepared. Read them again before launching."
+        );
+    }
+    if (request.launchSource.kind !== "url") {
+        throw new PlaytestLaunchRefusedError("autodev_control_playtesting_launch_source_unavailable", SANDBOX_UNAVAILABLE_REASON.message);
+    }
+    if (session.operatorAuthenticated !== true) {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_url_operator_required",
+            "Only an operator signed in to the Console can play a game that is already served at a URL."
+        );
+    }
+    if (!grant.allowRunningUrl) {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_url_not_granted",
+            "This workspace's Playtesting grant does not permit playing a game that is already served at a URL."
+        );
+    }
+    const raised = workspacePlaytestingLimitsAbove(request.limits, grant.limits);
+    if (raised.length > 0) {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_limits_above_grant",
+            "The launch asks for more than the Playtesting grant allows: " + raised.join(", ") + "."
+        );
+    }
+    if (request.persona === "readme-informed-player") {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_persona_unavailable",
+            "A README-informed player needs the README of the game's source, which a URL launch does not have."
+        );
+    }
+    return { grant, entryUrl: request.launchSource.url };
 }
 
 interface ExecuteVisualBatchInput {
     readonly session: PlaytestMcpSession;
     readonly workspaceId: string;
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
-    readonly request: Extract<PlaytestLaunchRequest, { mode: "autonomous-visual" }>;
+    readonly grant: WorkspacePlaytestingGrant;
+    readonly entryUrl: string;
+    readonly request: PlaytestLaunchRequest;
     readonly requestedBatchId: string;
     readonly createdAt: string;
     readonly artifacts: PlaytestArtifactStore;
     readonly repository: PlaytestingRepositoryOps;
-    readonly visualTargetRepository: WorkspaceVisualPlaytestTargetRepository;
-    readonly readWorkspaceCatalog: () => WorkspaceCatalogRead;
+    readonly grantRepository: Pick<WorkspacePlaytestingGrantRepository, "read">;
     readonly activeRuns: Map<string, ActivePlaytestRun>;
-    readonly assignmentQueue: KeyedSerialQueue;
     readonly openVisualDriver: PlaytestVisualDriverOpener;
     readonly createVisualPolicy: PlaytestVisualPolicyFactory;
     readonly onRegistered: OnRunRegistered;
 }
 
 /**
-The approved per-episode usage budget of the decision policy ran out before
+The per-episode usage budget of the decision policy ran out before
 the step cap. The episode is budget-truncated, but it did not reach the step
 limit, and recording it as one tells the operator and the analyst that a cap
 they chose was reached when it was not.
@@ -1109,7 +1200,7 @@ const USAGE_BUDGET = "usage-budget" as const;
 Visual-session loop exit signal; mapped to a Core termination/status pair.
 */
 type VisualEpisodeExit =
-    | { readonly kind: "cancelled"; readonly step: number | null }
+    | { readonly kind: "cancelled"; readonly reason: LiveCancellationReason; readonly step: number | null }
     | {
           readonly kind: typeof PLAYTEST_VISUAL_STEP_LIMIT_KIND;
           readonly step: number | null;
@@ -1327,7 +1418,7 @@ function visualEpisodeDisposition(exit: VisualEpisodeExit): {
         case "cancelled": {
             return {
                 status: "cancelled",
-                termination: { reason: "cancelled", step: exit.step },
+                termination: { reason: exit.reason, step: exit.step },
                 missingReason: "cancelled"
             };
         }
@@ -1360,7 +1451,7 @@ function visualEpisodeDisposition(exit: VisualEpisodeExit): {
             };
         }
         case PLAYTEST_VISUAL_NO_PROGRESS_KIND: {
-            // The episode was cut short by the operator's no-progress limit. The
+            // The episode was cut short by the no-progress limit. The
             // reason names which limit it was, so the run is not read as a budget
             // that ran out or as a game that crashed.
             return {
@@ -1600,10 +1691,7 @@ function visualActionDetail(action: PlaytestVisualAction): PlaytestJsonValue {
             y: action.y
         };
     }
-    if (action.kind === "key-press") {
-        return { key: action.key };
-    }
-    return { button: action.button };
+    return { key: action.key };
 }
 
 /**
@@ -1795,18 +1883,15 @@ of the trace sees the numbers the episode was stopped by.
 function visualProgressJson(progress: PlaytestVisualDecisionProgress): PlaytestJsonValue {
     return {
         version: progress.version,
-        stuckPolicyVersion: progress.stuckPolicyVersion,
         advanced: progress.advanced,
         loading: progress.loading,
         unchangedSteps: progress.unchangedSteps,
         unchangedMs: progress.unchangedMs,
-        policy:
-            progress.policy === null
-                ? null
-                : {
-                      maxUnchangedDecisions: progress.policy.maxUnchangedDecisions,
-                      maxUnchangedMs: progress.policy.maxUnchangedMs
-                  }
+        policy: {
+            version: progress.policy.version,
+            maxUnchangedDecisions: progress.policy.maxUnchangedDecisions,
+            maxUnchangedMs: progress.policy.maxUnchangedMs
+        }
     };
 }
 
@@ -1822,7 +1907,7 @@ const VISUAL_OBSERVATION_VISIBILITY = "visual-only";
 The Runtime's measurement of one step.
 
 What the game did since the previous observation, and the counters the
-operator's thresholds are measured against. A page that is still loading
+stuck policy's thresholds are measured against. A page that is still loading
 moves neither the count nor the clock: the game has not had the chance to
 advance, and a game that is still starting up must not be cut short.
 */
@@ -1868,6 +1953,83 @@ function measureVisualProgress(input: {
     };
 }
 
+interface VisualEpisodeStepsInput {
+    readonly assignment: PlaytestVisualBatchAssignment;
+    readonly driver: PlaytestVisualEpisodeDriver;
+    readonly policy: PlaytestVisualPolicy;
+    readonly abortSignal: AbortSignal;
+    /**
+  Why the run was cancelled, once its signal is aborted.
+  */
+    readonly cancellationReason: () => LiveCancellationReason;
+    /**
+  Whether the grant is still in force; cancels the run when it is not.
+  */
+    readonly isGrantLive: () => boolean;
+    readonly artifacts: PlaytestArtifactStore;
+    readonly scope: PlaytestVisualScope;
+    readonly persona: PlaytestPersona;
+    readonly areasOfFocus: string | null;
+    readonly episodeStartedAt: string;
+    readonly episodeId: string;
+    readonly capturedFrames: PlaytestArtifactReference[];
+    readonly traceSteps: PlaytestEvidenceTraceStep[];
+    readonly playerDebrief: PlaytestPlayerDebriefV1;
+    readonly persistRevision: (overrides: VisualEpisodeRevisionOverrides, view: VisualEpisodeView) => Promise<PlaytestEpisode>;
+}
+
+/**
+Ask the player what to do about one observed step. A decision that failed is
+recorded on the step it was asked for, and answers with how the episode ends.
+*/
+async function decideVisualStep(
+    input: VisualEpisodeStepsInput,
+    asked: Pick<PlaytestVisualDecisionRequest, "observation" | "frameBytes" | "history" | "candidates" | "progress"> & {
+        readonly step: number;
+        readonly offer: ReturnType<typeof visualCandidateOffer>;
+    }
+): Promise<{ readonly decision: Awaited<ReturnType<PlaytestVisualPolicy["decide"]>> } | { readonly exit: VisualEpisodeExit }> {
+    const { step, offer, ...request } = asked;
+    const { observation, progress } = request;
+    try {
+        const decision = await input.policy.decide({
+            ...request,
+            scope: input.scope,
+            persona: input.persona,
+            signal: input.abortSignal,
+            areasOfFocus: input.areasOfFocus,
+            // The per-episode wall-time budget owns the decision
+            // deadline. The driver enforces that same ceiling before every
+            // observation and every action, so a decision may not outlive it;
+            // a deadline shorter than the budget would cut a healthy provider
+            // off mid-answer and report the episode as a runtime failure.
+            deadlineMonotonicMs: performance.now() + input.driver.remainingWallTimeMs()
+        });
+        return { decision };
+    } catch (error) {
+        const code = visualRuntimeFailureCode(error);
+        input.traceSteps.push({
+            step,
+            phaseId: observation.phaseEvidence,
+            revisionBefore: step,
+            revisionAfter: step,
+            observationVisibility: VISUAL_OBSERVATION_VISIBILITY,
+            visibleObservation: visualVisibleObservation(observation),
+            legalActionIds: visualLegalActionIds(observation),
+            selectedActionId: null,
+            preActionPrediction: null,
+            authoritativeOutcome: {
+                ...(input.abortSignal.aborted ? { stopReason: input.cancellationReason() } : { runtimeFailureCode: code }),
+                progress: visualProgressJson(progress),
+                offer
+            },
+            events: [],
+            frameRefs: [{ id: observation.frame.artifactId, kind: "frame" }]
+        });
+        return { exit: visualDecisionFailureExit({ error, code, step, driver: input.driver }) };
+    }
+}
+
 /**
 Run one visual episode's step loop.
 
@@ -1876,21 +2038,7 @@ previous step's dispatched action left it, so the observation, the decision
 taken from it and the action dispatched from that decision all depend on
 the frame before them and cannot be reordered or run together.
 */
-async function runVisualEpisodeSteps(input: {
-    readonly assignment: PlaytestVisualBatchAssignment;
-    readonly driver: PlaytestVisualEpisodeDriver;
-    readonly policy: PlaytestVisualPolicy;
-    readonly abortSignal: AbortSignal;
-    readonly artifacts: PlaytestArtifactStore;
-    readonly sessionTarget: WorkspaceVisualPlaytestTargetApproval;
-    readonly areasOfFocus: string | null;
-    readonly episodeStartedAt: string;
-    readonly episodeId: string;
-    readonly capturedFrames: PlaytestArtifactReference[];
-    readonly traceSteps: PlaytestEvidenceTraceStep[];
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
-    readonly persistRevision: (overrides: VisualEpisodeRevisionOverrides, view: VisualEpisodeView) => Promise<PlaytestEpisode>;
-}): Promise<VisualEpisodeStepOutcome> {
+async function runVisualEpisodeSteps(input: VisualEpisodeStepsInput): Promise<VisualEpisodeStepOutcome> {
     const history: PlaytestVisualHistoryEntry[] = [];
     let exit: VisualEpisodeExit = {
         kind: PLAYTEST_VISUAL_STEP_LIMIT_KIND,
@@ -1898,17 +2046,21 @@ async function runVisualEpisodeSteps(input: {
     };
     let playerDebrief = input.playerDebrief;
     let stepCount = 0;
-    // The Runtime's own measurement of whether the game is advancing. The
-    // thresholds are the operator's; the measurement is the Runtime's.
-    const progressPolicy = playtestVisualProgressPolicy(input.sessionTarget);
+    const cancelledExit = (step: number): VisualEpisodeExit => ({ kind: "cancelled", reason: input.cancellationReason(), step });
+    // A stop explains whatever else went wrong while it took effect.
+    const unlessStopped = (step: number, cause: VisualEpisodeExit): VisualEpisodeExit => (input.abortSignal.aborted ? cancelledExit(step) : cause);
+    // Reading the grant cancels the run when it is gone, so the signal is what
+    // both answers end up in.
+    const isStopped = (): boolean => !input.isGrantLive() || input.abortSignal.aborted;
+    // The Runtime's own measurement of whether the game is advancing.
     let previousProgress: PlaytestVisualProgressState | null = null;
     let unchangedSteps = 0;
     let unchangedMs = 0;
     let lastMeasuredAtMs = Date.now();
 
     for (let step = 0; step < input.assignment.maxSteps; step += 1) {
-        if (input.abortSignal.aborted) {
-            exit = { kind: "cancelled", step };
+        if (isStopped()) {
+            exit = cancelledExit(step);
             break;
         }
         let obsResult;
@@ -1924,7 +2076,7 @@ async function runVisualEpisodeSteps(input: {
             break;
         }
         if (obsResult.status !== "observed") {
-            exit = { kind: "driver-blocked", reason: obsResult.reason, step };
+            exit = unlessStopped(step, { kind: "driver-blocked", reason: obsResult.reason, step });
             break;
         }
 
@@ -1942,12 +2094,11 @@ async function runVisualEpisodeSteps(input: {
         lastMeasuredAtMs = measuredAtMs;
         const progress: PlaytestVisualDecisionProgress = {
             version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
-            stuckPolicyVersion: PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
             advanced: measurement.advanced,
             loading: measurement.state.loading,
             unchangedSteps,
             unchangedMs,
-            policy: progressPolicy
+            policy: PLAYTESTS_VISUAL_STUCK_POLICY
         };
         // The frame the player was looking at when the game stopped advancing is
         // part of the evidence, so it is captured before the guard can end the
@@ -1957,10 +2108,10 @@ async function runVisualEpisodeSteps(input: {
             isPlaytestVisualProgressStuck({
                 unchangedSteps,
                 unchangedMs,
-                policy: progressPolicy
+                policy: PLAYTESTS_VISUAL_STUCK_POLICY
             })
         ) {
-            // The game has not advanced for as long as the operator allowed. The
+            // The game has not advanced for as long as the stuck policy allows. The
             // episode stops here and says so, instead of spending the rest of its
             // budget on a game that is not responding. The step that showed it is
             // recorded, so the operator can see the screen the game was showing
@@ -2007,55 +2158,21 @@ async function runVisualEpisodeSteps(input: {
         // Runtime proposed, and the bound on it is the contract's.
         const candidateSet = buildVisualCandidateSet(obsResult.observation);
         const offer = visualCandidateOffer(candidateSet);
-        let decision;
-        try {
-            // eslint-disable-next-line no-await-in-loop -- the decision must be taken from the frame this step captured.
-            decision = await input.policy.decide({
-                target: input.sessionTarget,
-                observation: obsResult.observation,
-                frameBytes,
-                areasOfFocus: input.areasOfFocus,
-                history,
-                candidates: candidateSet.candidates,
-                // The approved per-episode wall-time budget owns the decision
-                // deadline. The driver enforces that same ceiling before every
-                // observation and every action, so a decision may not outlive it;
-                // a deadline shorter than the budget would cut a healthy provider
-                // off mid-answer and report the episode as a runtime failure.
-                deadlineMonotonicMs: performance.now() + input.driver.remainingWallTimeMs(),
-                // What the Runtime measured about the game. A backend that is told
-                // the game has not advanced can choose differently; one that is not
-                // told cannot.
-                progress
-            });
-        } catch (error) {
-            const code = visualRuntimeFailureCode(error);
-            input.traceSteps.push({
-                step,
-                phaseId: obsResult.observation.phaseEvidence,
-                revisionBefore: step,
-                revisionAfter: step,
-                observationVisibility: VISUAL_OBSERVATION_VISIBILITY,
-                visibleObservation: visualVisibleObservation(obsResult.observation),
-                legalActionIds: visualLegalActionIds(obsResult.observation),
-                selectedActionId: null,
-                preActionPrediction: null,
-                authoritativeOutcome: {
-                    runtimeFailureCode: code,
-                    progress: visualProgressJson(progress),
-                    offer
-                },
-                events: [],
-                frameRefs: [{ id: obsResult.observation.frame.artifactId, kind: "frame" }]
-            });
-            exit = visualDecisionFailureExit({
-                error,
-                code,
-                step,
-                driver: input.driver
-            });
+        // eslint-disable-next-line no-await-in-loop -- the decision must be taken from the frame this step captured.
+        const answered = await decideVisualStep(input, {
+            step,
+            observation: obsResult.observation,
+            frameBytes,
+            history,
+            candidates: candidateSet.candidates,
+            progress,
+            offer
+        });
+        if ("exit" in answered) {
+            exit = unlessStopped(step, answered.exit);
             break;
         }
+        const { decision } = answered;
 
         if (decision.status === "stop") {
             input.traceSteps.push({
@@ -2095,6 +2212,10 @@ async function runVisualEpisodeSteps(input: {
             exit = { kind: "policy-stop", step };
             break;
         }
+        if (isStopped()) {
+            exit = cancelledExit(step);
+            break;
+        }
         // eslint-disable-next-line no-await-in-loop -- the action must reach the game before the next step observes it.
         const act = await actVisualStep({
             step,
@@ -2117,50 +2238,78 @@ async function runVisualEpisodeSteps(input: {
         playerDebrief = act.playerDebrief;
         stepCount = act.stepCount;
         if (act.outcome.status === "refused") {
-            exit = act.outcome.exit;
+            exit = unlessStopped(step, act.outcome.exit);
             break;
         }
-        if (act.outcome.status === "page-moved") {
-            // The page moved under the observation: the driver refused to act on a
-            // control the game no longer offers as the observation promised. The
-            // episode is not over -- the player looks again and chooses with the
-            // refusal in its history.
-        }
+        // A page that moved under the observation ends nothing: the driver refused
+        // to act on a control the game no longer offers as promised, and the player
+        // looks again and chooses with the refusal in its history.
     }
     return { exit, playerDebrief };
 }
 
-async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
+/**
+Whether the grant a run was admitted under is still the one in force. A grant
+that cannot be read is not in force.
+*/
+function isGrantInForce(repository: Pick<WorkspacePlaytestingGrantRepository, "read">, admitted: WorkspacePlaytestingGrant): boolean {
+    try {
+        const current = repository.read(admitted.workspaceId);
+        return current?.revokedAt === null && current.grantId === admitted.grantId && current.revision === admitted.revision;
+    } catch {
+        return false;
+    }
+}
+
+/**
+What a browser that did not open means for its episode: nothing broke when the
+run was already stopping.
+*/
+function driverOpenFailure(run: Pick<ActivePlaytestRun, "controller" | "reason">) {
+    return run.controller.signal.aborted
+        ? ({ state: "cancelled", reason: run.reason ?? "cancelled" } as const)
+        : ({ state: PLAYTEST_INFRASTRUCTURE_FAILURE_STATE, reason: "runtime-failure" } as const);
+}
+
+async function executeVisualBatch(input: ExecuteVisualBatchInput) {
     const batchId = input.requestedBatchId;
     const areasOfFocus = input.request.areasOfFocus?.trim() || null;
-    // Approval limits are ceilings. Run against the exact, already-validated
-    // request limits so a smaller per-episode budget cannot be widened back to
-    // the target's maximum when the driver or Smart-direct policy is created.
-    const sessionTarget: WorkspaceVisualPlaytestTargetApproval = {
-        ...input.target,
-        limits: input.request.limits
+    const { limits } = input.request;
+    const grantReference = { grantId: input.grant.grantId, revision: input.grant.revision };
+    const launchSource = recordedPlaytestLaunchSource({ kind: "url", url: input.entryUrl });
+    // The episode runs against the request's limits, which its grant already
+    // admitted, and never against the grant's own.
+    const scope: PlaytestVisualScope = {
+        workspaceId: input.workspaceId,
+        origin: new URL(input.entryUrl).origin,
+        inputKinds: input.grant.inputKinds,
+        wallTimeMs: limits.wallTimeMs,
+        artifactBytes: limits.artifactBytesPerEpisode
     };
-    const assignments: PlaytestVisualBatchAssignment[] = Array.from({ length: input.request.limits.episodeCount }, (_, index) => ({
+    const decisionBudget: PlaytestDecisionBudget = {
+        requestsPerEpisode: limits.inputsPerEpisode,
+        tokensPerEpisode: DECISION_TOKENS_PER_EPISODE,
+        screenshotsPerEpisode: limits.inputsPerEpisode
+    };
+    const assignments: PlaytestVisualBatchAssignment[] = Array.from({ length: limits.episodeCount }, (_, index) => ({
         assignmentId: "vis-assign-" + batchId.replace(PLAYTEST_BATCH_ID_PREFIX_PATTERN, "").slice(0, 12) + "-" + String(index),
         ordinal: index,
-        maxSteps: input.request.limits.maxStepsPerEpisode
+        maxSteps: limits.inputsPerEpisode
     }));
 
-    const targetOrigin = new URL(input.target.entryUrl).origin;
     const manifestDraft: PlaytestAssignmentManifestDraft = {
         schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
         mode: PLAYTEST_AUTONOMOUS_VISUAL_MODE,
         batchId,
         workspaceId: input.workspaceId,
-        targetId: input.target.targetId,
-        targetApprovalId: input.target.approvalId,
-        targetRevision: input.target.revision,
-        targetOrigin,
-        policyId: input.request.policyId,
+        launchSource,
+        grant: grantReference,
+        persona: input.request.persona,
+        policyId: VISUAL_POLICY_ID,
         policyVersion: SMART_DIRECT_POLICY_VERSION,
-        cohortId: null,
         areasOfFocus,
-        limits: input.request.limits,
+        limits,
+        decisionBudget,
         createdAt: input.createdAt,
         assignments
     };
@@ -2178,8 +2327,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
         revision: 1,
         workspaceId: input.workspaceId,
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-        policyIds: [input.request.policyId],
-        cohortIds: [],
+        policyIds: [VISUAL_POLICY_ID],
         unobservedAssignments: [],
         status: "running",
         cancellationReason: null,
@@ -2197,8 +2345,8 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
         },
         budget: {
             assignedEpisodes: assignments.length,
-            maxStepsPerEpisode: input.request.limits.maxStepsPerEpisode,
-            wallTimeMs: input.request.limits.wallTimeMs,
+            maxStepsPerEpisode: limits.inputsPerEpisode,
+            wallTimeMs: limits.wallTimeMs,
             critiqueBudget: 0,
             actualCritiques: 0
         },
@@ -2250,10 +2398,19 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
     input.activeRuns.set(batchId, activeRun);
     input.onRegistered(activeRun);
 
+    const isGrantLive = (): boolean => {
+        if (isGrantInForce(input.grantRepository, input.grant)) return true;
+        didCancelActiveRun(activeRun, "approval-revoked");
+        return false;
+    };
+    const cancellationReason = (): LiveCancellationReason => activeRun.reason ?? "cancelled";
+    const grantPoll = setInterval(isGrantLive, GRANT_POLL_INTERVAL_MS);
+    grantPoll.unref();
+
     const policyWorkspaces: PlaytestPolicyWorkspace[] = [];
     try {
         for (const assignment of assignments) {
-            if (activeRun.reason !== null) {
+            if (activeRun.reason !== null || !isGrantLive()) {
                 activeRun.outcomes.set(assignment.assignmentId, {
                     assignmentId: assignment.assignmentId,
                     state: "cancelled",
@@ -2279,9 +2436,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                     revision: null,
                     revisionConfidence: PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
                     checkoutState: PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
-                    artifactFingerprint: null,
-                    targetId: input.target.targetId,
-                    targetOrigin
+                    artifactFingerprint: null
                 },
                 observationSource: "browser-ui",
                 actionSource: "browser-input"
@@ -2291,7 +2446,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                 repository: null,
                 buildSha: null,
                 gameBuild: null,
-                policyId: input.request.policyId,
+                policyId: VISUAL_POLICY_ID,
                 policyVersion: SMART_DIRECT_POLICY_VERSION,
                 modelId: "autodev/smart",
                 modelRevision: null,
@@ -2299,7 +2454,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                 actionSchemaHash: createHash("sha256").update(PLAYTEST_VISUAL_ACTION_SCHEMA).digest("hex"),
                 eventSchemaHash: createHash("sha256").update("autodev-playtest-visual-event-v1").digest("hex"),
                 runtimeVersion: RUNTIME_VERSION,
-                environmentHash: createHash("sha256").update(input.target.entryUrl).digest("hex")
+                environmentHash: createHash("sha256").update(input.entryUrl).digest("hex")
             };
 
             const capturedFrames: PlaytestArtifactReference[] = [];
@@ -2320,6 +2475,11 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                     batchId,
                     assignmentId: assignment.assignmentId,
                     executionProvenance,
+                    launchSource,
+                    grant: grantReference,
+                    persona: input.request.persona,
+                    launchReceipt: null,
+                    stuckPolicy: PLAYTESTS_VISUAL_STUCK_POLICY,
                     playerDebrief: view.playerDebrief,
                     identity,
                     strategy: "smart-direct-visual",
@@ -2372,20 +2532,25 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
             try {
                 // eslint-disable-next-line no-await-in-loop -- the batch runs one episode at a time, so the browser opens only after the previous episode closed.
                 driver = await input.openVisualDriver({
-                    target: sessionTarget,
+                    scope,
+                    entryUrl: input.entryUrl,
+                    isGrantLive,
                     episodeId,
                     artifacts: input.artifacts,
                     viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
-                    actionTimeoutMs: Math.min(10_000, sessionTarget.limits.wallTimeMs),
+                    actionTimeoutMs: Math.min(10_000, limits.wallTimeMs),
                     maxSteps: assignment.maxSteps
                 });
             } catch (error) {
-                reportVisualDriverOpenFailure({
-                    batchId,
-                    episodeId,
-                    assignmentId: assignment.assignmentId,
-                    error: error
-                });
+                const { state: openFailureState, reason: openFailureReason } = driverOpenFailure(activeRun);
+                if (openFailureState !== "cancelled") {
+                    reportVisualDriverOpenFailure({
+                        batchId,
+                        episodeId,
+                        assignmentId: assignment.assignmentId,
+                        error: error
+                    });
+                }
                 playerDebrief = {
                     schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
                     status: "unavailable",
@@ -2394,13 +2559,13 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                 // eslint-disable-next-line no-await-in-loop -- the failed revision must be persisted before the next episode starts, so the batch sees each episode's terminal state in order.
                 const failedEpisode = await persistRevision(
                     {
-                        status: PLAYTEST_INFRASTRUCTURE_FAILURE_STATE,
-                        termination: { reason: "runtime-failure", step: null },
-                        completionCounts: visualCompletionCounts(PLAYTEST_INFRASTRUCTURE_FAILURE_STATE, false),
+                        status: openFailureState,
+                        termination: { reason: openFailureReason, step: null },
+                        completionCounts: visualCompletionCounts(openFailureState, false),
                         trace: null,
                         completedAt: new Date().toISOString(),
                         completeness: "unknown",
-                        missingReasons: [PLAYTEST_INFRASTRUCTURE_FAILURE_STATE],
+                        missingReasons: [openFailureState],
                         policyInferenceMs: 0,
                         simulationWallMs: null
                     },
@@ -2408,7 +2573,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                 );
                 activeRun.outcomes.set(assignment.assignmentId, {
                     assignmentId: assignment.assignmentId,
-                    state: PLAYTEST_INFRASTRUCTURE_FAILURE_STATE,
+                    state: openFailureState,
                     episodeId: failedEpisode.episodeId,
                     started: false,
                     eligible: false,
@@ -2436,9 +2601,9 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
             );
 
             const policy = input.createVisualPolicy({
-                target: sessionTarget,
-                workspacePath: policyWorkspace.workspacePath,
-                policyId: input.request.policyId
+                scope,
+                budget: decisionBudget,
+                workspacePath: policyWorkspace.workspacePath
             });
             const traceSteps: PlaytestEvidenceTraceStep[] = [];
             // eslint-disable-next-line no-await-in-loop -- the batch runs one episode at a time, so each episode's steps land in the shared batch state in order.
@@ -2447,8 +2612,11 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
                 driver,
                 policy,
                 abortSignal: activeRun.controller.signal,
+                cancellationReason,
+                isGrantLive,
                 artifacts: input.artifacts,
-                sessionTarget,
+                scope,
+                persona: input.request.persona,
                 areasOfFocus,
                 episodeStartedAt,
                 episodeId,
@@ -2521,6 +2689,8 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
             ...initialBatch,
             revision: 2,
             status: terminalStatus,
+            cancellationReason: activeRun.reason,
+            unobservedAssignments: unobservedAssignmentOutcomes(activeRun.outcomes.values().toArray()),
             completedAt: new Date().toISOString(),
             counts: finalCounts
         };
@@ -2530,6 +2700,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
             status: terminalStatus
         };
     } finally {
+        clearInterval(grantPoll);
         for (const workspace of policyWorkspaces) {
             removePlaytestPolicyWorkspace(workspace);
         }
@@ -2541,12 +2712,16 @@ function parsePlaytestLaunchRequest(request: unknown): PlaytestLaunchRequest {
     throw new PlaytestMcpValidationError("The versioned PlaytestLaunchRequest is invalid.");
 }
 
+function canStartRuns(session: PlaytestRunControlActor): boolean {
+    return RUNNER_ROLES.has(session.role) || session.role === "operator";
+}
+
 function authorizeRunnerWorkspace(
     session: PlaytestMcpSession,
     requestedWorkspaceId: string | undefined,
     readWorkspaceCatalog: () => WorkspaceCatalogRead
 ): string {
-    if (!RUNNER_ROLES.has(session.role) && session.role !== "operator") {
+    if (!canStartRuns(session)) {
         throw new PlaytestMcpAuthorizationError("playtest.run requires an authorized runner role.");
     }
     const workspaceId = authorizeWorkspace(requestedWorkspaceId, session);
@@ -2654,10 +2829,12 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
     const {
         artifactStoreForWorkspace,
         playtestRepository,
-        visualTargetRepository = options.visualTargetRepository ?? new WorkspaceVisualPlaytestTargetRepository(),
+        grantRepository = new WorkspacePlaytestingGrantRepository(),
         readWorkspaceCatalog = () => new ConfigRepository().readWorkspaceCatalog(),
         launchAnalystProcess,
-        createVisualPolicy = ({ target, workspacePath }) => new SmartDirectVisualPolicy(target, { workspacePath })
+        createVisualPolicy = ({ scope, budget, workspacePath }) => new SmartDirectVisualPolicy(scope, budget, { workspacePath }),
+        isVisualDriverAvailable = isPlaytestVisualBrowserDriverAvailable,
+        isPlayerAvailable = isSmartDirectVisualPolicyAvailable
     } = options;
     const activeRuns = new Map<string, ActivePlaytestRun>();
     const analystReviewRuns = new Map<string, PlaytestAnalystReviewRun>();
@@ -2811,30 +2988,46 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         pruneAnalystReviewHistory();
     };
 
-    const playtestRunControl: PlaytestRunOwner = {
-        getCapabilities(session, workspaceId) {
-            assertRunStatusReader(session);
-            const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
-            const catalog = readWorkspaceCatalog();
-            if (catalog.status !== "valid") {
-                return {
-                    workspaceId: authorizedWorkspaceId,
-                    workspaceEnabled: false,
-                    workspaceCatalog: catalog.status,
-                    runPreflight: "required-at-start"
-                };
-            }
-            const workspace = catalog.workspaces.find((entry) => entry.id === authorizedWorkspaceId);
+    const readGrant = (workspaceId: string): WorkspacePlaytestingGrant | null | undefined => {
+        let grant: WorkspacePlaytestingGrant | null | undefined;
+        try {
+            grant = grantRepository.read(workspaceId);
+        } catch {
+            grant = undefined;
+        }
+        return grant;
+    };
+
+    const capabilitiesFor = (session: PlaytestMcpSession, workspaceId: string): PlaytestRunCapabilities => {
+        assertRunStatusReader(session);
+        const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
+        const catalog = readWorkspaceCatalog();
+        const workspace = catalog.status === "valid" ? catalog.workspaces.find((entry) => entry.id === authorizedWorkspaceId) : undefined;
+        if (catalog.status === "valid") {
             if (!workspace) {
                 throw new PlaytestMcpAuthorizationError("The requested workspace is not in the canonical catalog.");
             }
             assertSessionWorkspaceRole(session, workspace);
-            return {
-                workspaceId: authorizedWorkspaceId,
-                workspaceEnabled: workspace.enabled,
-                workspaceCatalog: catalog.status,
-                runPreflight: "required-at-start"
-            };
+        }
+        return projectPlaytestingCapabilities({
+            workspaceId: authorizedWorkspaceId,
+            session: {
+                actor: session.actor,
+                role: session.role,
+                isOperatorAuthenticated: session.operatorAuthenticated === true,
+                canStartRuns: canStartRuns(session)
+            },
+            workspaceCatalog: catalog.status,
+            isWorkspaceEnabled: workspace?.enabled === true,
+            grant: readGrant(authorizedWorkspaceId),
+            isDriverAvailable: isVisualDriverAvailable(),
+            isPlayerAvailable: isPlayerAvailable()
+        });
+    };
+
+    const playtestRunControl: PlaytestRunOwner = {
+        getCapabilities(session, workspaceId) {
+            return Promise.try(() => capabilitiesFor(session, workspaceId));
         },
         startRun(session, request) {
             const parsed = parsePlaytestLaunchRequest(request);
@@ -2856,12 +3049,8 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 });
                 if (priorReceipt !== null) return priorReceipt;
 
-                const target = visualTargetRepository.read(targetWorkspaceId, parsed.targetId);
-                if (!target || target.revokedAt !== null) {
-                    throw new PlaytestMcpValidationError("The requested visual target is not approved or has been revoked.");
-                }
-                assertVisualLaunchLimitsWithinApprovedTarget(parsed.limits, target.limits);
-                const artifacts = artifactStoreForWorkspace(targetWorkspaceId);
+                const { grant, entryUrl } = admitLaunch(session, parsed, capabilitiesFor(session, targetWorkspaceId));
+                const artifacts = artifactStoreForWorkspace(targetWorkspaceId, grant.evidenceRetentionDays * MILLISECONDS_PER_DAY);
                 return startWithLaunchIntent({
                     workspaceId: targetWorkspaceId,
                     actorId: session.actor,
@@ -2870,19 +3059,18 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                     repository,
                     intentRepository,
                     execute: (intent) => (onRegistered) =>
-                        executeApprovedVisualBatch({
+                        executeVisualBatch({
                             session,
                             workspaceId: targetWorkspaceId,
-                            target,
+                            grant,
+                            entryUrl,
                             request: parsed,
                             requestedBatchId: intent.batchId,
                             createdAt: intent.createdAt,
                             artifacts,
                             repository,
-                            visualTargetRepository,
-                            readWorkspaceCatalog,
+                            grantRepository,
                             activeRuns,
-                            assignmentQueue,
                             openVisualDriver: options.openVisualDriver ?? ((driverOptions) => PlaytestVisualBrowserDriver.open(driverOptions)),
                             createVisualPolicy,
                             onRegistered

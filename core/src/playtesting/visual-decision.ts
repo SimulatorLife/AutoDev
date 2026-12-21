@@ -15,10 +15,10 @@ Infrastructure-free: no Runtime/Data/Console imports, no network, no
 filesystem.
 */
 
-import type { WorkspaceVisualPlaytestProgressPolicy, WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting-contract.ts";
+import type { PlaytestPersona } from "./launch-request.ts";
 import type { PlaytestPlayerFocusOutcome } from "./player-debrief.ts";
-import type { PlaytestVisualAction, PlaytestVisualObservation } from "./visual-control.ts";
-import type { PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY_VERSION } from "./visual-progress.ts";
+import type { PlaytestVisualAction, PlaytestVisualObservation, PlaytestVisualScope } from "./visual-control.ts";
+import type { PLAYTESTS_VISUAL_PROGRESS_VERSION, PlaytestStuckPolicy } from "./visual-progress.ts";
 
 /**
 The decision backends a visual episode may be launched with.
@@ -95,9 +95,9 @@ One decision request, as handed to a decision backend.
 */
 export interface PlaytestVisualDecisionRequest {
     /**
-  The approved target the episode runs against.
+  What the episode may touch.
   */
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly scope: PlaytestVisualScope;
     /**
   The most recent visible state, with its sanitized controls.
   */
@@ -106,6 +106,10 @@ export interface PlaytestVisualDecisionRequest {
   The exact bytes of the captured frame the observation cites.
   */
     readonly frameBytes: Uint8Array;
+    /**
+  The player the episode was asked to play as.
+  */
+    readonly persona: PlaytestPersona;
     /**
   The operator's focus for this episode, when one was given.
   */
@@ -119,6 +123,10 @@ export interface PlaytestVisualDecisionRequest {
   */
     readonly deadlineMonotonicMs: number;
     /**
+  Aborted when the episode is cancelled or its grant is revoked.
+  */
+    readonly signal: AbortSignal;
+    /**
   The actions the backend may choose from.
   
   A backend that picks an action on its own is answering outside the
@@ -131,7 +139,7 @@ export interface PlaytestVisualDecisionRequest {
   
   A backend that is told the game has not advanced can choose differently;
   a backend that is not told cannot. The thresholds the measurement is made
-  against are the operator's, and they travel with the reading so the
+  against are the stuck policy's, and they travel with the reading so the
   backend knows how many attempts are left.
   */
     readonly progress: PlaytestVisualDecisionProgress;
@@ -145,14 +153,6 @@ produced it.
 */
 export interface PlaytestVisualDecisionProgress {
     readonly version: typeof PLAYTESTS_VISUAL_PROGRESS_VERSION;
-    /**
-  The version of the rule that ends an episode whose game stopped
-  advancing.
-  
-  The detector says what the game did; this says what the Runtime does
-  about it, and the two change for different reasons.
-  */
-    readonly stuckPolicyVersion: typeof PLAYTESTS_VISUAL_STUCK_POLICY_VERSION;
     /**
   Whether the game advanced since the previous observation.
   
@@ -184,11 +184,8 @@ export interface PlaytestVisualDecisionProgress {
     readonly unchangedMs: number;
     /**
   The thresholds this episode is measured against.
-  
-  `null` means the operator set none: the run is measured and reported, but
-  it is not cut short for not advancing.
   */
-    readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
+    readonly policy: PlaytestStuckPolicy;
 }
 
 /**

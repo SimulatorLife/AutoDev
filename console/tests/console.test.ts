@@ -16426,15 +16426,15 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         ],
         [
             join("src", "features", "workspaces", "WorkspaceDetailView.ts"),
-            "Applies visual-target approval and revocation results in place, rendering only the server-confirmed target list."
+            "Applies Playtesting grant approval and revocation results in place, rendering only the server-confirmed grant."
         ],
         [
             join("src", "features", "workspaces", "WorkspaceConfigForm.ts"),
             "Holds the canonical configuration an operator is editing and submits it through the same-origin workspace configuration route; it never drives the router."
         ],
         [
-            join("src", "features", "workspaces", "WorkspaceVisualPlaytestTargetManager.ts"),
-            "Keeps visual-target approval and revocation in one accessible workspace-owned interaction island, then renders only Runtime-confirmed state."
+            join("src", "features", "workspaces", "WorkspacePlaytestingGrantManager.ts"),
+            "Keeps Playtesting grant approval and revocation in one accessible workspace-owned interaction island, then renders only Runtime-confirmed state."
         ],
         [
             join("src", "features", "mcps", "ChatgptGoalHistory.ts"),
@@ -16479,6 +16479,14 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "features", "playtesting", "PlaytestingLiveRuns.ts"),
             "Keeps the focused batch, the cancellation confirmation read and the manual refresh in one live client shell while every batch state it renders still comes from the server."
+        ],
+        [
+            join("src", "features", "playtesting", "PlaytestingLaunchDialog.tsx"),
+            "Opens the browser's own modal for a launch and settles one whose answer was lost before another may start."
+        ],
+        [
+            join("src", "features", "playtesting", "PlaytestingLaunchForm.ts"),
+            "Holds the source, player, focus and budgets an operator is choosing, offering only what the server-supplied capabilities allow; Runtime checks the request again."
         ],
         [
             join("src", "features", "playtesting", "PlaytestingRunControls.tsx"),
@@ -16604,7 +16612,7 @@ test("player debrief is sourced from the persisted episode report, never trace o
     assert.notEqual(reportStart, -1);
     assert.notEqual(reportEnd, -1);
     const reportRenderer = view.slice(reportStart, reportEnd);
-    assert.doesNotMatch(reportRenderer, /traceStepFacts|window\.entries|visualAssignment\.areasOfFocus/u);
+    assert.doesNotMatch(reportRenderer, /traceStepFacts|window\.entries|launch\.areasOfFocus/u);
 });
 
 test("DataTable renders no row-level handler, and has no way to ask for one", () => {

@@ -12,14 +12,12 @@ import {
     type PlaytestFinding,
     playtestFindingIdentityHashInput,
     type PlaytestRunAssignmentOutcome,
-    PLAYTESTS_MAX_ANALYSIS_SESSIONS,
-    type WorkspaceVisualPlaytestTargetApproval
+    PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
-import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
+import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
 import {
     assertPlaytestStdioSessionBinding,
     playtestMcpSessionProvider,
@@ -27,15 +25,17 @@ import {
     playtestWorkspaceCatalogRoot
 } from "../src/playtesting/mcp-main.ts";
 import {
-    assertVisualLaunchLimitsWithinApprovedTarget,
     createPlaytestRunControl,
     type PlaytestingRepositoryOps,
     type PlaytestMcpSession,
+    type PlaytestRunCapabilities,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
+import { grantStore, playtestingGrant } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
 import { createPlaytestMcpServer, type PlaytestMcpServer } from "./support/playtesting-mcp.ts";
+import { consoleOperatorSession, hostReadyRunControl } from "./support/playtesting-run-control.ts";
 import { visualBatchRecord, visualEpisodeRecord } from "./support/playtesting-visual-records.ts";
 
 const WORKSPACE_ID = "owner/game";
@@ -316,7 +316,7 @@ test("playtest MCP server: capabilities follow the canonical workspace catalog",
         const server = createTestPlaytestMcpServer({
             sessionProvider: { current: () => ({ workspaceId: WORKSPACE_ID, role: "playtester", actor: "runner-1" }) },
             artifactStoreForWorkspace: () => new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: temporaryRoot }),
-            capabilityVisualTargetRepository: { list: () => [] },
+            grantRepository: { read: () => null },
             readWorkspaceCatalog: () => workspaceCatalog(isWorkspaceEnabled)
         });
         const readCapabilities = async () => {
@@ -698,106 +698,46 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
     }
 });
 
-test("assertVisualLaunchLimitsWithinApprovedTarget refuses any single field above its approved ceiling and never clamps", () => {
-    const approved = {
-        episodeCount: 10,
-        maxStepsPerEpisode: 50,
-        wallTimeMs: 120_000,
-        smartRequestsPerEpisode: 30,
-        smartTokensPerEpisode: 20_000,
-        screenshotCountPerEpisode: 50,
-        artifactBytesPerEpisode: 33_554_432
-    };
-    assert.doesNotThrow(() => assertVisualLaunchLimitsWithinApprovedTarget(approved, approved));
-    for (const field of Object.keys(approved) as (keyof typeof approved)[]) {
-        const requested = { ...approved, [field]: approved[field] + 1 };
-        assert.throws(
-            () => assertVisualLaunchLimitsWithinApprovedTarget(requested, approved),
-            new RegExp('"' + field + '".*exceeds the approved target', "u"),
-            field + " must be refused, not silently clamped"
-        );
-    }
-});
-
-test("playtest MCP: autonomous-visual launch refuses any requested limit above the approved target, never clamping", async () => {
-    const visualRoot = createTemporaryRoot("playtest-visual-target-");
-    const artifactRoot = createTemporaryRoot("playtest-visual-artifacts-");
+test("playtest MCP never acts as the Console operator, even over an operator's own session", async () => {
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-operator-");
     try {
-        const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository(visualRoot);
-        const approval: WorkspaceVisualPlaytestTargetApproval = {
-            schema: "autodev-workspace-visual-playtest-target-v1",
-            workspaceId: WORKSPACE_ID,
-            targetId: "racing-game-local",
-            revision: 1,
-            approvalId: "visual-approval-racing-1",
-            name: "Racing game",
-            entryUrl: "http://127.0.0.1:5173/",
-            allowedOrigins: ["http://127.0.0.1:5173"],
-            inputCapabilities: ["keyboard", "pointer"],
-            controlTimingClass: "turn-based",
-            entryRequirements: "none",
-            sandboxProfile: "transient-browser-profile",
-            capturePolicy: "screenshots-only-redact-or-refuse",
-            limits: {
-                episodeCount: 10,
-                maxStepsPerEpisode: 50,
-                wallTimeMs: 120_000,
-                smartRequestsPerEpisode: 30,
-                smartTokensPerEpisode: 20_000,
-                screenshotCountPerEpisode: 50,
-                artifactBytesPerEpisode: 33_554_432
-            },
-            approvedAt: "2026-10-17T00:00:00.000Z",
-            approvedBy: "operator-1",
-            revokedAt: null,
-            revokedBy: null,
-            revocationReason: null
-        };
-        visualTargetRepository.approve(approval, null);
-
-        const artifacts = new PlaytestArtifactStore({
-            workspaceId: WORKSPACE_ID,
-            rootDirectory: artifactRoot
-        });
-        let isRepositoryTouched = false;
-        const repository = emptyRepository({
-            insertBatch: async () => {
-                isRepositoryTouched = true;
-            },
-            insertEpisode: async () => {
-                isRepositoryTouched = true;
-            }
-        });
-
-        const server = createTestPlaytestMcpServer({
-            sessionProvider: {
-                current: () => ({
-                    workspaceId: WORKSPACE_ID,
-                    role: "playtester",
-                    actor: "user-1"
-                })
-            },
-            artifactStoreForWorkspace: () => artifacts,
-            playtestRepository: repository,
-            visualTargetRepository,
+        const options = {
+            sessionProvider: { current: () => consoleOperatorSession(WORKSPACE_ID) },
+            artifactStoreForWorkspace: () => new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: temporaryRoot }),
+            playtestRepository: emptyRepository(),
+            grantRepository: grantStore(playtestingGrant(WORKSPACE_ID)),
+            launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
             readWorkspaceCatalog: () => workspaceCatalog()
-        });
+        };
+        const playtestRunControl = hostReadyRunControl(options);
+        const cli = createPlaytestingOperationsCli({ ...options, playtestRunControl });
+        const call = async (name: string, input: Record<string, unknown>) => {
+            const response = await cli.fetch(
+                new Request("http://localhost/mcp", {
+                    method: "POST",
+                    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+                    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } })
+                })
+            );
+            const envelope = (await response.json()) as {
+                readonly result: { readonly isError?: boolean; readonly content: readonly { readonly text: string }[] };
+            };
+            return { isError: envelope.result.isError === true, text: envelope.result.content[0]!.text };
+        };
 
-        const overLimitRequest = visualLaunchRequest({
-            workspaceId: WORKSPACE_ID,
-            targetId: approval.targetId,
-            limits: { ...approval.limits, episodeCount: approval.limits.episodeCount + 1 }
-        });
-        const result = await (server as any)._registeredTools["playtest.run"].handler({ launchRequest: overLimitRequest });
-        const body = parsedMcpError(result);
-        assert.equal(body.code, "playtest_invalid_request");
-        assert.equal(
-            isRepositoryTouched,
-            false,
-            "an over-approval request must be refused before any Data write, never clamped to the approved ceiling"
+        const capabilities = await call("playtest.capabilities", { workspaceId: WORKSPACE_ID });
+        assert.equal(capabilities.isError, false, capabilities.text);
+        const seen = JSON.parse(capabilities.text) as PlaytestRunCapabilities;
+        assert.deepEqual(
+            seen.launchSources.url.reasons.map((reason) => reason.code),
+            ["url-operator-required"]
         );
+        const launch = await call("playtest.run", {
+            launchRequest: visualLaunchRequest({ workspaceId: WORKSPACE_ID, capabilityRevision: seen.capabilityRevision })
+        });
+        assert.equal(launch.isError, true);
+        assert.match(launch.text, /autodev_control_playtesting_url_operator_required/u);
     } finally {
-        rmSync(visualRoot, { recursive: true, force: true });
-        rmSync(artifactRoot, { recursive: true, force: true });
+        rmSync(temporaryRoot, { recursive: true, force: true });
     }
 });

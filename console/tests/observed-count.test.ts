@@ -257,14 +257,14 @@ test("an unreadable workspace approval does not make the approved count a zero",
     const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", "unavailable"]]));
 
     assert.match(markup, /data-status="unavailable"/u, "the row badge must say the approval could not be read");
-    assert.doesNotMatch(markup, /Workspaces with an active visual target/u, "the card must not claim an approval count it could not read");
+    assert.doesNotMatch(markup, /Workspaces with a grant in force/u, "the card must not claim an approval count it could not read");
     assert.match(markup, /Approval state was not observed/u);
 });
 
 test("a readable workspace approval still counts as a number", () => {
-    const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", [{ revokedAt: null }]]]));
+    const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", { revokedAt: null }]]));
 
-    assert.match(markup, /Workspaces with an active visual target/u);
+    assert.match(markup, /Workspaces with a grant in force/u);
     assert.doesNotMatch(markup, /Approval state was not observed/u, "a fully observed scope must keep its count");
 });
 

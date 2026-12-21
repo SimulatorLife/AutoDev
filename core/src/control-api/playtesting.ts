@@ -14,10 +14,13 @@ import {
     type PlaytestEpisode,
     PLAYTESTS_BATCH_CANCELLATION_REASONS
 } from "../playtesting/artifacts.ts";
+import { canonicalPlaytestJson } from "../playtesting/canonical-json.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
 import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/evidence-locator.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
+import { PLAYTEST_PERSONAS, type PlaytestLaunchSourceKind } from "../playtesting/launch-request.ts";
+import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "../playtesting/launch-request-schema.ts";
 import {
     type PlaytestFinding,
     PLAYTESTS_BATCH_SCHEMA,
@@ -25,12 +28,8 @@ import {
     PLAYTESTS_EPISODE_SCHEMA,
     type PlaytestSessionReference
 } from "../playtesting/types.ts";
-import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
 import { isRecord } from "../shared/object-guards.ts";
-import {
-    assertWorkspaceVisualPlaytestTargetApproval,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "../workspaces/visual-playtesting-contract.ts";
+import { workspacePlaytestingGrantSchema } from "../workspaces/playtesting-grant.ts";
 import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
@@ -61,7 +60,6 @@ import {
     REVIEW_EVIDENCE_STATUS_VALUES
 } from "./playtesting-constants.ts";
 
-export type { PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
 const PLAYTEST_ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const PLAYTEST_EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 
@@ -125,45 +123,15 @@ function expectedCapabilityStatus(reasons: readonly ControlApiPlaytestingCapabil
     return reasons.length > 0 ? "check-required" : "ready";
 }
 
-export const controlApiPlaytestingPolicyReadinessSchema = z
-    .object({
-        policyId: z.custom<PlaytestVisualPolicyId>(isPlaytestVisualPolicyId),
-        status: controlApiPlaytestingCapabilityStatusSchema,
-        reasons: capabilityReasonListSchema
-    })
-    .readonly()
-    .refine((entry) => entry.status === expectedCapabilityStatus(entry.reasons), "Policy readiness status must match its reason severities.");
-
-export type ControlApiPlaytestingPolicyReadiness = z.infer<typeof controlApiPlaytestingPolicyReadinessSchema>;
-
-export const controlApiPlaytestingModeReadinessSchema = z
+export const controlApiPlaytestingLaunchReadinessSchema = z
     .object({
         status: controlApiPlaytestingCapabilityStatusSchema,
         reasons: capabilityReasonListSchema
     })
     .readonly()
-    .refine((entry) => entry.status === expectedCapabilityStatus(entry.reasons), "Mode readiness status must match its reason severities.");
+    .refine((entry) => entry.status === expectedCapabilityStatus(entry.reasons), "Launch readiness status must match its reason severities.");
 
-export type ControlApiPlaytestingModeReadiness = z.infer<typeof controlApiPlaytestingModeReadinessSchema>;
-
-const visualTargetApprovalSchema = z.custom<WorkspaceVisualPlaytestTargetApproval>((value) => {
-    try {
-        assertWorkspaceVisualPlaytestTargetApproval(value);
-        return true;
-    } catch {
-        return false;
-    }
-});
-
-export const controlApiPlaytestingVisualTargetReadinessSchema = z
-    .object({
-        target: visualTargetApprovalSchema,
-        eligibility: z.enum(["supported", "unsupported"]),
-        reasons: capabilityReasonListSchema
-    })
-    .readonly();
-
-export type ControlApiPlaytestingVisualTargetReadiness = z.infer<typeof controlApiPlaytestingVisualTargetReadinessSchema>;
+export type ControlApiPlaytestingLaunchReadiness = z.infer<typeof controlApiPlaytestingLaunchReadinessSchema>;
 
 export const controlApiPlaytestingReadinessResponseSchema = z
     .object({
@@ -175,29 +143,6 @@ export const controlApiPlaytestingReadinessResponseSchema = z
 
 export type ControlApiPlaytestingReadinessResponse = z.infer<typeof controlApiPlaytestingReadinessResponseSchema>;
 
-const preflightVisualTargetSchema = z
-    .looseObject({
-        target: z.looseObject({}).readonly(),
-        eligibility: z.enum(["supported", "unsupported"]),
-        reasons: z.array(z.unknown()).readonly()
-    })
-    .readonly();
-
-const preflightAutonomousVisualSchema = z
-    .looseObject({
-        status: controlApiPlaytestingCapabilityStatusSchema,
-        reasons: z.array(z.unknown()).readonly(),
-        targetStore: z.enum(["available", "unavailable"]),
-        targets: z.array(preflightVisualTargetSchema).readonly()
-    })
-    .readonly();
-
-const preflightModeReadinessMapSchema = z
-    .looseObject({
-        "autonomous-visual": preflightAutonomousVisualSchema
-    })
-    .readonly();
-
 /**
 Minimal capability contract verified during Console startup preflight so
 incompatible Playtesting routes fail startup immediately without coupling
@@ -207,31 +152,22 @@ export const controlApiPlaytestingCapabilitiesPreflightSchema = z
     .looseObject({
         schema: z.literal(CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID),
         workspaceId: z.string(),
-        modeReadiness: preflightModeReadinessMapSchema
+        grantStore: z.enum(["available", "unavailable"]),
+        readiness: z.looseObject({ status: controlApiPlaytestingCapabilityStatusSchema }).readonly(),
+        launchSources: z.looseObject({}).readonly()
     })
     .readonly();
 
-const visualTargetReadinessListSchema = z.array(controlApiPlaytestingVisualTargetReadinessSchema).readonly();
-const policyReadinessListSchema = z.array(controlApiPlaytestingPolicyReadinessSchema).readonly();
-
-const autonomousVisualReadinessSchema = z
+/**
+Whether each launch source can be used now, apart from the reasons that hold
+for every launch.
+*/
+const launchSourceReadinessSchema = z
     .object({
-        status: controlApiPlaytestingCapabilityStatusSchema,
-        reasons: capabilityReasonListSchema,
-        targetStore: z.enum(["available", "unavailable"]),
-        targets: visualTargetReadinessListSchema,
-        policies: policyReadinessListSchema
-    })
-    .readonly()
-    .refine(
-        (entry) => entry.status === expectedCapabilityStatus(entry.reasons) && (entry.targetStore !== "unavailable" || entry.targets.length === 0),
-        "Visual mode readiness must agree with its reasons and target store availability."
-    );
-
-const capabilitiesModeReadinessSchema = z
-    .object({
-        "autonomous-visual": autonomousVisualReadinessSchema
-    })
+        commit: controlApiPlaytestingLaunchReadinessSchema,
+        "working-tree": controlApiPlaytestingLaunchReadinessSchema,
+        url: controlApiPlaytestingLaunchReadinessSchema
+    } satisfies Record<PlaytestLaunchSourceKind, z.ZodType>)
     .readonly();
 
 export const controlApiPlaytestingCapabilitiesResponseSchema = z
@@ -242,25 +178,21 @@ export const controlApiPlaytestingCapabilitiesResponseSchema = z
         workspaceCatalog: z.enum(["valid", "invalid", "unavailable"]),
         workspaceEnabled: z.boolean(),
         operatorActionsAvailable: z.boolean(),
-        modeReadiness: capabilitiesModeReadinessSchema,
+        grantStore: z.enum(["available", "unavailable"]),
+        /**
+    The workspace's Playtesting grant while it is in force.
+    */
+        grant: workspacePlaytestingGrantSchema.nullable(),
+        readiness: controlApiPlaytestingLaunchReadinessSchema,
+        launchSources: launchSourceReadinessSchema,
         runPreflight: z.literal("required-at-start")
     })
     .readonly()
-    .superRefine((data, context) => {
-        const targetIds = new Set<string>();
-        const targets = data.modeReadiness["autonomous-visual"].targets;
-        for (const targetReadiness of targets) {
-            const target = targetReadiness.target;
-            if (target.workspaceId !== data.workspaceId || target.revokedAt !== null || targetIds.has(target.targetId)) {
-                context.addIssue({
-                    code: "custom",
-                    message: "Visual target readiness entries must be active, unique, and scoped to the response workspace."
-                });
-                return;
-            }
-            targetIds.add(target.targetId);
-        }
-    });
+    .refine(
+        ({ grant, grantStore, workspaceId }) =>
+            grant === null || (grantStore === "available" && grant.workspaceId === workspaceId && grant.revokedAt === null),
+        "A published Playtesting grant must be in force and scoped to the response workspace."
+    );
 
 export type ControlApiPlaytestingCapabilitiesResponse = z.infer<typeof controlApiPlaytestingCapabilitiesResponseSchema>;
 
@@ -1004,12 +936,14 @@ const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = 
         }
     });
 
-export const controlApiPlaytestingVisualAssignmentSchema = z
+/**
+What was launched and for which player, from the frozen assignment manifest.
+*/
+export const controlApiPlaytestingEpisodeLaunchSchema = z
     .strictObject({
-        targetId: nonEmptyStringSchema,
-        targetApprovalId: nonEmptyStringSchema,
-        targetRevision: z.number().int().positive(),
-        targetOrigin: nonEmptyStringSchema,
+        source: playtestRecordedLaunchSourceSchema,
+        grant: playtestGrantReferenceSchema.nullable(),
+        persona: z.enum(PLAYTEST_PERSONAS).nullable(),
         areasOfFocus: z
             .string()
             .refine((value) => value.length > 0 && value.length <= 2000)
@@ -1017,7 +951,7 @@ export const controlApiPlaytestingVisualAssignmentSchema = z
     })
     .readonly();
 
-export type ControlApiPlaytestingVisualAssignment = z.infer<typeof controlApiPlaytestingVisualAssignmentSchema>;
+export type ControlApiPlaytestingEpisodeLaunch = z.infer<typeof controlApiPlaytestingEpisodeLaunchSchema>;
 
 const nullableLatestDiscoveryReviewSchema = discoverySessionReviewSchema.nullable();
 
@@ -1029,7 +963,7 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
         readOnly: z.literal(true),
         record: playtestEpisodeSchema,
         latestDiscoveryReview: nullableLatestDiscoveryReviewSchema,
-        visualAssignment: controlApiPlaytestingVisualAssignmentSchema
+        launch: controlApiPlaytestingEpisodeLaunchSchema
     })
     .readonly()
     .refine((data) => {
@@ -1043,9 +977,12 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
         ) {
             return false;
         }
-        const source = episode.executionProvenance.source;
-        return data.visualAssignment.targetId === source.targetId && data.visualAssignment.targetOrigin === source.targetOrigin;
-    }, "Episode detail must satisfy episode, review, and visual assignment invariants.");
+        const { source, grant, persona } = data.launch;
+        return (
+            canonicalPlaytestJson({ source, grant, persona }) ===
+            canonicalPlaytestJson({ source: episode.launchSource, grant: episode.grant, persona: episode.persona })
+        );
+    }, "Episode detail must satisfy episode, review and launch invariants.");
 
 export type ControlApiPlaytestingEpisodeDetailResponse = z.infer<typeof controlApiPlaytestingEpisodeDetailResponseSchema>;
 

@@ -32,11 +32,15 @@ import {
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_LIST_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksAppliedResponse,
     type ControlApiHooksResponse,
+    type ControlApiPlaytestingCapabilitiesResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
@@ -49,10 +53,10 @@ import {
     isExactExecutionReference,
     isRecord,
     PENDING_NOT_APPLIED_EXPLANATION,
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     playtestFindingIdentityHashInput,
+    playtestLaunchRequestSchema,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
@@ -61,11 +65,16 @@ import {
     type ReconciliationView,
     RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
     searchWords,
-    usageExecutionPath
+    usageExecutionPath,
+    WORKSPACE_PLAYTESTING_LIMITS,
+    type WorkspacePlaytestingGrant,
+    workspacePlaytestingGrantApproveInputSchema,
+    workspacePlaytestingGrantRevokeInputSchema
 } from "@simulatorlife/autodev-core";
 import { createUsageOperationDefinition } from "@simulatorlife/autodev-runtime/operations/usage";
 import { Cli } from "incur";
 
+import { playtestingGrant, playtestingLimits, readyPlaytestingCapabilities } from "../../runtime/tests/support/playtesting-grant.ts";
 import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
@@ -86,9 +95,7 @@ the API's values; naming them once keeps the fixture from spelling the
 same mode or policy two ways.
 */
 const FIXTURE_SMART_DIRECT_POLICY = "smart-direct";
-const FIXTURE_AUTONOMOUS_VISUAL_MODE = "autonomous-visual";
 const FIXTURE_BATCH_ID_PREFIX = /^batch-/u;
-const FIXTURE_CAPABILITY_REVISION = "e".repeat(64);
 
 /**
 The explanation the Runtime gives for a converged surface.
@@ -99,31 +106,10 @@ between the surfaces that publish it.
 const FIXTURE_CONVERGED_EXPLANATION = "The runtime has observed the latest desired generation; convergence is recorded.";
 
 const PORT = Number(process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? 4311);
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
 function operationPath(operation: string): string {
     return `${CONTROL_API_PATHS.operations}/${operation}`;
 }
-const SYNTHETIC_VISUAL_LAUNCH_KEYS = new Set([
-    "schema",
-    "mode",
-    "workspaceId",
-    "requestId",
-    "capabilityRevision",
-    "targetId",
-    "policyId",
-    "areasOfFocus",
-    "limits"
-]);
-const SYNTHETIC_VISUAL_LIMIT_KEYS = new Set([
-    "episodeCount",
-    "maxStepsPerEpisode",
-    "wallTimeMs",
-    "smartRequestsPerEpisode",
-    "smartTokensPerEpisode",
-    "screenshotCountPerEpisode",
-    "artifactBytesPerEpisode"
-]);
 const WORKSPACE_ID = "fixture/game";
 /**
 The canonical workspace configuration the fixture holds.
@@ -195,35 +181,11 @@ const FIXTURE_STATE_ENABLED = "enabled";
 const FIXTURE_STATE_DISABLED = "disabled";
 const FIXTURE_STATE_REVISION_MOVED = "revision-moved";
 const FIXTURE_TIMESTAMP = "2026-10-10T00:00:00.000Z";
-const SYNTHETIC_VISUAL_TARGET = {
-    schema: "autodev-workspace-visual-playtest-target-v1",
-    workspaceId: WORKSPACE_ID,
-    targetId: "visual-fixture-target",
-    revision: 1,
-    approvalId: "visual-fixture-approval",
-    name: "Synthetic visual browser",
-    entryUrl: "http://127.0.0.1:4311/fixture-visual-game",
-    allowedOrigins: ["http://127.0.0.1:4311"],
-    inputCapabilities: ["keyboard", "pointer"],
-    controlTimingClass: "turn-based",
-    entryRequirements: "none",
-    sandboxProfile: "transient-browser-profile",
-    capturePolicy: "screenshots-only-redact-or-refuse",
-    limits: {
-        episodeCount: 2,
-        maxStepsPerEpisode: 10,
-        wallTimeMs: 60_000,
-        smartRequestsPerEpisode: 4,
-        smartTokensPerEpisode: 1000,
-        screenshotCountPerEpisode: 10,
-        artifactBytesPerEpisode: 1_048_576
-    },
+const SYNTHETIC_PLAYTESTING_GRANT = playtestingGrant(WORKSPACE_ID, {
+    limits: playtestingLimits({ episodeCount: 2, inputsPerEpisode: 10 }),
     approvedAt: FIXTURE_TIMESTAMP,
-    approvedBy: "fixture-operator",
-    revokedAt: null,
-    revokedBy: null,
-    revocationReason: null
-} as const;
+    approvedBy: "fixture-operator"
+});
 const TRACE_ID = "trace-window-1";
 const FRAME_ID = "frame-1";
 const FRAME_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4nQAAAAASUVORK5CYII=", "base64");
@@ -255,17 +217,8 @@ const counts = {
     eligible: 1
 } as const;
 
-/**
-The target every fixture record was played on: the one the fixture approves.
-*/
-const RECORDED_TARGET = {
-    targetId: SYNTHETIC_VISUAL_TARGET.targetId,
-    targetOrigin: SYNTHETIC_VISUAL_TARGET.allowedOrigins[0]!
-};
-
 const episode: PlaytestEpisode = visualEpisodeRecord({
     workspaceId: WORKSPACE_ID,
-    target: RECORDED_TARGET,
     batchId: "batch-3",
     assignmentId: "a-0017",
     overrides: {
@@ -292,7 +245,6 @@ const VISUAL_TRACE_ID = "trace-visual-debrief";
 const VISUAL_FRAME_ID = "frame-visual-debrief";
 const visualEpisode: PlaytestEpisode = visualEpisodeRecord({
     workspaceId: WORKSPACE_ID,
-    target: RECORDED_TARGET,
     batchId: "batch-visual-debrief",
     assignmentId: "vis-assign-debrief",
     overrides: {
@@ -482,7 +434,6 @@ function syntheticReviewForPacket(
 
 const batch = visualBatchRecord({
     workspaceId: WORKSPACE_ID,
-    target: RECORDED_TARGET,
     batchId: episode.batchId,
     assignmentIds: [episode.assignmentId],
     overrides: {
@@ -1053,6 +1004,7 @@ function initialPlaytestingState() {
         // A failing read must be distinguishable from the last observed frame.
         isSyntheticRunsReadFails: false,
         isSyntheticVisualReadinessEnabled: false,
+        playtestingGrant: null as WorkspacePlaytestingGrant | null,
         isSyntheticVisualRunEnabled: false,
         isSyntheticVisualRunCompleting: false,
         syntheticReadinessPendingPolls: 0,
@@ -1080,24 +1032,67 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
     }
 }
 
-const VISUAL_TARGETS_READ_OPERATION = "list-workspace-visual-playtest-targets";
-
-/**
-The fixture's answer to the canonical visual target list: the approved target
-exists exactly when the readiness read reports it.
-*/
-function didRespondSyntheticVisualTargetsRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
-    if (url.pathname !== operationPath(VISUAL_TARGETS_READ_OPERATION) || request.method !== "GET") return false;
-    if (url.searchParams.get("workspaceId") !== WORKSPACE_ID) {
-        sendOperationFailure(response, VISUAL_TARGETS_READ_OPERATION, "autodev_control_workspace_unknown", "Unknown workspace.", 404);
-        return true;
-    }
-    sendOperationSuccess(response, VISUAL_TARGETS_READ_OPERATION, {
-        schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+function sendSyntheticPlaytestingGrant(response: ServerResponse, operation: string): void {
+    sendOperationSuccess(response, operation, {
+        schema: CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
         workspaceId: WORKSPACE_ID,
         workspaceEnabled: true,
-        targets: playtestingState.isSyntheticVisualReadinessEnabled ? [SYNTHETIC_VISUAL_TARGET] : []
+        grant: playtestingState.playtestingGrant
     });
+}
+
+function didRespondSyntheticPlaytestingGrantRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
+    const operation = CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_LIST_OPERATION_NAME;
+    if (url.pathname !== operationPath(operation) || request.method !== "GET") return false;
+    if (url.searchParams.get("workspaceId") !== WORKSPACE_ID) {
+        sendOperationFailure(response, operation, "autodev_control_workspace_unknown", "Unknown workspace.", 404);
+        return true;
+    }
+    sendSyntheticPlaytestingGrant(response, operation);
+    return true;
+}
+
+/**
+The fixture's answer to an approval or a revocation: the canonical input
+schema, then the revision the operator decided against.
+*/
+async function didHandleSyntheticPlaytestingGrantMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    const operation = [
+        CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME,
+        CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_REVOKE_OPERATION_NAME
+    ].find((name) => url.pathname === operationPath(name));
+    if (operation === undefined || request.method !== "POST") return false;
+    const body = await readJsonBody(request);
+    const { playtestingGrant: current } = playtestingState;
+    const isApproval = operation === CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME;
+    const input = (isApproval ? workspacePlaytestingGrantApproveInputSchema : workspacePlaytestingGrantRevokeInputSchema).safeParse(body);
+    if (!input.success) {
+        sendOperationFailure(response, operation, "autodev_workspace_playtesting_grant_invalid_body", "Invalid grant input.", 400);
+        return true;
+    }
+    if (input.data.expectedRevision !== (current?.revision ?? null)) {
+        sendOperationFailure(response, operation, "autodev_workspace_playtesting_grant_revision_conflict", "The grant changed.", 409);
+        return true;
+    }
+    const actor = actorIdFromRequest(request);
+    if ("limits" in input.data) {
+        const { expectedRevision: _expectedRevision, workspaceId, ...terms } = input.data;
+        playtestingState.playtestingGrant = playtestingGrant(workspaceId, {
+            ...terms,
+            revision: (current?.revision ?? 0) + 1,
+            approvedAt: FIXTURE_TIMESTAMP,
+            approvedBy: actor
+        });
+    } else if (current !== null) {
+        playtestingState.playtestingGrant = {
+            ...current,
+            revision: current.revision + 1,
+            revokedAt: FIXTURE_TIMESTAMP,
+            revokedBy: actor,
+            revocationReason: input.data.reason
+        };
+    }
+    sendSyntheticPlaytestingGrant(response, operation);
     return true;
 }
 
@@ -1250,72 +1245,13 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
 }
 
 /**
-Whether a visual launch request is the one the fixture serves.
-
-The fixture answers for the Runtime, so it accepts a request only when the
-request is exactly the shape the Console sends for an approved target --
-no extra keys, no missing ones, and the capability revision the readiness
-read reported.
-*/
-function isSyntheticVisualLaunchShapeValid(launch: Record<string, unknown>, limits: unknown): boolean {
-    if (
-        !limits ||
-        typeof limits !== "object" ||
-        !playtestingState.isSyntheticVisualReadinessEnabled ||
-        Array.isArray(limits) ||
-        Object.keys(launch).length !== SYNTHETIC_VISUAL_LAUNCH_KEYS.size ||
-        Object.keys(launch).some((key) => !SYNTHETIC_VISUAL_LAUNCH_KEYS.has(key)) ||
-        launch.schema !== PLAYTEST_LAUNCH_REQUEST_SCHEMA ||
-        launch.mode !== FIXTURE_AUTONOMOUS_VISUAL_MODE ||
-        launch.workspaceId !== WORKSPACE_ID ||
-        launch.targetId !== SYNTHETIC_VISUAL_TARGET.targetId ||
-        launch.policyId !== FIXTURE_SMART_DIRECT_POLICY ||
-        launch.capabilityRevision !== FIXTURE_CAPABILITY_REVISION ||
-        typeof launch.requestId !== "string" ||
-        !REQUEST_ID_PATTERN.test(launch.requestId)
-    ) {
-        return false;
-    }
-    const limitKeys = Object.keys(limits);
-    if (limitKeys.length !== SYNTHETIC_VISUAL_LIMIT_KEYS.size) return false;
-    return limitKeys.every((key) => SYNTHETIC_VISUAL_LIMIT_KEYS.has(key));
-}
-
-/**
-Whether the requested budget is inside the approved target's budget.
-
-The approved target is the ceiling: a launch may ask for less than the
-approval allows and never for more.
-*/
-function areSyntheticVisualLimitsWithinApproval(launch: Record<string, unknown>, limits: Record<string, unknown>): boolean {
-    const approved = SYNTHETIC_VISUAL_TARGET.limits;
-    const episodes = Number(limits.episodeCount);
-    if (!Number.isSafeInteger(limits.episodeCount) || episodes < 1 || episodes > approved.episodeCount) return false;
-    const steps = Number(limits.maxStepsPerEpisode);
-    if (
-        !Number.isSafeInteger(limits.maxStepsPerEpisode) ||
-        steps < 1 ||
-        steps > approved.maxStepsPerEpisode ||
-        limits.wallTimeMs !== approved.wallTimeMs ||
-        limits.smartRequestsPerEpisode !== approved.smartRequestsPerEpisode ||
-        limits.smartTokensPerEpisode !== approved.smartTokensPerEpisode ||
-        limits.screenshotCountPerEpisode !== approved.screenshotCountPerEpisode ||
-        limits.artifactBytesPerEpisode !== approved.artifactBytesPerEpisode
-    ) {
-        return false;
-    }
-    if (launch.areasOfFocus === null) return true;
-    if (typeof launch.areasOfFocus !== "string") return false;
-    return launch.areasOfFocus.length <= 2000;
-}
-
-/**
-The fixture's answer to a visual launch, which names an approved target, a
-budget inside that target, and a focus.
+The fixture's answer to a launch: the same request contract Runtime reads, for
+the workspace, capabilities and grant the fixture last reported.
 */
 function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request: IncomingMessage, response: ServerResponse): boolean {
-    const limits = launch.limits;
-    if (!isSyntheticVisualLaunchShapeValid(launch, limits)) {
+    const parsed = playtestLaunchRequestSchema.safeParse(launch);
+    const capabilities = syntheticCapabilities();
+    if (!parsed.success || parsed.data.workspaceId !== WORKSPACE_ID || parsed.data.capabilityRevision !== capabilities.capabilityRevision) {
         sendOperationFailure(
             response,
             PLAYTEST_RUN_OPERATION,
@@ -1325,13 +1261,18 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
         );
         return true;
     }
-    const requestedLimits = limits as Record<string, unknown>;
-    if (!areSyntheticVisualLimitsWithinApproval(launch, requestedLimits)) {
+    const { grant } = capabilities;
+    const requestedLimits = parsed.data.limits;
+    if (
+        grant === null ||
+        capabilities.launchSources[parsed.data.launchSource.kind].status !== "ready" ||
+        WORKSPACE_PLAYTESTING_LIMITS.some((limit) => requestedLimits[limit] > grant.limits[limit])
+    ) {
         sendOperationFailure(
             response,
             PLAYTEST_RUN_OPERATION,
             "synthetic_visual_launch_out_of_bounds",
-            "Synthetic visual budget exceeded the approved fixture limits.",
+            "Synthetic visual launch exceeded the fixture grant.",
             409
         );
         return true;
@@ -1373,7 +1314,7 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
     }
     const batchId = `batch-visual-live-${String(playtestingState.nextRunId++).padStart(3, "0")}`;
     const assignmentIds = Array.from(
-        { length: Number(requestedLimits.episodeCount) },
+        { length: requestedLimits.episodeCount },
         (_, index) => "vis-assign-" + batchId.replace(FIXTURE_BATCH_ID_PREFIX, "") + "-" + String(index)
     );
     const sessions = syntheticSessionReferences(batchId, assignmentIds);
@@ -1469,70 +1410,6 @@ async function didHandleSyntheticRunOperations(request: IncomingMessage, respons
     );
 }
 
-function syntheticModeReadiness() {
-    return {
-        "autonomous-visual": playtestingState.isSyntheticVisualReadinessEnabled
-            ? {
-                  status: "ready",
-                  reasons: [],
-                  targetStore: "available",
-                  targets: [
-                      {
-                          target: SYNTHETIC_VISUAL_TARGET,
-                          eligibility: "supported",
-                          reasons: []
-                      }
-                  ],
-                  policies: syntheticVisualPolicyReadiness()
-              }
-            : {
-                  status: "unavailable",
-                  reasons: [
-                      {
-                          code: "visual-target-required",
-                          label: "No visual target approved",
-                          message: "Approve an already-running browser game URL in Workspaces before visual play can be considered.",
-                          severity: "check-required"
-                      },
-                      {
-                          code: "visual-driver-unavailable",
-                          label: "Visual driver unavailable",
-                          message:
-                              "The isolated browser driver is not yet connected to the Runtime session owner and persisted visual evidence flow.",
-                          severity: "unavailable"
-                      },
-                      {
-                          code: "smart-direct-policy-unavailable",
-                          label: "Smart-direct policy unavailable",
-                          message: "Runtime cannot yet make bounded Smart-direct gameplay decisions for visual sessions.",
-                          severity: "unavailable"
-                      }
-                  ],
-                  targetStore: "available",
-                  targets: [],
-                  policies: []
-              }
-    } as const;
-}
-
-/**
-Each decision backend the visual mode offers, with its own readiness.
-
-A mode being ready says the browser can be driven; it does not say that
-every backend can be reached. The launch form refuses to start a run
-against a backend that cannot be reached, so a fixture that offered only
-the mode's readiness would leave the form disabled for no stated reason.
-*/
-function syntheticVisualPolicyReadiness() {
-    return [
-        {
-            policyId: FIXTURE_SMART_DIRECT_POLICY,
-            status: "ready" as const,
-            reasons: []
-        }
-    ];
-}
-
 function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse): boolean {
     switch (url.pathname) {
         case "/fixture/runs-read-fail": {
@@ -1562,6 +1439,7 @@ function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse)
         }
         case "/fixture/visual-readiness": {
             playtestingState.isSyntheticVisualReadinessEnabled = ["ready", "run", "complete"].includes(url.searchParams.get("mode") ?? "");
+            playtestingState.playtestingGrant = playtestingState.isSyntheticVisualReadinessEnabled ? SYNTHETIC_PLAYTESTING_GRANT : null;
             playtestingState.isSyntheticVisualRunEnabled = ["run", "complete"].includes(url.searchParams.get("mode") ?? "");
             // A "run" launch stays pending until it is cancelled or reset; a
             // "complete" launch finishes at the next status read.
@@ -1592,16 +1470,13 @@ function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse)
     }
 }
 
-function syntheticCapabilities(): Record<string, unknown> {
-    return {
-        workspaceId: WORKSPACE_ID,
-        capabilityRevision: FIXTURE_CAPABILITY_REVISION,
-        workspaceCatalog: "valid",
-        workspaceEnabled: true,
-        operatorActionsAvailable: true,
-        modeReadiness: syntheticModeReadiness(),
-        runPreflight: "required-at-start"
-    };
+/**
+What Runtime projects for the grant in force and the host this fixture stands
+in for.
+*/
+function syntheticCapabilities(): ControlApiPlaytestingCapabilitiesResponse {
+    const { playtestingGrant: grant, isSyntheticVisualReadinessEnabled: isDriverAvailable } = playtestingState;
+    return readyPlaytestingCapabilities(WORKSPACE_ID, { grant, isDriverAvailable });
 }
 
 async function didRespondSyntheticCapabilitiesOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
@@ -1622,7 +1497,6 @@ function completeSyntheticRunIfReady(batchId: string, run: SyntheticRun): void {
     for (const assignmentId of run.assignmentIds) {
         const record = visualEpisodeRecord({
             workspaceId: WORKSPACE_ID,
-            target: RECORDED_TARGET,
             batchId,
             assignmentId,
             overrides: {
@@ -1904,10 +1778,10 @@ function syntheticEpisodeDetail(episodeId: string) {
         readOnly: true,
         record,
         latestDiscoveryReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
-        visualAssignment: {
-            ...RECORDED_TARGET,
-            targetApprovalId: SYNTHETIC_VISUAL_TARGET.approvalId,
-            targetRevision: SYNTHETIC_VISUAL_TARGET.revision,
+        launch: {
+            source: record.launchSource,
+            grant: record.grant,
+            persona: record.persona,
             areasOfFocus: episodeId === VISUAL_EPISODE_ID ? "Explore the setup menu without starting a race." : null
         }
     });
@@ -4417,7 +4291,8 @@ route that does not exist.
 */
 async function didHandleSyntheticMutationRoutes(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     if (
-        didRespondSyntheticVisualTargetsRead(request, response, url) ||
+        didRespondSyntheticPlaytestingGrantRead(request, response, url) ||
+        (await didHandleSyntheticPlaytestingGrantMutation(request, response, url)) ||
         (await didHandleSyntheticAnalysisMutation(request, response, url)) ||
         (await didHandleSyntheticRunOperations(request, response, url)) ||
         didHandleSyntheticReadinessInitialization(request, response, url) ||

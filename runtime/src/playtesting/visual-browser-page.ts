@@ -368,3 +368,19 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
         loading: reading.loading
     };
 }
+
+/**
+Whether a click at the middle of an element would reach it now: it is on
+screen and nothing covers it. Reading this sends no input to the page.
+*/
+export function isElementReachableInBrowser(element: Element): boolean {
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    let hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    while (hit?.shadowRoot) {
+        const inner: Element | null = hit.shadowRoot.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (inner === null || inner === hit) break;
+        hit = inner;
+    }
+    return hit !== null && (element.contains(hit) || hit.closest("label")?.control === element);
+}

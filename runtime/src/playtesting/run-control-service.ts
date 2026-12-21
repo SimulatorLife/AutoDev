@@ -3,7 +3,7 @@ One Runtime-process Playtesting run owner shared by Control API routes.
 */
 import { ConfigRepository } from "@simulatorlife/autodev-data";
 import { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
-import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
+import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { setPlaytestingShutdown } from "../router/playtesting-shutdown.ts";
 import { launchPlaytestAnalystProcess } from "./analyst-process.ts";
@@ -24,19 +24,20 @@ terminal status.
 export function getDefaultPlaytestRunControl(): PlaytestRunOwner {
     if (runControlHolder.owner !== null) return runControlHolder.owner;
     const configRepository = new ConfigRepository();
-    const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository();
+    const grantRepository = new WorkspacePlaytestingGrantRepository();
     const playtestRepository = new PlaytestRepository();
     const artifactStores = new Map<string, PlaytestArtifactStore>();
     runControlHolder.owner = createPlaytestRunControl({
-        artifactStoreForWorkspace(workspaceId) {
-            let store = artifactStores.get(workspaceId);
+        artifactStoreForWorkspace(workspaceId, retentionMs) {
+            const key = workspaceId + "\0" + String(retentionMs);
+            let store = artifactStores.get(key);
             if (!store) {
-                store = new PlaytestArtifactStore({ workspaceId });
-                artifactStores.set(workspaceId, store);
+                store = new PlaytestArtifactStore({ workspaceId, ...(retentionMs !== undefined && { retentionMs }) });
+                artifactStores.set(key, store);
             }
             return store;
         },
-        visualTargetRepository,
+        grantRepository,
         playtestRepository,
         launchIntentRepository: playtestRepository,
         readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog(),

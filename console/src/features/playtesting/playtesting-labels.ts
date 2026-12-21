@@ -22,7 +22,10 @@ import {
     type PlaytestEpisode,
     type PlaytestExecutionProvenance,
     type PlaytestGameOutcomeKind,
-    type PlaytestMissingReason
+    type PlaytestLaunchSourceKind,
+    type PlaytestMissingReason,
+    type PlaytestPersona,
+    type PlaytestRecordedLaunchSource
 } from "@simulatorlife/autodev-core";
 
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
@@ -110,7 +113,7 @@ export const RUNTIME_FAILURE_TERMINATION_REASON = "runtime-failure";
 Why a decision backend stopped the run, in the words of the backend.
 
 The Runtime records the code it ended with against the failing step, and
-the code is the backend's own: "the target could not be reached", "the
+the code is the backend's own: "the screen could not be captured", "the
 model answered with something that is not a decision", "the answer used
 more tokens than the approved budget". Each one is a different fact for the
 operator with a different consequence, and the run's own state says only
@@ -120,7 +123,7 @@ A code this Console does not know is shown as it was recorded. A cause that
 is not guessed at is worth more than a cause that is.
 */
 const RUNTIME_FAILURE_CAUSES = {
-    "target-unavailable": "The approved game target could not be reached, so no action could be chosen.",
+    "scope-changed": "What the episode was permitted to play changed while it ran, so no action was chosen.",
     "request-budget-exhausted": "The approved request budget ran out before the episode could continue.",
     "token-budget-exhausted": "The approved token budget ran out before the episode could continue.",
     "decision-deadline-exceeded": "The decision backend took longer than the approved decision deadline allowed.",
@@ -400,6 +403,37 @@ export function buildLabel(source: PlaytestExecutionProvenance["source"]): strin
         return `Verified ${source.revision.slice(0, 12)}`;
     }
     return source.kind === "URL-only" ? "Commit not applicable" : "Build unknown";
+}
+
+const LAUNCH_SOURCE_LABELS: Readonly<Record<PlaytestLaunchSourceKind, string>> = {
+    commit: "Current commit",
+    "working-tree": "Working tree",
+    url: "Game at a URL"
+};
+
+export function launchSourceKindLabel(kind: PlaytestLaunchSourceKind): string {
+    return LAUNCH_SOURCE_LABELS[kind];
+}
+
+/**
+What a session was launched from, as its evidence records it.
+*/
+export function launchSourceLabel(source: PlaytestRecordedLaunchSource): string {
+    return source.kind === "url" ? `${LAUNCH_SOURCE_LABELS.url} · ${source.origin}` : LAUNCH_SOURCE_LABELS[source.kind];
+}
+
+const PERSONAS: Readonly<Record<PlaytestPersona, { readonly label: string; readonly description: string }>> = {
+    "first-time-player": { label: "First-time player", description: "Knows only what the screen shows." },
+    "readme-informed-player": { label: "README-informed player", description: "Has read the game's README before starting." },
+    "exploratory-stress-tester": { label: "Exploratory stress tester", description: "Tries unusual orders, edges and interruptions." }
+};
+
+export function personaLabel(persona: PlaytestPersona): string {
+    return PERSONAS[persona].label;
+}
+
+export function personaDescription(persona: PlaytestPersona): string {
+    return PERSONAS[persona].description;
 }
 
 /**

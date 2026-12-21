@@ -24,6 +24,7 @@ import {
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
@@ -48,65 +49,7 @@ test("Playtest Control API client forwards typed run operations and host-bound s
         body: string | null;
     }> = [];
     const responses = [
-        {
-            workspaceId: WORKSPACE,
-            capabilityRevision: "b".repeat(64),
-            modeReadiness: {
-                "autonomous-visual": {
-                    status: "unavailable",
-                    reasons: [
-                        {
-                            code: "visual-driver-unavailable",
-                            label: "Visual driver unavailable",
-                            message:
-                                "The isolated browser driver is not yet connected to the Runtime session owner and persisted visual evidence flow.",
-                            severity: "unavailable"
-                        }
-                    ],
-                    targetStore: "available",
-                    targets: [
-                        {
-                            target: {
-                                schema: "autodev-workspace-visual-playtest-target-v1",
-                                workspaceId: WORKSPACE,
-                                targetId: "local-game",
-                                revision: 1,
-                                approvalId: "visual-approval-1",
-                                name: "Local browser game",
-                                entryUrl: "http://localhost:5173/",
-                                allowedOrigins: ["http://localhost:5173"],
-                                inputCapabilities: ["keyboard", "pointer"],
-                                controlTimingClass: "turn-based",
-                                entryRequirements: "none",
-                                sandboxProfile: "transient-browser-profile",
-                                capturePolicy: "screenshots-only-redact-or-refuse",
-                                limits: {
-                                    episodeCount: 1,
-                                    maxStepsPerEpisode: 20,
-                                    wallTimeMs: 60_000,
-                                    smartRequestsPerEpisode: 5,
-                                    smartTokensPerEpisode: 5000,
-                                    screenshotCountPerEpisode: 20,
-                                    artifactBytesPerEpisode: 1_048_576
-                                },
-                                approvedAt: "2026-10-16T00:00:00.000Z",
-                                approvedBy: "operator-1",
-                                revokedAt: null,
-                                revokedBy: null,
-                                revocationReason: null
-                            },
-                            eligibility: "supported",
-                            reasons: []
-                        }
-                    ],
-                    policies: [{ policyId: "smart-direct", status: "ready", reasons: [] }]
-                }
-            },
-            workspaceCatalog: "valid",
-            workspaceEnabled: true,
-            operatorActionsAvailable: true,
-            runPreflight: "required-at-start"
-        },
+        readyPlaytestingCapabilities(WORKSPACE),
         {
             batchId: "batch-1",
             assignmentCount: 1,
@@ -190,7 +133,7 @@ test("Playtest Control API client forwards typed run operations and host-bound s
         repositoryRoot: "/Users/test/RacingGame"
     };
     const capabilities = await client.getCapabilities(sessionWithGameRepository, WORKSPACE);
-    assert.equal(capabilities.capabilityRevision, "b".repeat(64));
+    assert.deepEqual(capabilities, readyPlaytestingCapabilities(WORKSPACE));
     const launch = visualLaunchRequest({
         requestId: "client-request-1"
     });
@@ -563,12 +506,7 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
     const delegated: unknown[] = [];
     let capabilitiesHttpResponse = "";
     const runOwner: PlaytestRunControl = {
-        getCapabilities: (_receivedSession, workspaceId) => ({
-            workspaceId,
-            workspaceEnabled: true,
-            workspaceCatalog: "valid",
-            runPreflight: "required-at-start"
-        }),
+        getCapabilities: async (_receivedSession, workspaceId) => readyPlaytestingCapabilities(workspaceId),
         async startRun(receivedSession, request) {
             delegated.push({ operation: "start", session: receivedSession, request });
             return {

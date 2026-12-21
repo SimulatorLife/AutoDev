@@ -1,18 +1,17 @@
 /**
-Workspace catalog, visual Playtest target, workspace command-script, and GitHub Actions operations for the canonical AutoDev CLI.
+Workspace catalog, Playtesting grant, workspace command-script, and GitHub Actions operations for the canonical AutoDev CLI.
 */
 
 import { randomUUID } from "node:crypto";
 
 import {
-    assertWorkspaceVisualPlaytestTargetApproval,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_LIST_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
     CONTROL_API_WORKSPACES_OPERATION_NAME,
     controlApiGithubManagedJobPatchResponseSchema,
     controlApiGithubManagedJobUpdateOptionsSchema,
@@ -23,20 +22,20 @@ import {
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspaceCodeGraphStatusResponseSchema,
     controlApiWorkspacePatchResponseSchema,
+    controlApiWorkspacePlaytestingGrantResponseSchema,
     controlApiWorkspacesResponseSchema,
-    controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
-    WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
+    WORKSPACE_PLAYTESTING_GRANT_SCHEMA,
     workspaceCatalogRemoveInputSchema,
     workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
     workspaceCodeGraphStatusInputSchema,
-    type WorkspaceVisualPlaytestTargetApproval,
-    workspaceVisualPlaytestTargetApproveInputSchema,
-    workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetsListInputSchema
+    type WorkspacePlaytestingGrant,
+    workspacePlaytestingGrantApproveInputSchema,
+    workspacePlaytestingGrantListInputSchema,
+    workspacePlaytestingGrantRevokeInputSchema
 } from "@simulatorlife/autodev-core";
 import { WorkspaceCatalogConflictError, WorkspaceCatalogUnknownWorkspaceError, WorkspaceCatalogValidationError } from "@simulatorlife/autodev-data";
-import { WorkspaceVisualPlaytestTargetConflictError, WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
+import { WorkspacePlaytestingGrantConflictError, WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
 import { type Cli, z } from "incur";
 
 import {
@@ -79,7 +78,6 @@ import {
     workspaceCommandScriptsOutputSchema
 } from "./workspace-command-scripts.ts";
 
-const TARGET_ID_COLLATOR = new Intl.Collator();
 const GITHUB_CONTROL_ERROR_STATUSES = Object.fromEntries(GITHUB_CONTROL_ERROR_STATUS);
 
 const GITHUB_CONTROL_OPERATION_NAMES = {
@@ -102,10 +100,10 @@ const WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES = {
     autodev_control_api_forbidden: 403,
     autodev_workspace_catalog_unavailable: 503,
     autodev_workspace_not_found: 404,
-    autodev_workspace_visual_target_disabled: 409,
-    autodev_workspace_visual_target_revision_conflict: 409,
-    autodev_workspace_visual_target_invalid_body: 400,
-    autodev_workspace_visual_target_store_unavailable: 503
+    autodev_workspace_playtesting_grant_disabled: 409,
+    autodev_workspace_playtesting_grant_revision_conflict: 409,
+    autodev_workspace_playtesting_grant_invalid_body: 400,
+    autodev_workspace_playtesting_grant_store_unavailable: 503
 } as const;
 
 const WORKSPACE_CODE_GRAPH_OPERATION_ERROR_STATUSES = {
@@ -149,45 +147,39 @@ function workspacePlaytestingWorkspace(repositoryRoot: string, workspaceId: stri
     return workspace;
 }
 
-function workspaceVisualPlaytestTargetAuditResource(workspaceId: string, targetId?: string): string {
-    return targetId === undefined
-        ? `workspace-visual-playtest-targets:${workspaceId}`
-        : `workspace-visual-playtest-target:${workspaceId}:${targetId}`;
+function playtestingGrantAuditResource(input: unknown): string {
+    const workspaceId = operationInputString(input, "workspaceId");
+    return workspaceId === undefined ? "workspace-playtesting-grant" : `workspace-playtesting-grant:${workspaceId}`;
 }
 
-function workspaceVisualPlaytestTargetsResponse(
-    workspaceId: string,
-    isWorkspaceEnabled: boolean,
-    targets: readonly WorkspaceVisualPlaytestTargetApproval[]
-) {
-    const sortedTargets = [...targets].sort((left, right) => TARGET_ID_COLLATOR.compare(left.targetId, right.targetId));
-    return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse({
-        schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+function playtestingGrantResponse(workspaceId: string, isWorkspaceEnabled: boolean, grant: WorkspacePlaytestingGrant | null) {
+    return controlApiWorkspacePlaytestingGrantResponseSchema.parse({
+        schema: CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID,
         workspaceId,
         workspaceEnabled: isWorkspaceEnabled,
-        targets: sortedTargets
+        grant
     });
 }
 
-function throwWorkspaceVisualPlaytestTargetFailure(error: unknown): never {
-    if (error instanceof WorkspaceVisualPlaytestTargetConflictError) {
-        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_revision_conflict", error.message);
+function throwPlaytestingGrantFailure(error: unknown): never {
+    if (error instanceof WorkspacePlaytestingGrantConflictError) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_grant_revision_conflict", error.message);
     }
     if (error instanceof TypeError || error instanceof RangeError) {
-        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_invalid_body", error.message);
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_grant_invalid_body", error.message);
     }
-    throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_store_unavailable", "Visual target approval storage is unavailable.");
+    throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_grant_store_unavailable", "Playtesting grant storage is unavailable.");
 }
 
-function visualTargetFailureReason(_status: number, errorCode: string | undefined): string | null {
+function playtestingGrantFailureReason(_status: number, errorCode: string | undefined): string | null {
     if (errorCode === "autodev_control_api_forbidden") return "operator_required";
     if (errorCode === "autodev_workspace_catalog_unavailable") return "workspace_catalog_unavailable";
     if (errorCode === "autodev_workspace_not_found") return "workspace_not_found";
-    if (errorCode === "autodev_workspace_visual_target_disabled") return "workspace_disabled";
-    if (errorCode === "autodev_workspace_visual_target_revision_conflict") return "revision_conflict";
-    if (errorCode === "autodev_workspace_visual_target_invalid_body" || errorCode === "VALIDATION_ERROR") return "invalid_body";
-    if (errorCode === "autodev_workspace_visual_target_store_unavailable") return "store_unavailable";
-    return "visual_target_operation_failed";
+    if (errorCode === "autodev_workspace_playtesting_grant_disabled") return "workspace_disabled";
+    if (errorCode === "autodev_workspace_playtesting_grant_revision_conflict") return "revision_conflict";
+    if (errorCode === "autodev_workspace_playtesting_grant_invalid_body" || errorCode === "VALIDATION_ERROR") return "invalid_body";
+    if (errorCode === "autodev_workspace_playtesting_grant_store_unavailable") return "store_unavailable";
+    return "playtesting_grant_operation_failed";
 }
 
 function registerWorkspaceCatalogMutationPolicy<Schema extends z.ZodType>(
@@ -226,49 +218,23 @@ function registerWorkspaceCatalogMutationPolicy<Schema extends z.ZodType>(
     });
 }
 
-function registerWorkspacePlaytestMutationPolicy<Schema extends z.ZodType>(
+function registerPlaytestingGrantPolicy<Schema extends z.ZodType>(
     schema: Schema,
-    spec: {
-        readonly action: string;
-        readonly resource: (input: unknown) => string;
-        readonly maxRequestBodyBytes: number;
-        readonly failureReason: (status: number, errorCode: string | undefined) => string | null;
-        readonly transportFailureReason: string;
-    }
+    action: "approve_workspace_playtesting_grant" | "revoke_workspace_playtesting_grant"
 ): Schema {
     return registerAutoDevelopmentOperationPolicy(schema, {
         requiredRole: "operator",
-        maxRequestBodyBytes: spec.maxRequestBodyBytes,
+        maxRequestBodyBytes: 4096,
         audit: {
-            action: spec.action,
-            resource: spec.resource,
+            action,
+            resource: playtestingGrantAuditResource,
             workspaceId: (input) => operationInputString(input, "workspaceId"),
             changes: null,
             recordsOutcome: (status) => status < 400,
-            failureReason: spec.failureReason,
-            transportFailureReason: spec.transportFailureReason
+            failureReason: playtestingGrantFailureReason,
+            transportFailureReason: "playtesting_grant_operation_failed"
         },
         httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-    });
-}
-
-function registerVisualTargetPolicy<Schema extends z.ZodType>(
-    schema: Schema,
-    action: "approve_visual_playtest_target" | "revoke_visual_playtest_target",
-    maxRequestBodyBytes: number
-): Schema {
-    return registerWorkspacePlaytestMutationPolicy(schema, {
-        action,
-        resource: (input) => {
-            const workspaceId = operationInputString(input, "workspaceId");
-            const targetId = operationInputString(input, "targetId");
-            return workspaceId === undefined
-                ? "workspace-visual-playtest-targets"
-                : workspaceVisualPlaytestTargetAuditResource(workspaceId, targetId);
-        },
-        maxRequestBodyBytes,
-        failureReason: visualTargetFailureReason,
-        transportFailureReason: "workspace_visual_target_approval_failed"
     });
 }
 
@@ -485,168 +451,112 @@ export function registerWorkspaceAndGithubOperations(operations: Cli.Cli, contex
                     });
                 })
         })
-        .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, {
-            description: "List approved visual Playtesting targets for one configured workspace.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceVisualPlaytestTargetsListInputSchema, {
+        .command(CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_LIST_OPERATION_NAME, {
+            description: "List the one Playtesting grant of a configured workspace, including a revoked one.",
+            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestingGrantListInputSchema, {
                 readOnly: true,
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
+            output: controlApiWorkspacePlaytestingGrantResponseSchema,
             mcp: {
-                title: "List workspace visual Playtesting targets",
+                title: "List workspace Playtesting grant",
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
                     const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    let grant: WorkspacePlaytestingGrant | null;
                     try {
-                        return workspaceVisualPlaytestTargetsResponse(
-                            options.workspaceId,
-                            workspace.enabled,
-                            new WorkspaceVisualPlaytestTargetRepository().list(options.workspaceId)
-                        );
-                    } catch {
-                        throw new AutoDevelopmentDiagnosticsError(
-                            "autodev_workspace_visual_target_store_unavailable",
-                            "Visual target approval storage is unavailable."
-                        );
+                        grant = new WorkspacePlaytestingGrantRepository().read(options.workspaceId);
+                    } catch (error_) {
+                        throwPlaytestingGrantFailure(error_);
                     }
+                    return playtestingGrantResponse(options.workspaceId, workspace.enabled, grant);
                 })
         })
-        .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME, {
-            description: "Create or replace one visual Playtesting target using its current target revision. Requires an operator.",
-            options: registerVisualTargetPolicy(workspaceVisualPlaytestTargetApproveInputSchema, "approve_visual_playtest_target", 32_768),
-            output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Approve workspace visual Playtesting target",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
+        // The grant is what bounds agents, so neither approving nor revoking it
+        // is ever an MCP tool, whoever the MCP caller is.
+        .command(CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_APPROVE_OPERATION_NAME, {
+            description: "Approve the workspace's one Playtesting grant against its current revision. Requires an operator.",
+            options: registerPlaytestingGrantPolicy(workspacePlaytestingGrantApproveInputSchema, "approve_workspace_playtesting_grant"),
+            output: controlApiWorkspacePlaytestingGrantResponseSchema,
+            mcp: false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Visual Playtesting target approvals require an operator.");
-                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    const actor = requireOperatorActor(operatorActor, "Playtesting grant approvals require an operator.");
+                    const { workspaceId, expectedRevision, ...terms } = options;
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, workspaceId);
                     if (!workspace.enabled) {
                         throw new AutoDevelopmentDiagnosticsError(
-                            "autodev_workspace_visual_target_disabled",
-                            "A disabled workspace cannot receive a visual target approval."
+                            "autodev_workspace_playtesting_grant_disabled",
+                            "A disabled workspace cannot receive a Playtesting grant."
                         );
                     }
-                    let saved: WorkspaceVisualPlaytestTargetApproval;
-                    let previousTargets: readonly WorkspaceVisualPlaytestTargetApproval[];
+                    let grant: WorkspacePlaytestingGrant;
                     try {
-                        const repository = new WorkspaceVisualPlaytestTargetRepository();
-                        previousTargets = repository.list(options.workspaceId);
-                        const now = new Date().toISOString();
-                        const candidate: WorkspaceVisualPlaytestTargetApproval = {
-                            schema: WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
-                            workspaceId: options.workspaceId,
-                            targetId: options.targetId,
-                            revision: options.expectedRevision === null ? 1 : options.expectedRevision + 1,
-                            approvalId: randomUUID(),
-                            name: options.name,
-                            entryUrl: options.entryUrl,
-                            allowedOrigins: options.allowedOrigins,
-                            inputCapabilities: options.inputCapabilities,
-                            controlTimingClass: options.controlTimingClass,
-                            entryRequirements: options.entryRequirements,
-                            sandboxProfile: "transient-browser-profile",
-                            capturePolicy: "screenshots-only-redact-or-refuse",
-                            limits: options.limits,
-                            ...(options.progressPolicy !== undefined && {
-                                progressPolicy: options.progressPolicy
-                            }),
-                            approvedAt: now,
-                            approvedBy: actor,
-                            revokedAt: null,
-                            revokedBy: null,
-                            revocationReason: null
-                        };
-                        assertWorkspaceVisualPlaytestTargetApproval(candidate);
-                        saved = repository.approve(candidate, options.expectedRevision);
+                        grant = new WorkspacePlaytestingGrantRepository().approve(
+                            {
+                                schema: WORKSPACE_PLAYTESTING_GRANT_SCHEMA,
+                                workspaceId,
+                                revision: 1,
+                                grantId: randomUUID(),
+                                ...terms,
+                                approvedAt: new Date().toISOString(),
+                                approvedBy: actor,
+                                revokedAt: null,
+                                revokedBy: null,
+                                revocationReason: null
+                            },
+                            expectedRevision
+                        );
                     } catch (error_) {
-                        throwWorkspaceVisualPlaytestTargetFailure(error_);
+                        throwPlaytestingGrantFailure(error_);
                     }
                     auditMutation({
                         actor,
                         actorVerified: true,
                         role: "operator",
-                        action: "approve_visual_playtest_target",
-                        resource: workspaceVisualPlaytestTargetAuditResource(options.workspaceId, saved.targetId),
+                        action: "approve_workspace_playtesting_grant",
+                        resource: playtestingGrantAuditResource(options),
                         outcome: "ok",
-                        changes: {
-                            origin: new URL(saved.entryUrl).origin,
-                            allowedOrigins: saved.allowedOrigins,
-                            inputCapabilities: saved.inputCapabilities,
-                            controlTimingClass: saved.controlTimingClass,
-                            entryRequirements: saved.entryRequirements,
-                            limits: saved.limits,
-                            progressPolicy: saved.progressPolicy ?? null,
-                            revision: saved.revision
-                        }
+                        changes: { ...terms, grantId: grant.grantId, revision: grant.revision }
                     });
-                    return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse(
-                        workspaceVisualPlaytestTargetsResponse(options.workspaceId, workspace.enabled, [
-                            ...previousTargets.filter((target) => target.targetId !== saved.targetId),
-                            saved
-                        ])
-                    );
+                    return playtestingGrantResponse(workspaceId, workspace.enabled, grant);
                 })
         })
-        .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME, {
-            description: "Revoke one visual Playtesting target with a revision-fenced reason. Requires an operator.",
-            options: registerVisualTargetPolicy(workspaceVisualPlaytestTargetRevokeInputSchema, "revoke_visual_playtest_target", 4096),
-            output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Revoke workspace visual Playtesting target",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
+        .command(CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_REVOKE_OPERATION_NAME, {
+            description:
+                "Revoke the workspace's Playtesting grant with a revision-fenced reason. Queued and running playtests stop. Requires an operator.",
+            options: registerPlaytestingGrantPolicy(workspacePlaytestingGrantRevokeInputSchema, "revoke_workspace_playtesting_grant"),
+            output: controlApiWorkspacePlaytestingGrantResponseSchema,
+            mcp: false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Visual Playtesting target revocations require an operator.");
+                    const actor = requireOperatorActor(operatorActor, "Playtesting grant revocations require an operator.");
                     const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
-                    let revoked: WorkspaceVisualPlaytestTargetApproval;
-                    let previousTargets: readonly WorkspaceVisualPlaytestTargetApproval[];
+                    let grant: WorkspacePlaytestingGrant;
                     try {
-                        const repository = new WorkspaceVisualPlaytestTargetRepository();
-                        previousTargets = repository.list(options.workspaceId);
-                        revoked = repository.revoke(
-                            options.workspaceId,
-                            options.targetId,
-                            options.approvalId,
-                            options.expectedRevision,
-                            new Date().toISOString(),
-                            actor,
-                            options.reason.trim()
-                        );
+                        grant = new WorkspacePlaytestingGrantRepository().revoke(options, {
+                            revokedAt: new Date().toISOString(),
+                            revokedBy: actor,
+                            revocationReason: options.reason
+                        });
                     } catch (error_) {
-                        throwWorkspaceVisualPlaytestTargetFailure(error_);
+                        throwPlaytestingGrantFailure(error_);
                     }
                     auditMutation({
                         actor,
                         actorVerified: true,
                         role: "operator",
-                        action: "revoke_visual_playtest_target",
-                        resource: workspaceVisualPlaytestTargetAuditResource(options.workspaceId, options.targetId),
+                        action: "revoke_workspace_playtesting_grant",
+                        resource: playtestingGrantAuditResource(options),
                         outcome: "ok",
-                        changes: {
-                            approvalId: revoked.approvalId,
-                            revision: revoked.revision
-                        }
+                        changes: { grantId: grant.grantId, revision: grant.revision }
                     });
-                    return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse(
-                        workspaceVisualPlaytestTargetsResponse(
-                            options.workspaceId,
-                            workspace.enabled,
-                            previousTargets.map((target) => (target.targetId === revoked.targetId ? revoked : target))
-                        )
-                    );
+                    return playtestingGrantResponse(options.workspaceId, workspace.enabled, grant);
                 })
         })
         .command("manage-workspace-command-scripts", {

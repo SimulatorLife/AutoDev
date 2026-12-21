@@ -158,27 +158,26 @@ test("batch terminal state separates cancellation, infrastructure loss and trunc
 test("assignment manifests preserve URL-only identity and a bounded inventory", () => {
     const limits = {
         episodeCount: 2,
-        maxStepsPerEpisode: 40,
         wallTimeMs: 60_000,
-        smartRequestsPerEpisode: 20,
-        smartTokensPerEpisode: 10_000,
-        screenshotCountPerEpisode: 40,
-        artifactBytesPerEpisode: 10_000_000
+        inputsPerEpisode: 40,
+        toolCallsPerEpisode: 100,
+        modelCostUsdCentsPerEpisode: 50,
+        artifactBytesPerEpisode: 1024 * 1024,
+        launchAttemptsPerEpisode: 1
     } as const;
     const base = {
         schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
         mode: "autonomous-visual" as const,
         batchId: "visual-batch-1",
         workspaceId: "owner/game",
-        targetId: "target-1",
-        targetApprovalId: "approval-1",
-        targetRevision: 2,
-        targetOrigin: "http://localhost:5173",
+        launchSource: { kind: "url", origin: "http://localhost:5173" },
+        grant: { grantId: "grant-1", revision: 2 },
+        persona: "exploratory-stress-tester",
         policyId: "smart-direct" as const,
         policyVersion: "smart-direct-v1",
-        cohortId: null,
         areasOfFocus: "Explore the tutorial; do not submit or purchase.",
         limits,
+        decisionBudget: { requestsPerEpisode: 4, tokensPerEpisode: 1000, screenshotsPerEpisode: 4 },
         createdAt: "2026-10-17T12:00:00.000Z",
         assignments: [
             { assignmentId: "v-0001", ordinal: 0, maxSteps: 30 },
@@ -193,14 +192,14 @@ test("assignment manifests preserve URL-only identity and a bounded inventory", 
     assert.throws(() => assertPlaytestAssignmentManifest({ ...frozen, unexpected: true }), /Assignment manifest is malformed/u);
     assert.throws(
         () => assertPlaytestAssignmentManifest({ ...frozen, limits: { ...limits, unexpected: true } }),
-        /Assignment manifest limits are malformed/u
+        /Assignment manifest is malformed/u
     );
 
     assert.throws(
         () =>
             assertPlaytestAssignmentManifest({
                 ...frozen,
-                targetOrigin: "http://game.example"
+                launchSource: { kind: "url", origin: "http://game.example" }
             }),
         /malformed/u
     );

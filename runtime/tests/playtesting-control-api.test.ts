@@ -7,11 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import {
-    CONTROL_API_OPERATIONS_PATH,
-    CONTROL_API_PROVIDERS_OPERATION_NAME,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 import {
     defaultPlaytestingRepositoryReadiness,
@@ -21,8 +17,6 @@ import {
 } from "../src/control-api/playtesting.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import type { PlaytestingCapabilitiesOptions } from "../src/playtesting/capabilities.ts";
-import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import {
     type PlaytestAnalystDispatchPacket,
     type PlaytestAnalystReviewDispatch,
@@ -31,9 +25,8 @@ import {
     type PlaytestRunCapabilities,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
-import { isSmartDirectVisualPolicyAvailable } from "../src/playtesting/smart-direct-policy.ts";
-import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 
 const WORKSPACE = "fixture/game";
@@ -90,40 +83,6 @@ function runRequest(url: string, body?: unknown): IncomingMessage {
     }) as IncomingMessage;
 }
 
-async function callPlaytestingCapabilities(
-    actor: { readonly actor: string; readonly role: "viewer" | "operator" },
-    options: PlaytestingCapabilitiesOptions & { readonly runControl?: PlaytestRunControl },
-    session?: PlaytestMcpSession
-): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
-    const runControl = options.runControl;
-    if (!runControl) throw new Error("Playtesting capabilities require the Runtime run owner.");
-    const effectiveSession: PlaytestMcpSession = session ?? {
-        workspaceId: WORKSPACE,
-        role: "playtester",
-        actor: actor.actor
-    };
-    const cli = createPlaytestingOperationsCli({
-        artifactStoreForWorkspace: (workspaceId) => new PlaytestArtifactStore({ workspaceId }),
-        sessionProvider: { current: () => effectiveSession },
-        playtestRunControl: runControl,
-        capabilityActor: actor,
-        ...(options.visualTargetRepository !== undefined && { capabilityVisualTargetRepository: options.visualTargetRepository }),
-        ...(options.visualReadinessProbes !== undefined && { visualReadinessProbes: options.visualReadinessProbes })
-    });
-    const response = await cli.fetch(
-        new Request("http://localhost/capabilities", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ workspaceId: effectiveSession.workspaceId })
-        })
-    );
-    const payload = (await response.json()) as { readonly data?: unknown };
-    return {
-        status: response.status,
-        body: (payload.data ?? payload) as Record<string, unknown>
-    };
-}
-
 function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch> {
     const launchReceipts = new Map<
         string,
@@ -142,12 +101,14 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
     return {
         getCapabilities: async (session, workspaceId): Promise<PlaytestRunCapabilities> => {
             calls.push({ operation: "capabilities", session, workspaceId });
-            return {
-                workspaceId,
-                workspaceEnabled: true,
-                workspaceCatalog: "valid",
-                runPreflight: "required-at-start"
-            };
+            return readyPlaytestingCapabilities(workspaceId, {
+                session: {
+                    actor: session.actor,
+                    role: session.role,
+                    isOperatorAuthenticated: session.operatorAuthenticated === true,
+                    canStartRuns: session.role !== "control-viewer"
+                }
+            });
         },
         startRun: async (session, payload) => {
             calls.push({ operation: "start", session, request: payload });
@@ -278,196 +239,6 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
         }
     };
 }
-
-test("capabilities expose approved visual targets without claiming an uninstalled driver is ready", async () => {
-    const runControl = runControlFixture();
-    const target: WorkspaceVisualPlaytestTargetApproval = {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE,
-        targetId: "racing-game-local",
-        revision: 1,
-        approvalId: "approval-visual-racing",
-        name: "RacingGame local browser",
-        entryUrl: "http://localhost:5173/",
-        allowedOrigins: ["http://localhost:5173"],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 80,
-            wallTimeMs: 120_000,
-            smartRequestsPerEpisode: 30,
-            smartTokensPerEpisode: 25_000,
-            screenshotCountPerEpisode: 160,
-            artifactBytesPerEpisode: 64 * 1024 * 1024
-        },
-        approvedAt: "2026-10-16T00:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-    const revokedTarget: WorkspaceVisualPlaytestTargetApproval = {
-        ...target,
-        targetId: "old-racing-game-local",
-        approvalId: "approval-visual-racing-old",
-        name: "Revoked RacingGame target",
-        revision: 2,
-        revokedAt: "2026-10-17T00:00:00.000Z",
-        revokedBy: "operator-1",
-        revocationReason: "Approval withdrawn."
-    };
-    const continuousTarget: WorkspaceVisualPlaytestTargetApproval = {
-        ...target,
-        targetId: "continuous-game-local",
-        approvalId: "approval-visual-continuous",
-        name: "Continuous browser game",
-        controlTimingClass: "continuous"
-    };
-    const gatedTarget: WorkspaceVisualPlaytestTargetApproval = {
-        ...target,
-        targetId: "gated-game-local",
-        approvalId: "approval-visual-gated",
-        name: "Gated browser game",
-        entryRequirements: "consent-or-age-screen"
-    };
-    const smartDirectAvailable = isSmartDirectVisualPolicyAvailable();
-    const response = await callPlaytestingCapabilities(
-        { actor: "viewer-1", role: "viewer" },
-        {
-            runControl,
-            visualTargetRepository: {
-                list: () => [target, continuousTarget, gatedTarget, revokedTarget]
-            }
-        }
-    );
-    assert.equal(response.status, 200);
-    assert.match(String(response.body.capabilityRevision), /^[a-f\d]{64}$/u);
-    const modes = response.body.modeReadiness as {
-        readonly "autonomous-visual": {
-            readonly status: string;
-            readonly targetStore: string;
-            readonly targets: readonly {
-                readonly target: WorkspaceVisualPlaytestTargetApproval;
-                readonly eligibility: string;
-                readonly reasons: readonly { readonly code: string }[];
-            }[];
-            readonly policies: readonly {
-                readonly policyId: string;
-                readonly status: string;
-                readonly reasons: readonly { readonly code: string }[];
-            }[];
-            readonly reasons: readonly { readonly code: string }[];
-        };
-    };
-    assert.equal(modes["autonomous-visual"].targetStore, "available");
-    const visualDriverAvailable = isPlaytestVisualBrowserDriverAvailable();
-    assert.equal(modes["autonomous-visual"].status, visualDriverAvailable && smartDirectAvailable ? "check-required" : "unavailable");
-    assert.equal(
-        modes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-driver-unavailable"),
-        !visualDriverAvailable
-    );
-    assert.equal(
-        modes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-policy-unavailable"),
-        !smartDirectAvailable
-    );
-    const smartDirectPolicy = modes["autonomous-visual"].policies.find((policy) => policy.policyId === "smart-direct");
-    assert.ok(smartDirectPolicy, "the mode must report the Smart-direct route");
-    assert.equal(
-        smartDirectPolicy.reasons.some((reason) => reason.code === "smart-direct-policy-unavailable"),
-        !smartDirectAvailable
-    );
-    assert.equal(smartDirectPolicy.status, smartDirectAvailable ? "ready" : "unavailable");
-    assert.deepEqual(
-        modes["autonomous-visual"].targets.map((entry) => entry.target.targetId),
-        ["racing-game-local", "continuous-game-local", "gated-game-local"]
-    );
-    assert.deepEqual(
-        modes["autonomous-visual"].targets.map((entry) => entry.eligibility),
-        ["supported", "unsupported", "unsupported"]
-    );
-    assert.deepEqual(modes["autonomous-visual"].targets[0]?.reasons, [], "an unsupported sibling target does not poison the supported target");
-    assert.ok(modes["autonomous-visual"].targets[1]?.reasons.some((reason) => reason.code === "visual-control-timing-unsupported"));
-    assert.ok(modes["autonomous-visual"].targets[2]?.reasons.some((reason) => reason.code === "visual-target-setup-required"));
-    assert.ok(
-        modes["autonomous-visual"].reasons.every(
-            (reason) => reason.code !== "visual-control-timing-unsupported" && reason.code !== "visual-target-setup-required"
-        ),
-        "target-local limitations are not reported as workspace-wide blockers"
-    );
-    const operatorResponse = await callPlaytestingCapabilities(
-        { actor: "operator-1", role: "operator" },
-        {
-            runControl,
-            visualTargetRepository: {
-                list: () => [target, continuousTarget, gatedTarget]
-            }
-        }
-    );
-    assert.equal(operatorResponse.status, 200);
-    const operatorModes = operatorResponse.body.modeReadiness as {
-        readonly "autonomous-visual": {
-            readonly status: string;
-            readonly reasons: readonly unknown[];
-        };
-    };
-    assert.equal(operatorModes["autonomous-visual"].status, visualDriverAvailable && smartDirectAvailable ? "ready" : "unavailable");
-    assert.equal(
-        operatorModes["autonomous-visual"].reasons.some((reason) => (reason as { readonly code?: string }).code === "visual-driver-unavailable"),
-        !visualDriverAvailable
-    );
-
-    const noEligibleTarget = await callPlaytestingCapabilities(
-        { actor: "viewer-1", role: "viewer" },
-        {
-            runControl,
-            visualTargetRepository: {
-                list: () => [continuousTarget, gatedTarget]
-            }
-        }
-    );
-    const noEligibleReadiness = noEligibleTarget.body.modeReadiness as {
-        readonly "autonomous-visual": {
-            readonly reasons: readonly { readonly code: string }[];
-        };
-    };
-    assert.ok(
-        noEligibleReadiness["autonomous-visual"].reasons.some((reason) => reason.code === "visual-targets-unsupported"),
-        "the mode refuses when every approved target is locally unsupported"
-    );
-
-    const unreadable = await callPlaytestingCapabilities(
-        { actor: "viewer-1", role: "viewer" },
-        {
-            runControl,
-            visualTargetRepository: {
-                list() {
-                    throw new Error("synthetic storage failure");
-                }
-            }
-        }
-    );
-    assert.equal(unreadable.status, 200);
-    assert.notEqual(
-        unreadable.body.capabilityRevision,
-        response.body.capabilityRevision,
-        "readiness changes must invalidate a launch's observed capability revision"
-    );
-    const unavailableModes = unreadable.body.modeReadiness as {
-        readonly "autonomous-visual": {
-            readonly status: string;
-            readonly targetStore: string;
-            readonly targets: readonly unknown[];
-            readonly reasons: readonly { readonly code: string }[];
-        };
-    };
-    assert.equal(unavailableModes["autonomous-visual"].targetStore, "unavailable");
-    assert.deepEqual(unavailableModes["autonomous-visual"].targets, []);
-    assert.ok(unavailableModes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-target-store-unavailable"));
-});
 
 test("default Playtesting media reads share and reuse schema initialization", async (t) => {
     let isFailSchemaInitialization = true;
@@ -713,12 +484,7 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
         };
         const delegatedCalls: unknown[] = [];
         const delegatedRunControl = runControlFixture(delegatedCalls);
-        const capabilities = await callPlaytestingCapabilities(
-            { actor: "autodev-playtester-runtime", role: "operator" },
-            { runControl: delegatedRunControl },
-            session
-        );
-        const capabilityRevision = String(capabilities.body.capabilityRevision);
+        const { capabilityRevision } = await delegatedRunControl.getCapabilities(session, WORKSPACE);
         const scopedRequest = runRequest("/control/operations/playtesting/run", {
             launchRequest: visualLaunchRequest({ capabilityRevision })
         });
@@ -794,7 +560,8 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
                 session: {
                     workspaceId: WORKSPACE,
                     role: "operator",
-                    actor: `control-api:${createHash("sha256").update("console-operator").digest("hex")}`
+                    actor: `control-api:${createHash("sha256").update("console-operator").digest("hex")}`,
+                    operatorAuthenticated: true
                 },
                 workspaceId: WORKSPACE,
                 episodeIds: ["episode-1"]

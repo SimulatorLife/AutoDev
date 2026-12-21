@@ -260,7 +260,7 @@ jobs:
                   tests/workspace-goal-interface-parity.test.ts
                   tests/chatgpt-conversation-aliases.test.ts
                   tests/mcp-tool-inventory.test.ts
-                  tests/workspace-visual-playtest-target-operations.test.ts
+                  tests/workspace-playtesting-grant-operations.test.ts
                   tests/config-import.test.ts
                   tests/incur-mcp-visibility-patch.test.ts
                   tests/external-workspace-self-service.test.ts
@@ -389,7 +389,7 @@ jobs:
                   tests/workspace-goal-interface-parity.test.ts
                   tests/chatgpt-conversation-aliases.test.ts
                   tests/mcp-tool-inventory.test.ts
-                  tests/workspace-visual-playtest-target-operations.test.ts
+                  tests/workspace-playtesting-grant-operations.test.ts
                   tests/config-import.test.ts
                   tests/incur-mcp-visibility-patch.test.ts
                   tests/external-workspace-self-service.test.ts
@@ -492,7 +492,7 @@ jobs:
                   tests/workspace-goal-interface-parity.test.ts
                   tests/chatgpt-conversation-aliases.test.ts
                   tests/mcp-tool-inventory.test.ts
-                  tests/workspace-visual-playtest-target-operations.test.ts
+                  tests/workspace-playtesting-grant-operations.test.ts
                   tests/config-import.test.ts
                   tests/incur-mcp-visibility-patch.test.ts
                   tests/external-workspace-self-service.test.ts

@@ -257,7 +257,7 @@ function renderDetail(): string {
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             },
-            visualTargets: null
+            playtestingGrant: null
         })
     );
 }
@@ -278,6 +278,6 @@ test("the workspace detail nests its sections as h3 headings under the workspace
     assert.match(markup, new RegExp(`<h2[^>]*>${WORKSPACE_ID}</h2>`, "u"));
     assert.match(markup, /<h3[^>]*>Configuration<\/h3>/u);
     assert.doesNotMatch(markup, /<h2[^>]*>Configuration<\/h2>/u);
-    assert.match(markup, /<h3[^>]*>Autonomous visual targets<\/h3>/u);
-    assert.doesNotMatch(markup, /<h2[^>]*>Autonomous visual targets<\/h2>/u);
+    assert.match(markup, /<h3[^>]*>Playtesting grant<\/h3>/u);
+    assert.doesNotMatch(markup, /<h2[^>]*>Playtesting grant<\/h2>/u);
 });

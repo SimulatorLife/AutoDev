@@ -18,7 +18,6 @@ filesystem.
 */
 
 import { compareStrings } from "../shared/sorting.ts";
-import type { WorkspaceVisualPlaytestProgressPolicy } from "../workspaces/visual-playtesting-contract.ts";
 import type { PlaytestVisualObservation } from "./visual-control.ts";
 
 /**
@@ -31,13 +30,39 @@ version, not a silent redefinition.
 export const PLAYTESTS_VISUAL_PROGRESS_VERSION = "playtest-visual-progress-v1" as const;
 
 /**
-The version of the rule that ends an episode whose game stopped advancing.
+The rule that ends an episode whose game stopped advancing.
 
 The detector says what the game did; this says what the Runtime does about
-it. The two change for different reasons — a new signal changes the first,
-a new response changes the second — so they are recorded apart.
+it. The two change for different reasons, so they are versioned and recorded
+apart.
 */
-export const PLAYTESTS_VISUAL_STUCK_POLICY_VERSION = "playtest-visual-stuck-policy-v1" as const;
+export interface PlaytestStuckPolicy {
+    readonly version: string;
+    /**
+  Consecutive decisions whose observation showed the player exactly what the
+  previous one showed. A page that reports it is still loading is not one.
+  */
+    readonly maxUnchangedDecisions: number;
+    /**
+  Milliseconds spent observing a screen that did not change, loading excluded.
+  */
+    readonly maxUnchangedMs: number;
+}
+
+/**
+The one stuck policy every episode runs under, recorded on the episode. A
+change to a threshold is a new version, never a silent edit.
+
+The thresholds are deliberately generous. The detector reads the controls and
+the phase a page names, so a game drawn entirely on a canvas can advance
+without it noticing; a tight threshold would end such an episode as stuck
+while it was being played.
+*/
+export const PLAYTESTS_VISUAL_STUCK_POLICY = {
+    version: "playtest-visual-stuck-policy-v2",
+    maxUnchangedDecisions: 100,
+    maxUnchangedMs: 1_800_000
+} as const satisfies PlaytestStuckPolicy;
 
 /**
 The warning a page carries while it is still loading.
@@ -129,25 +154,15 @@ export function playtestVisualProgressOutcome(
 }
 
 /**
-Whether the episode has gone without the game advancing for longer than the
-approved thresholds allow.
-
-The thresholds are the operator's, and the measurement is the Runtime's.
-An episode that has not advanced for that long is not going to advance on
-its own: the episode ends and says so, instead of spending the rest of its
-budget on a game that is not responding.
-
-An approval that carries no thresholds carries no policy here, and an
-episode without a policy is never cut short for not advancing: the Runtime
-still measures the run and still tells the decision backend what it
-measured, but it does not decide on its own that a game is stuck.
+Whether the episode has gone without the game advancing for as long as the
+stuck policy allows. Such an episode ends and says so, instead of spending
+the rest of its budget on a game that is not responding.
 */
 export function isPlaytestVisualProgressStuck(input: {
     readonly unchangedSteps: number;
     readonly unchangedMs: number;
-    readonly policy: WorkspaceVisualPlaytestProgressPolicy | null;
+    readonly policy: PlaytestStuckPolicy;
 }): boolean {
-    if (input.policy === null) return false;
     return input.unchangedSteps >= input.policy.maxUnchangedDecisions || input.unchangedMs >= input.policy.maxUnchangedMs;
 }
 

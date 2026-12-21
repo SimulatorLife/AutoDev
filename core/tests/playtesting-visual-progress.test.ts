@@ -14,13 +14,11 @@ import {
     isPlaytestVisualProgressStuck,
     PLAYTESTS_VISUAL_LOADING_WARNING,
     PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
+    PLAYTESTS_VISUAL_STUCK_POLICY,
     type PlaytestVisualControl,
     type PlaytestVisualObservation,
     playtestVisualProgressOutcome,
-    playtestVisualProgressPolicy,
-    playtestVisualProgressState,
-    type WorkspaceVisualPlaytestTargetApproval
+    playtestVisualProgressState
 } from "@simulatorlife/autodev-core";
 
 const WORKSPACE_ID = "fixture/visual-progress";
@@ -40,10 +38,9 @@ function control(overrides: Partial<PlaytestVisualControl> = {}): PlaytestVisual
 
 function observation(overrides: Partial<PlaytestVisualObservation> = {}): PlaytestVisualObservation {
     return {
-        schema: "autodev-playtest-visual-observation-v1",
+        schema: "autodev-playtest-visual-observation-v2",
         observationId: "observation-1",
         workspaceId: WORKSPACE_ID,
-        targetId: "racing-game-local",
         episodeId: "episode-1",
         origin: "http://127.0.0.1:5173",
         capturedAt: "2026-10-22T00:00:00.000Z",
@@ -59,39 +56,6 @@ function observation(overrides: Partial<PlaytestVisualObservation> = {}): Playte
         visibleWarnings: [],
         phaseEvidence: null,
         progressEvidence: null,
-        ...overrides
-    };
-}
-
-function target(overrides: Partial<WorkspaceVisualPlaytestTargetApproval> = {}): WorkspaceVisualPlaytestTargetApproval {
-    return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE_ID,
-        targetId: "racing-game-local",
-        revision: 1,
-        approvalId: "visual-approval-progress-1",
-        name: "Visual progress fixture",
-        entryUrl: "http://127.0.0.1:5173/",
-        allowedOrigins: ["http://127.0.0.1:5173"],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 50,
-            wallTimeMs: 120_000,
-            smartRequestsPerEpisode: 30,
-            smartTokensPerEpisode: 20_000,
-            screenshotCountPerEpisode: 50,
-            artifactBytesPerEpisode: 33_554_432
-        },
-        approvedAt: "2026-10-22T00:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null,
         ...overrides
     };
 }
@@ -152,8 +116,8 @@ test("the versions are recorded apart, because they change for different reasons
     // changes the second, and a reader of the record has to be able to tell
     // which one moved.
     assert.equal(PLAYTESTS_VISUAL_PROGRESS_VERSION, "playtest-visual-progress-v1");
-    assert.equal(PLAYTESTS_VISUAL_STUCK_POLICY_VERSION, "playtest-visual-stuck-policy-v1");
-    assert.notEqual(PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY_VERSION);
+    assert.equal(PLAYTESTS_VISUAL_STUCK_POLICY.version, "playtest-visual-stuck-policy-v2");
+    assert.notEqual(PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY.version);
 });
 
 test("the game advances when the screen, the progress or the controls change", () => {
@@ -200,7 +164,7 @@ test("the first observation of an episode counts as an advance", () => {
 });
 
 test("the episode ends when the game has not advanced for as long as allowed", () => {
-    const policy = { maxUnchangedDecisions: 3, maxUnchangedMs: 60_000 };
+    const policy = { version: "test", maxUnchangedDecisions: 3, maxUnchangedMs: 60_000 };
 
     assert.equal(
         isPlaytestVisualProgressStuck({
@@ -230,65 +194,12 @@ test("the episode ends when the game has not advanced for as long as allowed", (
     );
 });
 
-test("an approval that carries no thresholds is never cut short for not advancing", () => {
-    // The Runtime measures the run either way, but it does not end a run for
-    // not advancing unless the operator asked it to.
-    assert.equal(playtestVisualProgressPolicy(target()), null);
-    assert.equal(
-        isPlaytestVisualProgressStuck({
-            unchangedSteps: 10_000,
-            unchangedMs: 10_000_000,
-            policy: null
-        }),
-        false,
-        "an approval without thresholds never ends the episode"
-    );
-});
-
-test("a configured policy is the operator's, as written", () => {
-    const configured = playtestVisualProgressPolicy(
-        target({
-            progressPolicy: { maxUnchangedDecisions: 2, maxUnchangedMs: 5000 }
-        })
-    );
-    assert.deepEqual(configured, {
-        maxUnchangedDecisions: 2,
-        maxUnchangedMs: 5000
-    });
-
-    // A threshold the episode can never reach is not rewritten: the episode's
-    // own budgets still bound the run, and the operator's number is the number
-    // the reader sees.
-    const unreachable = playtestVisualProgressPolicy(
-        target({
-            limits: {
-                ...target().limits,
-                maxStepsPerEpisode: 3,
-                wallTimeMs: 20_000
-            },
-            progressPolicy: { maxUnchangedDecisions: 50, maxUnchangedMs: 500_000 }
-        })
-    );
-    assert.deepEqual(unreachable, {
-        maxUnchangedDecisions: 50,
-        maxUnchangedMs: 500_000
-    });
-    assert.equal(
-        isPlaytestVisualProgressStuck({
-            unchangedSteps: 2,
-            unchangedMs: 19_999,
-            policy: unreachable
-        }),
-        false,
-        "a threshold above the step cap never fires"
-    );
-    assert.equal(
-        isPlaytestVisualProgressStuck({
-            unchangedSteps: 50,
-            unchangedMs: 500_000,
-            policy: unreachable
-        }),
-        true,
-        "the operator's threshold is the one that fires"
-    );
+test("every episode runs under the one versioned policy", () => {
+    const policy = PLAYTESTS_VISUAL_STUCK_POLICY;
+    // A new threshold needs a new version: recorded episodes name this one.
+    assert.deepEqual(policy, { version: "playtest-visual-stuck-policy-v2", maxUnchangedDecisions: 100, maxUnchangedMs: 1_800_000 });
+    const isStuck = (unchangedSteps: number, unchangedMs: number) => isPlaytestVisualProgressStuck({ unchangedSteps, unchangedMs, policy });
+    assert.equal(isStuck(99, 1_799_999), false);
+    assert.equal(isStuck(100, 0), true);
+    assert.equal(isStuck(1, 1_800_000), true);
 });

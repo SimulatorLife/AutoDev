@@ -48,6 +48,8 @@ import {
     suppliedArtifactsFor
 } from "./evidence-trace-selection.ts";
 import { assertPlaytestEpisodeModeFacts } from "./execution-provenance.ts";
+import { isPlaytestPersona, type PlaytestGrantReference, type PlaytestPersona, type PlaytestRecordedLaunchSource } from "./launch-request.ts";
+import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import { sha256Hex } from "./sha256.ts";
 import {
@@ -55,8 +57,6 @@ import {
     type PlaytestMissingReason,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
@@ -126,12 +126,6 @@ enabled state live in the step's visible observation, under the same
 control id, and repeating them here would put the visible state of every
 step into the packet a second time.
 */
-export interface PlaytestDiscoveryAffordanceNote {
-    readonly noteId: string;
-    readonly step: number;
-    readonly controlId: string;
-}
-
 export interface PlaytestDiscoveryActionReceipt {
     readonly receiptId: string;
     readonly step: number;
@@ -229,29 +223,6 @@ export interface PlaytestDiscoveryStepEvidence {
 }
 
 /**
-The v1/v2 step record: the recorded visible observation as it was, plus
-the per-control affordance index. Historical packets keep this shape and
-stay readable; a builder no longer emits it.
-*/
-export interface PlaytestDiscoveryStepEvidenceV2 {
-    readonly step: number;
-    readonly phaseId: string | null;
-    readonly observationVisibility: "structured" | "visual-only";
-    readonly visibleObservation: unknown;
-    readonly selectedActionId: string | null;
-    readonly legalActionIds: readonly string[];
-    readonly preActionPrediction: {
-        readonly intention: string;
-        readonly predictedVisibleEffect: string;
-    } | null;
-    readonly authoritativeOutcome: unknown;
-    readonly actionReceipt: PlaytestDiscoveryActionReceipt | null;
-    readonly observationNotes: readonly PlaytestDiscoveryObservationNote[];
-    readonly affordanceNotes: readonly PlaytestDiscoveryAffordanceNote[];
-    readonly frameIds: readonly string[];
-}
-
-/**
 One step inside a selected window.
 
 The step's evidence is carried once, in the packet's step evidence. A
@@ -296,7 +267,17 @@ export interface PlaytestDiscoveryEvidenceSessionContext {
     };
 }
 
-export interface PlaytestDiscoveryEvidencePacketV1 {
+/**
+What was launched, the workspace grant it ran under and the player it was
+asked to play as, copied from the frozen assignment manifest.
+*/
+export interface PlaytestDiscoveryEvidenceLaunch {
+    readonly source: PlaytestRecordedLaunchSource;
+    readonly grant: PlaytestGrantReference | null;
+    readonly persona: PlaytestPersona | null;
+}
+
+export interface PlaytestDiscoveryEvidencePacket {
     readonly schema: typeof PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA;
     readonly packetId: string;
     readonly packetHash: string;
@@ -314,16 +295,10 @@ export interface PlaytestDiscoveryEvidencePacketV1 {
   packet never derives scored claims from it.
   */
     readonly areasOfFocus: string | null;
-    readonly target: {
-        readonly targetId: string;
-        readonly targetApprovalId: string;
-        readonly targetRevision: number;
-        readonly targetOrigin: string;
-    };
+    readonly launch: PlaytestDiscoveryEvidenceLaunch;
     readonly policy: {
         readonly policyId: PlaytestVisualPolicyId;
         readonly policyVersion: string;
-        readonly cohortId: string | null;
     };
     readonly model: {
         readonly modelId: string | null;
@@ -341,7 +316,8 @@ export interface PlaytestDiscoveryEvidencePacketV1 {
     readonly sessionContext: PlaytestDiscoveryEvidenceSessionContext;
     readonly chronologicalSummary: string;
     readonly traceArtifactId: string;
-    readonly stepEvidence: readonly PlaytestDiscoveryStepEvidenceV2[];
+    readonly stepEvidence: readonly PlaytestDiscoveryStepEvidence[];
+    readonly playerSelfReport: PlaytestPlayerDebriefV1;
     readonly frames: readonly PlaytestDiscoveryEvidenceFrame[];
     readonly omittedFrames: readonly {
         readonly frameId: string;
@@ -357,34 +333,6 @@ export interface PlaytestDiscoveryEvidencePacketV1 {
     readonly tokenBudget: number;
     readonly generatedAt: string;
 }
-
-/**
-Historical v1 packets predate the operator-focus context field.
-*/
-export type PlaytestDiscoveryEvidencePacketV1Historical = Omit<PlaytestDiscoveryEvidencePacketV1, "areasOfFocus">;
-
-export interface PlaytestDiscoveryEvidencePacketV2 extends Omit<PlaytestDiscoveryEvidencePacketV1, "schema"> {
-    readonly schema: typeof PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2;
-    readonly playerSelfReport: PlaytestPlayerDebriefV1;
-}
-
-/**
-v3 of the discovery evidence packet.
-
-v3 carries the bounded visible state and the selected steps; the top-level
-fields are unchanged from v2, so a v3 packet differs from a v2 packet in
-what it says about the session, not in what it is about.
-*/
-export interface PlaytestDiscoveryEvidencePacketV3 extends Omit<PlaytestDiscoveryEvidencePacketV2, "schema" | "stepEvidence"> {
-    readonly schema: typeof PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3;
-    readonly stepEvidence: readonly PlaytestDiscoveryStepEvidence[];
-}
-
-export type PlaytestDiscoveryEvidencePacket =
-    | PlaytestDiscoveryEvidencePacketV1Historical
-    | PlaytestDiscoveryEvidencePacketV1
-    | PlaytestDiscoveryEvidencePacketV2
-    | PlaytestDiscoveryEvidencePacketV3;
 
 export interface PlaytestDiscoveryHypothesis {
     readonly hypothesisId: string;
@@ -465,16 +413,23 @@ function assertVisualBatchContract(input: {
     }
 }
 
+function episodeLaunch(record: {
+    readonly launchSource: PlaytestRecordedLaunchSource;
+    readonly grant: PlaytestGrantReference | null;
+    readonly persona: PlaytestPersona | null;
+}): PlaytestDiscoveryEvidenceLaunch {
+    return { source: record.launchSource, grant: record.grant, persona: record.persona };
+}
+
 function assertDiscoveryEpisodeBinding(input: { readonly episode: PlaytestEpisode; readonly assignmentManifest: PlaytestAssignmentManifest }): void {
     assertPlaytestEpisodeModeFacts(input.episode);
     const { episode, assignmentManifest } = input;
     if (
         episode.batchId !== assignmentManifest.batchId ||
         episode.identity.workspaceId !== assignmentManifest.workspaceId ||
-        episode.executionProvenance.source.targetId !== assignmentManifest.targetId ||
-        episode.executionProvenance.source.targetOrigin !== assignmentManifest.targetOrigin
+        canonicalPlaytestJson(episodeLaunch(episode)) !== canonicalPlaytestJson(episodeLaunch(assignmentManifest))
     ) {
-        throw new TypeError("Discovery packet episode does not match the frozen manifest's target binding.");
+        throw new TypeError("Discovery packet episode does not match the frozen manifest's launch.");
     }
     if (assignmentManifest.assignments.length !== 1) {
         throw new TypeError("Discovery packets currently bind exactly one frozen visual assignment per packet.");
@@ -494,9 +449,6 @@ function assertDiscoveryEpisodeBinding(input: { readonly episode: PlaytestEpisod
         episode.executionProvenance.observationSource !== "browser-ui"
     ) {
         throw new TypeError("Visual discovery packets require a browser-observed, browser-input episode.");
-    }
-    if (typeof episode.executionProvenance.source.targetId !== "string" || typeof episode.executionProvenance.source.targetOrigin !== "string") {
-        throw new TypeError("Visual discovery packets require an approved target origin and id.");
     }
 }
 
@@ -604,7 +556,7 @@ function buildDiscoveryPacketValue(input: {
         readonly reason: PlaytestDiscoveryOmissionReason;
     }[];
     readonly omittedArtifacts: readonly PlaytestEvidenceOmittedArtifact[];
-}): PlaytestDiscoveryEvidencePacketV3 {
+}): PlaytestDiscoveryEvidencePacket {
     const { data, packetHash, windows, omitted, suppliedArtifacts } = input;
     const manifest = data.visualBatch.assignmentManifest;
     const assignment = manifest.assignments[0];
@@ -613,7 +565,7 @@ function buildDiscoveryPacketValue(input: {
     }
     assertPlaytestEpisodeModeFacts(data.episode);
     return {
-        schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
+        schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
         packetId: data.packetId,
         packetHash,
         analysisKind: "discovery",
@@ -624,16 +576,10 @@ function buildDiscoveryPacketValue(input: {
         assignmentId: assignment.assignmentId,
         playerSelfReport: data.episode.playerDebrief,
         areasOfFocus: manifest.areasOfFocus,
-        target: {
-            targetId: manifest.targetId,
-            targetApprovalId: manifest.targetApprovalId,
-            targetRevision: manifest.targetRevision,
-            targetOrigin: manifest.targetOrigin
-        },
+        launch: episodeLaunch(manifest),
         policy: {
             policyId: manifest.policyId,
-            policyVersion: manifest.policyVersion,
-            cohortId: manifest.cohortId
+            policyVersion: manifest.policyVersion
         },
         model: {
             modelId: data.modelId,
@@ -718,7 +664,7 @@ function assertDiscoveryEpisodeIdentity(episode: PlaytestEpisode): void {
     }
 }
 
-export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscoveryEvidencePacketInput): PlaytestDiscoveryEvidencePacketV3 {
+export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscoveryEvidencePacketInput): PlaytestDiscoveryEvidencePacket {
     const limits = resolveDiscoveryWindowLimits(input);
     assertDiscoveryEpisodeIdentity(input.episode);
     assertVisualBatchContract({
@@ -859,7 +805,7 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
     const finalPacket = {
         ...provisional,
         packetHash: provisionalHash
-    } as PlaytestDiscoveryEvidencePacketV3;
+    } as PlaytestDiscoveryEvidencePacket;
     const finalBytes = packetContentBytes(finalPacket);
     if (finalBytes > Math.min(input.tokenBudget, 262_144) || finalBytes > packetByteBudget) {
         throw new RangeError("Discovery evidence packet exceeds its window/token budget.");
@@ -871,7 +817,7 @@ export function discoveryEvidencePacketContentBytes(packet: PlaytestDiscoveryEvi
     return discoveryPacketContentBytes(packet);
 }
 
-const DISCOVERY_PACKET_V1_KEYS = new Set([
+const DISCOVERY_PACKET_KEYS = new Set([
     "schema",
     "packetId",
     "packetHash",
@@ -882,7 +828,7 @@ const DISCOVERY_PACKET_V1_KEYS = new Set([
     "episodeRevision",
     "assignmentId",
     "areasOfFocus",
-    "target",
+    "launch",
     "policy",
     "model",
     "observationMode",
@@ -897,6 +843,7 @@ const DISCOVERY_PACKET_V1_KEYS = new Set([
     "chronologicalSummary",
     "traceArtifactId",
     "stepEvidence",
+    "playerSelfReport",
     "frames",
     "omittedFrames",
     "selectedWindows",
@@ -909,16 +856,12 @@ const DISCOVERY_PACKET_V1_KEYS = new Set([
     "generatedAt"
 ]);
 
-const DISCOVERY_PACKET_V1_HISTORICAL_KEYS = new Set([...DISCOVERY_PACKET_V1_KEYS].filter((key) => key !== "areasOfFocus"));
-const DISCOVERY_PACKET_V2_KEYS = new Set([...DISCOVERY_PACKET_V1_KEYS, "playerSelfReport"]);
-
 export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket {
-    const flags = discoveryPacketFlags(value);
     if (
         !isRecord(value) ||
-        (value.schema !== PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA && !flags.isV2 && !flags.isV3) ||
-        Object.keys(value).length !== flags.packetKeys.size ||
-        Object.keys(value).some((key) => !flags.packetKeys.has(key))
+        value.schema !== PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA ||
+        Object.keys(value).length !== DISCOVERY_PACKET_KEYS.size ||
+        Object.keys(value).some((key) => !DISCOVERY_PACKET_KEYS.has(key))
     ) {
         throw new TypeError("Discovery evidence packet has unknown or missing fields.");
     }
@@ -952,15 +895,13 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
     ) {
         throw new TypeError("Discovery evidence packet identity or budget is invalid.");
     }
-    if (flags.isV2 || flags.isV3) {
-        assertPlaytestPlayerDebrief(value.playerSelfReport);
-        assertPlayerSelfReportFrameReferences(
-            value.playerSelfReport as PlaytestPlayerDebriefV1,
-            value.frames as PlaytestDiscoveryEvidenceFrame[],
-            value.omittedFrames as PlaytestDiscoveryEvidencePacketV1["omittedFrames"]
-        );
-    }
-    assertTarget(value.target);
+    assertPlaytestPlayerDebrief(value.playerSelfReport);
+    assertPlayerSelfReportFrameReferences(
+        value.playerSelfReport as PlaytestPlayerDebriefV1,
+        value.frames as PlaytestDiscoveryEvidenceFrame[],
+        value.omittedFrames as PlaytestDiscoveryEvidencePacket["omittedFrames"]
+    );
+    assertLaunch(value.launch);
     assertPolicy(value.policy);
     assertModel(value.model);
     assertSessionContext(value.sessionContext, value.batchId);
@@ -968,17 +909,15 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
     if (!Array.isArray(value.stepEvidence) || !Array.isArray(value.frames) || !Array.isArray(value.omittedFrames)) {
         throw new TypeError("Discovery evidence packet step/frame/omitted arrays are malformed.");
     }
-    assertDiscoveryPacketStepRecords(value.stepEvidence as readonly { readonly step: number }[], flags.isV3, value.sourceStepCount);
+    assertDiscoveryPacketStepRecords(value.stepEvidence);
     const frameIds = assertDiscoveryPacketFrameRecords(value.frames as readonly PlaytestDiscoveryEvidenceFrame[]);
     assertDiscoveryPacketOmittedFrameRecords(value.omittedFrames, frameIds);
     assertPacketArtifactProvenance(value as unknown as PlaytestEvidencePacketArtifactView);
     assertOmittedPacketArtifacts(value as unknown as PlaytestEvidencePacketOmittedArtifactView);
-    if (flags.isV3) {
-        assertFrameCitationBinding({
-            stepEvidence: value.stepEvidence as readonly PlaytestDiscoveryStepEvidence[],
-            frames: value.frames as readonly PlaytestDiscoveryEvidenceFrame[]
-        });
-    }
+    assertFrameCitationBinding({
+        stepEvidence: value.stepEvidence as readonly PlaytestDiscoveryStepEvidence[],
+        frames: value.frames as readonly PlaytestDiscoveryEvidenceFrame[]
+    });
     if (!Array.isArray(value.selectedWindows) || !Array.isArray(value.omittedWindows)) {
         throw new TypeError("Discovery evidence packet window arrays are malformed.");
     }
@@ -987,34 +926,15 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
     assertDiscoveryPacketSelectedWindows(selectedWindows);
     assertDiscoveryPacketOmittedWindows(omittedWindows);
     assertDiscoveryPacketWindowPartition(selectedWindows, omittedWindows, value.sourceStepCount);
-    if (flags.isV3) {
-        // A v3 packet carries the steps it selected: the step records and the
-        // windows cite the same evidence, and the steps the packet left out stay
-        // recorded in the omitted windows.
-        assertDiscoveryPacketStepWindowMatch(selectedWindows, value.stepEvidence as readonly { readonly step: number }[]);
-    }
+    // The packet carries the steps it selected: the step records and the
+    // windows cite the same evidence, and the steps the packet left out stay
+    // recorded in the omitted windows.
+    assertDiscoveryPacketStepWindowMatch(selectedWindows, value.stepEvidence as readonly PlaytestDiscoveryStepEvidence[]);
     assertUniqueSelectedEventIds(selectedWindows);
     const finalBytes = packetContentBytes(value);
     if (finalBytes > Math.min(value.tokenBudget, 262_144)) {
         throw new RangeError("Discovery evidence packet exceeds its window/token budget.");
     }
-}
-
-/**
-Which packet schema a value claims, and the field set that schema allows.
-*/
-interface DiscoveryPacketFlags {
-    readonly isV2: boolean;
-    readonly isV3: boolean;
-    readonly packetKeys: ReadonlySet<string>;
-}
-
-function discoveryPacketFlags(value: unknown): DiscoveryPacketFlags {
-    const isV3 = isRecord(value) && value.schema === PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3;
-    const isV2 = isRecord(value) && value.schema === PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2;
-    const hasAreasOfFocus = isRecord(value) && "areasOfFocus" in value;
-    const packetKeys = isV3 || isV2 ? DISCOVERY_PACKET_V2_KEYS : hasAreasOfFocus ? DISCOVERY_PACKET_V1_KEYS : DISCOVERY_PACKET_V1_HISTORICAL_KEYS;
-    return { isV2, isV3, packetKeys };
 }
 
 function assertDiscoveryPacketKind(value: Record<string, unknown>): void {
@@ -1027,26 +947,19 @@ function assertDiscoveryPacketKind(value: Record<string, unknown>): void {
 }
 
 function assertDiscoveryPacketAreasOfFocus(value: Record<string, unknown>): void {
-    if ("areasOfFocus" in value && value.areasOfFocus !== null && !isText(value.areasOfFocus, PLAYTESTS_DISCOVERY_AREAS_OF_FOCUS_MAX_LENGTH)) {
+    if (value.areasOfFocus !== null && !isText(value.areasOfFocus, PLAYTESTS_DISCOVERY_AREAS_OF_FOCUS_MAX_LENGTH)) {
         throw new TypeError("Discovery evidence packet areasOfFocus is outside its bounded focus contract.");
     }
 }
 
-function assertDiscoveryPacketStepRecords(steps: readonly { readonly step: number }[], isV3: boolean, sourceStepCount: number): void {
+function assertDiscoveryPacketStepRecords(steps: readonly unknown[]): void {
     const stepIds = new Set<number>();
     for (const step of steps) {
-        if (isV3) {
-            assertStepEvidence(step);
-        } else {
-            assertStepEvidenceV2(step);
-        }
+        assertStepEvidence(step);
         if (stepIds.has(step.step)) {
             throw new TypeError("Discovery evidence packet step evidence contains a duplicate step ordinal.");
         }
         stepIds.add(step.step);
-    }
-    if (!isV3 && steps.length !== sourceStepCount) {
-        throw new RangeError("Discovery evidence packet step record count does not equal sourceStepCount.");
     }
 }
 
@@ -1158,29 +1071,20 @@ function assertPlayerSelfReportFrameReferences(
     }
 }
 
-function assertTarget(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket["target"] {
+function assertLaunch(value: unknown): asserts value is PlaytestDiscoveryEvidenceLaunch {
     if (
         !isRecord(value) ||
-        Object.keys(value).length !== 4 ||
-        Object.keys(value).some((key) => !["targetId", "targetApprovalId", "targetRevision", "targetOrigin"].includes(key)) ||
-        !isText(value.targetId) ||
-        !isText(value.targetApprovalId) ||
-        !isCount(value.targetRevision) ||
-        !isText(value.targetOrigin)
+        Object.keys(value).length !== 3 ||
+        !playtestRecordedLaunchSourceSchema.safeParse(value.source).success ||
+        !playtestGrantReferenceSchema.nullable().safeParse(value.grant).success ||
+        (value.persona !== null && !isPlaytestPersona(value.persona))
     ) {
-        throw new TypeError("Discovery evidence packet target binding is malformed.");
+        throw new TypeError("Discovery evidence packet launch identity is malformed.");
     }
 }
 
 function assertPolicy(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket["policy"] {
-    if (
-        !isRecord(value) ||
-        Object.keys(value).length !== 3 ||
-        Object.keys(value).some((key) => !["policyId", "policyVersion", "cohortId"].includes(key)) ||
-        !isPlaytestVisualPolicyId(value.policyId) ||
-        !isText(value.policyVersion) ||
-        (value.cohortId !== null && !isText(value.cohortId))
-    ) {
+    if (!isRecord(value) || Object.keys(value).length !== 2 || !isPlaytestVisualPolicyId(value.policyId) || !isText(value.policyVersion)) {
         throw new TypeError("Discovery evidence packet policy binding is malformed.");
     }
 }
@@ -1283,11 +1187,11 @@ function assertDiscoveryWindowStep(value: unknown, expectedStep: number): assert
 }
 
 /**
-Validate the fields shared by the supported discovery step versions.
+One step record: the bounded visible state, the action the player took and
+the evidence around it. The visible state indexes the affordances by control
+id.
 */
-function assertCommonStepEvidence(
-    value: unknown
-): asserts value is Omit<PlaytestDiscoveryStepEvidenceV2, "affordanceNotes"> & Record<string, unknown> {
+function assertStepEvidence(value: unknown): asserts value is PlaytestDiscoveryStepEvidence {
     if (
         !isRecord(value) ||
         !isCount(value.step) ||
@@ -1323,31 +1227,6 @@ function assertCommonStepEvidence(
             throw new TypeError("Discovery packet observation note is malformed.");
         }
     }
-}
-
-/**
-The v1/v2 step record: the recorded observation plus the affordance index.
-*/
-function assertStepEvidenceV2(value: unknown): asserts value is PlaytestDiscoveryStepEvidenceV2 {
-    assertCommonStepEvidence(value);
-    if (!Array.isArray(value.affordanceNotes)) {
-        throw new TypeError("Discovery packet affordance notes array is malformed.");
-    }
-    for (const affordance of value.affordanceNotes) {
-        if (!isRecord(affordance) || !isText(affordance.noteId) || !isCount(affordance.step) || !isText(affordance.controlId)) {
-            throw new TypeError("Discovery packet affordance note is malformed.");
-        }
-    }
-}
-
-/**
-The v3 step record: the bounded visible state, the action the player took
-and the evidence around it. There is no affordance index any more: the
-visible state indexes the affordances by control id, and the note ids were
-never citable.
-*/
-function assertStepEvidence(value: unknown): asserts value is PlaytestDiscoveryStepEvidence {
-    assertCommonStepEvidence(value);
     assertPlaytestDiscoveryVisibleState(value.visibleObservation);
 }
 

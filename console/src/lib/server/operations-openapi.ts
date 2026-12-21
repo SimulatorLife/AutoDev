@@ -973,7 +973,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/list-workspace-visual-playtest-targets": {
+    "/list-workspace-playtesting-grant": {
         parameters: {
             query?: never;
             header?: never;
@@ -981,9 +981,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-        List approved visual Playtesting targets for one configured workspace.
+        List the one Playtesting grant of a configured workspace, including a revoked one.
         */
-        get: operations["getListWorkspaceVisualPlaytestTargets"];
+        get: operations["getListWorkspacePlaytestingGrant"];
         put?: never;
         post?: never;
         delete?: never;
@@ -992,7 +992,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/approve-workspace-visual-playtest-target": {
+    "/approve-workspace-playtesting-grant": {
         parameters: {
             query?: never;
             header?: never;
@@ -1002,16 +1002,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Create or replace one visual Playtesting target using its current target revision. Requires an operator.
+        Approve the workspace's one Playtesting grant against its current revision. Requires an operator.
         */
-        post: operations["postApproveWorkspaceVisualPlaytestTarget"];
+        post: operations["postApproveWorkspacePlaytestingGrant"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/revoke-workspace-visual-playtest-target": {
+    "/revoke-workspace-playtesting-grant": {
         parameters: {
             query?: never;
             header?: never;
@@ -1021,9 +1021,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Revoke one visual Playtesting target with a revision-fenced reason. Requires an operator.
+        Revoke the workspace's Playtesting grant with a revision-fenced reason. Queued and running playtests stop. Requires an operator.
         */
-        post: operations["postRevokeWorkspaceVisualPlaytestTarget"];
+        post: operations["postRevokeWorkspacePlaytestingGrant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1458,7 +1458,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Inspect playtesting capabilities, budget limits, approved visual targets and policies for a workspace.
+        Read what may be launched in a workspace now: its Playtesting grant and limits, which launch sources are available, and the reason for anything that is not.
         */
         post: operations["postPlaytestingCapabilities"];
         delete?: never;
@@ -1477,7 +1477,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. mode=autonomous-visual requires a Workspaces-approved target and policyId=smart-direct.
+        Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. The launch runs under the workspace's Playtesting grant, and its limits may only lower the grant's. Only a Console operator may launch a URL source.
         */
         post: operations["postPlaytestingRun"];
         delete?: never;
@@ -2643,7 +2643,7 @@ export interface components {
                 /**
                 @constant
                 */
-                schema: "autodev-playtest-discovery-evidence-packet-v3";
+                schema: "autodev-playtest-discovery-evidence-packet-v4";
                 packetId: string;
                 packetHash: string;
                 /**
@@ -2656,11 +2656,32 @@ export interface components {
                 episodeRevision: number;
                 assignmentId: string;
                 areasOfFocus: string | null;
-                target: {
-                    targetId: string;
-                    targetApprovalId: string;
-                    targetRevision: number;
-                    targetOrigin: string;
+                launch: {
+                    source:
+                        | {
+                              /**
+                        @constant
+                        */
+                              kind: "commit";
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              kind: "working-tree";
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              kind: "url";
+                              origin: string;
+                          };
+                    grant: {
+                        grantId: string;
+                        revision: number;
+                    } | null;
+                    persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
                 };
                 policy: {
                     /**
@@ -2668,7 +2689,6 @@ export interface components {
                     */
                     policyId: "smart-direct";
                     policyVersion: string;
-                    cohortId: string | null;
                 };
                 model: {
                     modelId: string | null;
@@ -2700,8 +2720,6 @@ export interface components {
                         */
                         checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
                         artifactFingerprint: string | null;
-                        targetId: string | null;
-                        targetOrigin: string | null;
                     } & {
                         [key: string]: unknown;
                     };
@@ -6613,7 +6631,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 68;
+                            version: 69;
                         };
                         meta: {
                             command: string;
@@ -12037,7 +12055,7 @@ export interface operations {
             };
         };
     };
-    getListWorkspaceVisualPlaytestTargets: {
+    getListWorkspacePlaytestingGrant: {
         parameters: {
             query: {
                 workspaceId: string;
@@ -12065,57 +12083,40 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-control-workspace-visual-playtest-targets-v1";
+                            schema: "autodev-control-workspace-playtesting-grant-v1";
                             workspaceId: string;
                             workspaceEnabled: boolean;
-                            readonly targets: {
+                            grant: {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-workspace-visual-playtest-target-v1";
+                                schema: "autodev-workspace-playtesting-grant-v1";
                                 workspaceId: string;
-                                targetId: string;
                                 revision: number;
-                                approvalId: string;
-                                name: string;
-                                entryUrl: string;
-                                readonly allowedOrigins: string[];
-                                readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
-                                /**
-                                @enum {string}
-                                */
-                                controlTimingClass: "turn-based" | "pausable" | "continuous";
-                                /**
-                                @enum {string}
-                                */
-                                entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
-                                /**
-                                @constant
-                                */
-                                sandboxProfile: "transient-browser-profile";
-                                /**
-                                @constant
-                                */
-                                capturePolicy: "screenshots-only-redact-or-refuse";
+                                grantId: string;
                                 limits: {
                                     episodeCount: number;
-                                    maxStepsPerEpisode: number;
                                     wallTimeMs: number;
-                                    smartRequestsPerEpisode: number;
-                                    smartTokensPerEpisode: number;
-                                    screenshotCountPerEpisode: number;
+                                    inputsPerEpisode: number;
+                                    toolCallsPerEpisode: number;
+                                    modelCostUsdCentsPerEpisode: number;
                                     artifactBytesPerEpisode: number;
+                                    launchAttemptsPerEpisode: number;
                                 };
-                                progressPolicy?: {
-                                    maxUnchangedDecisions: number;
-                                    maxUnchangedMs: number;
-                                };
+                                readonly inputKinds: ("keyboard" | "pointer")[];
+                                allowRegistryInstall: boolean;
+                                allowRunningUrl: boolean;
+                                evidenceRetentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "off" | "review";
                                 approvedAt: string;
                                 approvedBy: string;
                                 revokedAt: string | null;
                                 revokedBy: string | null;
                                 revocationReason: string | null;
-                            }[];
+                            } | null;
                         };
                         meta: {
                             command: string;
@@ -12178,7 +12179,7 @@ export interface operations {
             };
         };
     };
-    postApproveWorkspaceVisualPlaytestTarget: {
+    postApproveWorkspacePlaytestingGrant: {
         parameters: {
             query?: never;
             header?: never;
@@ -12188,43 +12189,28 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    workspaceId: string;
-                    expectedRevision: number | null;
-                    targetId: string;
-                    name: string;
                     /**
-                    Format: uri
-                    */
-                    entryUrl: string;
-                    readonly allowedOrigins: string[];
-                    readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
-                    /**
-                    @enum {string}
-                    */
-                    controlTimingClass: "turn-based" | "pausable" | "continuous";
-                    /**
-                    @enum {string}
-                    */
-                    entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
-                    /**
-                    @description JSON document describing the approved visual playtest limits.
+                    @description JSON document describing the maximum playtest budgets.
                     */
                     limits: {
                         episodeCount: number;
-                        maxStepsPerEpisode: number;
                         wallTimeMs: number;
-                        smartRequestsPerEpisode: number;
-                        smartTokensPerEpisode: number;
-                        screenshotCountPerEpisode: number;
+                        inputsPerEpisode: number;
+                        toolCallsPerEpisode: number;
+                        modelCostUsdCentsPerEpisode: number;
                         artifactBytesPerEpisode: number;
+                        launchAttemptsPerEpisode: number;
                     };
+                    readonly inputKinds: ("keyboard" | "pointer")[];
+                    allowRegistryInstall: boolean;
+                    allowRunningUrl: boolean;
+                    evidenceRetentionDays: number;
                     /**
-                    @description JSON document describing the visual playtest progress policy.
+                    @enum {string}
                     */
-                    progressPolicy?: {
-                        maxUnchangedDecisions: number;
-                        maxUnchangedMs: number;
-                    };
+                    issueReporting: "off" | "review";
+                    workspaceId: string;
+                    expectedRevision: number | null;
                 };
             };
         };
@@ -12246,57 +12232,40 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-control-workspace-visual-playtest-targets-v1";
+                            schema: "autodev-control-workspace-playtesting-grant-v1";
                             workspaceId: string;
                             workspaceEnabled: boolean;
-                            readonly targets: {
+                            grant: {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-workspace-visual-playtest-target-v1";
+                                schema: "autodev-workspace-playtesting-grant-v1";
                                 workspaceId: string;
-                                targetId: string;
                                 revision: number;
-                                approvalId: string;
-                                name: string;
-                                entryUrl: string;
-                                readonly allowedOrigins: string[];
-                                readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
-                                /**
-                                @enum {string}
-                                */
-                                controlTimingClass: "turn-based" | "pausable" | "continuous";
-                                /**
-                                @enum {string}
-                                */
-                                entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
-                                /**
-                                @constant
-                                */
-                                sandboxProfile: "transient-browser-profile";
-                                /**
-                                @constant
-                                */
-                                capturePolicy: "screenshots-only-redact-or-refuse";
+                                grantId: string;
                                 limits: {
                                     episodeCount: number;
-                                    maxStepsPerEpisode: number;
                                     wallTimeMs: number;
-                                    smartRequestsPerEpisode: number;
-                                    smartTokensPerEpisode: number;
-                                    screenshotCountPerEpisode: number;
+                                    inputsPerEpisode: number;
+                                    toolCallsPerEpisode: number;
+                                    modelCostUsdCentsPerEpisode: number;
                                     artifactBytesPerEpisode: number;
+                                    launchAttemptsPerEpisode: number;
                                 };
-                                progressPolicy?: {
-                                    maxUnchangedDecisions: number;
-                                    maxUnchangedMs: number;
-                                };
+                                readonly inputKinds: ("keyboard" | "pointer")[];
+                                allowRegistryInstall: boolean;
+                                allowRunningUrl: boolean;
+                                evidenceRetentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "off" | "review";
                                 approvedAt: string;
                                 approvedBy: string;
                                 revokedAt: string | null;
                                 revokedBy: string | null;
                                 revocationReason: string | null;
-                            }[];
+                            } | null;
                         };
                         meta: {
                             command: string;
@@ -12359,7 +12328,7 @@ export interface operations {
             };
         };
     };
-    postRevokeWorkspaceVisualPlaytestTarget: {
+    postRevokeWorkspacePlaytestingGrant: {
         parameters: {
             query?: never;
             header?: never;
@@ -12370,9 +12339,8 @@ export interface operations {
             content: {
                 "application/json": {
                     workspaceId: string;
-                    targetId: string;
                     expectedRevision: number;
-                    approvalId: string;
+                    grantId: string;
                     reason: string;
                 };
             };
@@ -12395,57 +12363,40 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-control-workspace-visual-playtest-targets-v1";
+                            schema: "autodev-control-workspace-playtesting-grant-v1";
                             workspaceId: string;
                             workspaceEnabled: boolean;
-                            readonly targets: {
+                            grant: {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-workspace-visual-playtest-target-v1";
+                                schema: "autodev-workspace-playtesting-grant-v1";
                                 workspaceId: string;
-                                targetId: string;
                                 revision: number;
-                                approvalId: string;
-                                name: string;
-                                entryUrl: string;
-                                readonly allowedOrigins: string[];
-                                readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
-                                /**
-                                @enum {string}
-                                */
-                                controlTimingClass: "turn-based" | "pausable" | "continuous";
-                                /**
-                                @enum {string}
-                                */
-                                entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
-                                /**
-                                @constant
-                                */
-                                sandboxProfile: "transient-browser-profile";
-                                /**
-                                @constant
-                                */
-                                capturePolicy: "screenshots-only-redact-or-refuse";
+                                grantId: string;
                                 limits: {
                                     episodeCount: number;
-                                    maxStepsPerEpisode: number;
                                     wallTimeMs: number;
-                                    smartRequestsPerEpisode: number;
-                                    smartTokensPerEpisode: number;
-                                    screenshotCountPerEpisode: number;
+                                    inputsPerEpisode: number;
+                                    toolCallsPerEpisode: number;
+                                    modelCostUsdCentsPerEpisode: number;
                                     artifactBytesPerEpisode: number;
+                                    launchAttemptsPerEpisode: number;
                                 };
-                                progressPolicy?: {
-                                    maxUnchangedDecisions: number;
-                                    maxUnchangedMs: number;
-                                };
+                                readonly inputKinds: ("keyboard" | "pointer")[];
+                                allowRegistryInstall: boolean;
+                                allowRunningUrl: boolean;
+                                evidenceRetentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "off" | "review";
                                 approvedAt: string;
                                 approvedBy: string;
                                 revokedAt: string | null;
                                 revokedBy: string | null;
                                 revocationReason: string | null;
-                            }[];
+                            } | null;
                         };
                         meta: {
                             command: string;
@@ -19066,8 +19017,58 @@ export interface operations {
                             workspaceCatalog: "valid" | "invalid" | "unavailable";
                             workspaceEnabled: boolean;
                             operatorActionsAvailable: boolean;
-                            readonly modeReadiness: {
-                                readonly "autonomous-visual": {
+                            /**
+                            @enum {string}
+                            */
+                            grantStore: "available" | "unavailable";
+                            grant: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-playtesting-grant-v1";
+                                workspaceId: string;
+                                revision: number;
+                                grantId: string;
+                                limits: {
+                                    episodeCount: number;
+                                    wallTimeMs: number;
+                                    inputsPerEpisode: number;
+                                    toolCallsPerEpisode: number;
+                                    modelCostUsdCentsPerEpisode: number;
+                                    artifactBytesPerEpisode: number;
+                                    launchAttemptsPerEpisode: number;
+                                };
+                                readonly inputKinds: ("keyboard" | "pointer")[];
+                                allowRegistryInstall: boolean;
+                                allowRunningUrl: boolean;
+                                evidenceRetentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "off" | "review";
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            } | null;
+                            readonly readiness: {
+                                /**
+                                @enum {string}
+                                */
+                                status: "ready" | "check-required" | "unavailable";
+                                readonly reasons: {
+                                    code: string;
+                                    label: string;
+                                    message: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    severity: "check-required" | "unavailable";
+                                }[];
+                            };
+                            readonly launchSources: {
+                                readonly commit: {
                                     /**
                                     @enum {string}
                                     */
@@ -19081,41 +19082,35 @@ export interface operations {
                                         */
                                         severity: "check-required" | "unavailable";
                                     }[];
+                                };
+                                readonly "working-tree": {
                                     /**
                                     @enum {string}
                                     */
-                                    targetStore: "available" | "unavailable";
-                                    readonly targets: {
-                                        target: unknown;
+                                    status: "ready" | "check-required" | "unavailable";
+                                    readonly reasons: {
+                                        code: string;
+                                        label: string;
+                                        message: string;
                                         /**
                                         @enum {string}
                                         */
-                                        eligibility: "supported" | "unsupported";
-                                        readonly reasons: {
-                                            code: string;
-                                            label: string;
-                                            message: string;
-                                            /**
-                                            @enum {string}
-                                            */
-                                            severity: "check-required" | "unavailable";
-                                        }[];
+                                        severity: "check-required" | "unavailable";
                                     }[];
-                                    readonly policies: {
-                                        policyId: unknown;
+                                };
+                                readonly url: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "ready" | "check-required" | "unavailable";
+                                    readonly reasons: {
+                                        code: string;
+                                        label: string;
+                                        message: string;
                                         /**
                                         @enum {string}
                                         */
-                                        status: "ready" | "check-required" | "unavailable";
-                                        readonly reasons: {
-                                            code: string;
-                                            label: string;
-                                            message: string;
-                                            /**
-                                            @enum {string}
-                                            */
-                                            severity: "check-required" | "unavailable";
-                                        }[];
+                                        severity: "check-required" | "unavailable";
                                     }[];
                                 };
                             };
@@ -19201,28 +19196,43 @@ export interface operations {
                         /**
                         @constant
                         */
-                        schema: "autodev-playtest-launch-v1";
-                        /**
-                        @constant
-                        */
-                        mode: "autonomous-visual";
+                        schema: "autodev-playtest-launch-v2";
                         workspaceId: string;
                         requestId: string;
                         capabilityRevision: string;
-                        targetId: string;
+                        launchSource:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "commit";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "working-tree";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "url";
+                                  url: string;
+                              };
                         /**
                         @enum {string}
                         */
-                        policyId: "smart-direct";
+                        persona: "first-time-player" | "readme-informed-player" | "exploratory-stress-tester";
                         areasOfFocus: string | null;
                         limits: {
                             episodeCount: number;
-                            maxStepsPerEpisode: number;
                             wallTimeMs: number;
-                            smartRequestsPerEpisode: number;
-                            smartTokensPerEpisode: number;
-                            screenshotCountPerEpisode: number;
+                            inputsPerEpisode: number;
+                            toolCallsPerEpisode: number;
+                            modelCostUsdCentsPerEpisode: number;
                             artifactBytesPerEpisode: number;
+                            launchAttemptsPerEpisode: number;
                         };
                     };
                 };
@@ -20211,7 +20221,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-control-playtesting-detail-v5";
+                            schema: "autodev-control-playtesting-detail-v6";
                             workspaceId: string;
                             /**
                             @constant
@@ -20225,7 +20235,7 @@ export interface operations {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-playtest-episode-v9";
+                                schema: "autodev-playtest-episode-v10";
                                 episodeId: string;
                                 revision: number;
                                 batchId: string;
@@ -20251,8 +20261,6 @@ export interface operations {
                                         */
                                         checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
                                         artifactFingerprint: string | null;
-                                        targetId: string | null;
-                                        targetOrigin: string | null;
                                     } & {
                                         [key: string]: unknown;
                                     };
@@ -20267,6 +20275,37 @@ export interface operations {
                                 } & {
                                     [key: string]: unknown;
                                 };
+                                launchSource:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          kind: "commit";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          kind: "working-tree";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          kind: "url";
+                                          origin: string;
+                                      };
+                                grant: {
+                                    grantId: string;
+                                    revision: number;
+                                } | null;
+                                persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
+                                launchReceipt: null;
+                                stuckPolicy: {
+                                    version: string;
+                                    maxUnchangedDecisions: number;
+                                    maxUnchangedMs: number;
+                                } | null;
                                 readonly playerDebrief:
                                     | {
                                           /**
@@ -20677,11 +20716,32 @@ export interface operations {
                                 */
                                 status: "hypothesis" | "not observed";
                             } | null;
-                            readonly visualAssignment: {
-                                targetId: string;
-                                targetApprovalId: string;
-                                targetRevision: number;
-                                targetOrigin: string;
+                            readonly launch: {
+                                source:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          kind: "commit";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          kind: "working-tree";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          kind: "url";
+                                          origin: string;
+                                      };
+                                grant: {
+                                    grantId: string;
+                                    revision: number;
+                                } | null;
+                                persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
                                 areasOfFocus: string | null;
                             };
                         };

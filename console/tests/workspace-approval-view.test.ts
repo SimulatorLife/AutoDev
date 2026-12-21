@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { WorkspaceVisualPlaytestTargetApproval } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { workspaceApprovalBadgeLabel, workspaceApprovalBadgeVariant, workspaceApprovalStatus } from "../src/features/workspaces/approval-status.ts";
-import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
+import { WorkspaceDetailView, type WorkspaceDetailViewProperties } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import { isWorkspaceId, isWorkspacesReturnPath, workspacePath } from "../src/lib/routes.ts";
+import { workspacePlaytestingGrant } from "./support/workspace-playtesting-grant.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 
@@ -22,12 +22,10 @@ test("routes.ts builds and validates exactly the canonical workspace detail rout
     assert.ok(!isWorkspacesReturnPath(null));
 });
 
-test("approval status is read from the targets' own revocations, not inferred", () => {
-    const revoked = { revokedAt: "2026-02-01T00:00:00.000Z" };
-    assert.equal(workspaceApprovalStatus([]), "none");
-    assert.equal(workspaceApprovalStatus([{ revokedAt: null }]), "active");
-    assert.equal(workspaceApprovalStatus([revoked]), "revoked");
-    assert.equal(workspaceApprovalStatus([revoked, { revokedAt: null }]), "active");
+test("approval status is read from the grant's own revocation, not inferred", () => {
+    assert.equal(workspaceApprovalStatus(null), "none");
+    assert.equal(workspaceApprovalStatus({ revokedAt: null }), "active");
+    assert.equal(workspaceApprovalStatus({ revokedAt: "2026-02-01T00:00:00.000Z" }), "revoked");
     assert.equal(workspaceApprovalBadgeVariant("active"), "valid");
     assert.equal(workspaceApprovalBadgeVariant("revoked"), "invalid");
     assert.equal(workspaceApprovalBadgeVariant("none"), "not-observed");
@@ -35,56 +33,69 @@ test("approval status is read from the targets' own revocations, not inferred", 
     assert.equal(workspaceApprovalBadgeLabel("active"), "Active");
 });
 
-test("visual target management is an origin and input approval surface", () => {
-    const visualTarget: WorkspaceVisualPlaytestTargetApproval = {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE_ID,
-        targetId: "racinggame-browser",
-        revision: 1,
-        approvalId: "visual-approval-1",
-        name: "RacingGame local browser",
-        entryUrl: "http://localhost:5173/",
-        allowedOrigins: ["http://localhost:5173"],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 80,
-            wallTimeMs: 120_000,
-            smartRequestsPerEpisode: 30,
-            smartTokensPerEpisode: 25_000,
-            screenshotCountPerEpisode: 160,
-            artifactBytesPerEpisode: 64 * 1024 * 1024
-        },
-        approvedAt: "2026-10-16T12:00:00.000Z",
-        approvedBy: "operator",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-    const markup = renderToStaticMarkup(
+function renderGrant(properties: Pick<WorkspaceDetailViewProperties, "playtestingGrant" | "playtestingGrantUnavailable">, isEnabled = true): string {
+    return renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
             workspace: {
                 id: WORKSPACE_ID,
                 baseBranch: "main",
-                enabled: true,
+                enabled: isEnabled,
                 agentRoles: null,
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             },
-            visualTargets: [visualTarget]
+            ...properties
         })
     );
-    assert.match(markup, /data-section="workspace-visual-targets"/u);
-    assert.match(markup, /Autonomous visual targets/u);
-    assert.match(markup, /pins a browser entry URL/u);
-    assert.match(markup, /http:\/\/localhost:5173\//u);
-    assert.match(markup, /keyboard, pointer · turn-based/u);
-    assert.match(markup, /Revoke target/u);
-    assert.match(markup, /never grants shell or repository access/iu);
+}
+
+const APPROVE_BUTTON_PATTERN = /<button[^>]*>Approve grant<\/button>/u;
+
+test("a workspace without a grant offers the approval form and nothing to revoke", () => {
+    const markup = renderGrant({ playtestingGrant: null });
+    assert.match(markup, /data-section="workspace-playtesting-grant"/u);
+    assert.match(markup, /no playtest can start/u);
+    assert.match(markup, /data-playtesting-grant-approval-form/u);
+    assert.doesNotMatch(APPROVE_BUTTON_PATTERN.exec(markup)?.[0] ?? 'disabled=""', /disabled=""/u);
+    assert.doesNotMatch(markup, /data-playtesting-grant-revoke/u);
+    assert.match(markup, /name="allowRunningUrl"(?![^>]*checked)/u, "a permission is never on until the operator turns it on");
+    assert.match(markup, /name="allowRegistryInstall"(?![^>]*checked)/u);
+});
+
+test("a grant in force shows its terms, says which limits nothing enforces yet, and can only be revoked", () => {
+    const markup = renderGrant({ playtestingGrant: workspacePlaytestingGrant(WORKSPACE_ID) });
+    assert.match(markup, /data-approval-state="active"/u);
+    assert.match(markup, /grant-fixture-1 · revision 1/u);
+    assert.match(markup, /60 seconds/u);
+    assert.match(markup, /64 MiB/u);
+    assert.match(markup, /1 US dollars · recorded, not enforced yet/u);
+    assert.match(markup, /Keyboard, Mouse \/ pointer/u);
+    assert.match(markup, /2026-10-20T00:00:00\.000Z by operator-1/u);
+    assert.match(markup, /data-playtesting-grant-revoke/u);
+    assert.doesNotMatch(markup, /data-playtesting-grant-approval-form/u, "the terms in force are changed by revoking them");
+});
+
+test("a revoked grant names who revoked it and why beside a form for the next one", () => {
+    const markup = renderGrant({
+        playtestingGrant: workspacePlaytestingGrant(WORKSPACE_ID, {
+            revision: 2,
+            revokedAt: "2026-10-21T00:00:00.000Z",
+            revokedBy: "operator-1",
+            revocationReason: "Fixture revocation"
+        })
+    });
+    assert.match(markup, /data-approval-state="revoked"/u);
+    assert.match(markup, /by operator-1: Fixture revocation/u);
+    assert.match(markup, /data-playtesting-grant-approval-form/u);
+    assert.doesNotMatch(markup, /data-playtesting-grant-revoke/u);
+});
+
+test("a disabled workspace cannot be granted playtests but can lose the grant it has", () => {
+    const without = renderGrant({ playtestingGrant: null }, false);
+    assert.match(APPROVE_BUTTON_PATTERN.exec(without)?.[0] ?? "", /disabled=""/u);
+    assert.match(without, /Enable it before approving/u);
+    const granted = renderGrant({ playtestingGrant: workspacePlaytestingGrant(WORKSPACE_ID) }, false);
+    assert.match(granted, /data-playtesting-grant-revoke/u);
 });
 
 test("a stale revision conflict is surfaced beside the current configuration", () => {
@@ -108,7 +119,7 @@ test("a stale revision conflict is surfaced beside the current configuration", (
     assert.match(markup, /reload it and decide again/iu, "the conflict notice must tell the operator to reload, not merely that it failed");
 });
 
-test("an unreadable target read renders an explicit unavailable state, not a quiet absence", () => {
+test("an unreadable grant renders an explicit unavailable state, not a quiet absence", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
             workspace: {
@@ -119,13 +130,15 @@ test("an unreadable target read renders an explicit unavailable state, not a qui
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             },
-            visualTargets: null,
-            visualTargetsUnavailable: {
-                code: "autodev_workspace_visual_target_store_unavailable",
-                message: "Workspace visual target storage is unavailable."
+            playtestingGrant: null,
+            playtestingGrantUnavailable: {
+                code: "autodev_workspace_playtesting_grant_store_unavailable",
+                message: "The Playtesting grant store is unavailable."
             }
         })
     );
 
-    assert.match(markup, /autodev_workspace_visual_target_store_unavailable|Workspace visual target storage is unavailable/u);
+    assert.match(markup, /data-playtesting-grant-unavailable="autodev_workspace_playtesting_grant_store_unavailable"/u);
+    assert.match(markup, /The Playtesting grant store is unavailable/u);
+    assert.doesNotMatch(markup, /no playtest can start|data-playtesting-grant-approval-form/u, "an unread grant is not the same claim as no grant");
 });

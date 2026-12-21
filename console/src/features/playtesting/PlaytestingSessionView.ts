@@ -37,7 +37,9 @@ import {
 import {
     executionModeLabel,
     executionStateExplanation,
+    launchSourceLabel,
     missingReasonLabel,
+    personaLabel,
     playerDebriefStatusLabel,
     policyLabel,
     RUNTIME_FAILURE_TERMINATION_REASON,
@@ -723,8 +725,8 @@ The notice for an episode the runtime itself ended.
 
 "Failed (infrastructure)" is the state machine's word, and it says that
 something below the product broke without saying what. The cause the
-Runtime recorded against the failing step does say what: the target could
-not be reached, the decision backend's answer could not be read, the
+Runtime recorded against the failing step does say what: the screen could
+not be captured, the decision backend's answer could not be read, the
 approved budget ran out. Those are different facts with different
 consequences, and an operator whose run dies needs the one they can act on.
 
@@ -1678,25 +1680,22 @@ function playerDebriefContent(episode: PlaytestEpisode, workspaceId: string, sco
 
 function visualSessionContextFacts(
     episode: PlaytestEpisode,
-    visualAssignment: ControlApiPlaytestingEpisodeDetailResponse["visualAssignment"]
+    launch: ControlApiPlaytestingEpisodeDetailResponse["launch"] | null
 ): readonly React.ReactNode[] {
     const visualSource = episode.executionProvenance.source;
     const browserBuildIdentity =
         visualSource.kind === "URL-only" && visualSource.artifactFingerprint === null && episode.identity.buildSha === null
-            ? `${NOT_OBSERVED_LABEL}. No verified browser-build fingerprint is bound to this URL-only target.`
+            ? `${NOT_OBSERVED_LABEL}. No verified browser-build fingerprint is bound to a game played at a URL.`
             : (visualSource.artifactFingerprint ?? episode.identity.buildSha ?? `${NOT_OBSERVED_LABEL}.`);
-    const assignmentFocus =
-        visualAssignment === null
-            ? "Visual assignment context is unavailable."
-            : (visualAssignment.areasOfFocus ?? "No operator focus was requested.");
-    const frozenTarget =
-        visualAssignment === null
-            ? "Visual assignment context is unavailable."
-            : `${visualAssignment.targetId} · approval ${visualAssignment.targetApprovalId} · revision ${String(visualAssignment.targetRevision)} · ${visualAssignment.targetOrigin}`;
+    const requestedFocus = launch === null ? "The launch record is unavailable." : (launch.areasOfFocus ?? "No operator focus was requested.");
+    const player = episode.persona === null ? NOT_OBSERVED_LABEL : personaLabel(episode.persona);
+    const grant = episode.grant === null ? NOT_OBSERVED_LABEL : `${episode.grant.grantId} · revision ${String(episode.grant.revision)}`;
     const recordedSession = `${String(episode.stepCount)} steps · ${episode.status} · termination ${episode.termination.reason}${episode.termination.step === null ? "" : ` at step ${String(episode.termination.step)}`}`;
     return [
-        visualDebriefFact("Recorded assignment focus", assignmentFocus),
-        visualDebriefFact("Frozen target", frozenTarget),
+        visualDebriefFact("Requested focus", requestedFocus),
+        visualDebriefFact("Launched from", launchSourceLabel(episode.launchSource)),
+        visualDebriefFact("Player", player),
+        visualDebriefFact("Playtesting grant", grant),
         visualDebriefFact("Browser build identity", browserBuildIdentity),
         visualDebriefFact("Recorded session", recordedSession),
         visualDebriefFact("Game outcome", "Not independently verified. This visual-only session has no game-owned terminal outcome.")
@@ -1705,19 +1704,19 @@ function visualSessionContextFacts(
 
 function playerDebriefPanel(
     episode: PlaytestEpisode,
-    visualAssignment: ControlApiPlaytestingEpisodeDetailResponse["visualAssignment"],
+    launch: ControlApiPlaytestingEpisodeDetailResponse["launch"] | null,
     workspaceId: string,
     scope: PlaytestingScope
 ): React.JSX.Element {
     const report = episode.playerDebrief;
-    const contextFacts = visualSessionContextFacts(episode, visualAssignment);
+    const contextFacts = visualSessionContextFacts(episode, launch);
     const authorFact =
         report.status === "complete" || report.status === "partial" ? visualDebriefFact("Report author", report.source.authorRole) : null;
     const title = heading("player-debrief-heading", "Player debrief");
     const description = React.createElement(
         "p",
         { className: MUTED_BODY_CLASS },
-        "Player-authored self-report is separate from verified game outcomes and analyst hypotheses. Target/build identity below is recorded context, not report content."
+        "Player-authored self-report is separate from verified game outcomes and analyst hypotheses. Launch and build identity below is recorded context, not report content."
     );
     const context = React.createElement("dl", { className: "mt-3 grid gap-3 sm:grid-cols-2" }, ...contextFacts);
     const statusFact = visualDebriefFact("Report status", playerDebriefStatusLabel(report.status));
@@ -1770,7 +1769,7 @@ function playtestingSessionNavigation(episode: PlaytestEpisode, scope: Playtesti
 
 function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope, decoded: DecodedTraceWindow | null): React.JSX.Element {
     const title = React.createElement("h2", { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId }, episode.episodeId);
-    const executionSummary = `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}`;
+    const executionSummary = `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode)}`;
     const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, executionSummary);
     const outcomeBadge = gameOutcomeBadge(episode.outcome);
     const executionBadge = executionStatusBadge(episode.status, episode.termination.reason);
@@ -1981,7 +1980,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const navigation = playtestingSessionNavigation(episode, scope);
     const header = playtestingSessionHeader(episode, scope, decodedWindow);
     const measurements = playtestingSessionMeasurements(episode);
-    const debrief = playerDebriefPanel(episode, detail.visualAssignment, detail.workspaceId, traceScope);
+    const debrief = playerDebriefPanel(episode, detail.launch, detail.workspaceId, traceScope);
     const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);
     const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
     const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);

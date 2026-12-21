@@ -3,6 +3,7 @@ import { SHA256_PATTERN } from "../shared/sha256.ts";
 import type { PlaytestArtifactReference, PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
+import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
 import type { PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import {
     type PlaytestAssignmentManifest,
@@ -19,6 +20,7 @@ import {
     type PLAYTESTS_HUMAN_STUDY_SCHEMA,
     type PlaytestVersionedReference
 } from "./types.ts";
+import type { PlaytestStuckPolicy } from "./visual-progress.ts";
 
 export const PLAYTESTS_GAME_OUTCOMES = ["win", "loss", "dnf", "other", "unknown"] as const;
 export type PlaytestGameOutcomeKind = (typeof PLAYTESTS_GAME_OUTCOMES)[number];
@@ -31,7 +33,7 @@ Exact execution identity needed to replay or explicitly identify nondeterminism.
 export interface PlaytestEpisodeIdentity {
     readonly workspaceId: string;
     /**
-  Null for URL-only visual targets whose repository cannot be attested.
+  Null for a game launched from a URL, whose repository cannot be attested.
   */
     readonly repository: string | null;
     /**
@@ -77,6 +79,25 @@ export interface PlaytestEpisode {
   Frozen execution mode and source/build facts; no mode is inferred at display time.
   */
     readonly executionProvenance: PlaytestExecutionProvenance;
+    readonly launchSource: PlaytestRecordedLaunchSource;
+    /**
+  The workspace grant the episode ran under, or null when it predates grants.
+  */
+    readonly grant: PlaytestGrantReference | null;
+    /**
+  The player the episode was asked to play as, or null when it predates personas.
+  */
+    readonly persona: PlaytestPersona | null;
+    /**
+  How Runtime started the game. Null when Runtime started nothing, which is
+  every launch so far: a URL source is already being served.
+  */
+    readonly launchReceipt: null;
+    /**
+  The no-progress thresholds the episode ran under, or null when they were
+  not recorded.
+  */
+    readonly stuckPolicy: PlaytestStuckPolicy | null;
     /**
   Explicit player-authored report state, or absent for migrated history.
   */
@@ -139,7 +160,6 @@ export interface PlaytestBatch {
   */
     readonly buildSha: string | null;
     readonly policyIds: readonly string[];
-    readonly cohortIds: readonly string[];
     readonly assignmentInventory: {
         readonly status: "frozen-visual";
         readonly manifest: PlaytestAssignmentManifest;

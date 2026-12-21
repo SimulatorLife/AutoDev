@@ -321,13 +321,15 @@ export function workspaceConfigPath(workspaceId: string): string {
     return "/api/workspaces/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repository);
 }
 
-export function workspaceVisualPlaytestTargetsPath(workspaceId: string): string {
-    const [owner, repository] = segmentsForWorkspaceId(workspaceId);
-    return "/api/workspaces/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repository) + "/playtesting-visual-targets";
+/**
+Same-origin Console mutation URL for one workspace's Playtesting grant.
+*/
+export function workspacePlaytestingGrantPath(workspaceId: string): string {
+    return workspaceConfigPath(workspaceId) + "/playtesting-grant";
 }
 
-export function workspaceVisualPlaytestTargetRevocationPath(workspaceId: string, targetId: string): string {
-    return workspaceVisualPlaytestTargetsPath(workspaceId) + "/" + encodeURIComponent(targetId) + "/revoke";
+export function workspacePlaytestingGrantRevocationPath(workspaceId: string): string {
+    return workspacePlaytestingGrantPath(workspaceId) + "/revoke";
 }
 
 /**

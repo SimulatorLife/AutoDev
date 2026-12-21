@@ -13,8 +13,10 @@ import {
     assertPlaytestExecutionProvenance,
     type HumanPlaytestStudy,
     isPlaytestEvidencePacketId,
+    isPlaytestLaunchOrigin,
     isRecord,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
+    type PlaytestAssignmentManifest,
     playtestAssignmentManifestHashInput,
     type PlaytestBatch,
     type PlaytestDiscoverySessionReview,
@@ -23,6 +25,7 @@ import {
     type PlaytestFinding,
     playtestFindingIdentityHashInput,
     playtestFindingIdFromFingerprint,
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_CANCELLATION_REASONS,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
@@ -492,13 +495,12 @@ function assertBatchInventory(artifact: PlaytestBatch): void {
         artifact.budget.critiqueBudget !== 0 ||
         artifact.budget.actualCritiques !== 0 ||
         artifact.policyIds.length !== 1 ||
-        artifact.policyIds[0] !== manifest.policyId ||
-        (manifest.cohortId === null ? artifact.cohortIds.length > 0 : artifact.cohortIds.length !== 1 || artifact.cohortIds[0] !== manifest.cohortId)
+        artifact.policyIds[0] !== manifest.policyId
     ) {
         throw new TypeError("Batch identity does not match its frozen assignment manifest.");
     }
-    if (artifact.budget.maxStepsPerEpisode > manifest.limits.maxStepsPerEpisode || artifact.budget.wallTimeMs > manifest.limits.wallTimeMs) {
-        throw new TypeError("Batch budget exceeds its frozen target limits.");
+    if (artifact.budget.maxStepsPerEpisode > manifest.limits.inputsPerEpisode || artifact.budget.wallTimeMs > manifest.limits.wallTimeMs) {
+        throw new TypeError("Batch budget exceeds its frozen launch limits.");
     }
     const assignmentIds = new Set(manifest.assignments.map((assignment) => assignment.assignmentId));
     assertBatchUnobservedAssignments(artifact, assignmentIds);
@@ -848,7 +850,7 @@ export function decodeHumanSummary(row: Record<string, unknown>): PlaytestHumanA
 }
 
 /*
- * One-time promotion of rows stored before the autonomous-visual cut-over.
+ * One-time promotion of rows stored under a retired schema.
  * Each function maps one stored row onto the current Core contract and
  * returns its encoded row, or null when the row cannot satisfy it; the
  * repository then keeps the stored history and fails closed. Serving decoders
@@ -856,6 +858,7 @@ export function decodeHumanSummary(row: Record<string, unknown>): PlaytestHumanA
  */
 
 const RETIRED_BATCH_KEYS = [
+    "cohortIds",
     "scenarioIds",
     "repository",
     "gameBuild",
@@ -907,13 +910,106 @@ function encodedOrNull<T>(encode: () => T): T | null {
     }
 }
 
+const PER_TARGET_MANIFEST_SCHEMA = "autodev-playtest-visual-assignment-manifest-v1";
+const PER_TARGET_MANIFEST_KEYS = [
+    "schema",
+    "mode",
+    "batchId",
+    "workspaceId",
+    "targetId",
+    "targetApprovalId",
+    "targetRevision",
+    "targetOrigin",
+    "policyId",
+    "policyVersion",
+    "cohortId",
+    "areasOfFocus",
+    "limits",
+    "createdAt",
+    "assignments",
+    "contentHash"
+] as const;
+const PER_TARGET_LIMIT_KEYS = [
+    "episodeCount",
+    "maxStepsPerEpisode",
+    "wallTimeMs",
+    "smartRequestsPerEpisode",
+    "smartTokensPerEpisode",
+    "screenshotCountPerEpisode",
+    "artifactBytesPerEpisode"
+] as const;
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+    return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function contentHashOf(manifest: Record<string, unknown>): string {
+    return createHash("sha256")
+        .update(playtestAssignmentManifestHashInput(manifest as unknown as PlaytestAssignmentManifest))
+        .digest("hex");
+}
+
+/**
+Map a manifest frozen under a per-target approval onto the launch it was. The
+run opened a running URL, so its source is that URL's recorded origin. No
+workspace grant or persona existed, and no tool-call, model-cost or
+launch-attempt budget applied, so each of those is null. A manifest that
+fails its own hash, carries a field this mapping does not know or names a
+cohort has no faithful current form and is refused.
+*/
+function promotedManifest(value: unknown): PlaytestAssignmentManifest | null {
+    if (!isRecord(value) || value.schema !== PER_TARGET_MANIFEST_SCHEMA || !hasExactKeys(value, PER_TARGET_MANIFEST_KEYS)) return null;
+    const { limits } = value;
+    if (!isRecord(limits) || !hasExactKeys(limits, PER_TARGET_LIMIT_KEYS) || value.cohortId !== null || contentHashOf(value) !== value.contentHash)
+        return null;
+    const draft = {
+        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
+        mode: value.mode,
+        batchId: value.batchId,
+        workspaceId: value.workspaceId,
+        launchSource: { kind: "url", origin: value.targetOrigin },
+        grant: null,
+        persona: null,
+        policyId: value.policyId,
+        policyVersion: value.policyVersion,
+        areasOfFocus: value.areasOfFocus,
+        limits: {
+            episodeCount: limits.episodeCount,
+            wallTimeMs: limits.wallTimeMs,
+            inputsPerEpisode: limits.maxStepsPerEpisode,
+            toolCallsPerEpisode: null,
+            modelCostUsdCentsPerEpisode: null,
+            artifactBytesPerEpisode: limits.artifactBytesPerEpisode,
+            launchAttemptsPerEpisode: null
+        },
+        decisionBudget: {
+            requestsPerEpisode: limits.smartRequestsPerEpisode,
+            tokensPerEpisode: limits.smartTokensPerEpisode,
+            screenshotsPerEpisode: limits.screenshotCountPerEpisode
+        },
+        createdAt: value.createdAt,
+        assignments: value.assignments
+    };
+    return { ...draft, contentHash: contentHashOf(draft) } as unknown as PlaytestAssignmentManifest;
+}
+
 export function promoteStoredBatch(row: Record<string, unknown>): PlaytestIndexedBatchRow | null {
     const payload = storedPayload(row);
     if (payload === null) return null;
     const batch = withoutKeys(payload, RETIRED_BATCH_KEYS);
     const provenance = withoutKeys(payload.provenance, RETIRED_PROVENANCE_KEYS);
-    if (batch === null || provenance === null) return null;
-    return encodedOrNull(() => encodeBatch({ ...batch, schema: PLAYTESTS_BATCH_SCHEMA, provenance } as unknown as PlaytestBatch));
+    const inventory = isRecord(payload.assignmentInventory) ? payload.assignmentInventory : null;
+    const manifest = promotedManifest(inventory?.manifest);
+    if (batch === null || provenance === null || manifest === null) return null;
+    if (payload.cohortIds !== undefined && (!Array.isArray(payload.cohortIds) || payload.cohortIds.length > 0)) return null;
+    return encodedOrNull(() =>
+        encodeBatch({
+            ...batch,
+            schema: PLAYTESTS_BATCH_SCHEMA,
+            provenance,
+            assignmentInventory: { ...inventory, manifest }
+        } as unknown as PlaytestBatch)
+    );
 }
 
 export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestIndexedEpisodeRow | null {
@@ -922,7 +1018,11 @@ export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestInde
     const episode = withoutKeys(payload, RETIRED_EPISODE_KEYS);
     const executionProvenance = withoutKeys(payload.executionProvenance, ["derivedFrom"]);
     const identity = withoutKeys(payload.identity, RETIRED_EPISODE_IDENTITY_KEYS);
-    if (episode === null || executionProvenance === null || identity === null) return null;
+    const recordedSource = executionProvenance?.source;
+    const source = withoutKeys(recordedSource, ["targetId", "targetOrigin"]);
+    if (episode === null || executionProvenance === null || identity === null || source === null || !isRecord(recordedSource)) return null;
+    const { targetOrigin } = recordedSource;
+    if (!isPlaytestLaunchOrigin(targetOrigin)) return null;
     const playerDebrief =
         payload.playerDebrief === undefined
             ? // v5-v7 rows predate the player-authored debrief; record that
@@ -933,7 +1033,12 @@ export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestInde
         encodeEpisode({
             ...episode,
             schema: PLAYTESTS_EPISODE_SCHEMA,
-            executionProvenance,
+            executionProvenance: { ...executionProvenance, source },
+            launchSource: { kind: "url", origin: targetOrigin },
+            grant: null,
+            persona: null,
+            launchReceipt: null,
+            stuckPolicy: null,
             identity,
             playerDebrief
         } as unknown as PlaytestEpisode)
