@@ -309,6 +309,38 @@ test("append_file and write_file attribution preserve no-op, measured, and cross
     }
 });
 
+test("attribution ignores prefix-sibling paths and symlinks that resolve outside the repository root", async () => {
+    resetChangeAttributionCacheForTest();
+    const { repository, cleanup } = initGitRepository();
+    const sibling = `${repository}-sibling`;
+    try {
+        mkdirSync(sibling, { recursive: true });
+        const outsideTarget = path.join(sibling, "outside.txt");
+        const prefixSiblingSnapshot = await snapshotFilesystemMutation(repository, "write_file", {
+            path: outsideTarget,
+            content: "outside repo\n"
+        });
+        assert.ok(prefixSiblingSnapshot);
+        assert.equal(prefixSiblingSnapshot.before[0]?.repoRelativePath, null);
+        writeFileSync(outsideTarget, "outside repo\n", "utf8");
+        assert.deepEqual(confirmFilesystemMutation(prefixSiblingSnapshot, baseContext({ operationId: "op-prefix-sibling" }), true), []);
+
+        const escapingLink = path.join(repository, "escape-link.txt");
+        symlinkSync(outsideTarget, escapingLink);
+        const symlinkSnapshot = await snapshotFilesystemMutation(repository, "write_file", {
+            path: "escape-link.txt",
+            content: "updated through symlink\n"
+        });
+        assert.ok(symlinkSnapshot);
+        assert.equal(symlinkSnapshot.before[0]?.repoRelativePath, null);
+        writeFileSync(outsideTarget, "updated through symlink\n", "utf8");
+        assert.deepEqual(confirmFilesystemMutation(symlinkSnapshot, baseContext({ operationId: "op-escaping-symlink" }), true), []);
+    } finally {
+        rmSync(sibling, { recursive: true, force: true });
+        cleanup();
+    }
+});
+
 test("attribution resolves double-dot prefixed in-repo filenames cleanly", async () => {
     resetChangeAttributionCacheForTest();
     const { repository, cleanup } = initGitRepository();
