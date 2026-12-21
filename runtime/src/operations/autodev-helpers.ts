@@ -5,6 +5,8 @@ for AutoDev operations modules.
 
 import { realpathSync } from "node:fs";
 
+import { asRecord } from "@simulatorlife/autodev-core";
+
 import { ExternalWorkspaceAdmissionError } from "../mcp/external-workspace-state.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
@@ -75,14 +77,12 @@ export function requireOperatorActor(operatorActor: string | null | undefined, m
 }
 
 export function operationInputString(input: unknown, key: string): string | undefined {
-    const record = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
-    const value = record?.[key];
+    const value = asRecord(input)?.[key];
     return typeof value === "string" ? value : undefined;
 }
 
 export function operationInputEntryId(input: unknown): string | undefined {
-    const record = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
-    return operationInputString(record?.entry, "id");
+    return operationInputString(asRecord(input)?.entry, "id");
 }
 
 export function doesOperationOwnMappedOutcome(
