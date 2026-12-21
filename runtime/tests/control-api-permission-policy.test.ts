@@ -125,8 +125,9 @@ async function call(
     };
 }
 
-test("the permissions read publishes the policy the canonical source states", async () => {
+test("the permissions read publishes the policy and canonical source without exposing applied config text", async (t) => {
     const options = fixture();
+    t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const result = await call("GET", options);
     assert.equal(result.statusCode, 200);
     assert.equal(result.body?.schema, "autodev-control-permissions-v2");
@@ -149,13 +150,6 @@ test("the permissions read publishes the policy the canonical source states", as
     // The policy carries no removed sandbox or network keys.
     assert.equal(Object.hasOwn(policy ?? {}, "sandboxMode"), false);
     assert.equal(Object.hasOwn(policy ?? {}, "networkAccess"), false);
-});
-
-test("the permissions read publishes the canonical source beside the policy", async (t) => {
-    const options = fixture();
-    t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    const result = await call("GET", options);
-    assert.equal(result.statusCode, 200);
 
     // The canonical source is a declaration, so it is published whole and with
     // its comments.
