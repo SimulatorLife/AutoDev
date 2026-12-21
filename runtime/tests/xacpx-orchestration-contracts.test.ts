@@ -108,6 +108,17 @@ test("the task record contract accepts a known failure kind and refuses an unkno
     assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ status: "failed", failureKind: "timeout" })).success, false);
 });
 
+test("the task record contract allows structured verdict only on completed validator tasks", () => {
+    for (const verdict of ["passed", "failed", "inconclusive"] as const) {
+        assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ role: "validator", status: "completed", verdict })).success, true);
+    }
+    assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ role: "validator", status: "completed", verdict: "approved" })).success, false);
+    assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ role: "worker", status: "completed", verdict: "passed" })).success, false);
+    for (const status of ["running", "failed", "cancelled"] as const) {
+        assert.equal(xacpxTaskRecordSchema.safeParse(taskRecord({ role: "validator", status, verdict: "passed" })).success, false);
+    }
+});
+
 test("the task event contract refuses an event without a sequence", () => {
     assert.equal(
         xacpxTaskEventSchema.safeParse({

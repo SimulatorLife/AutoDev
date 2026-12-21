@@ -482,15 +482,14 @@ export function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace
 }
 
 /**
-Find the latest validator task that ended without a verdict for one
-workspace goal incarnation.
+Find the latest terminal validator task for one workspace goal incarnation.
 */
-export function latestUnsettledValidatorTask(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord | null {
+export function latestTerminalValidatorTask(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord | null {
     let latest: XacpxTaskRecord | null = null;
     for (const task of goalTasks(entries, workspace, goalId)) {
         if (
             task.role === "validator" &&
-            (task.status === "failed" || task.status === "cancelled") &&
+            TERMINAL_XACPX_TASK_STATES.has(task.status) &&
             !task.allocationUnavailable &&
             Date.parse(task.updatedAt) >= Date.parse(task.createdAt) &&
             (!latest || Date.parse(task.updatedAt) > Date.parse(latest.updatedAt))
@@ -504,15 +503,19 @@ export function latestUnsettledValidatorTask(entries: readonly unknown[], worksp
 /**
 How a validator task's settlement is recorded on the goal.
 
-A validator reports; it never fails a task to express a verdict. The task's
-status is the execution's outcome, so a delegation that never started, was
-cancelled, or ended with its outcome uncertain delivered no verdict at all.
-Recording such a settlement as the validator's verdict would state a finding
-the validator never made and would make an infrastructure failure look like
-a failed validation.
+A validator reports its verdict separately from task execution status: a
+completed validator task maps its structured verdict (`passed` / `failed` ->
+that outcome; `inconclusive` or missing -> `unknown`). A delegation that never
+started, was cancelled, or failed delivered no verdict at all and is recorded
+only as its execution outcome (`unavailable`, `interrupted`, or `unknown`),
+never as a failed validation.
 */
-export function validatorSettlementOutcome(task: XacpxTaskRecord): "interrupted" | "unavailable" | "unknown" | null {
-    if (task.status === "completed") return null;
+export function validatorSettlementOutcome(task: XacpxTaskRecord): "passed" | "failed" | "interrupted" | "unavailable" | "unknown" | null {
+    if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) return null;
+    if (task.status === "completed") {
+        if (task.role !== "validator") return null;
+        return task.verdict === "passed" || task.verdict === "failed" ? task.verdict : "unknown";
+    }
     if (task.status === "cancelled" || task.failureKind === "cancelled" || task.cancelRequestedAt !== undefined) return "interrupted";
     // The executor refused the configuration or never started: the
     // validation could not be performed at all.
@@ -520,6 +523,15 @@ export function validatorSettlementOutcome(task: XacpxTaskRecord): "interrupted"
     // A cleanup, turn or lost-generation failure left the outcome
     // uncertain, and a record without a kind cannot say more than that.
     return "unknown";
+}
+
+function validatorSettlementDetail(task: XacpxTaskRecord, outcome: "passed" | "failed" | "interrupted" | "unavailable" | "unknown"): string {
+    if (task.status === "completed") {
+        if (task.verdict !== undefined) return `XACPX validator task ${task.taskId} reported ${task.verdict}.`;
+        return `XACPX validator task ${task.taskId} completed without a structured verdict.`;
+    }
+    const reason = outcome === "interrupted" ? "was cancelled" : outcome === "unavailable" ? "never started" : "ended without a verdict";
+    return `XACPX validator task ${task.taskId} ${reason}.`;
 }
 
 /**
@@ -535,7 +547,7 @@ export function recordGoalValidatorSettlement(
         taskGoalAttribution(task, expectedGoalId) !== "associated" ||
         task.workspace !== scope.workspace ||
         task.role !== "validator" ||
-        (task.status !== "failed" && task.status !== "cancelled") ||
+        !TERMINAL_XACPX_TASK_STATES.has(task.status) ||
         task.allocationUnavailable ||
         !Number.isFinite(Date.parse(task.createdAt)) ||
         !Number.isFinite(Date.parse(task.updatedAt))
@@ -543,7 +555,6 @@ export function recordGoalValidatorSettlement(
         return;
     const outcome = validatorSettlementOutcome(task);
     if (!outcome) return;
-    const reason = outcome === "interrupted" ? "was cancelled" : outcome === "unavailable" ? "never started" : "ended without a verdict";
     goals.recordObservedCheck(scope, {
         expectedGoalId,
         startedAt: new Date(task.createdAt).toISOString(),
@@ -551,7 +562,7 @@ export function recordGoalValidatorSettlement(
         source: "gateway_xacpx_validator",
         name: `validator:${task.taskId}`,
         outcome,
-        detail: `XACPX validator task ${task.taskId} ${reason}.`
+        detail: validatorSettlementDetail(task, outcome)
     });
 }
 

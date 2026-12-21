@@ -53,6 +53,29 @@ was left uncertain and from one that was cancelled.
 const xacpxTaskFailureKindSchema = z.enum(TASK_FAILURE_KINDS);
 export type XacpxTaskFailureKind = TaskFailureKind;
 
+export const XACPX_VALIDATOR_VERDICTS = ["passed", "failed", "inconclusive"] as const;
+export const xacpxValidatorVerdictSchema = z.enum(XACPX_VALIDATOR_VERDICTS);
+export type XacpxValidatorVerdict = z.infer<typeof xacpxValidatorVerdictSchema>;
+
+const LINE_BREAK_PATTERN = /\r?\n/u;
+const VALIDATOR_VERDICT_LINE_PREFIX = "AUTODEV_VALIDATOR_VERDICT: ";
+
+/**
+Parse the structured verdict marker from a completed validator task's final
+non-empty line. Never infers from prose, task title, or non-final lines.
+*/
+export function parseValidatorVerdict(resultText: string): XacpxValidatorVerdict | null {
+    const lines = resultText.split(LINE_BREAK_PATTERN);
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const line = lines[index];
+        if (line === undefined || line.trim().length === 0) continue;
+        if (!line.startsWith(VALIDATOR_VERDICT_LINE_PREFIX)) return null;
+        const verdict = xacpxValidatorVerdictSchema.safeParse(line.slice(VALIDATOR_VERDICT_LINE_PREFIX.length));
+        return verdict.success ? verdict.data : null;
+    }
+    return null;
+}
+
 const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
 
 export const xacpxTaskEventSchema = z
@@ -85,6 +108,11 @@ export const xacpxTaskRecordSchema = z
     task did not fail, or the record predates this field.
     */
         failureKind: xacpxTaskFailureKindSchema.optional(),
+        /**
+    The structured verdict reported by a completed validator task on its final
+    non-empty line. Never attached to a non-validator or non-completed task.
+    */
+        verdict: xacpxValidatorVerdictSchema.optional(),
         allocationUnavailable: z.literal(true).optional(),
         allocationLimited: z.literal(true).optional(),
         summary: z.string(),
@@ -104,7 +132,16 @@ export const xacpxTaskRecordSchema = z
         eventSeq: z.number().int().positive(),
         events: z.array(xacpxTaskEventSchema)
     })
-    .strict();
+    .strict()
+    .superRefine((record, context) => {
+        if (record.verdict !== undefined && (record.role !== "validator" || record.status !== "completed")) {
+            context.addIssue({
+                code: "custom",
+                path: ["verdict"],
+                message: "A validator verdict may only be recorded on a completed validator task."
+            });
+        }
+    });
 export type XacpxTaskRecord = z.infer<typeof xacpxTaskRecordSchema>;
 
 export const xacpxGroupRecordSchema = z

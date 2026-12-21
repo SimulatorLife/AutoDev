@@ -2090,23 +2090,43 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             });
             return (await getGoal()).observedChecks.filter((check: { source: string }) => check.source === "gateway_xacpx_validator");
         };
-        assert.deepEqual(await observeValidator("completed"), []);
+        assert.partialDeepStrictEqual(await observeValidator("completed"), [{ outcome: "unknown" }]);
+        assert.partialDeepStrictEqual(await observeValidator("completed", { ...validator, taskId: "validator-passed", verdict: "passed" }), [
+            { outcome: "unknown" },
+            { outcome: "passed" }
+        ]);
+        assert.partialDeepStrictEqual(await observeValidator("completed", { ...validator, taskId: "validator-failed", verdict: "failed" }), [
+            { outcome: "unknown" },
+            { outcome: "passed" },
+            { outcome: "failed" }
+        ]);
         // A validator admitted under another goal incarnation, or with no
         // admission provenance at all, is never recorded against this goal --
         // even with the same workspace and the goal's own creation timestamp.
         const { provenance: _admitted, ...unattributedValidator } = validator;
         const otherGoalAdmission = admittedUnder(randomUUID());
-        assert.deepEqual(await observeValidator("failed", { ...validator, taskId: "other-goal", provenance: otherGoalAdmission }), []);
-        assert.deepEqual(await observeValidator("failed", { ...validator, taskId: "no-goal", provenance: admittedUnder(null) }), []);
-        assert.deepEqual(await observeValidator("failed", { ...unattributedValidator, taskId: "unattributed" }), []);
+        assert.equal((await observeValidator("failed", { ...validator, taskId: "other-goal", provenance: otherGoalAdmission })).length, 3);
+        assert.equal((await observeValidator("failed", { ...validator, taskId: "no-goal", provenance: admittedUnder(null) })).length, 3);
+        assert.equal((await observeValidator("failed", { ...unattributedValidator, taskId: "unattributed" })).length, 3);
         // A validator reports; it never fails its task to express a verdict.
         // A settlement that carried no verdict is recorded as what it was:
         // an uncertain outcome, a delegation that never started, or a
         // cancellation.
-        assert.partialDeepStrictEqual(await observeValidator("failed"), [{ outcome: "unknown" }]);
-        assert.equal((await observeValidator("failed")).length, 1);
-        assert.partialDeepStrictEqual(await observeValidator("failed", { ...validator, failureKind: "startup" }), [{ outcome: "unavailable" }]);
-        assert.partialDeepStrictEqual(await observeValidator("cancelled", { ...validator, failureKind: "cancelled" }), [{ outcome: "interrupted" }]);
+        assert.partialDeepStrictEqual(await observeValidator("failed", { ...validator, taskId: "validator-unknown" }), [
+            { outcome: "unknown" },
+            { outcome: "passed" },
+            { outcome: "failed" },
+            { outcome: "unknown" }
+        ]);
+        assert.equal((await observeValidator("failed", { ...validator, taskId: "validator-unknown" })).length, 4);
+        assert.partialDeepStrictEqual(
+            (await observeValidator("failed", { ...validator, taskId: "validator-startup", failureKind: "startup" })).at(-1),
+            { outcome: "unavailable" }
+        );
+        assert.partialDeepStrictEqual(
+            (await observeValidator("cancelled", { ...validator, taskId: "validator-cancelled", failureKind: "cancelled" })).at(-1),
+            { outcome: "interrupted" }
+        );
         const reserve = (expectedRevision = 1) => call("request_goal_continuation", { expectedRevision });
 
         for (const [tasks, waitReason] of [

@@ -62,3 +62,4 @@ Inspect the relevant diff, source, tests, configuration, and documentation.
 Run focused checks first, then the applicable repository-required build, unit tests, typechecks, lint checks, Playwright commands, etc.
 Report exact commands, outcomes, introduced versus pre-existing failures, precise paths, and remaining risks.
 State clearly whether the change is ready or blocked.
+End your response with the exact final non-empty line `AUTODEV_VALIDATOR_VERDICT: passed`, `AUTODEV_VALIDATOR_VERDICT: failed`, or `AUTODEV_VALIDATOR_VERDICT: inconclusive` (with no trailing punctuation or text after it).

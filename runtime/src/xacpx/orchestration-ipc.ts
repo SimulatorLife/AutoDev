@@ -82,6 +82,7 @@ import {
 } from "./coordinator-journal.ts";
 import type { XacpxSessionManager } from "./manager.ts";
 import {
+    parseValidatorVerdict,
     TERMINAL_XACPX_AGENT_MESSAGE_STATES,
     TERMINAL_XACPX_TASK_STATES as TERMINAL_STATUSES,
     type XacpxAgentMessageMode,
@@ -1023,12 +1024,19 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (error.providerLimitReached) task.allocationLimited = true;
     }
 
+    function assignCompletedValidatorVerdict(task: XacpxTaskRecord, outputText: string): void {
+        if (task.role !== "validator") return;
+        const verdict = parseValidatorVerdict(outputText);
+        if (verdict !== null) task.verdict = verdict;
+    }
+
     const applyDelegatedTurnOutcome = (
         task: XacpxTaskRecord,
         execution: DelegatedExecution,
         outcome: DelegatedTurnOutcome,
         cleanupError: unknown
     ): string | null => {
+        delete task.verdict;
         if (cleanupError !== undefined) {
             task.status = "failed";
             task.failureKind = "cleanup";
@@ -1054,6 +1062,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if ("result" in outcome) {
             task.status = "completed";
             task.resultText = outcome.result.outputText;
+            assignCompletedValidatorVerdict(task, outcome.result.outputText);
             task.summary = `${task.role} completed (${outcome.result.session.provider}/${outcome.result.session.model})`;
             return null;
         }
