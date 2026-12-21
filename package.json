@@ -90,7 +90,6 @@
         "typescript": "catalog:typescript-tooling",
         "typescript-eslint": "^8.76.0",
         "typescript6": "catalog:typescript-api",
-        "typescript7": "catalog:",
-        "zod": "catalog:"
+        "typescript7": "catalog:"
     }
 }

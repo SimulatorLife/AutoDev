@@ -386,9 +386,6 @@ importers:
       typescript7:
         specifier: 'catalog:'
         version: typescript@7.1.2
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
 
   console:
     dependencies:

@@ -7,7 +7,7 @@ import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 
-export interface WorkspaceCodeGraphUnavailable {
+interface WorkspaceCodeGraphUnavailable {
     readonly code: string;
     readonly message: string;
 }

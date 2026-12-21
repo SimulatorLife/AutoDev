@@ -53,8 +53,8 @@ was left uncertain and from one that was cancelled.
 const xacpxTaskFailureKindSchema = z.enum(TASK_FAILURE_KINDS);
 export type XacpxTaskFailureKind = TaskFailureKind;
 
-export const XACPX_VALIDATOR_VERDICTS = ["passed", "failed", "inconclusive"] as const;
-export const xacpxValidatorVerdictSchema = z.enum(XACPX_VALIDATOR_VERDICTS);
+const XACPX_VALIDATOR_VERDICTS = ["passed", "failed", "inconclusive"] as const;
+const xacpxValidatorVerdictSchema = z.enum(XACPX_VALIDATOR_VERDICTS);
 export type XacpxValidatorVerdict = z.infer<typeof xacpxValidatorVerdictSchema>;
 
 const LINE_BREAK_PATTERN = /\r?\n/u;
