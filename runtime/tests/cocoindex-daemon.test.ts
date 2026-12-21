@@ -13,6 +13,8 @@ import {
     cocoIndexHostDaemonEnvironment,
     cocoIndexRuntimeDirectory,
     createCocoIndexDaemonSupervisor,
+    isCocoIndexDaemonCommandCompatible,
+    isCocoIndexDaemonCompatible,
     isCocoIndexDaemonProcess,
     readCocoIndexDaemonPid
 } from "../src/mcp/cocoindex-daemon.ts";
@@ -288,6 +290,7 @@ test("createCocoIndexDaemonSupervisor waits for a live daemon that refuses conne
                 // connections until it accepts its pending client.
                 isListening: async () => isListening,
                 findDaemonOwner: () => 4242,
+                isDaemonCompatible: () => true,
                 stopDaemon: async (pid) => {
                     stopped.push(pid);
                 },
@@ -323,6 +326,7 @@ test("createCocoIndexDaemonSupervisor stops an owner that never accepts before s
                 resolveBinary: () => "/fake/ccc",
                 isListening: async () => isListening,
                 findDaemonOwner: () => (order.includes("stop 4242") ? null : 4242),
+                isDaemonCompatible: () => true,
                 stopDaemon: async (pid) => {
                     order.push(`stop ${String(pid)}`);
                 },
@@ -344,6 +348,342 @@ test("createCocoIndexDaemonSupervisor stops an owner that never accepts before s
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+test("createCocoIndexDaemonSupervisor replaces an incompatible recorded daemon even while its socket is listening", async () => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-stale-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
+    let isListening = true;
+    const order: string[] = [];
+    const expectedBinary = "/new/venv/bin/ccc";
+    try {
+        const supervisor = createCocoIndexDaemonSupervisor(
+            { HOME: root, PATH: "/usr/bin:/bin" },
+            {
+                resolveBinary: () => expectedBinary,
+                isListening: async () => isListening,
+                findDaemonOwner: () => (order.includes("stop 4242") ? null : 4242),
+                isDaemonCompatible: (pid, binary) => {
+                    order.push(`check ${String(pid)} ${binary}`);
+                    return false;
+                },
+                stopDaemon: async (pid) => {
+                    order.push(`stop ${String(pid)}`);
+                    isListening = false;
+                },
+                pollIntervalMs: 10,
+                startTimeoutMs: 1000,
+                spawnProcess: ((command: string) => {
+                    order.push(`spawn ${command}`);
+                    setTimeout(() => {
+                        isListening = true;
+                    }, 20);
+                    return fakeChild();
+                }) as unknown as typeof spawn
+            }
+        );
+        await supervisor.ensureRunning();
+        assert.deepEqual(order, [`check 4242 ${expectedBinary}`, "stop 4242", `spawn ${expectedBinary}`]);
+        await supervisor.close();
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("createCocoIndexDaemonSupervisor reuses a compatible recorded daemon when its socket is listening", async () => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-match-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
+    let spawnCalls = 0;
+    const stopped: number[] = [];
+    const checked: Array<{ pid: number; binary: string }> = [];
+    try {
+        const supervisor = createCocoIndexDaemonSupervisor(
+            { HOME: root, PATH: "/usr/bin:/bin" },
+            {
+                resolveBinary: () => "/current/venv/bin/ccc",
+                isListening: async () => true,
+                findDaemonOwner: () => 4242,
+                isDaemonCompatible: (pid, binary) => {
+                    checked.push({ pid, binary });
+                    return true;
+                },
+                stopDaemon: async (pid) => {
+                    stopped.push(pid);
+                },
+                spawnProcess: (() => {
+                    spawnCalls += 1;
+                    return fakeChild();
+                }) as unknown as typeof spawn
+            }
+        );
+        await supervisor.ensureRunning();
+        assert.deepEqual(checked, [{ pid: 4242, binary: "/current/venv/bin/ccc" }]);
+        assert.equal(spawnCalls, 0);
+        assert.deepEqual(stopped, []);
+        await supervisor.close();
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("createCocoIndexDaemonSupervisor replaces its own live child when the resolved binary changes", async () => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-upgrade-owned-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
+    let activeBinary = "/venv-a/bin/ccc";
+    let isListening = false;
+    const spawned: string[] = [];
+    const children: FakeChildProcess[] = [];
+    try {
+        const supervisor = createCocoIndexDaemonSupervisor(
+            { HOME: root, PATH: "/usr/bin:/bin" },
+            {
+                resolveBinary: () => activeBinary,
+                isListening: async () => isListening,
+                pollIntervalMs: 10,
+                startTimeoutMs: 1000,
+                spawnProcess: ((command: string) => {
+                    spawned.push(command);
+                    const child = new FakeChildProcess();
+                    children.push(child);
+                    isListening = false;
+                    setTimeout(() => {
+                        isListening = true;
+                    }, 20);
+                    return child as unknown as ChildProcess;
+                }) as unknown as typeof spawn
+            }
+        );
+
+        await supervisor.ensureRunning();
+        assert.deepEqual(spawned, ["/venv-a/bin/ccc"]);
+        assert.equal(children[0]?.exitCode, null);
+
+        activeBinary = "/venv-b/bin/ccc";
+        await supervisor.ensureRunning();
+        assert.equal(children[0]?.exitCode, 0, "the previous owned child must be stopped before starting the replacement");
+        assert.deepEqual(spawned, ["/venv-a/bin/ccc", "/venv-b/bin/ccc"]);
+        await supervisor.close();
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("isCocoIndexDaemonCommandCompatible matches expected binaries across macOS, Linux, and Windows formats", () => {
+    const expectedPosix = "/Users/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/ccc";
+    const stalePosix = "/Users/example/.autodev/tools/cocoindex-code/0941be0e3723524b/bin/ccc";
+
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                commandLine: `/Users/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/python ${expectedPosix} run-daemon`
+            },
+            expectedPosix,
+            "darwin"
+        ),
+        true
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                commandLine: `/Users/example/.autodev/tools/cocoindex-code/0941be0e3723524b/bin/python ${stalePosix} run-daemon`
+            },
+            expectedPosix,
+            "darwin"
+        ),
+        false
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                commandLine:
+                    "/Users/My User/.autodev/tools/cocoindex-code/abc/bin/python /Users/My User/.autodev/tools/cocoindex-code/abc/bin/ccc run-daemon"
+            },
+            "/Users/My User/.autodev/tools/cocoindex-code/abc/bin/ccc",
+            "darwin"
+        ),
+        true
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                argv: [
+                    "/home/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/python",
+                    "/home/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/ccc",
+                    "run-daemon"
+                ],
+                commandLine:
+                    "/home/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/python /home/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/ccc run-daemon"
+            },
+            "/home/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/ccc",
+            "linux"
+        ),
+        true
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                argv: [
+                    "/home/example/.autodev/tools/cocoindex-code/0941be0e3723524b/bin/python",
+                    "/home/example/.autodev/tools/cocoindex-code/0941be0e3723524b/bin/ccc",
+                    "run-daemon"
+                ],
+                commandLine:
+                    "/home/example/.autodev/tools/cocoindex-code/0941be0e3723524b/bin/python /home/example/.autodev/tools/cocoindex-code/0941be0e3723524b/bin/ccc run-daemon"
+            },
+            "/home/example/.autodev/tools/cocoindex-code/551a073ab62980bc/bin/ccc",
+            "linux"
+        ),
+        false
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                commandLine: String.raw`"C:\Users\My User\.autodev\tools\cocoindex-code\551a073ab62980bc\Scripts\ccc.exe" run-daemon`
+            },
+            String.raw`c:\users\my user\.autodev\tools\cocoindex-code\551a073ab62980bc\scripts\ccc.exe`,
+            "win32"
+        ),
+        true
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible(
+            {
+                commandLine: String.raw`"C:\Users\My User\.autodev\tools\cocoindex-code\0941be0e3723524b\Scripts\ccc.exe" run-daemon`
+            },
+            String.raw`C:\Users\My User\.autodev\tools\cocoindex-code\551a073ab62980bc\Scripts\ccc.exe`,
+            "win32"
+        ),
+        false
+    );
+    assert.equal(
+        isCocoIndexDaemonCommandCompatible({ commandLine: `${expectedPosix} mcp` }, expectedPosix, "darwin"),
+        false,
+        "non-daemon processes must never be treated as a daemon"
+    );
+});
+
+test(
+    "[host] createCocoIndexDaemonSupervisor stops a real listening daemon from a deleted environment and never kills an unrelated PID",
+    { skip: process.platform === "win32" },
+    async () => {
+        const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-real-stale-");
+        const root = realpathSync(mkdtempSync(temporaryDirectory));
+        const runtimeDirectory = path.join(root, ".cocoindex_code");
+        const oldVenvDirectory = path.join(root, "tools", "cocoindex-code", "0941be0e3723524b");
+        const newVenvDirectory = path.join(root, "tools", "cocoindex-code", "551a073ab62980bc");
+        const oldBin = path.join(oldVenvDirectory, "bin", "ccc");
+        const newBin = path.join(newVenvDirectory, "bin", "ccc");
+        mkdirSync(runtimeDirectory, { recursive: true });
+        mkdirSync(path.dirname(oldBin), { recursive: true });
+        mkdirSync(path.dirname(newBin), { recursive: true });
+
+        const sockPath = cocoIndexDaemonSocketPath({ environment: { HOME: root } });
+        const daemonScript = String.raw`
+const { createServer } = require("node:net");
+const { writeFileSync, rmSync } = require("node:fs");
+const sockPath = ${JSON.stringify(sockPath)};
+const pidPath = ${JSON.stringify(path.join(runtimeDirectory, "daemon.pid"))};
+try { rmSync(sockPath, { force: true }); } catch {}
+const server = createServer();
+server.listen(sockPath, () => {
+    writeFileSync(pidPath, String(process.pid) + "\n");
+});
+process.on("SIGTERM", () => {
+    server.close(() => {
+        try { rmSync(sockPath, { force: true }); } catch {}
+        process.exit(0);
+    });
+});
+setInterval(() => {}, 30000);
+`;
+        writeFileSync(oldBin, daemonScript);
+        writeFileSync(newBin, daemonScript);
+
+        const oldDaemon = spawnChild(process.execPath, [oldBin, "run-daemon"], {
+            detached: true,
+            stdio: "ignore"
+        });
+        const unrelatedProcess = spawnChild(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+            stdio: "ignore"
+        });
+        const replacement: { child: ChildProcess | null } = { child: null };
+        const spawnedCommands: string[] = [];
+
+        try {
+            assert.ok(oldDaemon.pid !== undefined);
+            assert.ok(unrelatedProcess.pid !== undefined);
+
+            // Wait for the stale daemon to write daemon.pid and listen on daemon.sock.
+            const deadline = Date.now() + 5000;
+            while (readCocoIndexDaemonPid(runtimeDirectory) !== oldDaemon.pid && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.equal(readCocoIndexDaemonPid(runtimeDirectory), oldDaemon.pid);
+
+            // Simulate installCocoIndex() deleting the superseded uv.lock environment
+            // while the old daemon stays alive and keeps serving daemon.sock.
+            rmSync(oldVenvDirectory, { recursive: true, force: true });
+            assert.equal(isCocoIndexDaemonProcess(oldDaemon.pid), true);
+            assert.equal(isCocoIndexDaemonCompatible(oldDaemon.pid, newBin), false);
+            assert.equal(isCocoIndexDaemonProcess(unrelatedProcess.pid), false);
+
+            const supervisor = createCocoIndexDaemonSupervisor(
+                { HOME: root, PATH: "/usr/bin:/bin" },
+                {
+                    resolveBinary: () => newBin,
+                    pollIntervalMs: 20,
+                    startTimeoutMs: 5000,
+                    stopGraceMs: 2000,
+                    spawnProcess: ((command: string, arguments_: readonly string[], options: Parameters<typeof spawn>[2]) => {
+                        spawnedCommands.push(command);
+                        // Spawn the replacement script with Node so ps sees `<node> <newBin> run-daemon`.
+                        const spawnedChild = spawnChild(process.execPath, [command, ...arguments_], options);
+                        replacement.child = spawnedChild;
+                        return spawnedChild;
+                    }) as unknown as typeof spawn
+                }
+            );
+
+            await supervisor.ensureRunning();
+            assert.deepEqual(spawnedCommands, [newBin]);
+            assert.equal(isCocoIndexDaemonProcess(oldDaemon.pid), false, "the stale daemon must be terminated");
+            assert.ok(replacement.child?.pid !== undefined);
+            assert.equal(isCocoIndexDaemonCompatible(replacement.child.pid, newBin), true);
+
+            // A second ensureRunning() sees the compatible live daemon and does not respawn it.
+            await supervisor.ensureRunning();
+            assert.deepEqual(spawnedCommands, [newBin]);
+
+            // Even if daemon.pid points at an unrelated live PID while the socket is listening,
+            // the supervisor must never terminate that unrelated process.
+            writeFileSync(path.join(runtimeDirectory, "daemon.pid"), `${String(unrelatedProcess.pid)}\n`);
+            const observer = createCocoIndexDaemonSupervisor(
+                { HOME: root, PATH: "/usr/bin:/bin" },
+                {
+                    resolveBinary: () => newBin,
+                    pollIntervalMs: 20,
+                    startTimeoutMs: 2000
+                }
+            );
+            await observer.ensureRunning();
+            assert.equal(unrelatedProcess.exitCode, null, "an unrelated process must never be terminated");
+            await observer.close();
+            await supervisor.close();
+        } finally {
+            try {
+                if (oldDaemon.pid) process.kill(-oldDaemon.pid, "SIGKILL");
+            } catch {
+                // Already exited.
+            }
+            try {
+                if (replacement.child?.pid) process.kill(-replacement.child.pid, "SIGKILL");
+            } catch {
+                // Already exited.
+            }
+            unrelatedProcess.kill("SIGKILL");
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
 
 test("[host] the recorded daemon owner is a live run-daemon process, never a reused PID", async () => {
     const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-pid-");

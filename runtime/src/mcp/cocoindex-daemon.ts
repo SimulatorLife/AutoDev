@@ -15,7 +15,7 @@ host, while every Seatbelt-confined `ccc mcp` backend always runs with
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -31,6 +31,9 @@ const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_STOP_GRACE_MS = 5000;
 const MIN_RESPAWN_UPTIME_MS = 2000;
 const RUN_DAEMON_ARGUMENT = /(?:^|\s)run-daemon(?:\s|$)/u;
+const WHITESPACE_PATTERN = /\s/u;
+const WHITESPACE_SPLIT_PATTERN = /\s+/u;
+const SURROUNDING_QUOTES_PATTERN = /^["']|["']$/gu;
 
 const HOST_DAEMON_ENV_KEYS = [
     "HOME",
@@ -108,23 +111,204 @@ export function readCocoIndexDaemonPid(runtimeDirectory: string): number | null 
     return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
+export interface ProcessCommand {
+    readonly argv?: readonly string[];
+    readonly commandLine: string;
+}
+
+function safeRealpath(filePath: string): string | null {
+    try {
+        return realpathSync(filePath);
+    } catch {
+        return null;
+    }
+}
+
+function normalizePathForCompare(filePath: string, platform: NodeJS.Platform): string {
+    if (platform === "win32") {
+        return filePath.replaceAll("/", "\\").toLowerCase();
+    }
+    return filePath;
+}
+
+function canonicalBinaryCandidates(binary: string, platform: NodeJS.Platform): Set<string> {
+    const trimmed = binary.trim();
+    if (!trimmed) return new Set();
+    const pathModule = platform === "win32" ? path.win32 : path.posix;
+    const raw = new Set<string>([trimmed, pathModule.resolve(trimmed)]);
+    if (platform === process.platform) {
+        const resolved = safeRealpath(trimmed);
+        if (resolved) raw.add(resolved);
+    }
+    const normalized = new Set<string>();
+    for (const candidate of raw) {
+        normalized.add(normalizePathForCompare(candidate, platform));
+    }
+    return normalized;
+}
+
+function isSameExecutablePath(left: string, right: string, platform: NodeJS.Platform = process.platform): boolean {
+    const leftCandidates = canonicalBinaryCandidates(left, platform);
+    if (leftCandidates.size === 0) return false;
+    for (const candidate of canonicalBinaryCandidates(right, platform)) {
+        if (leftCandidates.has(candidate)) return true;
+    }
+    return false;
+}
+
+function isTokenBoundary(character: string | undefined, canStripQuotes: boolean): boolean {
+    if (character === undefined || WHITESPACE_PATTERN.test(character)) return true;
+    return canStripQuotes && (character === '"' || character === "'");
+}
+
+function hasCommandToken(commandPrefix: string, token: string, canStripQuotes: boolean): boolean {
+    if (!token) return false;
+    let index = commandPrefix.indexOf(token);
+    while (index !== -1) {
+        const before = index === 0 ? undefined : commandPrefix[index - 1];
+        const after = commandPrefix[index + token.length];
+        if (isTokenBoundary(before, canStripQuotes) && isTokenBoundary(after, canStripQuotes)) {
+            return true;
+        }
+        index = commandPrefix.indexOf(token, index + 1);
+    }
+    return false;
+}
+
+function isRunDaemonCommand(command: ProcessCommand): boolean {
+    if (command.argv && command.argv.length > 0) {
+        return command.argv.slice(1).includes("run-daemon");
+    }
+    const trimmed = command.commandLine.trim();
+    const match = RUN_DAEMON_ARGUMENT.exec(trimmed);
+    return match !== null && match.index > 0;
+}
+
+/**
+Read a live process's command line for identity and binary-compatibility checks.
+
+- Linux prefers NUL-separated `/proc/<pid>/cmdline` (exact argv without
+  whitespace ambiguity) and falls back to `ps -ww`.
+- macOS and other POSIX hosts use `ps -ww -o command= -p <pid>`.
+- Windows queries `Win32_Process.CommandLine` via PowerShell CIM and fails
+  closed (`null`) if unavailable or denied so an unverified PID is never killed.
+*/
+function readProcessCommand(pid: number): ProcessCommand | null {
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !isProcessAlive(pid)) return null;
+    if (process.platform === "linux") {
+        try {
+            const raw = readFileSync(`/proc/${String(pid)}/cmdline`, "utf8");
+            const argv = raw.split("\0");
+            while (argv.length > 0 && argv.at(-1) === "") argv.pop();
+            if (argv.length > 0) {
+                return { argv, commandLine: argv.join(" ") };
+            }
+        } catch {
+            // Fall through to ps when /proc is unavailable.
+        }
+    } else if (process.platform === "win32") {
+        const result = runCommandSync(
+            "powershell.exe",
+            ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${String(pid)}').CommandLine`],
+            { maxOutput: 64 * 1024 }
+        );
+        const commandLine = result.status === 0 ? result.stdout.trim() : "";
+        return commandLine ? { commandLine } : null;
+    }
+    const result = runCommandSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { maxOutput: 64 * 1024 });
+    const commandLine = result.status === 0 ? result.stdout.trim() : "";
+    return commandLine ? { commandLine } : null;
+}
+
 /**
 Whether `pid` is a live `ccc run-daemon` process, so a reused PID never counts
-as the daemon.
+as the daemon. Fails closed when process command inspection is unavailable.
 */
 export function isCocoIndexDaemonProcess(pid: number): boolean {
-    if (!isProcessAlive(pid)) return false;
-    if (process.platform === "win32") return true;
-    const result = runCommandSync("ps", ["-o", "command=", "-p", String(pid)], { maxOutput: 64 * 1024 });
-    return result.status === 0 && RUN_DAEMON_ARGUMENT.test(result.stdout.trim());
+    const command = readProcessCommand(pid);
+    return command !== null && isRunDaemonCommand(command);
+}
+
+function doesRealpathMatchCandidate(filePath: string, expectedCandidates: ReadonlySet<string>, platform: NodeJS.Platform): boolean {
+    if (platform !== process.platform) return false;
+    const resolved = safeRealpath(filePath);
+    return resolved !== null && expectedCandidates.has(normalizePathForCompare(resolved, platform));
+}
+
+function isArgvCommandCompatible(argv: readonly string[], expectedCandidates: ReadonlySet<string>, platform: NodeJS.Platform): boolean {
+    const runDaemonIndex = argv.indexOf("run-daemon");
+    if (runDaemonIndex <= 0) return false;
+    const pathModule = platform === "win32" ? path.win32 : path.posix;
+    for (const argument of argv.slice(0, runDaemonIndex)) {
+        if (
+            expectedCandidates.has(normalizePathForCompare(argument, platform)) ||
+            expectedCandidates.has(normalizePathForCompare(pathModule.resolve(argument), platform)) ||
+            doesRealpathMatchCandidate(argument, expectedCandidates, platform)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function isCommandLineCompatible(commandLine: string, expectedCandidates: ReadonlySet<string>, platform: NodeJS.Platform): boolean {
+    const trimmed = commandLine.trim();
+    const match = RUN_DAEMON_ARGUMENT.exec(trimmed);
+    if (!match || match.index === 0) return false;
+    const prefix = trimmed.slice(0, match.index).trim();
+    const normalizedPrefix = normalizePathForCompare(prefix, platform);
+    const canStripQuotes = platform === "win32";
+    for (const candidate of expectedCandidates) {
+        if (hasCommandToken(normalizedPrefix, candidate, canStripQuotes)) {
+            return true;
+        }
+    }
+    if (platform !== process.platform) return false;
+    for (const rawToken of prefix.split(WHITESPACE_SPLIT_PATTERN)) {
+        const token = canStripQuotes ? rawToken.replaceAll(SURROUNDING_QUOTES_PATTERN, "") : rawToken;
+        if (doesRealpathMatchCandidate(token, expectedCandidates, platform)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+Whether a parsed `run-daemon` process command matches `expectedBinary`
+(including symlinks/realpaths and interpreter-invoked console scripts like
+`<venv>/bin/python <venv>/bin/ccc run-daemon`).
+*/
+export function isCocoIndexDaemonCommandCompatible(
+    command: ProcessCommand,
+    expectedBinary: string,
+    platform: NodeJS.Platform = process.platform
+): boolean {
+    if (!isRunDaemonCommand(command)) return false;
+    const expectedCandidates = canonicalBinaryCandidates(expectedBinary, platform);
+    if (expectedCandidates.size === 0) return false;
+    if (command.argv && command.argv.length > 0) {
+        return isArgvCommandCompatible(command.argv, expectedCandidates, platform);
+    }
+    return isCommandLineCompatible(command.commandLine, expectedCandidates, platform);
+}
+
+/**
+Whether a live daemon `pid` is a `run-daemon` process compatible with
+`expectedBinary`.
+*/
+export function isCocoIndexDaemonCompatible(pid: number, expectedBinary: string): boolean {
+    const command = readProcessCommand(pid);
+    return command !== null && isCocoIndexDaemonCommandCompatible(command, expectedBinary);
 }
 
 /**
 Stop a daemon this supervisor did not spawn. Supervised daemons are started
 detached as their own process group, which also holds their embedding and
-resource-tracker workers.
+resource-tracker workers. Re-verifies process identity before signaling so a
+reused PID is never terminated.
 */
 async function stopDaemonProcess(pid: number, termGraceMs: number): Promise<void> {
+    if (!isCocoIndexDaemonProcess(pid)) return;
     const hasExited = (): Promise<boolean> => Promise.resolve(!isProcessAlive(pid));
     const signal = (name: NodeJS.Signals): void => {
         try {
@@ -138,9 +322,12 @@ async function stopDaemonProcess(pid: number, termGraceMs: number): Promise<void
         }
     };
     signal("SIGTERM");
-    if (await didWaitForProbe({ probe: hasExited, sleep: delay, intervalMs: 100 }, termGraceMs)) return;
+    if ((await didWaitForProbe({ probe: hasExited, sleep: delay, intervalMs: 100 }, termGraceMs)) || !isCocoIndexDaemonProcess(pid)) {
+        return;
+    }
     signal("SIGKILL");
-    await didWaitForProbe({ probe: hasExited, sleep: delay, intervalMs: 100 }, 1000);
+    if (await didWaitForProbe({ probe: hasExited, sleep: delay, intervalMs: 100 }, 1000)) return;
+    throw new Error(`Timed out stopping CocoIndex host daemon (pid=${String(pid)})`);
 }
 
 /**
@@ -173,6 +360,13 @@ export interface CocoIndexDaemonSupervisorOptions {
     The live daemon process that owns the runtime directory, if any.
     */
     readonly findDaemonOwner?: (runtimeDirectory: string) => number | null;
+    /**
+    Whether a live daemon process is compatible with the binary this supervisor
+    would start. Incompatible daemons (for example, a daemon left running from a
+    pruned `uv.lock` environment) are stopped and replaced even when their
+    socket is listening.
+    */
+    readonly isDaemonCompatible?: (pid: number, expectedBinary: string) => boolean;
     readonly stopDaemon?: (pid: number) => Promise<void>;
     readonly spawnProcess?: typeof spawn;
     readonly pollIntervalMs?: number;
@@ -180,23 +374,34 @@ export interface CocoIndexDaemonSupervisorOptions {
     readonly stopGraceMs?: number;
 }
 
+function requireCocoIndexBinary(binary: string | null): string {
+    if (binary) return binary;
+    throw new Error("AutoDev CocoIndex Code environment is missing; run the AutoDev installer or set AUTODEV_COCOINDEX_BIN");
+}
+
 /**
 Create a host-side supervisor for `ccc run-daemon`.
 
-If an external host daemon is already listening on the socket, it is reused
-and never terminated on `close()`. If no daemon is listening, the supervisor
-starts `ccc run-daemon` outside Seatbelt, waits for its socket to accept
-connections, respawns it on graceful reload exit (`StopRequest`), and stops
-only the child it owns on `close()`.
+If a compatible external host daemon is already listening on the socket, it is
+reused and never terminated on `close()`. If the recorded `daemon.pid` belongs
+to a live `run-daemon` process from a different binary/environment (for example,
+an environment pruned after a `uv.lock` upgrade), the supervisor stops it and
+starts the current binary even when the old socket is still listening, so
+Seatbelt-confined `ccc mcp` clients never hit protocol/version mismatches and
+fail with EPERM trying to stop the daemon themselves.
+
+If no daemon is listening, the supervisor starts `ccc run-daemon` outside
+Seatbelt, waits for its socket to accept connections, respawns it on graceful
+reload exit (`StopRequest`), and stops only the child it owns on `close()`.
 
 A failed connection does not mean there is no daemon. Upstream listens with a
 backlog of one, so a live daemon that is busy or paged out refuses new
 connections, and every new daemon unlinks the socket and binds its own; a
 supervised daemon never idle-exits, so a daemon displaced that way runs
 forever with its embedding worker. The supervisor therefore never starts a
-daemon while the recorded owner process is alive: it waits for that owner to
-accept connections and stops it only after it stays unresponsive for the
-whole startup budget.
+second daemon while a compatible recorded owner process is alive: it waits for
+that owner to accept connections and stops it only after it stays unresponsive
+for the whole startup budget.
 */
 export function createCocoIndexDaemonSupervisor(
     gatewayEnvironment: NodeJS.ProcessEnv,
@@ -210,6 +415,7 @@ export function createCocoIndexDaemonSupervisor(
             const pid = readCocoIndexDaemonPid(directory);
             return pid !== null && isCocoIndexDaemonProcess(pid) ? pid : null;
         });
+    const isDaemonCompatible = options.isDaemonCompatible ?? isCocoIndexDaemonCompatible;
     const spawnProcess = options.spawnProcess ?? spawn;
     const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     const startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
@@ -223,8 +429,14 @@ export function createCocoIndexDaemonSupervisor(
     const homeDirectory = gatewayEnvironment.HOME?.trim() || homedir();
 
     let ownedChild: ChildProcess | null = null;
+    let ownedChildBinary: string | null = null;
     let ensuring: Promise<void> | null = null;
     let isClosed = false;
+
+    const setOwnedChild = (child: ChildProcess | null, binary: string | null): void => {
+        ownedChild = child;
+        ownedChildBinary = binary;
+    };
 
     const didStartListening = (): Promise<boolean> =>
         didWaitForProbe(
@@ -236,25 +448,48 @@ export function createCocoIndexDaemonSupervisor(
             startTimeoutMs
         );
 
-    const liveOwner = (): number | null => {
-        // A spawned daemon records its PID only after loading its embedder.
-        const child = ownedChild;
-        if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) return child.pid;
-        return findDaemonOwner(runtimeDirectory);
+    const stopOwnedChild = async (child: ChildProcess): Promise<void> => {
+        if (child.exitCode === null && child.signalCode === null) {
+            await didStopChild(child, {
+                termGraceMs: stopGraceMs,
+                killGraceMs: 1000,
+                group: true
+            });
+        }
+    };
+
+    const isCompatibleDaemonReady = async (binary: string | null): Promise<boolean> => {
+        if (isClosed || (await isListening(socketPath)) || (await didStartListening())) return true;
+        requireCocoIndexBinary(binary);
+        return false;
+    };
+
+    const isOwnedChildReady = async (child: ChildProcess, binary: string | null): Promise<boolean> => {
+        const isOwnedCompatible = binary === null || ownedChildBinary === null || isSameExecutablePath(ownedChildBinary, binary);
+        if (isOwnedCompatible && (await isCompatibleDaemonReady(binary))) return true;
+        if (isClosed) return true;
+        requireCocoIndexBinary(binary);
+        setOwnedChild(null, null);
+        await stopOwnedChild(child);
+        return false;
+    };
+
+    const isExternalDaemonReady = async (binary: string | null): Promise<boolean> => {
+        const owner = findDaemonOwner(runtimeDirectory);
+        if (owner === null) return isListening(socketPath);
+        const isCompatible = binary === null ? true : isDaemonCompatible(owner, binary);
+        if (isCompatible && (await isCompatibleDaemonReady(binary))) return true;
+        await stopDaemon(owner);
+        return false;
     };
 
     const startAndWait = async (): Promise<void> => {
-        if (await isListening(socketPath)) return;
-        const owner = liveOwner();
-        if (owner !== null) {
-            if (await didStartListening()) return;
-            await stopDaemon(owner);
-        }
-
         const binary = resolveBinary(gatewayEnvironment);
-        if (!binary) {
-            throw new Error("AutoDev CocoIndex Code environment is missing; run the AutoDev installer or set AUTODEV_COCOINDEX_BIN");
-        }
+        const currentOwned = ownedChild;
+        const hasLiveOwnedChild = currentOwned?.pid !== undefined && currentOwned.exitCode === null && currentOwned.signalCode === null;
+        const isExistingReady = hasLiveOwnedChild ? await isOwnedChildReady(currentOwned, binary) : await isExternalDaemonReady(binary);
+        if (isExistingReady || isClosed) return;
+        const resolvedBinary = requireCocoIndexBinary(binary);
 
         mkdirSync(runtimeDirectory, { recursive: true });
         const logPath = path.join(runtimeDirectory, "daemon.log");
@@ -262,7 +497,7 @@ export function createCocoIndexDaemonSupervisor(
         const startedAt = Date.now();
         let child: ChildProcess;
         try {
-            child = spawnProcess(binary, ["run-daemon"], {
+            child = spawnProcess(resolvedBinary, ["run-daemon"], {
                 cwd: homeDirectory,
                 env: cocoIndexHostDaemonEnvironment(gatewayEnvironment),
                 stdio: ["ignore", logFd, logFd],
@@ -272,19 +507,20 @@ export function createCocoIndexDaemonSupervisor(
             closeSync(logFd);
         }
 
-        ownedChild = child;
+        setOwnedChild(child, resolvedBinary);
         const childState: { spawnError: Error | null } = { spawnError: null };
         child.once("error", (error) => {
             childState.spawnError = error;
         });
         child.once("exit", (code) => {
-            if (ownedChild === child) {
-                ownedChild = null;
+            const wasOwned = ownedChild === child;
+            if (wasOwned) {
+                setOwnedChild(null, null);
             }
             // Graceful exit (e.g. StopRequest after global_settings.yml change):
             // respawn automatically so supervised `ccc mcp` clients waiting on the
             // socket recover without timing out.
-            if (!isClosed && code === 0 && Date.now() - startedAt >= MIN_RESPAWN_UPTIME_MS) {
+            if (wasOwned && !isClosed && code === 0 && Date.now() - startedAt >= MIN_RESPAWN_UPTIME_MS) {
                 void ensureRunning().catch(() => {});
             }
         });
@@ -333,13 +569,9 @@ export function createCocoIndexDaemonSupervisor(
     const close = async (): Promise<void> => {
         isClosed = true;
         const child = ownedChild;
-        ownedChild = null;
-        if (child && child.exitCode === null && child.signalCode === null) {
-            await didStopChild(child, {
-                termGraceMs: stopGraceMs,
-                killGraceMs: 1000,
-                group: true
-            });
+        setOwnedChild(null, null);
+        if (child) {
+            await stopOwnedChild(child);
         }
     };
 
