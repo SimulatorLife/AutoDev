@@ -58,6 +58,9 @@ test("WorkspaceDetailView renders distinct code-graph states and fields without 
         }
     });
     assert.match(readyMarkup, /data-section="workspace-code-graph"/u);
+    assert.match(readyMarkup, /<h2[^>]*>owner\/repo<\/h2>/u);
+    assert.match(readyMarkup, /<h3[^>]*>Code graph<\/h3>/u);
+    assert.doesNotMatch(readyMarkup, /<h2[^>]*>Code graph<\/h2>/u);
     assert.match(readyMarkup, /data-code-graph-state="ready"/u);
     assert.match(readyMarkup, />Ready</u);
     assert.match(readyMarkup, /256/u);
@@ -156,6 +159,8 @@ test("WorkspaceCodeGraphLoading gives the streamed status panel a clear pending 
     const markup = renderToStaticMarkup(React.createElement(WorkspaceCodeGraphLoading));
     assert.match(markup, /data-code-graph-state="loading"/u);
     assert.match(markup, /aria-busy="true"/u);
+    assert.match(markup, /<h3[^>]*>Code graph<\/h3>/u);
+    assert.doesNotMatch(markup, /<h2[^>]*>Code graph<\/h2>/u);
     assert.match(markup, /Loading code-graph status/u);
 });
 

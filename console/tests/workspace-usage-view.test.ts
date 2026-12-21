@@ -271,3 +271,13 @@ test("the workspace detail shows the same aggregate usage the list shows", () =>
     assert.match(markup, /Requests \(24h\)/u);
     assert.match(markup, /data-workspace-requests="pending"/u);
 });
+
+test("the workspace detail nests its sections as h3 headings under the workspace h2", () => {
+    const markup = renderDetail();
+
+    assert.match(markup, new RegExp(`<h2[^>]*>${WORKSPACE_ID}</h2>`, "u"));
+    assert.match(markup, /<h3[^>]*>Configuration<\/h3>/u);
+    assert.doesNotMatch(markup, /<h2[^>]*>Configuration<\/h2>/u);
+    assert.match(markup, /<h3[^>]*>Autonomous visual targets<\/h3>/u);
+    assert.doesNotMatch(markup, /<h2[^>]*>Autonomous visual targets<\/h2>/u);
+});

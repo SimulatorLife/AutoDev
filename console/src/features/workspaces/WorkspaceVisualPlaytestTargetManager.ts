@@ -710,7 +710,7 @@ export function WorkspaceVisualPlaytestTargetManager({
             "data-section": "workspace-visual-targets"
         },
         React.createElement(
-            "h2",
+            "h3",
             {
                 id: "workspace-visual-targets-heading",
                 className: SECTION_HEADING_CLASS

@@ -150,7 +150,7 @@ export function WorkspaceDetailView({
                 className: DETAIL_PANEL_CLASS,
                 "data-section": "workspace-configuration"
             },
-            React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Configuration"),
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Configuration"),
             workspaceConfigSaveNotice(saveOutcome, workspace.id),
             reconciliation === undefined
                 ? null

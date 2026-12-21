@@ -51,7 +51,7 @@ export function WorkspaceCodeGraphLoading(): React.JSX.Element {
             "data-code-graph-state": "loading",
             "aria-busy": true
         },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Code graph"),
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Code graph"),
         React.createElement("p", { className: `mt-3 ${MUTED_TEXT_CLASS}` }, "Loading code-graph status…")
     );
 }
@@ -63,7 +63,7 @@ export function WorkspaceCodeGraphSection({ status, unavailable }: WorkspaceCode
     const header = React.createElement(
         "div",
         { className: "flex flex-wrap items-center justify-between gap-3" },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Code graph"),
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Code graph"),
         React.createElement(StatusBadge, {
             status: badge.variant,
             label: badge.label
