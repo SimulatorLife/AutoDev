@@ -1,7 +1,7 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
-import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestArtifactReference, PlaytestEvidenceLocator } from "./evidence-locator.ts";
+import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
 import type { PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import {

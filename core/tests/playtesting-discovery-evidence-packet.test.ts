@@ -10,6 +10,7 @@ import {
     assertPlaytestEvidenceLocatorsWithinPacket,
     buildPlaytestDiscoveryEvidencePacket,
     canonicalPlaytestJson,
+    type PlaytestAssignmentManifest,
     playtestAssignmentManifestHashInput,
     type PlaytestDiscoveryEvidencePacket,
     playtestDiscoveryEvidencePacketHashInput,
@@ -17,6 +18,7 @@ import {
     type PlaytestDiscoveryVisibleControl,
     type PlaytestDiscoveryVisibleState,
     type PlaytestEpisode,
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
@@ -26,9 +28,7 @@ import {
     PLAYTESTS_DISCOVERY_MAX_CONTROLS_PER_STEP,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestAssignmentManifest
+    PLAYTESTS_MEASUREMENT_VERSION
 } from "../src/playtesting/index.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";

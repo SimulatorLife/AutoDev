@@ -926,8 +926,12 @@ export function promoteStoredBatch(row: Record<string, unknown>): PlaytestIndexe
 
 export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestIndexedEpisodeRow | null {
     const payload = storedPayload(row);
-    if (!PRE_CUT_OVER_VISUAL_EPISODE_SCHEMAS.has(payload?.schema) || !isRecord(payload?.executionProvenance)) return null;
-    if (payload.executionProvenance.mode !== PLAYTEST_EXECUTION_MODES[0]) return null;
+    if (
+        !PRE_CUT_OVER_VISUAL_EPISODE_SCHEMAS.has(payload?.schema) ||
+        !isRecord(payload?.executionProvenance) ||
+        payload.executionProvenance.mode !== PLAYTEST_EXECUTION_MODES[0]
+    )
+        return null;
     const episode = withoutKeys(payload, RETIRED_EPISODE_KEYS);
     const executionProvenance = withoutKeys(payload.executionProvenance, ["derivedFrom"]);
     const identity = withoutKeys(payload.identity, RETIRED_EPISODE_IDENTITY_KEYS);

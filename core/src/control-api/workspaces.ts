@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { hasControlCharacters, isBoundedText } from "../shared/text-guards.ts";
+import { isBoundedText } from "../shared/text-guards.ts";
 import { workspaceVisualPlaytestLimitsSchema, workspaceVisualPlaytestProgressPolicySchema } from "../workspaces/visual-playtesting.ts";
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
@@ -207,15 +207,6 @@ const workspaceOperationRevisionSchema = z.number().refine((revision) => Number.
     error: "Expected a positive safe-integer revision."
 });
 const nullableWorkspaceOperationRevisionSchema = workspaceOperationRevisionSchema.nullable();
-
-function boundedApprovalText(maximum: number) {
-    return z
-        .string()
-        .refine((value) => value.trim().length > 0 && value.length <= maximum && !hasControlCharacters(value), {
-            error: "Text must be non-empty, bounded, and free of control characters."
-        })
-        .trim();
-}
 
 export const workspaceVisualPlaytestTargetsListInputSchema = z.strictObject({
     workspaceId: workspaceOperationIdSchema

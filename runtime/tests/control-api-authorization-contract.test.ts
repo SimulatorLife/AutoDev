@@ -3,10 +3,10 @@ import test from "node:test";
 
 import {
     CONTROL_API_OPERATIONS_PATH,
-    LOCAL_CONTROL_API_ACTOR,
     type ControlApiActor,
     type ControlApiAvailability,
-    type ControlApiConfig
+    type ControlApiConfig,
+    LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest, getControlApiAvailability } from "../src/control-api/request-handler.ts";

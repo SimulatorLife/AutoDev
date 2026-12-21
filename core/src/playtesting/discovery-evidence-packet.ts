@@ -29,6 +29,7 @@ import {
     PLAYTESTS_GAME_OUTCOMES
 } from "./artifacts.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
+import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import {
     assertOmittedPacketArtifacts,
     assertPacketArtifactProvenance,
@@ -46,12 +47,13 @@ import {
     resolveEvidenceWindowLimits,
     suppliedArtifactsFor
 } from "./evidence-trace-selection.ts";
-import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import { assertPlaytestEpisodeModeFacts } from "./execution-provenance.ts";
 import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import { sha256Hex } from "./sha256.ts";
 import {
+    type PlaytestAssignmentManifest,
     type PlaytestMissingReason,
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
@@ -59,9 +61,7 @@ import {
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_MISSING_REASONS,
-    type PlaytestAssignmentManifest,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA
+    PLAYTESTS_MISSING_REASONS
 } from "./types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 

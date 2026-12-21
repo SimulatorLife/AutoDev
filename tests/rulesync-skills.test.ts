@@ -599,7 +599,7 @@ test("a user skill link into the canonical or curated source is stale once the s
         symlinkSync(join(curated, "kept-curated"), join(user, "kept-curated"));
         symlinkSync(join(curated, "retired-curated"), join(user, "retired-curated"));
         symlinkSync(other, join(user, "mine"));
-        assert.deepEqual(staleUserSkillLinks(skills, user, ["kept", "kept-curated"]).sort(compareText), [
+        assert.deepEqual(staleUserSkillLinks(skills, [user], ["kept", "kept-curated"]).sort(compareText), [
             join(user, "deleted"),
             join(user, "repo-only"),
             join(user, "retired-curated")

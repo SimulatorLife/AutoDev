@@ -7,28 +7,16 @@ import path from "node:path";
 
 import {
     aggregatePlaytestCrossSessionMetrics,
-    assertPlaytestAdapterEpisode,
     assertPlaytestAssignmentManifest,
-    assertPlaytestAssignmentsMatchBenchmark,
-    assertPlaytestBatchAssignments,
-    assertPlaytestBranchLineage,
-    assertPlaytestCheckpointDigest,
-    assertPlaytestCoveragePlanCoversAssignments,
     assertPlaytestEvidencePacket,
-    buildPlaytestCoverageManifestDraft,
-    buildPlaytestEvidencePacket,
     canonicalPlaytestJson,
     isPlaytestActionRefusalFromPageMovement,
     isPlaytestVisualProgressStuck,
-    isRecord,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     PLAYTEST_VISUAL_ACTION_SCHEMA,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
-    type PlaytestAdapterAssignmentManifest,
     type PlaytestAdapterBatch,
-    type PlaytestAdapterBranchOperation,
     type PlaytestArtifactReference,
-    type PlaytestAssignmentBranch,
     type PlaytestAssignmentManifestDraft,
     playtestAssignmentManifestHashInput,
     type PlaytestAssignmentOutcome,
@@ -37,19 +25,10 @@ import {
     type PlaytestBatchAssignment,
     type PlaytestBatchCancellationReason,
     playtestBatchCountsFromAssignments,
-    type PlaytestBatchReviewSelection,
     playtestBatchTerminalState,
-    type PlaytestBenchmark,
-    type PlaytestCapabilityAdvertisement,
-    type PlaytestCheckpointDigest,
     type PlaytestComparison,
     type PlaytestCompletionCounts,
-    type PlaytestCoverageEpisode,
     type PlaytestCoverageManifest,
-    playtestCoverageManifestHashInput,
-    type PlaytestCoveragePlanCell,
-    playtestCoveragePlanForRegistry,
-    playtestCrossSessionInventoryHashInput,
     type PlaytestCrossSessionMetricAggregation,
     type PlaytestCrossSessionSynthesis,
     type PlaytestDiscoveryEvidencePacketV3,
@@ -58,7 +37,6 @@ import {
     playtestEpisodeRecordId,
     type PlaytestEpisodeState,
     type PlaytestEvidenceLocator,
-    type PlaytestEvidenceOmittedArtifact,
     type PlaytestEvidencePacket,
     type PlaytestEvidenceTraceStep,
     type PlaytestFinding,
@@ -69,22 +47,13 @@ import {
     type PlaytestOwnerDisposition,
     type PlaytestPlayerDebriefV1,
     type PlaytestPlayerEvidenceReference,
-    type PlaytestReviewCandidate,
-    playtestReviewOutcomeKey,
-    type PlaytestReviewPacketFailureReason,
-    type PlaytestReviewPacketReceipt,
     type PlaytestRunAssignmentOutcome,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_EVIDENCE_PACKET_MAX_TOKENS,
     PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
-    PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
-    PLAYTESTS_MAX_BATCH_REVIEW_SESSIONS,
     PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
     PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_RNG_POLICY_VERSION,
     PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_VISUAL_PROGRESS_VERSION,
     PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
@@ -107,10 +76,7 @@ import {
     type PlaytestVisualProgressState,
     playtestVisualProgressState,
     recordPlaytestOwnerDecision,
-    selectPlaytestBatchReviews,
-    SHA256_PATTERN,
     type WorkspacePlaytestApproval,
-    type WorkspacePlaytestBuild,
     type WorkspaceVisualPlaytestLimits,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
@@ -130,7 +96,7 @@ import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimePackageManifest, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "./analyst-process.ts";
-import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult, PLAYTESTS_ARTIFACT_WINDOW_MEDIA_TYPE } from "./artifact-store.ts";
+import { type PlaytestArtifactStore } from "./artifact-store.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "./discovery-review.ts";
 import {
     launchPlaytestSandbox,
@@ -142,15 +108,10 @@ import {
     type PreparedPlaytestSandbox,
     preparePlaytestSandbox
 } from "./docker-sandbox.ts";
-import {
-    MAX_PLAYTEST_EPISODE_TRACE_STEPS,
-    type PlaytestEpisodeRunOptions,
-    type PlaytestEpisodeRunResult,
-    runPlaytestEpisode
-} from "./episode-runner.ts";
+import { type PlaytestEpisodeRunOptions, type PlaytestEpisodeRunResult, runPlaytestEpisode } from "./episode-runner.ts";
 import { playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import { ONEJEV_LOCAL_POLICY_VERSION, OneJevLocalVisualPolicy } from "./onejev-local-policy.ts";
-import { createBuiltinPlaytestPolicy, type PlaytestPolicy, PLAYTESTS_BUILTIN_POLICY_IDS } from "./policies.ts";
+import { PLAYTESTS_BUILTIN_POLICY_IDS } from "./policies.ts";
 import { createPlaytestPolicyWorkspace, type PlaytestPolicyWorkspace, removePlaytestPolicyWorkspace } from "./policy-workspace.ts";
 import { SMART_DIRECT_POLICY_VERSION, SmartDirectPolicyError, SmartDirectVisualPolicy } from "./smart-direct-policy.ts";
 import {
@@ -572,7 +533,6 @@ export const RUN_STATUS_READER_ROLES = new Set([...RUNNER_ROLES, REVIEWER_ROLE, 
 export const ANALYSIS_READER_ROLES = new Set([REVIEWER_ROLE, "root", "orchestrator", "validator", "operator"]);
 const ANALYST_DISPATCH_ROLES = new Set(["root", "operator"]);
 const ANALYST_STATUS_READER_ROLES = new Set([...ANALYSIS_READER_ROLES, "control-viewer"]);
-const APPROVAL_POLL_INTERVAL_MS = 50;
 const RUN_SHUTDOWN_GRACE_MS = 2000;
 const MAX_ACTIVE_ANALYST_RUNS = 4;
 const MAX_RETAINED_ANALYST_RUNS = 64;
@@ -828,22 +788,9 @@ function currentRuntimeVersion(): string {
 
 export const RUNTIME_VERSION = currentRuntimeVersion();
 
-function runningBatchCounts(assignmentCount: number): PlaytestCompletionCounts {
-    return {
-        assigned: assignmentCount,
-        started: 0,
-        completed: 0,
-        crashed: 0,
-        infrastructureFailed: 0,
-        cancelled: 0,
-        budgetTruncated: 0,
-        reviewed: 0,
-        eligible: 0
-    };
-}
-
-function didCancelActiveRun(run: ActivePlaytestRun, reason: RunCancellationReason): boolean {
+function didCancelActiveRun(run: ActivePlaytestRun): boolean {
     if (run.phase !== "running" || run.reason !== null) return false;
+    const reason = "cancelled";
     run.reason = reason;
     run.controller.abort(reason);
     for (const sandbox of run.sandboxes) {
@@ -1450,31 +1397,6 @@ async function priorLaunchReceiptForRequest(input: {
         activeRun: input.activeRuns.get(priorBatch.batchId),
         assignmentQueue: input.assignmentQueue
     });
-}
-
-function assignmentOutcomeFor(input: {
-    readonly assignment: PlaytestBatchAssignment;
-    readonly episode: PlaytestEpisode | null;
-    readonly cancellation: RunCancellationReason | null;
-}): PlaytestRunAssignmentOutcome {
-    if (input.episode) {
-        return {
-            assignmentId: input.assignment.assignmentId,
-            episodeId: input.episode.episodeId,
-            state: input.episode.status as PlaytestAssignmentTerminalState,
-            started: input.episode.startedAt !== null,
-            eligible: input.episode.completionCounts.eligible === 1,
-            gameOutcome: input.episode.outcome
-        };
-    }
-    return {
-        assignmentId: input.assignment.assignmentId,
-        episodeId: null,
-        state: input.cancellation === null ? PLAYTEST_INFRASTRUCTURE_FAILURE_STATE : "cancelled",
-        started: false,
-        eligible: false,
-        gameOutcome: null
-    };
 }
 
 /**
@@ -3752,7 +3674,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             }
             return {
                 batchId,
-                cancellationRequested: didCancelActiveRun(run, "cancelled")
+                cancellationRequested: didCancelActiveRun(run)
             };
         },
         async waitForRun(session, workspaceId, batchId, waitMs, signal) {
@@ -3785,7 +3707,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         async shutdown() {
             const active = activeRuns.values().toArray();
             const activeAnalysts = activeAnalystRuns.values().toArray();
-            for (const run of active) didCancelActiveRun(run, "cancelled");
+            for (const run of active) didCancelActiveRun(run);
             for (const analysis of activeAnalysts) analysis.process.terminate();
             if (active.length === 0 && activeAnalysts.length === 0) return;
             await didSettleWithin(

@@ -20,6 +20,7 @@ import {
     PLAYTESTS_HUMAN_STUDY_SCHEMA
 } from "@simulatorlife/autodev-core";
 
+import { PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS } from "../../src/playtesting/clickhouse-schema.ts";
 import { encodePlaytestCursor } from "../../src/playtesting/cursor.ts";
 import {
     type PlaytestHumanAggregateRecord,
@@ -28,7 +29,6 @@ import {
     PlaytestRepository,
     PlaytestSourceUnavailableError
 } from "../../src/playtesting/index.ts";
-import { PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS } from "../../src/playtesting/clickhouse-schema.ts";
 import {
     decodeBatch,
     decodeDiscoveryReview,
@@ -1298,7 +1298,8 @@ function makeWarmupClickHouseFetch(seed: Readonly<Record<string, readonly Record
         const table = query.match(/(?:INTO|FROM) (playtest_[a-z_]+)/u)?.[1] ?? "";
         if (query.startsWith("INSERT INTO ")) {
             const rows = tables.get(table) ?? [];
-            for (const line of String(init?.body ?? "").split("\n")) {
+            const lines = String(init?.body ?? "").split("\n");
+            for (const line of lines) {
                 if (line) rows.push(JSON.parse(line) as Record<string, unknown>);
             }
             tables.set(table, rows);
@@ -1386,8 +1387,14 @@ test("schema warmup retires the removed execution paths and promotes visual hist
         ...currentEpisode,
         playerDebrief: { schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA, status: "absent", reason: "legacy-no-report" }
     });
-    assert.deepEqual(JSON.parse(String(fake.tables.get("playtest_human_studies")?.[0]?.payload_json)), study);
-    assert.equal(JSON.parse(String(fake.tables.get("playtest_human_summaries")?.[0]?.payload_json)).benchmarkId, undefined);
+    const storedStudyRow = fake.tables.get("playtest_human_studies")?.[0];
+    assert.ok(storedStudyRow);
+    const storedStudy = JSON.parse(String(storedStudyRow.payload_json)) as Record<string, unknown>;
+    assert.deepEqual(storedStudy, study);
+    const storedSummaryRow = fake.tables.get("playtest_human_summaries")?.[0];
+    assert.ok(storedSummaryRow);
+    const storedSummary = JSON.parse(String(storedSummaryRow.payload_json)) as Record<string, unknown>;
+    assert.equal(storedSummary.benchmarkId, undefined);
 
     const statementCount = fake.statements.length;
     await repository.ensureSchema();
