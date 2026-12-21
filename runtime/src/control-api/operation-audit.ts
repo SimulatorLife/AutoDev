@@ -1,12 +1,10 @@
 import { SpanStatusCode } from "@opentelemetry/api";
-import { buildReconciliationView } from "@simulatorlife/autodev-core";
+import { buildReconciliationView, type ControlApiRole } from "@simulatorlife/autodev-core";
 import { auditEnvelopesToHistory } from "@simulatorlife/autodev-data";
 
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
 import { routerTelemetryTracer } from "../router/telemetry.ts";
 import { writeErrorLine } from "../shared/output.ts";
-
-export type ControlApiRole = "viewer" | "operator";
 
 export interface ControlApiMutationRecord {
     readonly actor: string | null;

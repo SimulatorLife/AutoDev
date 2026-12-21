@@ -339,6 +339,7 @@ jobs:
         if: ${{ steps.toolchain.outputs.package_manager == 'pnpm' }}
         uses: pnpm/action-setup@v6
         with:
+          package_json_file: .target/package.json
           cache: false
 
       - name: Setup pnpm for provider tooling
