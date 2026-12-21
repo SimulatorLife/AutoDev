@@ -1,38 +1,21 @@
-/**
-The leading decimal digits of a numeric prefix.
-*/
-const DECIMAL_INTEGER_PREFIX = /^\d+/;
+const INTEGER_PREFIX = /^([+-]?)(?:0[xX]([\da-f]+)|(\d+))/;
 
 /**
-The leading hexadecimal digits of a numeric prefix, including its `0x` marker.
-*/
-const HEX_INTEGER_PREFIX = /^0[xX][\da-f]+/;
-
-/**
-The optional sign that may precede the digits of a numeric prefix.
-*/
-const INTEGER_SIGN = /^[+-]/;
-
-/**
-Read the leading integer of `text` the way `Number.parseInt` does: leading
-whitespace and a sign are skipped, a `0x` marker selects hexadecimal, and
-trailing characters are ignored. A text with no leading integer reads as `NaN`.
+Read the leading integer from `text`, including a sign. Decimal prefixes use
+digits; hexadecimal prefixes accept lowercase digits after `0x` or `0X`.
+Trailing characters are ignored, and text with no integer prefix reads as `NaN`.
 */
 export function parseIntegerPrefix(text: string): number {
-    const trimmed = text.trim();
-    const isNegative = trimmed.startsWith("-");
-    const unsigned = trimmed.replace(INTEGER_SIGN, "");
-    const hexadecimal = HEX_INTEGER_PREFIX.exec(unsigned);
-    const digits = hexadecimal ? hexadecimal[0].slice(2) : DECIMAL_INTEGER_PREFIX.exec(unsigned)?.[0];
-    if (digits === undefined) return NaN;
-    const magnitude = hexadecimal ? Number.parseInt(digits, 16) : Number(digits);
-    return isNegative ? -magnitude : magnitude;
+    const match = INTEGER_PREFIX.exec(text.trim());
+    if (!match) return NaN;
+    const [, sign, hexadecimal, decimal] = match;
+    const magnitude = hexadecimal ? Number.parseInt(hexadecimal, 16) : Number(decimal);
+    return sign === "-" ? -magnitude : magnitude;
 }
 
 /**
-Parse an optional environment value using `Number.parseInt` semantics,
-including numeric-prefix acceptance and fractional truncation. Missing,
-non-finite, and negative values use the provided fallback.
+Parse a nonnegative integer prefix from an optional environment value. Missing,
+invalid, non-finite, and negative values use the provided fallback.
 */
 export function parseNonNegativeInteger(value: string | undefined, fallback: number): number {
     const parsed = parseIntegerPrefix(value ?? "");
