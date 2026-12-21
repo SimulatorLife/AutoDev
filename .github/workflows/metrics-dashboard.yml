@@ -40,6 +40,7 @@ jobs:
         env:
           GH_USER_TOKEN: ${{ secrets.GH_USER_TOKEN }}
           LOOKBACK_DAYS: ${{ inputs.lookback_days }}
+          AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
           script: |
@@ -55,7 +56,10 @@ jobs:
             const { loadWorkspaceCatalog, isGithubCatalogEntry } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
-            const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
+            const catalog = loadWorkspaceCatalog(
+              path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'),
+              process.env.AUTODEV_WORKSPACES_JSON,
+            );
             const repositories = catalog.list.filter((workspace) => isGithubCatalogEntry(workspace)).map((workspace) => workspace.id);
             const metrics = await collectMetrics({
               github,

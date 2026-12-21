@@ -30,7 +30,7 @@ on:
         default: ""
         type: string
       policy_repository:
-        description: "Automation/policy repository owning config/workspaces.json and .github/workflows/weights.json."
+        description: "Automation/policy repository owning shared workflow policy and validation configuration."
         required: false
         default: ""
         type: string
@@ -75,6 +75,7 @@ jobs:
       BRANCH_SUFFIX: ${{ format('task-{0}-{1}', github.run_id, github.run_attempt) }}
       AGENT: ${{ inputs.agent }}
       BRANCH_NAME: ""
+      AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
 
     steps:
       - name: Validate target repository and GH_USER_TOKEN

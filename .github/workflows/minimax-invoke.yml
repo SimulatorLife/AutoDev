@@ -12,6 +12,11 @@ on:
         description: "Target repository."
         required: true
         type: string
+      additional_context:
+        description: "Optional validation or follow-up context for the agent."
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: write
   pull-requests: write
@@ -30,6 +35,6 @@ jobs:
     with:
       pr_number: ${{ inputs.pr_number }}
       target_repository: ${{ inputs.target_repository }}
-      additional_context: ""
+      additional_context: ${{ inputs.additional_context }}
       agent: mini-max
       openai_base_url: 'https://api.minimax.io/v1'

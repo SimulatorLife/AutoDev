@@ -12,6 +12,11 @@ on:
         description: "Target repository."
         required: true
         type: string
+      additional_context:
+        description: "Optional validation or follow-up context for the agent."
+        required: false
+        default: ""
+        type: string
   issue_comment:
     types: [created]
 
@@ -34,7 +39,7 @@ jobs:
     with:
       pr_number: ${{ inputs.pr_number || github.event.issue.number }}
       target_repository: ${{ inputs.target_repository || github.repository }}
-      additional_context: ${{ github.event.comment.body }}
+      additional_context: ${{ inputs.additional_context || github.event.comment.body || '' }}
       agent: qwen
       agent_setup_command: |
         set -euo pipefail

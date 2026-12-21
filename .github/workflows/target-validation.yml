@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      agent:
+        description: "Agent assigned to the target PR; inferred from its branch when omitted."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -28,12 +33,18 @@ permissions:
   statuses: write
   pull-requests: write
   issues: write
+  actions: write
+
+concurrency:
+  group: autodev-target-validation-${{ inputs.target_repository }}-${{ inputs.pr_number || inputs.target_sha }}
+  cancel-in-progress: false
 
 jobs:
   resolve_target:
     runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       target_sha: ${{ steps.resolve.outputs.target_sha }}
+      agent: ${{ steps.resolve.outputs.agent }}
     steps:
       - name: Checkout AutoDev workspace registry
         uses: actions/checkout@v6
@@ -50,6 +61,8 @@ jobs:
           TARGET_REPOSITORY: ${{ inputs.target_repository }}
           TARGET_SHA: ${{ inputs.target_sha }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          AGENT: ${{ inputs.agent }}
+          AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
           script: |
@@ -58,17 +71,33 @@ jobs:
             const { loadWorkspaceCatalog, resolveTarget } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
-            const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
+            const catalog = loadWorkspaceCatalog(
+              path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'),
+              process.env.AUTODEV_WORKSPACES_JSON,
+            );
             const result = resolveTarget(catalog, process.env.TARGET_REPOSITORY);
             if (!result.ok) throw new Error(result.reason);
             const [owner, repo] = process.env.TARGET_REPOSITORY.split('/');
             let sha = process.env.TARGET_SHA;
+            let pull = null;
             if (process.env.PR_NUMBER) {
-              const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: Number(process.env.PR_NUMBER) });
+              const { data } = await github.rest.pulls.get({ owner, repo, pull_number: Number(process.env.PR_NUMBER) });
+              pull = data;
               sha = pull.head.sha;
             }
             if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Unable to resolve a full target commit SHA.');
+            const policy = JSON.parse(require('node:fs').readFileSync(path.join(process.env.GITHUB_WORKSPACE, '.github/workflows/weights.json'), 'utf8'));
+            const allowedAgents = new Set((policy.agents || []).map((entry) => String(entry?.name || '').trim().toLowerCase()).filter(Boolean));
+            const branchAgent = pull?.head?.ref?.split('/')[0]?.trim().toLowerCase() || '';
+            const requestedAgent = (process.env.AGENT || '').trim().toLowerCase();
+            if (requestedAgent && !allowedAgents.has(requestedAgent)) {
+              throw new Error(`agent must name a configured AutoDev agent: ${requestedAgent}`);
+            }
+            const configuredDefault = (policy.agentPools?.followUps?.default || '').trim().toLowerCase();
+            const agent = requestedAgent || (allowedAgents.has(branchAgent) ? branchAgent : '') ||
+              (allowedAgents.has(configuredDefault) ? configuredDefault : '');
             core.setOutput('target_sha', sha);
+            core.setOutput('agent', agent);
             core.info(`Validating ${process.env.TARGET_REPOSITORY} at ${sha}.`);
 
   validate:
@@ -79,6 +108,8 @@ jobs:
       TARGET_REPOSITORY: ${{ inputs.target_repository }}
       TARGET_SHA: ${{ needs.resolve_target.outputs.target_sha }}
       PR_NUMBER: ${{ inputs.pr_number }}
+      AGENT: ${{ needs.resolve_target.outputs.agent }}
+      AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
     steps:
       - name: Checkout AutoDev validation profiles
         uses: actions/checkout@v6
@@ -209,7 +240,7 @@ jobs:
           done < <(jq -c '.optionalCommands // [] | .[]' "$RUNNER_TEMP/profile.json")
           exit "$failed"
 
-      - name: Publish target validation status
+      - name: Publish target validation status and request a PR follow-up
         if: always()
         uses: actions/github-script@v8
         env:
@@ -217,6 +248,10 @@ jobs:
           DEPENDENCIES: ${{ steps.dependencies.outcome || 'skipped' }}
           REQUIRED: ${{ steps.required.outcome }}
           OPTIONAL: ${{ steps.optional.outcome || 'skipped' }}
+          TARGET_REPOSITORY: ${{ inputs.target_repository }}
+          TARGET_SHA: ${{ needs.resolve_target.outputs.target_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          AGENT: ${{ needs.resolve_target.outputs.agent }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
           script: |
@@ -239,5 +274,64 @@ jobs:
               const existing = comments.find((comment) => comment.body?.includes(marker));
               if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
               else await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body });
+
+              if (!passed) {
+                const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+                if (pull.state !== 'open' || pull.head.sha !== process.env.TARGET_SHA) {
+                  core.info(`Skipping follow-up for ${process.env.TARGET_REPOSITORY}#${prNumber}: the PR is closed or its head moved.`);
+                } else {
+                  const agent = (process.env.AGENT || '').trim().toLowerCase();
+                  if (!agent) {
+                    core.warning(`Could not identify a configured follow-up agent for ${process.env.TARGET_REPOSITORY}#${prNumber}.`);
+                  } else {
+                    const followUpMarker = '<!-- autodev-target-validation-followup -->';
+                    const shaMarker = `sha:${process.env.TARGET_SHA}`;
+                    const priorFollowUp = comments.find((comment) => comment.body?.includes(followUpMarker) && comment.body?.includes(shaMarker));
+                    if (priorFollowUp && !priorFollowUp.body?.includes('dispatch-failed')) {
+                      core.info(`Follow-up already requested for ${process.env.TARGET_REPOSITORY}#${prNumber} at ${process.env.TARGET_SHA}.`);
+                    } else {
+                      const instructions = `AutoDev validation failed for ${process.env.TARGET_REPOSITORY}#${prNumber} at ${process.env.TARGET_SHA}. Status: ${description}. Inspect ${targetUrl}, fix the failing validation on the existing PR branch, then commit and push the fix to this PR.`;
+                      const workflowByAgent = {
+                        'mini-max': 'minimax-invoke.yml',
+                        claude: 'claude-invoke.yml',
+                        gemini: 'gemini-invoke.yml',
+                        qwen: 'qwen-invoke.yml',
+                      };
+                      const workflowId = workflowByAgent[agent];
+                      const commentBody = `${followUpMarker}\n${shaMarker}\n\n@${agent} AutoDev validation failed for commit ${process.env.TARGET_SHA}. Please inspect the [validation run](${targetUrl}), fix the required failures on this PR branch, and push the fix to PR #${prNumber}. Do not open a new PR.\n\n${description}`;
+                      let comment;
+                      if (priorFollowUp) {
+                        const response = await github.rest.issues.updateComment({ owner, repo, comment_id: priorFollowUp.id, body: commentBody });
+                        comment = response.data;
+                      } else {
+                        const response = await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: commentBody });
+                        comment = response.data;
+                      }
+                      if (workflowId) {
+                        try {
+                          await github.rest.actions.createWorkflowDispatch({
+                            owner: context.repo.owner,
+                            repo: context.repo.repo,
+                            workflow_id: workflowId,
+                            ref: (context.ref || 'refs/heads/main').replace(/^refs\/(heads|tags)\//, '') || 'main',
+                            inputs: {
+                              target_repository: process.env.TARGET_REPOSITORY,
+                              pr_number: String(prNumber),
+                              additional_context: instructions,
+                            },
+                          });
+                          core.info(`Dispatched ${workflowId} to fix ${process.env.TARGET_REPOSITORY}#${prNumber}.`);
+                        } catch (error) {
+                          const failedBody = `${commentBody}\n\n<!-- dispatch-failed -->\nThe AutoDev follow-up workflow could not be dispatched: ${error.message}`;
+                          await github.rest.issues.updateComment({ owner, repo, comment_id: comment.id, body: failedBody });
+                          core.warning(`Could not dispatch ${workflowId} for ${process.env.TARGET_REPOSITORY}#${prNumber}: ${error.message}`);
+                        }
+                      } else {
+                        core.info(`Posted @${agent} validation follow-up; no provider workflow is configured for direct dispatch.`);
+                      }
+                    }
+                  }
+                }
+              }
             }
             if (!passed) core.setFailed(`Target validation failed: ${description}`);

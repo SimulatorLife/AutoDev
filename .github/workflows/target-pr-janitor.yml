@@ -42,6 +42,7 @@ jobs:
         env:
           TARGET_REPOSITORY: ${{ inputs.target_repository }}
           STALE_HOURS: ${{ inputs.stale_hours }}
+          AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
           script: |
@@ -50,7 +51,10 @@ jobs:
             const { loadWorkspaceCatalog, listEnabled, resolveTarget } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
-            const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
+            const catalog = loadWorkspaceCatalog(
+              path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'),
+              process.env.AUTODEV_WORKSPACES_JSON,
+            );
             const configured = listEnabled(catalog);
             const requested = (process.env.TARGET_REPOSITORY || '').trim() || 'all';
             const repositories = requested === 'all' ? configured : [requested];

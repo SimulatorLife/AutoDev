@@ -47,6 +47,9 @@ jobs:
         env:
           REQUESTED_REPOSITORY: ${{ inputs.target_repository }}
           REQUESTED_PR: ${{ inputs.pr_number }}
+          AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
+          AUTODEV_SCHEDULED_REPOSITORIES_JSON: ${{ vars.AUTODEV_SCHEDULED_REPOSITORIES_JSON }}
+          AUTODEV_TARGET_AUTOMERGE_ENABLED: ${{ vars.AUTODEV_TARGET_AUTOMERGE_ENABLED }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
           script: |
@@ -56,25 +59,36 @@ jobs:
             const { loadWorkspaceCatalog, resolveTarget, listEnabled } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
+            const { parseGithubScheduledRepositoryWeights } = await import(
+              pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'github', 'github-scheduler-policy.ts')).href
+            );
             const cfg = JSON.parse(fs.readFileSync('.github/workflows/weights.json', 'utf8'));
             const managedJob = Array.isArray(cfg.jobs)
               ? cfg.jobs.find((entry) => entry && entry.id === 'target-automerge:plan')
               : null;
-            if (managedJob && managedJob.enabled === false) {
+            const configuredEnablement = (process.env.AUTODEV_TARGET_AUTOMERGE_ENABLED || '').trim().toLowerCase();
+            if (configuredEnablement && !['true', 'false'].includes(configuredEnablement)) {
+              throw new Error('AUTODEV_TARGET_AUTOMERGE_ENABLED must be true or false when set.');
+            }
+            const autoMergeEnabled = configuredEnablement
+              ? configuredEnablement === 'true'
+              : managedJob?.enabled === true;
+            if (!autoMergeEnabled) {
               core.setOutput('matrix', JSON.stringify({ include: [] }));
               core.setOutput('has_targets', 'false');
-              core.info('Managed job target-automerge:plan is disabled by weights.json policy.');
+              core.info('Managed job target-automerge:plan is disabled by default; set AUTODEV_TARGET_AUTOMERGE_ENABLED=true or enable the managed job in weights.json for this policy host.');
               return;
             }
-            const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
-            const schedulerWeights = new Map();
-            for (const entry of cfg.repositories || []) {
-              const workspaceId = typeof entry?.workspaceId === 'string' ? entry.workspaceId.trim() : '';
-              const weight = Number(entry?.weight);
-              if (!catalog.workspaces.has(workspaceId) || !Number.isFinite(weight) || weight < 0 || schedulerWeights.has(workspaceId)) {
-                throw new Error(`Invalid or duplicate scheduler weight for workspace: ${workspaceId}`);
-              }
-              schedulerWeights.set(workspaceId, weight);
+            const catalog = loadWorkspaceCatalog(
+              path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'),
+              process.env.AUTODEV_WORKSPACES_JSON,
+            );
+            const schedulerWeights = parseGithubScheduledRepositoryWeights(
+              process.env.AUTODEV_SCHEDULED_REPOSITORIES_JSON,
+              catalog,
+            );
+            if (schedulerWeights.size === 0) {
+              core.warning('No scheduled repositories are configured. Set AUTODEV_SCHEDULED_REPOSITORIES_JSON as a repository or organization Actions variable.');
             }
             const requestedInput = (process.env.REQUESTED_REPOSITORY || 'all').trim();
             const requestedRepository = requestedInput === 'all' ? '' : requestedInput;
@@ -199,12 +213,12 @@ jobs:
             const completedChecks = checkRuns.filter((check) => check.status === 'completed');
             const failedChecks = checkRuns.filter((check) => ['failure', 'timed_out', 'cancelled', 'action_required'].includes(check.conclusion));
             const incompleteChecks = checkRuns.filter((check) => check.status !== 'completed');
-            const failedStatuses = commitStatuses.filter((status) => !['success'].includes(status.state));
+            const failedStatuses = commitStatuses.filter((status) => status.state !== 'success');
             const hasEvidence = completedChecks.length > 0 || commitStatuses.length > 0;
             const autoDevValidation = commitStatuses.find((status) => status.context === 'autodev/validation');
-            const ready = autoDevValidation
-              ? autoDevValidation.state === 'success'
-              : hasEvidence && failedChecks.length === 0 && incompleteChecks.length === 0 && failedStatuses.length === 0;
+            const checksPassed = failedChecks.length === 0 && incompleteChecks.length === 0 && failedStatuses.length === 0;
+            const validationPassed = !autoDevValidation || autoDevValidation.state === 'success';
+            const ready = hasEvidence && checksPassed && validationPassed;
             if (!ready) {
               core.info(`Skipping ${process.env.TARGET_REPOSITORY}#${pullNumber}: checks are missing, failing, or incomplete.`);
               return;

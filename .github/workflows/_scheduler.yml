@@ -38,12 +38,17 @@ jobs:
         env:
           CFG_JSON: ${{ steps.cfg.outputs.cfg }}
           DEFAULT_DISTRIBUTION_REPOSITORY: ${{ vars.AUTODEV_DISTRIBUTION_REPOSITORY || github.repository }}
+          AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
+          AUTODEV_SCHEDULED_REPOSITORIES_JSON: ${{ vars.AUTODEV_SCHEDULED_REPOSITORIES_JSON }}
         with:
           script: |
             const path = require('node:path');
             const { pathToFileURL } = require('node:url');
             const { loadWorkspaceCatalog, WORKSPACE_ID_PATTERN } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
+            );
+            const { parseGithubScheduledRepositoryWeights } = await import(
+              pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'github', 'github-scheduler-policy.ts')).href
             );
             const cfg = JSON.parse(process.env.CFG_JSON || '{}');
             const managedJob = Array.isArray(cfg.jobs)
@@ -53,7 +58,10 @@ jobs:
               core.info('Managed job scheduler:plan-and-dispatch is disabled by weights.json policy.');
               return null;
             }
-            const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
+            const catalog = loadWorkspaceCatalog(
+              path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'),
+              process.env.AUTODEV_WORKSPACES_JSON,
+            );
             const workspaces = catalog.workspaces;
             const WEIGHT_SCALE = 1000;
             const CATEGORIES = new Set(['code', 'merging', 'regressions']);
@@ -126,16 +134,12 @@ jobs:
             });
             uniqueNames(prompts, 'Prompt');
 
-            const workspaceWeights = (cfg.repositories || []).map((raw, index) => {
-              const workspaceId = typeof raw?.workspaceId === 'string' ? raw.workspaceId.trim() : '';
-              if (!WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error(`repositories[${index}].workspaceId must use owner/name.`);
-              if (!workspaces.has(workspaceId)) throw new Error(`repositories[${index}] references an unknown workspace: ${workspaceId}`);
-              return { workspaceId, weight: finite(raw.weight, `repositories[${index}].weight`) };
-            });
-            const weightsByWorkspace = new Map();
-            for (const item of workspaceWeights) {
-              if (weightsByWorkspace.has(item.workspaceId)) throw new Error(`Workspace schedule weights must be unique: ${item.workspaceId}`);
-              weightsByWorkspace.set(item.workspaceId, item.weight);
+            const weightsByWorkspace = parseGithubScheduledRepositoryWeights(
+              process.env.AUTODEV_SCHEDULED_REPOSITORIES_JSON,
+              catalog,
+            );
+            if (weightsByWorkspace.size === 0) {
+              core.warning('No scheduled repositories are configured. Set AUTODEV_WORKSPACES_JSON and AUTODEV_SCHEDULED_REPOSITORIES_JSON as repository or organization Actions variables.');
             }
             const repositories = Array.from(workspaces.values()).map((workspace) => ({
               ...workspace,

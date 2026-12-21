@@ -1,17 +1,47 @@
 # GitHub repository and scheduler routing
 
-The [canonical GitHub target](autodev-console-target-state.md#github) governs this runbook. GitHub automation distinguishes the distribution repository (`AUTODEV_DISTRIBUTION_REPOSITORY`), consumer-selected workflow/policy host (`AUTODEV_POLICY_REPOSITORY` / `github.repository`), target repository (`target_repository`), execution runner (`AUTODEV_RUNNER_LABEL`, default `ubuntu-latest`), and authorized execution identity (`GH_USER_TOKEN`). Local installations read persistent `workspaces.json` and `weights.json` from `$AUTODEV_HOME/config/`, falling back to checkout paths during GitHub Actions runs. The checkout ships with an empty workspace catalog and an empty `repositories` list in `weights.json`; configure matching entries in `$AUTODEV_HOME/config/` for local installs, or in the policy checkout for GitHub Actions.
+The [canonical GitHub target](autodev-console-target-state.md#github) governs this runbook. GitHub automation distinguishes the distribution repository (`AUTODEV_DISTRIBUTION_REPOSITORY`), consumer-selected workflow/policy host (`AUTODEV_POLICY_REPOSITORY` / `github.repository`), target repository (`target_repository`), execution runner (`AUTODEV_RUNNER_LABEL`, default `ubuntu-latest`), and authorized execution identity (`GH_USER_TOKEN`).
 
-## `.github/workflows/weights.json`
+Local installations read persistent `workspaces.json` and `weights.json` from `$AUTODEV_HOME/config/`, falling back to checkout paths. GitHub Actions reads user-specific target workspaces and scheduled repository weights from the policy host's repository or organization Actions variables. AutoDev's checked-in defaults contain no consumer repository identities.
 
-The policy file has four routing concerns:
+## GitHub Actions variables
 
-- `agents`: scheduled agent eligibility, cadence, and weight.
-- `agentPools.followUps`: weighted fallback routing for PR follow-up work.
-- `prompts`: scheduled generic prompt weights and task metadata.
-- `repositories`: canonical workspace IDs (`workspaceId`, in `owner/name` form) and their scheduled-PR weights.
+Set these under the policy host's **Settings → Secrets and variables → Actions → Variables**. Repository variables are simplest; organization variables also work when scoped to the policy repository. These values are configuration, not credentials, so use Variables rather than Secrets.
 
-Repository weights must reference unique workspace IDs registered in `config/workspaces.json`. Repository weights, like prompt and agent weights, are finite numbers; values less than or equal to zero disable selection. An omitted repository weight is unconfigured and has an effective weight of zero. Disabled workspaces and agents outside a workspace's declared role scope are not eligible. The scheduler rejects malformed names, duplicate records, invalid categories, invalid complexity, and non-finite weights before dispatching anything.
+- `AUTODEV_WORKSPACES_JSON`: the complete `autodev-workspaces-v1` catalog document for this Actions installation. When set, it replaces `config/workspaces.json` for GitHub workflow operations. Each workspace names its base branch, enablement, role scope, and validation profile.
+- `AUTODEV_SCHEDULED_REPOSITORIES_JSON`: the scheduled target list and relative weights. Every ID must also occur in `AUTODEV_WORKSPACES_JSON` or the checked-in catalog. An omitted or empty value schedules no repositories; malformed or mismatched configuration fails with an actionable error.
+- `AUTODEV_TARGET_AUTOMERGE_ENABLED`: optional `true`/`false` override for the scheduled target auto-merge job. The shared default stays disabled; set this to `true` only on a policy host that wants AutoDev to merge eligible agent PRs after checks pass.
+
+Replace the example identity with repositories authorized for your installation.
+
+Set `AUTODEV_WORKSPACES_JSON` to this complete JSON document:
+
+```json
+{
+  "schema": "autodev-workspaces-v1",
+  "workspaces": [
+    {
+      "id": "your-org/example",
+      "baseBranch": "main",
+      "enabled": true,
+      "agentRoles": null,
+      "validationProfile": "pnpm-node-unit"
+    }
+  ]
+}
+```
+
+Set `AUTODEV_SCHEDULED_REPOSITORIES_JSON` to:
+
+```json
+[
+  { "workspaceId": "your-org/example", "weight": 1 }
+]
+```
+
+The workspace variable uses the same schema and validation rules as `config/workspaces.json`; it is a complete catalog, not a partial patch. Keep the checked-in catalog and `.github/workflows/weights.json` organization-neutral. The weights file continues to own agent, prompt, and managed-job policy; scheduled repository weights for GitHub Actions come from the variable above.
+
+## Scheduler behavior
 
 A scheduled candidate has effective weight:
 
@@ -19,44 +49,33 @@ A scheduled candidate has effective weight:
 repository.weight × prompt.weight × agent.weight
 ```
 
-Agent cadence and category/complexity eligibility are applied before the weighted cycle is built. Scheduled prompts are repository-agnostic and live in AutoDev; repository-specific prompts are selected through `run-prompt.yml` by choosing their owning repository. Selection is deterministic for a given scheduler run number, which makes routing auditable and testable. The cron in `.github/workflows/_scheduler.yml` defines a shared scheduling tick, not a separate schedule for each repository. Agent cadence is measured in scheduler run-number ticks. Repository weights are relative selection inputs, not guaranteed execution intervals; eligibility also depends on prompt and agent policy. The [GitHub Console target contract](autodev-console-target-state.md#github) defines the read-only projection of these facts and the separate operator enablement controls.
+Agent cadence and category/complexity eligibility are applied before the weighted cycle is built. Scheduled prompts are repository-agnostic and live in AutoDev; repository-specific prompts are selected through `run-prompt.yml` by choosing their owning repository. Selection is deterministic for a given scheduler run number, which makes routing auditable. The cron in `.github/workflows/_scheduler.yml` defines a shared scheduling tick, not a separate schedule for each repository. Agent cadence is measured in scheduler run-number ticks. Repository weights are relative selection inputs, not guaranteed execution intervals; eligibility also depends on prompt and agent policy.
+
+After an agent updates a PR, `agent-invoke.yml` dispatches exact-head target validation. A failed validation posts a follow-up mention and, for supported AutoDev providers, dispatches another run on the same PR with the failure summary and workflow link. AutoDev deduplicates follow-ups by PR head SHA, so a new fix commit can trigger another validation and follow-up without repeating work on the same failing commit.
+
+Target auto-merge scans only positive-weight scheduled workspaces and agent PRs. It requires successful exact-head validation/check evidence and remains disabled unless the policy host explicitly sets `AUTODEV_TARGET_AUTOMERGE_ENABLED=true`.
 
 ## PAT boundary
 
-The workflow repository is the policy/control plane, not the code being changed. Every target-aware workflow receives `target_repository`, validates that the PAT can push there, and checks out that repository with the PAT. The scheduler itself dispatches workflow runs in AutoDev and passes the selected target explicitly.
+The workflow repository is the policy/control plane, not the code being changed. Every target-aware workflow receives `target_repository`, validates that `GH_USER_TOKEN` can push there, and checks out that repository with the PAT. The scheduler dispatches workflow runs in AutoDev and passes the selected target explicitly.
 
-The provider workflows are also dispatchable from AutoDev. A new PR's provider request includes the target repository and PR number, so the agent invocation does not depend on workflows being installed in the target repository.
+Provider workflows are also dispatchable from AutoDev. A provider request includes the target repository and PR number, so the agent invocation does not depend on workflows being installed in the target repository.
 
 ## Adding a repository
 
-1. Register the authorized target (for example `your-org/example`) in `config/workspaces.json` and add `{ "workspaceId": "your-org/example", "weight": 1 }` to `repositories`.
+1. Add the workspace record to the policy host's `AUTODEV_WORKSPACES_JSON` Actions variable and add its positive schedule weight to `AUTODEV_SCHEDULED_REPOSITORIES_JSON` if it should receive scheduled work.
 2. Grant the AutoDev `GH_USER_TOKEN` write access to that repository.
-3. Confirm the target's actual default branch and use the canonical configured/discovered branch; the current workflow may require an explicit `base_branch` override when it differs from `main`.
-4. Run `pnpm test` and manually dispatch one small workflow with the target repository before enabling a larger weight.
+3. Confirm the target's actual default branch and choose a matching validation profile.
+4. Manually dispatch one small workflow for the target before increasing its relative weight.
 
 ## AutoDev toolchain
 
-AutoDev's checks and validation profile use the `pnpm@12.29.0` version pinned
-in the root `package.json`, the committed `pnpm-lock.yaml`, and a pnpm-managed
-Node runtime. The current generic target runner also requires pnpm for JavaScript
-targets. This is a portability gap, not a target requirement: approved consumer
-profiles must resolve their own package manager and validation tools without
-changing AutoDev's managed pnpm toolchain or bypassing confinement. Unsupported
-tooling fails explicitly.
+AutoDev's checks and validation profile use the pnpm version pinned in the root `package.json`, the committed `pnpm-lock.yaml`, and a pnpm-managed Node runtime. Target profiles resolve their own package manager and validation tools without changing AutoDev's managed toolchain or bypassing confinement. Unsupported tooling fails explicitly.
 
 ## CI provider tool versions
 
-The reusable `agent-invoke.yml` workflow loads provider CLI package versions from
-`.github/ci/provider-tools.json`. Provider workflows reference the exported
-manifest variables rather than `pnpm dlx ...@latest`, so a provider upgrade is a
-reviewed AutoDev policy change instead of an implicit supply-chain change on the
-next scheduled run.
+The reusable `agent-invoke.yml` workflow loads provider CLI package versions from `.github/ci/provider-tools.json`. Provider workflows reference the exported manifest variables rather than `pnpm dlx ...@latest`, so a provider upgrade is a reviewed AutoDev policy change instead of an implicit supply-chain change on the next scheduled run.
 
 ## Canonical CI execution entrypoint
 
-Provider-specific workflow files select the provider and any provider-specific
-setup policy only. Execution is centralized in
-`scripts/run-ci-provider.sh`, invoked by `agent-invoke.yml`; arbitrary
-provider command strings are not accepted by the reusable workflow. This keeps
-retry, checkout, prompt, push, and provider-command boundaries in one control
-path while retaining provider-specific CLI flags inside the canonical runner.
+Provider-specific workflow files select the provider and any provider-specific setup policy only. Execution is centralized in `scripts/run-ci-provider.sh`, invoked by `agent-invoke.yml`; arbitrary provider command strings are not accepted by the reusable workflow. This keeps retry, checkout, prompt, push, and provider-command boundaries in one control path while retaining provider-specific CLI flags inside the canonical runner.

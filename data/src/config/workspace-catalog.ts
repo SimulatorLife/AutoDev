@@ -10,13 +10,12 @@ import { atomicWriteSync } from "../files/atomic-write.ts";
 /**
 The canonical workspace catalog's schema, and the one place it is decided.
 
-`config/workspaces.json` is the target's owner for workspace identity,
-enablement and scope, and every reader of that file -- the Console, the
-Runtime, and the workflows that dispatch work to a workspace -- has to
-agree on what the file means. Four readers once did not: the Data
-repository, the CI's catalog script, the scheduler and the metrics
-dashboard each decided validity on their own, and a catalog could be
-refused by one and accepted by another.
+`config/workspaces.json` is the checked-in workspace source for local
+installations. GitHub workflows can replace it at runtime with the
+repository- or organization-scoped `AUTODEV_WORKSPACES_JSON` Actions
+variable. Both sources go through this parser, so environment configuration
+uses the same identity, branch, enablement and role-scope rules without
+committing consumer repository names to AutoDev.
 
 So the rules live here, once, and the readers call them.
 
@@ -333,13 +332,25 @@ export function readWorkspaceCatalogFile(catalogPath: string): WorkspaceCatalogR
 }
 
 /**
-The catalog at a path, or the reason it could not be read.
+The effective catalog for an action surface.
 
-This is the reader for a surface that has to *act* on the catalog: a
-dispatch that cannot name its target fails closed rather than dispatching
+When `environmentCatalogJson` is present, it is the complete runtime
+catalog and replaces the checked-in file; it is not merged, so an operator
+can see exactly which repositories the workflow is authorized to target.
+A dispatch that cannot name its target fails closed rather than dispatching
 into a catalog nobody validated.
 */
-export function loadWorkspaceCatalog(catalogPath: string): WorkspaceCatalog {
+export function loadWorkspaceCatalog(catalogPath: string, environmentCatalogJson?: string): WorkspaceCatalog {
+    const configured = environmentCatalogJson?.trim();
+    if (configured) {
+        let raw: unknown;
+        try {
+            raw = JSON.parse(configured) as unknown;
+        } catch (error) {
+            throw new WorkspaceCatalogError(`AUTODEV_WORKSPACES_JSON is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        return parseWorkspaceCatalog(raw);
+    }
     const load = loadCatalogFile(catalogPath);
     if (load.ok) return load.catalog;
     throw new WorkspaceCatalogError(load.reason);
@@ -1000,13 +1011,14 @@ function parseCliOptions(tokens: readonly string[]): {
 
 function runCli(argv: readonly string[]): void {
     const [command, ...rest] = argv;
+    const loadCliCatalog = (catalogPath: string) => loadWorkspaceCatalog(catalogPath, process.env.AUTODEV_WORKSPACES_JSON);
     switch (command) {
         case "load": {
             const [catalogPath] = rest;
             if (!catalogPath) {
                 throw new WorkspaceCatalogError("load requires <catalogPath>");
             }
-            loadWorkspaceCatalog(catalogPath);
+            loadCliCatalog(catalogPath);
             return;
         }
         case "resolve-target": {
@@ -1014,7 +1026,7 @@ function runCli(argv: readonly string[]): void {
             if (!catalogPath || !repositoryId) {
                 throw new WorkspaceCatalogError("resolve-target requires <catalogPath> <repoId>");
             }
-            const catalog = loadWorkspaceCatalog(catalogPath);
+            const catalog = loadCliCatalog(catalogPath);
             const result = resolveTarget(catalog, repositoryId, parseCliOptions(optionTokens));
             if (!result.ok) {
                 throw new WorkspaceCatalogError(result.reason);
@@ -1027,7 +1039,7 @@ function runCli(argv: readonly string[]): void {
             if (!catalogPath || !repositoryId) {
                 throw new WorkspaceCatalogError("resolve-prompt requires <catalogPath> <repoId>");
             }
-            const catalog = loadWorkspaceCatalog(catalogPath);
+            const catalog = loadCliCatalog(catalogPath);
             const result = resolvePrompt(catalog, repositoryId);
             if (!result.ok) {
                 throw new WorkspaceCatalogError(result.reason);
@@ -1040,7 +1052,7 @@ function runCli(argv: readonly string[]): void {
             if (!catalogPath) {
                 throw new WorkspaceCatalogError("list-enabled requires <catalogPath>");
             }
-            const catalog = loadWorkspaceCatalog(catalogPath);
+            const catalog = loadCliCatalog(catalogPath);
             process.stdout.write(`${JSON.stringify(listEnabled(catalog))}\n`);
             return;
         }

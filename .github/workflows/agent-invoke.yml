@@ -58,6 +58,7 @@ jobs:
       OPENAI_BASE_URL: ${{ inputs.openai_base_url }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'ollama' }}
       NODE_OPTIONS: --disable-warning=ExperimentalWarning
+      AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
     steps:
       - name: Verify gh CLI available
         run: gh --version
@@ -1129,6 +1130,7 @@ jobs:
         env:
           TARGET_REPOSITORY: ${{ inputs.target_repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          AGENT: ${{ inputs.agent }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
           script: |
@@ -1143,6 +1145,7 @@ jobs:
                 target_repository: process.env.TARGET_REPOSITORY,
                 target_sha: pull.head.sha,
                 pr_number: process.env.PR_NUMBER,
+                agent: process.env.AGENT,
               },
             });
             core.info(`Dispatched AutoDev validation for ${process.env.TARGET_REPOSITORY}#${process.env.PR_NUMBER} at ${pull.head.sha}.`);
