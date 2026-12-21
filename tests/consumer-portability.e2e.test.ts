@@ -265,6 +265,8 @@ test("CI validation-profiles.json resolves reusable toolchain profiles and per-r
     for (const [name, expectedPm] of [
         ["pnpm-monorepo", "pnpm"],
         ["pnpm-node", "pnpm"],
+        ["pnpm-node-unit", "pnpm"],
+        ["pnpm-node-js", "pnpm"],
         ["npm-node", "npm"],
         ["python-uv", "uv"],
         ["rust-cargo", "cargo"],
