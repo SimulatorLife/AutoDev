@@ -11,7 +11,7 @@ this file.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import test from "node:test";
@@ -89,16 +89,23 @@ The skill tree each owner writes, observed from RuleSync.
 The tree a target owns is RuleSync's business, so the mapping is observed
 rather than restated.
 */
-function skillTreeOwners(): Map<string, string> {
-    const owners = new Map<string, string>();
-    for (const owner of skillOwners()) {
-        for (const tree of skillTreesWrittenBy(repositoryRoot, owner)) {
-            assert.equal(owners.has(tree), false, `the skill tree ${tree} has more than one owner`);
-            owners.set(tree, owner);
+function createSkillTreeOwnersCache(): () => ReadonlyMap<string, string> {
+    let cached: ReadonlyMap<string, string> | undefined;
+    return (): ReadonlyMap<string, string> => {
+        if (cached) return cached;
+        const owners = new Map<string, string>();
+        for (const owner of skillOwners()) {
+            for (const tree of skillTreesWrittenBy(repositoryRoot, owner)) {
+                assert.equal(owners.has(tree), false, `the skill tree ${tree} has more than one owner`);
+                owners.set(tree, owner);
+            }
         }
-    }
-    return owners;
+        cached = owners;
+        return owners;
+    };
 }
+
+const skillTreeOwners = createSkillTreeOwnersCache();
 
 /**
 The skills a projection receives for one target.
@@ -360,7 +367,6 @@ test("generated documents preserve name, description, and body without targets",
 });
 
 test("Rulesync check detects edited, stale, and missing generated skills", () => {
-    assert.equal(generateSkillProjection(generated, "--check").status, 0);
     const firstTree = skillTreeOwners().keys().next();
     assert.ok(!firstTree.done, "a skill tree exists");
     const tree = firstTree.value;
@@ -368,23 +374,34 @@ test("Rulesync check detects edited, stale, and missing generated skills", () =>
         withFileTypes: true
     }).find((entry) => entry.isDirectory());
     assert.ok(skill, "a skill exists");
-    for (const [label, damage] of [
-        ["edited", (root: string) => writeFileSync(join(root, tree, skill.name, "SKILL.md"), "drift\n")],
-        [
-            "stale",
-            (root: string) => {
-                const path = join(root, tree, "stale");
-                mkdirSync(path, { recursive: true });
-                writeFileSync(join(path, "SKILL.md"), "x\n");
+    const root = mkdtempSync(join(temporaryRoot, "drift-check-"));
+    try {
+        cpSync(generated, root, { recursive: true });
+        assert.equal(generateSkillProjection(root, "--check").status, 0);
+        const skillDocument = join(root, tree, skill.name, "SKILL.md");
+        const originalDocument = readFileSync(skillDocument);
+        const staleDirectory = join(root, tree, "stale");
+        for (const [label, damage, restore] of [
+            ["edited", () => writeFileSync(skillDocument, "drift\n"), () => writeFileSync(skillDocument, originalDocument)],
+            [
+                "stale",
+                () => {
+                    mkdirSync(staleDirectory, { recursive: true });
+                    writeFileSync(join(staleDirectory, "SKILL.md"), "x\n");
+                },
+                () => rmSync(staleDirectory, { recursive: true, force: true })
+            ],
+            ["missing", () => rmSync(skillDocument), () => writeFileSync(skillDocument, originalDocument)]
+        ] as const) {
+            try {
+                damage();
+                assert.notEqual(generateSkillProjection(root, "--check").status, 0, label);
+            } finally {
+                restore();
             }
-        ],
-        ["missing", (root: string) => rmSync(join(root, tree, skill.name, "SKILL.md"))]
-    ] as const) {
-        const root = join(temporaryRoot, label);
-        mkdirSync(root, { recursive: true });
-        assert.equal(generateSkillProjection(root).status, 0, label);
-        damage(root);
-        assert.notEqual(generateSkillProjection(root, "--check").status, 0, label);
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
 });
 
