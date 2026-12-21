@@ -46,14 +46,7 @@ const approvedLegacyFiles = new Set([
     "runtime/src/playtesting/statistics/python_script/__init__.py",
     "runtime/src/playtesting/statistics/python_script/__main__.py",
     "runtime/src/playtesting/statistics/python_script/analysis.py",
-    "runtime/src/playtesting/statistics/python_script/library_versions.py",
-    // Cross-language synthetic playtesting protocol fixtures (docs/playtesting-target-state.md).
-    "runtime/tests/fixtures/playtesting/node-fixture-adapter.mjs",
-    "runtime/tests/fixtures/playtesting/node-fixture-game.mjs",
-    "runtime/tests/fixtures/playtesting/python-stdio-adapter.py",
-    // Vendored upstream library (not first-party implementation).
-    "runtime/vendor/jev-playtest-lab/src/core.js",
-    "runtime/vendor/jev-playtest-lab/test/core.test.js"
+    "runtime/src/playtesting/statistics/python_script/library_versions.py"
 ]);
 
 const forbiddenImplementationFiles = trackedFiles.filter((file) => {

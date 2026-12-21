@@ -100,7 +100,6 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/platform/verify-deployed-usage.ts",
     "runtime/src/hooks/block-ccc-cli.ts",
     "runtime/src/hooks/role-sandbox.ts",
-    "runtime/vendor/jev-playtest-lab/src/core.js",
     // Confined backend commands resolve this launcher by filesystem path.
     "runtime/src/mcp/launcher.ts",
     // Standalone clients launch this backend through the Runtime MCP launcher.
