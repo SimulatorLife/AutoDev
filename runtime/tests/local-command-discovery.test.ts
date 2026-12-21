@@ -19,7 +19,7 @@ const repository = fileURLToPath(new URL("../../", import.meta.url));
 const ROUTE = "local.orchestrator.commands";
 
 test(
-    "a local Commands listing is the admitted workspace's own, not the gateway catalogue workspace's",
+    "[host] a local Commands listing is the admitted workspace's own, not the gateway catalogue workspace's",
     { skip: process.platform !== "darwin", timeout: 120_000 },
     async () => {
         const temporaryDirectory = path.join(tmpdir(), "autodev-local-command-discovery-");

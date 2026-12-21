@@ -1021,7 +1021,7 @@ test("offline recovery settles ACP tickets only when no process holds the receip
 });
 
 test(
-    "the host observation reports a receipt held only while a process has it open",
+    "[host] the host observation reports a receipt held only while a process has it open",
     { skip: process.platform === "win32" || !existsSync("/usr/sbin/lsof") },
     async () => {
         const root = makeTemporaryRoot("autodev-receipt-held-");

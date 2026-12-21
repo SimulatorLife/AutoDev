@@ -53,7 +53,7 @@ function commandWorkspace(root: string): string {
 }
 
 test(
-    "a local call to a command outlasting the client's deadline answers with a keyed receipt that collects the one run",
+    "[host] a local call to a command outlasting the client's deadline answers with a keyed receipt that collects the one run",
     { skip: process.platform !== "darwin", timeout: 120_000 },
     async () => {
         const temporaryDirectory = path.join(tmpdir(), "autodev-local-command-deadline-");

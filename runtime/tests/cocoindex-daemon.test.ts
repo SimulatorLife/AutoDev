@@ -345,7 +345,7 @@ test("createCocoIndexDaemonSupervisor stops an owner that never accepts before s
     }
 });
 
-test("the recorded daemon owner is a live run-daemon process, never a reused PID", async () => {
+test("[host] the recorded daemon owner is a live run-daemon process, never a reused PID", async () => {
     const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-pid-");
     const root = realpathSync(mkdtempSync(temporaryDirectory));
     const daemon = spawnChild(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "run-daemon"], { stdio: "ignore" });
