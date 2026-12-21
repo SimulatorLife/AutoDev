@@ -6,6 +6,7 @@ import {
     canonicalPlaytestJson,
     isRecord,
     type PlaytestArtifactReference,
+    type PlaytestBatch,
     type PlaytestDiscoveryActionReceipt,
     type PlaytestDiscoveryEvidenceFrame,
     type PlaytestDiscoveryEvidencePacketV3,
@@ -17,8 +18,7 @@ import {
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_DISCOVERY_MAX_CONTROLS_PER_STEP,
-    type PlaytestVisualBatch
+    PLAYTESTS_DISCOVERY_MAX_CONTROLS_PER_STEP
 } from "@simulatorlife/autodev-core";
 
 import { type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_WINDOW_MEDIA_TYPE } from "./artifact-store.ts";
@@ -498,15 +498,11 @@ Only one terminal, persisted visual session can be reviewed.
 function assertTerminalVisualSession(input: {
     readonly workspaceId: string;
     readonly episode: PlaytestEpisode;
-    readonly batch: PlaytestVisualBatch;
+    readonly batch: PlaytestBatch;
 }): void {
     const { workspaceId, episode, batch } = input;
     if (
-        batch.executionMode !== "autonomous-visual" ||
         batch.workspaceId !== workspaceId ||
-        batch.assignmentInventory.status !== "frozen-visual" ||
-        batch.reviewSelection.status !== "unavailable" ||
-        batch.reviewSelection.reason !== "visual-discovery-session-level" ||
         batch.assignmentInventory.manifest.workspaceId !== workspaceId ||
         batch.assignmentInventory.manifest.batchId !== batch.batchId ||
         episode.identity.workspaceId !== workspaceId ||
@@ -523,7 +519,7 @@ function assertTerminalVisualSession(input: {
 export function preparePlaytestDiscoveryEvidencePacket(input: {
     readonly workspaceId: string;
     readonly episode: PlaytestEpisode;
-    readonly batch: PlaytestVisualBatch;
+    readonly batch: PlaytestBatch;
     readonly artifacts: PlaytestArtifactStore;
 }): PreparedPlaytestDiscoveryPacket {
     const { workspaceId, episode, batch, artifacts } = input;

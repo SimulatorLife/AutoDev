@@ -10,8 +10,6 @@ import test from "node:test";
 import {
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    type PlaytestLaunchRequest,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 
@@ -25,11 +23,10 @@ import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import type { PlaytestingCapabilitiesOptions } from "../src/playtesting/capabilities.ts";
 import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
-import { isOneJevLocalVisualPolicyAvailable, resetOneJevLocalPolicyAvailabilityCache } from "../src/playtesting/onejev-local-policy.ts";
 import {
+    type PlaytestAnalystDispatchPacket,
     type PlaytestAnalystReviewDispatch,
     type PlaytestAnalystReviewRun,
-    type PlaytestCrossSessionPacket,
     type PlaytestMcpSession,
     type PlaytestRunCapabilities,
     type PlaytestRunControl
@@ -37,36 +34,7 @@ import {
 import { isSmartDirectVisualPolicyAvailable } from "../src/playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
-
-const nextLaunchRequestId = (() => {
-    let launchRequestCounter = 0;
-    return (): string => {
-        launchRequestCounter += 1;
-        return `api-test-request-${String(launchRequestCounter)}`;
-    };
-})();
-
-function batchLaunch(input: {
-    readonly workspaceId?: string;
-    readonly requestId?: string;
-    readonly capabilityRevision?: string;
-    readonly assignments: readonly {
-        readonly scenario: string;
-        readonly policy: string;
-        readonly seed: string;
-        readonly goal?: string;
-        readonly maxSteps?: number;
-    }[];
-}): PlaytestLaunchRequest {
-    return {
-        schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-        mode: "adapter-accelerated",
-        workspaceId: input.workspaceId ?? WORKSPACE,
-        requestId: input.requestId ?? nextLaunchRequestId(),
-        capabilityRevision: input.capabilityRevision ?? "c".repeat(64),
-        operation: { kind: "batch", assignments: input.assignments }
-    };
-}
+import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 
 const WORKSPACE = "fixture/game";
 
@@ -98,15 +66,10 @@ function readRepository(overrides: Partial<PlaytestingControlRepository> = {}): 
         listBatches: empty,
         listEpisodes: empty,
         listFindings: empty,
-        listComparisons: empty,
-        listBenchmarks: empty,
-        listExperiments: empty,
         listHumanStudies: empty,
         listReviews: empty,
-        countReviews: async () => 0,
         getEpisode: async () => null,
         getBatch: async () => null,
-        getLatestReviewForEpisode: async () => null,
         getLatestDiscoveryReviewForEpisode: async () => null,
         ...overrides
     } as unknown as PlaytestingControlRepository;
@@ -177,68 +140,18 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
         }
     >();
     return {
-        async recordComparisonDecision() {
-            throw new Error("Owner-decision route is not used by this run-only fixture.");
-        },
         getCapabilities: async (session, workspaceId): Promise<PlaytestRunCapabilities> => {
             calls.push({ operation: "capabilities", session, workspaceId });
             return {
                 workspaceId,
                 workspaceEnabled: true,
                 workspaceCatalog: "valid",
-                approved: true,
-                approvalRevision: 1,
-                buildSha: "a".repeat(40),
-                gameBuild: "fixture-build",
-                allowedScenarios: ["tutorial"],
-                approvedPolicies: ["random"],
-                supportedPolicies: ["random"],
-                runnablePolicies: ["random"],
-                unsupportedApprovedPolicies: [],
-                configurationStatus: "validated",
-                maxBatchAssignments: 10,
-                runnableAssignments: [
-                    {
-                        scenarioId: "tutorial",
-                        scenarioFamily: "tutorial",
-                        policyId: "random",
-                        policyVersion: "hmac-sha256-v1",
-                        cohort: "exploratory",
-                        strategy: "uniform-legal-action",
-                        maxStepsPerEpisode: 20
-                    }
-                ],
-                admissibleSeeds: null,
-                policyProfiles: [
-                    {
-                        policyId: "random",
-                        version: "hmac-sha256-v1",
-                        cohort: "exploratory",
-                        strategy: "uniform-legal-action"
-                    }
-                ],
-                limits: {
-                    cpuCores: 1,
-                    memoryBytes: 64 * 1024 * 1024,
-                    processCount: 8,
-                    wallTimeMs: 60_000,
-                    artifactBytes: 1024 * 1024,
-                    workerCount: 1,
-                    episodeCount: 10,
-                    maxStepsPerEpisode: 20,
-                    critiqueCount: 0
-                },
-                issueReporting: "disabled",
-                configuredIssueReporting: "disabled",
-                humanStudyAllowed: false,
-                revokedAt: null,
                 runPreflight: "required-at-start"
             };
         },
         startRun: async (session, payload) => {
             calls.push({ operation: "start", session, request: payload });
-            const assignmentCount =
-                payload.mode === "adapter-accelerated" && payload.operation.kind === "batch" ? payload.operation.assignments.length : 1;
+            const assignmentCount = payload.limits.episodeCount;
             const receipt = {
                 batchId: "batch-run-1",
                 assignmentCount,
@@ -269,9 +182,9 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
         },
         listAnalystReviewRuns: (session, workspaceId) => {
             calls.push({ operation: "analyst-status", session, workspaceId });
-            return Promise.resolve({ runs: [], syntheses: [] });
+            return Promise.resolve({ runs: [] });
         },
-        dispatchCrossSessionReview: async (session, workspaceId, episodeIds) => {
+        dispatchAnalystReview: async (session, workspaceId, episodeIds) => {
             calls.push({
                 operation: "analyst-dispatch",
                 session,
@@ -292,11 +205,12 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
                             bytes: 1,
                             mediaType: "application/json"
                         }
-                    }) as unknown as PlaytestCrossSessionPacket
+                    }) as unknown as PlaytestAnalystDispatchPacket
             );
             const run = {
                 analysisId: "analysis-1",
                 workspaceId,
+                analysisKind: "discovery",
                 status: "running",
                 createdAt: "2026-10-14T00:00:00.000Z",
                 finishedAt: null,
@@ -309,24 +223,14 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
                 receipts: [],
                 budget: [],
                 reviews: [],
-                synthesisId: null,
                 error: null
-            } as PlaytestAnalystReviewRun;
+            } satisfies PlaytestAnalystReviewRun;
             return {
                 run,
                 packets,
                 receipts: [],
                 budget: []
             };
-        },
-        prepareCrossSessionReview: async (session: { role: string }, workspaceId: string, episodeIds: readonly string[]) => {
-            calls.push({
-                operation: "cross-session",
-                session,
-                workspaceId,
-                episodeIds: [...episodeIds]
-            });
-            return { packets: [], receipts: [], budget: [] };
         },
         listActiveRuns: (session, workspaceId) => {
             calls.push({ operation: "list", session, workspaceId });
@@ -443,7 +347,6 @@ test("capabilities expose approved visual targets without claiming an uninstalle
     assert.equal(response.status, 200);
     assert.match(String(response.body.capabilityRevision), /^[a-f\d]{64}$/u);
     const modes = response.body.modeReadiness as {
-        readonly "adapter-accelerated": { readonly status: string };
         readonly "autonomous-visual": {
             readonly status: string;
             readonly targetStore: string;
@@ -460,24 +363,16 @@ test("capabilities expose approved visual targets without claiming an uninstalle
             readonly reasons: readonly { readonly code: string }[];
         };
     };
-    assert.equal(modes["adapter-accelerated"].status, "check-required");
     assert.equal(modes["autonomous-visual"].targetStore, "available");
     const visualDriverAvailable = isPlaytestVisualBrowserDriverAvailable();
-    resetOneJevLocalPolicyAvailabilityCache();
-    const oneJevAvailable = await isOneJevLocalVisualPolicyAvailable();
-    // The mode can run when at least one decision backend can be reached, so
-    // the mode's own status follows the driver and the backends as a group. A
-    // backend that is down is a fact about that backend, and it is reported on
-    // the backend's own readiness rather than as a reason against the mode.
-    const aBackendIsReachable = smartDirectAvailable || oneJevAvailable;
-    assert.equal(modes["autonomous-visual"].status, visualDriverAvailable && aBackendIsReachable ? "check-required" : "unavailable");
+    assert.equal(modes["autonomous-visual"].status, visualDriverAvailable && smartDirectAvailable ? "check-required" : "unavailable");
     assert.equal(
         modes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-driver-unavailable"),
         !visualDriverAvailable
     );
     assert.equal(
         modes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-policy-unavailable"),
-        !aBackendIsReachable
+        !smartDirectAvailable
     );
     const smartDirectPolicy = modes["autonomous-visual"].policies.find((policy) => policy.policyId === "smart-direct");
     assert.ok(smartDirectPolicy, "the mode must report the Smart-direct route");
@@ -562,7 +457,6 @@ test("capabilities expose approved visual targets without claiming an uninstalle
         "readiness changes must invalidate a launch's observed capability revision"
     );
     const unavailableModes = unreadable.body.modeReadiness as {
-        readonly "adapter-accelerated": { readonly status: string };
         readonly "autonomous-visual": {
             readonly status: string;
             readonly targetStore: string;
@@ -570,7 +464,6 @@ test("capabilities expose approved visual targets without claiming an uninstalle
             readonly reasons: readonly { readonly code: string }[];
         };
     };
-    assert.equal(unavailableModes["adapter-accelerated"].status, "check-required");
     assert.equal(unavailableModes["autonomous-visual"].targetStore, "unavailable");
     assert.deepEqual(unavailableModes["autonomous-visual"].targets, []);
     assert.ok(unavailableModes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-target-store-unavailable"));
@@ -775,7 +668,7 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
     }
 });
 
-test("Playtesting run credentials cannot authorize cross-session analysis", async () => {
+test("Playtesting run credentials cannot authorize analyst dispatch", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-scoped-api-"));
     const workspaceRoot = path.join(root, "repo", "config");
     mkdirSync(workspaceRoot, { recursive: true });
@@ -827,11 +720,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         );
         const capabilityRevision = String(capabilities.body.capabilityRevision);
         const scopedRequest = runRequest("/control/operations/playtesting/run", {
-            launchRequest: batchLaunch({
-                workspaceId: WORKSPACE,
-                capabilityRevision,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "scoped-token-seed" }]
-            })
+            launchRequest: visualLaunchRequest({ capabilityRevision })
         });
         scopedRequest.headers = {
             host: "127.0.0.1",
@@ -854,7 +743,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             taskId: "analysis-task-1",
             runId: "analysis-run-1"
         };
-        const analystRequest = runRequest("/control/operations/playtesting/dispatchCrossSessionReview", {
+        const analystRequest = runRequest("/control/operations/playtesting/dispatchAnalystReview", {
             workspaceId: WORKSPACE,
             episodeIds: ["episode-1"]
         });
@@ -868,7 +757,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         await didHandleControlApiRequest(
             analystRequest,
             analystResponse as unknown as ServerResponse,
-            "/control/operations/playtesting/dispatchCrossSessionReview",
+            "/control/operations/playtesting/dispatchAnalystReview",
             {
                 repositoryRoot: path.join(root, "repo"),
                 playtestingRunControl: runControlFixture(delegatedCalls)
@@ -877,7 +766,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         assert.equal(analystResponse.statusCode, 401);
         assert.equal(delegatedCalls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 1);
 
-        const consoleDispatchRequest = runRequest("/control/operations/playtesting/dispatchCrossSessionReview", {
+        const consoleDispatchRequest = runRequest("/control/operations/playtesting/dispatchAnalystReview", {
             workspaceId: WORKSPACE,
             episodeIds: ["episode-1"]
         });
@@ -891,7 +780,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         await didHandleControlApiRequest(
             consoleDispatchRequest,
             consoleDispatchResponse as unknown as ServerResponse,
-            "/control/operations/playtesting/dispatchCrossSessionReview",
+            "/control/operations/playtesting/dispatchAnalystReview",
             {
                 repositoryRoot: path.join(root, "repo"),
                 playtestingRunControl: runControlFixture(delegatedCalls)
@@ -913,10 +802,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         );
 
         const analystCannotUseRunnerCredential = runRequest("/control/operations/playtesting/run", {
-            launchRequest: batchLaunch({
-                workspaceId: WORKSPACE,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "analyst-run-denied" }]
-            })
+            launchRequest: visualLaunchRequest()
         });
         analystCannotUseRunnerCredential.headers = {
             host: "127.0.0.1",
@@ -941,13 +827,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         );
 
         const missingSessionResponse = responseRecorder();
-        const missingSessionRequest = runRequest(
-            "/control/playtesting/runs",
-            batchLaunch({
-                workspaceId: WORKSPACE,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "missing-session" }]
-            })
-        );
+        const missingSessionRequest = runRequest("/control/playtesting/runs", visualLaunchRequest());
         missingSessionRequest.headers = {
             host: "127.0.0.1",
             authorization: "Bearer scoped-playtest-secret",
@@ -964,10 +844,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         );
 
         const escalatedSessionRequest = runRequest("/control/operations/playtesting/run", {
-            launchRequest: batchLaunch({
-                workspaceId: WORKSPACE,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "escalated-role" }]
-            })
+            launchRequest: visualLaunchRequest()
         });
         escalatedSessionRequest.headers = {
             host: "127.0.0.1",

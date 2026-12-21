@@ -5,9 +5,7 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 import {
-    buildPlaytestCoverageManifestDraft,
     buildPlaytestFindingIdentity,
-    compareStrings,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
@@ -34,6 +32,7 @@ import {
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksAppliedResponse,
@@ -51,34 +50,23 @@ import {
     isRecord,
     PENDING_NOT_APPLIED_EXPLANATION,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    playtestAssignmentManifestHashInput,
-    type PlaytestComparison,
-    playtestCoverageManifestHashInput,
-    type PlaytestCrossSessionSynthesis,
-    playtestEpisodeRecordId,
+    type PlaytestDiscoverySessionReview,
+    type PlaytestEpisode,
     playtestFindingIdentityHashInput,
-    playtestReviewOutcomeKey,
-    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-    PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_COMPARISON_SCHEMA,
-    PLAYTESTS_CROSS_SESSION_METRIC_AGGREGATION_SCHEMA,
-    PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE,
+    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
+    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
-    PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
-    PLAYTESTS_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_MEASUREMENT_VERSION,
     playtestVisualEpisodeRecordId,
     type ReconciliationView,
-    recordPlaytestOwnerDecision,
     RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
     searchWords,
-    selectPlaytestBatchReviews,
     usageExecutionPath
 } from "@simulatorlife/autodev-core";
 import { createUsageOperationDefinition } from "@simulatorlife/autodev-runtime/operations/usage";
 import { Cli } from "incur";
 
+import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
 import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
@@ -97,7 +85,6 @@ The fixture is a stand-in for the Control API, so the values it writes are
 the API's values; naming them once keeps the fixture from spelling the
 same mode or policy two ways.
 */
-const FIXTURE_NOT_APPLICABLE = "not-applicable";
 const FIXTURE_SMART_DIRECT_POLICY = "smart-direct";
 const FIXTURE_AUTONOMOUS_VISUAL_MODE = "autonomous-visual";
 const FIXTURE_BATCH_ID_PREFIX = /^batch-/u;
@@ -207,10 +194,6 @@ past it.
 const FIXTURE_STATE_ENABLED = "enabled";
 const FIXTURE_STATE_DISABLED = "disabled";
 const FIXTURE_STATE_REVISION_MOVED = "revision-moved";
-const BUILD_SHA = "a".repeat(40);
-const MEASUREMENT_VERSION = "measurement-v1";
-const RUBRIC_HASH = "d".repeat(64);
-const ADAPTER_EXECUTION_MODE = "adapter-accelerated" as const;
 const FIXTURE_TIMESTAMP = "2026-10-10T00:00:00.000Z";
 const SYNTHETIC_VISUAL_TARGET = {
     schema: "autodev-workspace-visual-playtest-target-v1",
@@ -253,9 +236,8 @@ const findingIdentity = buildPlaytestFindingIdentity({
         witness: "tutorial-step-2"
     },
     scope: {
-        scenarioFamily: "tutorial",
         phase: "tutorial",
-        modality: "headless"
+        modality: "browser"
     }
 });
 const findingFingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(findingIdentity)).digest("hex");
@@ -273,218 +255,78 @@ const counts = {
     eligible: 1
 } as const;
 
-const episode = {
-    schema: PLAYTESTS_EPISODE_SCHEMA,
-    episodeId: "episode-17",
-    revision: 1,
+const episode: PlaytestEpisode = visualEpisodeRecord({
+    workspaceId: WORKSPACE_ID,
     batchId: "batch-3",
     assignmentId: "a-0017",
-    branchLineage: null,
-    executionProvenance: {
-        mode: ADAPTER_EXECUTION_MODE,
-        source: {
-            kind: "repo-checkout",
-            repository: WORKSPACE_ID,
-            revision: BUILD_SHA,
-            revisionConfidence: "verified",
-            checkoutState: "clean",
-            artifactFingerprint: null,
-            targetId: null,
-            targetOrigin: null
-        },
-        observationSource: "engine-adapter",
-        actionSource: "engine-policy",
-        derivedFrom: null
-    },
-    playerDebrief: {
-        schema: "autodev-playtest-player-debrief-v1",
-        status: FIXTURE_NOT_APPLICABLE,
-        reason: "non-reflective-policy"
-    },
-    identity: {
-        workspaceId: WORKSPACE_ID,
-        repository: WORKSPACE_ID,
-        buildSha: BUILD_SHA,
-        gameBuild: "fixture-build-1",
-        scenarioId: "tutorial",
-        configHash: "b".repeat(64),
-        seed: "seed-17",
-        rngInitialStateHash: "e".repeat(64),
-        rngAlgorithm: "fixture-rng",
-        rngVersion: "1",
-        policyId: "weak-bot",
-        policyVersion: "1",
-        modelId: null,
-        modelRevision: null,
-        observationSchemaHash: "c".repeat(64),
-        actionSchemaHash: "d".repeat(64),
-        eventSchemaHash: "e".repeat(64),
-        protocolVersion: 1,
-        runtimeVersion: "runtime-v1",
-        environmentHash: "f".repeat(64)
-    },
-    scenarioFamily: "tutorial",
-    policyCohort: "novice",
-    strategy: "weak-policy-fixture",
-    status: "completed",
-    termination: { reason: "game-terminal", step: 1 },
-    outcome: "loss" as const,
-    outcomeMetrics: { score: 10 },
-    completionCounts: counts,
-    replayStatus: "trace-replayable",
-    trace: { kind: "replay-segment", id: TRACE_ID },
-    frames: [{ kind: "frame", id: FRAME_ID, frameIndex: 0, step: 1 }],
-    stepCount: 3,
-    metrics: [
-        {
-            metricId: "legal-action-rejection",
-            metricVersion: 1,
-            phaseId: "tutorial",
-            numerator: 0,
-            denominator: 3,
-            opportunityCount: 3,
-            coverage: 1,
-            unit: "proportion",
-            estimate: 0,
-            missing: 0,
-            missingReasons: [],
-            independentUnits: 1,
-            provenance: {
-                workspaceId: WORKSPACE_ID,
-                buildSha: BUILD_SHA,
-                evaluatorHash: "e".repeat(64),
-                rubricHash: RUBRIC_HASH,
-                measurementVersion: MEASUREMENT_VERSION,
-                generatedAt: FIXTURE_TIMESTAMP
-            },
-            notes: "Synthetic fixture metric; not a real game result."
-        }
-    ],
-    findingIds: [findingId],
-    assignedAt: FIXTURE_TIMESTAMP,
-    startedAt: "2026-10-10T00:00:01.000Z",
-    completedAt: "2026-10-10T00:00:02.000Z",
-    simulationWallMs: 100,
-    logicalTicks: 3,
-    policyInferenceMs: 1,
-    nativeDurationMs: null,
-    completeness: "complete",
-    missingReasons: []
-};
+    overrides: {
+        episodeId: "episode-17",
+        status: "completed",
+        termination: { reason: "game-terminal", step: 2 },
+        outcome: "loss",
+        completionCounts: counts,
+        replayStatus: "trace-replayable",
+        trace: { kind: "replay-segment", id: TRACE_ID },
+        frames: [{ kind: "frame", id: FRAME_ID, frameIndex: 0, step: 1 }],
+        stepCount: 3,
+        findingIds: [findingId],
+        assignedAt: FIXTURE_TIMESTAMP,
+        startedAt: "2026-10-10T00:00:01.000Z",
+        completedAt: "2026-10-10T00:00:02.000Z",
+        completeness: "complete",
+        missingReasons: []
+    }
+});
 
 const VISUAL_EPISODE_ID = "episode-visual-debrief";
 const VISUAL_TRACE_ID = "trace-visual-debrief";
 const VISUAL_FRAME_ID = "frame-visual-debrief";
-const visualEpisode = {
-    schema: PLAYTESTS_EPISODE_SCHEMA,
-    episodeId: VISUAL_EPISODE_ID,
-    revision: 1,
+const visualEpisode: PlaytestEpisode = visualEpisodeRecord({
+    workspaceId: WORKSPACE_ID,
     batchId: "batch-visual-debrief",
     assignmentId: "vis-assign-debrief",
-    branchLineage: null,
-    playerDebrief: {
-        schema: "autodev-playtest-player-debrief-v1",
-        status: "complete",
-        source: {
-            authorRole: "player",
-            policyId: FIXTURE_SMART_DIRECT_POLICY,
-            policyVersion: "1",
-            modelId: "synthetic-fixture-model",
-            modelVersion: null
+    overrides: {
+        episodeId: VISUAL_EPISODE_ID,
+        playerDebrief: {
+            schema: "autodev-playtest-player-debrief-v1",
+            status: "complete",
+            source: {
+                authorRole: "player",
+                policyId: FIXTURE_SMART_DIRECT_POLICY,
+                policyVersion: "1",
+                modelId: "synthetic-fixture-model",
+                modelVersion: null
+            },
+            focusInterpretation: {
+                schema: "autodev-playtest-focus-interpretation-v1",
+                requestedFocus: "Explore the setup menu without starting a race.",
+                objective: "Inspect the setup menu.",
+                inScope: ["Visible setup controls"],
+                forbiddenScope: ["Starting a race"],
+                stopCriteria: ["Stop at the setup menu."],
+                outcome: "achieved",
+                assessmentSource: "smart-direct-self-report",
+                evidence: [{ kind: "frame", id: VISUAL_FRAME_ID, step: 0, frameIndex: 0 }]
+            },
+            summary: "Synthetic fixture report: the setup menu was inspected without starting a race."
         },
-        focusInterpretation: {
-            schema: "autodev-playtest-focus-interpretation-v1",
-            requestedFocus: "Explore the setup menu without starting a race.",
-            objective: "Inspect the setup menu.",
-            inScope: ["Visible setup controls"],
-            forbiddenScope: ["Starting a race"],
-            stopCriteria: ["Stop at the setup menu."],
-            outcome: "achieved",
-            assessmentSource: "smart-direct-self-report",
-            evidence: [{ kind: "frame", id: VISUAL_FRAME_ID, step: 0, frameIndex: 0 }]
-        },
-        summary: "Synthetic fixture report: the setup menu was inspected without starting a race."
-    },
-    executionProvenance: {
-        mode: FIXTURE_AUTONOMOUS_VISUAL_MODE,
-        source: {
-            kind: "URL-only",
-            repository: null,
-            revision: null,
-            revisionConfidence: FIXTURE_NOT_APPLICABLE,
-            checkoutState: FIXTURE_NOT_APPLICABLE,
-            artifactFingerprint: null,
-            targetId: "visual-fixture-target",
-            targetOrigin: "http://127.0.0.1:5173"
-        },
-        observationSource: "browser-ui",
-        actionSource: "browser-input",
-        derivedFrom: null
-    },
-    identity: {
-        workspaceId: WORKSPACE_ID,
-        repository: null,
-        buildSha: null,
-        gameBuild: null,
-        scenarioId: null,
-        configHash: null,
-        seed: null,
-        rngInitialStateHash: null,
-        rngAlgorithm: null,
-        rngVersion: null,
-        policyId: FIXTURE_SMART_DIRECT_POLICY,
-        policyVersion: "1",
-        modelId: null,
-        modelRevision: null,
-        observationSchemaHash: "c".repeat(64),
-        actionSchemaHash: "d".repeat(64),
-        eventSchemaHash: "e".repeat(64),
-        protocolVersion: null,
-        runtimeVersion: "runtime-fixture-v1",
-        environmentHash: "f".repeat(64)
-    },
-    scenarioFamily: null,
-    policyCohort: null,
-    strategy: FIXTURE_SMART_DIRECT_POLICY,
-    status: "completed",
-    termination: { reason: "unknown", step: null },
-    outcome: "unknown",
-    outcomeMetrics: {},
-    completionCounts: {
-        assigned: 1,
-        started: 1,
-        completed: 1,
-        crashed: 0,
-        infrastructureFailed: 0,
-        cancelled: 0,
-        budgetTruncated: 0,
-        reviewed: 0,
-        eligible: 0
-    },
-    replayStatus: "trace-replayable",
-    trace: { kind: "replay-segment", id: VISUAL_TRACE_ID },
-    frames: [{ kind: "frame", id: VISUAL_FRAME_ID, step: 0, frameIndex: 0 }],
-    stepCount: 1,
-    metrics: [],
-    findingIds: [],
-    assignedAt: FIXTURE_TIMESTAMP,
-    startedAt: "2026-10-10T00:00:01.000Z",
-    completedAt: "2026-10-10T00:00:02.000Z",
-    simulationWallMs: 0,
-    logicalTicks: null,
-    policyInferenceMs: 0,
-    nativeDurationMs: null,
-    completeness: "complete",
-    missingReasons: []
-};
+        status: "completed",
+        termination: { reason: "unknown", step: null },
+        completionCounts: { ...counts, eligible: 0 },
+        replayStatus: "trace-replayable",
+        trace: { kind: "replay-segment", id: VISUAL_TRACE_ID },
+        frames: [{ kind: "frame", id: VISUAL_FRAME_ID, step: 0, frameIndex: 0 }],
+        completeness: "complete",
+        missingReasons: []
+    }
+});
 
-const loopGuardEpisode = {
+const loopGuardEpisode: PlaytestEpisode = {
     ...episode,
     episodeId: "episode-loop-guard",
     status: "budget-truncated",
     termination: { reason: "loop-guard", step: 3 },
     outcome: "unknown",
-    outcomeMetrics: {},
     completionCounts: {
         ...counts,
         completed: 0,
@@ -493,40 +335,19 @@ const loopGuardEpisode = {
     },
     frames: [],
     stepCount: 3,
-    metrics: [],
     findingIds: [],
     completeness: "partial",
     missingReasons: ["budget-truncated"]
-} as const;
+};
 
-const assignmentManifestBase = {
-    schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
-    mode: ADAPTER_EXECUTION_MODE,
-    batchId: "batch-3",
-    workspaceId: WORKSPACE_ID,
-    buildSha: BUILD_SHA,
-    configHash: "config-hash",
-    rubricHash: RUBRIC_HASH,
-    approvalRevision: 1,
-    createdAt: FIXTURE_TIMESTAMP,
-    assignments: [
-        {
-            assignmentId: "a-0017",
-            scenarioId: episode.identity.scenarioId,
-            scenarioFamily: episode.scenarioFamily,
-            policyId: episode.identity.policyId,
-            policyVersion: episode.identity.policyVersion,
-            cohort: episode.policyCohort,
-            seed: episode.identity.seed,
-            maxSteps: 20
-        }
-    ]
-} as const;
-
-const latestReview = {
-    schema: PLAYTESTS_SESSION_REVIEW_SCHEMA,
+const WARNING_EVENT = { kind: "event" as const, id: "event-1", step: 1 };
+const latestReview: PlaytestDiscoverySessionReview = {
+    schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
+    analysisKind: "discovery",
     reviewId: "review-fixture-1",
     version: 1,
+    workspaceId: WORKSPACE_ID,
+    batchId: episode.batchId,
     episodeId: episode.episodeId,
     supersedes: null,
     evidencePacket: {
@@ -535,59 +356,42 @@ const latestReview = {
             artifactId: "packet-artifact-fixture-1",
             sha256: "c".repeat(64),
             bytes: 128,
-            mediaType: PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE
+            mediaType: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE
         }
     },
     authorRole: "playtest-analyst",
     authorId: "analyst-fixture",
-    rubricHash: RUBRIC_HASH,
-    measurementVersion: MEASUREMENT_VERSION,
-    provenance: {
-        workspaceId: WORKSPACE_ID,
-        measurementVersion: MEASUREMENT_VERSION,
-        generatedAt: FIXTURE_TIMESTAMP
-    },
+    measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
     chronologicalSummary: "Synthetic reviewed session for UI usability only.",
-    authoritativeMetrics: [],
     observations: [
         {
+            hypothesisId: "observation-1",
+            status: "hypothesis",
             text: "A warning event was recorded at the cited step.",
-            evidenceRefs: [{ kind: "event", id: "event-1", step: 1 }]
+            evidenceRefs: [WARNING_EVENT]
         }
     ],
     interpretations: [
         {
-            text: "This legacy interpretation has no claim-level citation.",
-            evidenceRefs: []
+            hypothesisId: "interpretation-1",
+            status: "hypothesis",
+            text: "The player may not have connected the warning to the blocked action.",
+            evidenceRefs: [WARNING_EVENT]
         }
     ],
-    anchors: [],
-    alternativeExplanations: ["The policy may have missed the warning."],
-    reportCompleteness: {
-        crossSessionContext: {
-            status: "unavailable",
-            reason: "This fixture contains one session and no batch synthesis."
-        },
-        alternatives: { status: "provided" },
-        experiments: {
-            status: "none-recommended",
-            reason: "This UI fixture does not recommend a new experiment."
-        },
-        followUp: {
-            status: "proposed",
-            text: "Review the cited warning in the selected replay."
+    alternativeExplanations: [
+        {
+            hypothesisId: "alternative-1",
+            status: "hypothesis",
+            text: "The policy may have missed the warning.",
+            evidenceRefs: [WARNING_EVENT]
         }
-    },
+    ],
     experiments: [],
-    status: "hypothesis",
-    findings: [],
-    evidenceRefs: [
-        { kind: "episode", id: episode.episodeId },
-        { kind: "event", id: "event-1", step: 1 }
-    ],
+    evidenceRefs: [{ kind: "episode", id: episode.episodeId }, WARNING_EVENT],
     createdAt: FIXTURE_TIMESTAMP,
-    notes: "Synthetic fixture only; not game or human evidence."
-} as const;
+    status: "hypothesis"
+};
 
 /**
 The persisted reviews, in the summary shape the Control API serves.
@@ -597,49 +401,23 @@ fixture that serves only the in-process analyst envelope leaves the
 Findings view with nothing to show — so the review a session carries is
 projected into the shape the reader validates.
 */
-function reviewSummaryRow(review: {
-    readonly reviewId: string;
-    readonly episodeId: string;
-    readonly status: string;
-    readonly createdAt: string;
-    readonly observations: readonly { readonly text: string }[];
-    readonly interpretations: readonly { readonly text: string }[];
-    readonly findings: readonly unknown[];
-    readonly chronologicalSummary: string;
-    readonly evidenceRefs: readonly unknown[];
-}) {
+function reviewSummaryRow(review: PlaytestDiscoverySessionReview) {
     return {
         reviewId: review.reviewId,
         episodeId: review.episodeId,
-        workspaceId: WORKSPACE_ID,
+        workspaceId: review.workspaceId,
         kind: "discovery" as const,
         status: review.status,
         createdAt: review.createdAt,
         observationCount: review.observations.length,
         interpretationCount: review.interpretations.length,
-        findingCount: review.findings.length,
+        findingCount: 0,
         headline: review.interpretations[0]?.text ?? "The analyst recorded no written conclusion for this session.",
         summary: review.chronologicalSummary,
         // The claims themselves, not only how many there are: a reader who sees
         // "1 hypothesis" still cannot read what the analyst claimed.
-        hypotheses: review.interpretations.map((claim) => ({
-            hypothesisId: `hyp-${String(review.interpretations.indexOf(claim) + 1)}`,
-            text: claim.text,
-            status: "hypothesis" as const
-        })),
-        findings: review.findings.map((finding) => {
-            const record = finding as {
-                readonly findingId?: unknown;
-                readonly title?: unknown;
-                readonly evidenceStatus?: unknown;
-            };
-            return {
-                findingId: typeof record.findingId === "string" ? record.findingId : "",
-                title: typeof record.title === "string" ? record.title : "",
-                evidenceStatus:
-                    (["verified", "corroborated", "hypothesis"] as const).find((status) => status === record.evidenceStatus) ?? "not observed"
-            };
-        }),
+        hypotheses: review.interpretations.map(({ hypothesisId, text, status }) => ({ hypothesisId, text, status })),
+        findings: [],
         evidenceRefs: review.evidenceRefs
     };
 }
@@ -657,9 +435,7 @@ has just produced, so a reader who runs an analysis and comes back to the
 Findings view finds the analysis there.
 */
 function syntheticPlaytestingReviews() {
-    const fromRuns = Array.from(syntheticRunReviews.values(), (review) =>
-        reviewSummaryRow(review as unknown as Parameters<typeof reviewSummaryRow>[0])
-    );
+    const fromRuns = Array.from(syntheticRunReviews.values(), reviewSummaryRow);
     const rows = [...persistedReviewRows, ...fromRuns];
     return {
         schema: "autodev-control-playtesting-reviews-v2",
@@ -670,11 +446,15 @@ function syntheticPlaytestingReviews() {
     };
 }
 
-function syntheticReviewForPacket(packet: { readonly episodeId: string; readonly packetId: string }, analysisId: string) {
+function syntheticReviewForPacket(
+    packet: { readonly episodeId: string; readonly batchId: string; readonly packetId: string },
+    analysisId: string
+): PlaytestDiscoverySessionReview {
     const reviewId = `review-${analysisId}-${packet.episodeId}`;
     return {
         ...latestReview,
         reviewId,
+        batchId: packet.batchId,
         episodeId: packet.episodeId,
         evidencePacket: {
             ...latestReview.evidencePacket,
@@ -690,110 +470,18 @@ function syntheticReviewForPacket(packet: { readonly episodeId: string; readonly
     };
 }
 
-const assignmentManifest = {
-    ...assignmentManifestBase,
-    contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(assignmentManifestBase)).digest("hex")
-};
-const coverageManifestDraft = buildPlaytestCoverageManifestDraft({
-    rubricHash: RUBRIC_HASH,
-    assignmentManifestHash: assignmentManifest.contentHash,
-    mode: "headless",
-    generatedAt: FIXTURE_TIMESTAMP,
-    batchId: assignmentManifest.batchId,
-    workspaceId: assignmentManifest.workspaceId,
-    buildSha: assignmentManifest.buildSha,
-    plan: [
-        {
-            coverageMetricId: "legal-action-rejection",
-            metricVersion: 1,
-            mechanicKey: "action-execution",
-            phaseId: "tutorial",
-            scenarioFamily: "tutorial",
-            cohort: "novice",
-            policy: "weak-bot",
-            modality: "headless",
-            analysisUnit: "episode",
-            requiredOpportunities: 3,
-            requiredIndependentUnits: 1,
-            unsupportedReason: null
-        }
-    ],
-    assignments: assignmentManifest.assignments,
-    episodes: [episode]
-});
-const coverageManifest = {
-    ...coverageManifestDraft,
-    contentHash: createHash("sha256").update(playtestCoverageManifestHashInput(coverageManifestDraft)).digest("hex")
-};
-const reviewSelection = selectPlaytestBatchReviews({
-    inventoryHash: assignmentManifest.contentHash,
-    maxReviewedSessions: 1,
-    critiqueBudget: 1,
-    surveillanceSessions: 1,
-    discoverySessions: 0,
-    discoverySignal: null,
-    candidates: [
-        {
-            assignmentId: "a-0017",
-            episodeId: episode.episodeId,
-            policyId: episode.identity.policyId,
-            scenarioId: episode.identity.scenarioId,
-            outcomeKey: playtestReviewOutcomeKey("completed", episode.outcome),
-            metrics: episode.metrics
-        }
-    ],
-    unreviewableAssignments: 0,
-    selectedAt: FIXTURE_TIMESTAMP
-});
-
-const batch = {
-    schema: PLAYTESTS_BATCH_SCHEMA,
-    executionMode: ADAPTER_EXECUTION_MODE,
-    batchId: "batch-3",
-    revision: 1,
+const batch = visualBatchRecord({
     workspaceId: WORKSPACE_ID,
-    repository: WORKSPACE_ID,
-    buildSha: BUILD_SHA,
-    gameBuild: "fixture-build-1",
-    configHash: "config-hash",
-    rubricHash: RUBRIC_HASH,
-    actionSchemaHash: "action-hash",
-    observationSchemaHash: "obs-hash",
-    eventSchemaHash: "event-hash",
-    measurementVersion: MEASUREMENT_VERSION,
-    protocolVersion: 1,
-    policyIds: ["weak-bot"],
-    cohortIds: ["novice"],
-    scenarioIds: ["tutorial"],
-    assignmentInventory: { status: "frozen", manifest: assignmentManifest },
-    coverageManifest,
-    reviewPackets: [],
-    reviewSelection,
-    unobservedAssignments: [],
-    reviewReceipts: [],
-    status: "completed",
-    cancellationReason: null,
-    failureReason: null,
-    counts,
-    budget: {
-        assignedEpisodes: 1,
-        maxStepsPerEpisode: 20,
-        wallTimeMs: 60_000,
-        critiqueBudget: 1,
-        actualCritiques: 0
-    },
-    startedAt: FIXTURE_TIMESTAMP,
-    completedAt: "2026-10-10T00:00:02.000Z",
-    createdAt: FIXTURE_TIMESTAMP,
-    provenance: {
-        workspaceId: WORKSPACE_ID,
-        buildSha: BUILD_SHA,
-        measurementVersion: MEASUREMENT_VERSION,
-        generatedAt: FIXTURE_TIMESTAMP
-    },
-    evaluationIds: [],
-    spanIds: []
-};
+    batchId: episode.batchId,
+    assignmentIds: [episode.assignmentId],
+    overrides: {
+        status: "completed",
+        counts,
+        startedAt: FIXTURE_TIMESTAMP,
+        completedAt: "2026-10-10T00:00:02.000Z",
+        createdAt: FIXTURE_TIMESTAMP
+    }
+});
 
 const finding = {
     identity: findingIdentity,
@@ -812,102 +500,9 @@ const finding = {
     totalEligibleOpportunities: 8,
     affectedCohorts: ["novice"],
     evidenceRefs: [{ kind: "episode", id: episode.episodeId, step: 2 }],
-    experimentIds: [],
     issueRefs: [],
     lastVerifiedBuild: null,
     nextReviewAt: null
-};
-
-const initialComparison: PlaytestComparison = {
-    schema: PLAYTESTS_COMPARISON_SCHEMA,
-    comparisonId: "comparison-1",
-    version: 1,
-    benchmarkId: "benchmark-1",
-    experimentId: null,
-    baseline: { id: "baseline", version: 1 },
-    candidate: { id: "candidate", version: 1 },
-    freezeStatus: "frozen",
-    pairing: {
-        mode: "not-comparable",
-        pairMap: {},
-        allocationPlanHash: null,
-        rngAlgorithm: null,
-        rngStreamVersion: null,
-        couplingDiagnostics: [],
-        exclusions: []
-    },
-    sourceFindingIds: [findingId],
-    episodeRefs: [{ kind: "episode", id: episode.episodeId, step: 2 }],
-    measurementVersion: MEASUREMENT_VERSION,
-    metrics: [
-        {
-            metricId: "completion",
-            metricVersion: 1,
-            compatibility: "not-comparable",
-            meaningfulMargin: 0.02,
-            guardrailMargin: null,
-            orientedBenefitDelta: null,
-            classification: "not-comparable",
-            baseline: {
-                arm: "baseline",
-                assigned: 1,
-                eligible: 1,
-                missing: 0,
-                independentUnits: 1,
-                exposure: 1,
-                estimate: 0.5,
-                rawDelta: null,
-                interval: null
-            },
-            candidate: {
-                arm: "candidate",
-                assigned: 1,
-                eligible: 1,
-                missing: 0,
-                independentUnits: 1,
-                exposure: 1,
-                estimate: 0.5,
-                rawDelta: null,
-                interval: null
-            },
-            interval: null,
-            sourceSemantics: {
-                baseline: {
-                    metricId: "completion",
-                    metricVersion: 1,
-                    source: "deterministic",
-                    quantityHash: "a".repeat(64),
-                    sourceHash: "c".repeat(64),
-                    modality: "headless",
-                    independentUnit: "episode"
-                },
-                candidate: {
-                    metricId: "completion",
-                    metricVersion: 1,
-                    source: "deterministic",
-                    quantityHash: "b".repeat(64),
-                    sourceHash: "d".repeat(64),
-                    modality: "headless",
-                    independentUnit: "episode"
-                }
-            },
-            guardrailStatus: FIXTURE_NOT_APPLICABLE,
-            notes: "Synthetic UI fixture only."
-        }
-    ],
-    decision: "hold-not-comparable",
-    ownerDecisionAt: null,
-    ownerDecisionReason: null,
-    ownerDecisionBy: null,
-    ownerDisposition: null,
-    humanPreference: { answer: "not-collected", interval: null },
-    provenance: {
-        workspaceId: WORKSPACE_ID,
-        buildSha: BUILD_SHA,
-        measurementVersion: MEASUREMENT_VERSION,
-        generatedAt: FIXTURE_TIMESTAMP
-    },
-    notes: "Synthetic UI fixture; no comparison of real game builds."
 };
 
 function sendJson(response: ServerResponse, value: unknown, status = 200): void {
@@ -1368,40 +963,18 @@ function page(resource: string, rows: readonly unknown[], total: number) {
     };
 }
 
-type SyntheticRunAssignment = {
-    readonly assignmentId: string;
-    readonly scenario: string;
-    readonly policy: string;
-    readonly seed: string;
-    readonly maxSteps: number;
-};
 type SyntheticRun = {
     readonly workspaceId: string;
-    readonly mode: "adapter-accelerated" | typeof FIXTURE_AUTONOMOUS_VISUAL_MODE;
     readonly createdAt: string;
-    readonly assignmentCount: number;
-    readonly assignments: readonly SyntheticRunAssignment[];
-    readonly manifestHash: string;
-    readonly reviewSelection: ReturnType<typeof selectPlaytestBatchReviews>;
-    readonly episodes: readonly {
-        readonly episodeId: string;
-        readonly record: Record<string, unknown>;
-    }[];
+    readonly assignmentIds: readonly string[];
     status: "running" | "completed" | "cancelled";
     cancellationRequested: boolean;
 };
 function syntheticSessionReferences(
-    mode: SyntheticRun["mode"],
     batchId: string,
-    assignments: readonly SyntheticRunAssignment[]
+    assignmentIds: readonly string[]
 ): readonly { readonly assignmentId: string; readonly episodeId: string }[] {
-    return assignments.map((assignment) => ({
-        assignmentId: assignment.assignmentId,
-        episodeId:
-            mode === FIXTURE_AUTONOMOUS_VISUAL_MODE
-                ? playtestVisualEpisodeRecordId(batchId, assignment.assignmentId)
-                : playtestEpisodeRecordId(batchId, assignment.assignmentId)
-    }));
+    return assignmentIds.map((assignmentId) => ({ assignmentId, episodeId: playtestVisualEpisodeRecordId(batchId, assignmentId) }));
 }
 
 const syntheticRuns = new Map<string, SyntheticRun>();
@@ -1423,6 +996,7 @@ type SyntheticAnalystRun = {
     readonly run: {
         readonly analysisId: string;
         readonly workspaceId: string;
+        readonly analysisKind: "discovery";
         readonly createdAt: string;
         readonly requestedEpisodeIds: readonly string[];
         readonly packets: readonly {
@@ -1444,9 +1018,7 @@ type SyntheticAnalystRun = {
             readonly requested: number;
             readonly remaining: number;
         }[];
-        synthesisId: string | null;
     };
-    synthesis: PlaytestCrossSessionSynthesis | null;
     remainingRunningReads: number;
     status: "running" | "completed";
     finishedAt: string | null;
@@ -1463,8 +1035,6 @@ Mutable state for one synthetic playtesting fixture, reset as a unit.
 */
 function initialPlaytestingState() {
     return {
-        comparison: structuredClone(initialComparison),
-        workspaceApproval: null as Record<string, unknown> | null,
         nextRunId: 1,
         nextAnalystRunId: 1,
         isFailNextRunAcknowledgement: false,
@@ -1473,6 +1043,7 @@ function initialPlaytestingState() {
         isSyntheticRunsReadFails: false,
         isSyntheticVisualReadinessEnabled: false,
         isSyntheticVisualRunEnabled: false,
+        isSyntheticVisualRunCompleting: false,
         syntheticReadinessPendingPolls: 0,
         syntheticReadinessPollCount: 0,
         isSyntheticReadinessUnavailable: false,
@@ -1482,8 +1053,8 @@ function initialPlaytestingState() {
 }
 
 const playtestingState = initialPlaytestingState();
-const syntheticRunEpisodes = new Map<string, Record<string, unknown>>();
-const syntheticRunReviews = new Map<string, Record<string, unknown>>();
+const syntheticRunEpisodes = new Map<string, PlaytestEpisode>();
+const syntheticRunReviews = new Map<string, PlaytestDiscoverySessionReview>();
 
 async function readJsonBody(request: IncomingMessage): Promise<Record<string, unknown> | null> {
     const chunks: Buffer[] = [];
@@ -1498,176 +1069,25 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
     }
 }
 
-const APPROVAL_READ_OPERATION = "get-workspace-playtest-approval";
-const APPROVAL_WRITE_OPERATION = "approve-workspace-playtest";
-const APPROVAL_REVOKE_OPERATION = "revoke-workspace-playtest";
+const VISUAL_TARGETS_READ_OPERATION = "list-workspace-visual-playtest-targets";
 
-function sendWorkspaceApproval(response: ServerResponse, operation: string): void {
-    sendOperationSuccess(response, operation, {
-        schema: "autodev-control-workspace-playtest-approval-v1",
+/**
+The fixture's answer to the canonical visual target list: the approved target
+exists exactly when the readiness read reports it.
+*/
+function didRespondSyntheticVisualTargetsRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
+    if (url.pathname !== operationPath(VISUAL_TARGETS_READ_OPERATION) || request.method !== "GET") return false;
+    if (url.searchParams.get("workspaceId") !== WORKSPACE_ID) {
+        sendOperationFailure(response, VISUAL_TARGETS_READ_OPERATION, "autodev_control_workspace_unknown", "Unknown workspace.", 404);
+        return true;
+    }
+    sendOperationSuccess(response, VISUAL_TARGETS_READ_OPERATION, {
+        schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
         workspaceId: WORKSPACE_ID,
         workspaceEnabled: true,
-        approval: playtestingState.workspaceApproval
+        targets: playtestingState.isSyntheticVisualReadinessEnabled ? [SYNTHETIC_VISUAL_TARGET] : []
     });
-}
-
-async function approveSyntheticWorkspace(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const body = await readJsonBody(request);
-    const limits = body?.limits;
-    if (!body || body.workspaceId !== WORKSPACE_ID || !isRecord(limits)) {
-        sendOperationFailure(response, APPROVAL_WRITE_OPERATION, "autodev_control_invalid_operation_input", "Invalid workspace approval.", 400);
-        return;
-    }
-    const currentRevision = playtestingState.workspaceApproval?.revision ?? null;
-    if (body.expectedRevision !== currentRevision) {
-        sendOperationFailure(response, APPROVAL_WRITE_OPERATION, "autodev_control_playtest_approval_conflict", "The approval revision changed.", 409);
-        return;
-    }
-    playtestingState.workspaceApproval = {
-        schema: "autodev-workspace-playtest-approval-v2",
-        workspaceId: WORKSPACE_ID,
-        revision: Number(currentRevision ?? 0) + 1,
-        approvalId: "synthetic-approval-1",
-        checkoutRoot: body.checkoutRoot,
-        adapterImageDigest: body.adapterImageDigest,
-        workingDirectory: body.workingDirectory,
-        adapterCommand: body.adapterCommand,
-        allowedScenarios: body.allowedScenarios,
-        allowedPolicies: body.allowedPolicies,
-        limits,
-        retentionDays: body.retentionDays,
-        issueReporting: body.issueReporting,
-        humanStudyAllowed: body.humanStudyAllowed,
-        approvedAt: FIXTURE_TIMESTAMP,
-        approvedBy: "synthetic-operator",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-    sendWorkspaceApproval(response, APPROVAL_WRITE_OPERATION);
-}
-
-async function revokeSyntheticWorkspace(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const body = await readJsonBody(request);
-    if (
-        !body ||
-        body.workspaceId !== WORKSPACE_ID ||
-        !playtestingState.workspaceApproval ||
-        body.approvalId !== playtestingState.workspaceApproval.approvalId ||
-        body.expectedRevision !== playtestingState.workspaceApproval.revision
-    ) {
-        sendOperationFailure(
-            response,
-            APPROVAL_REVOKE_OPERATION,
-            "autodev_control_playtest_approval_conflict",
-            "The approval revision changed.",
-            409
-        );
-        return;
-    }
-    playtestingState.workspaceApproval = {
-        ...playtestingState.workspaceApproval,
-        revision: Number(playtestingState.workspaceApproval.revision) + 1,
-        revokedAt: FIXTURE_TIMESTAMP,
-        revokedBy: "synthetic-operator",
-        revocationReason: body.reason
-    };
-    sendWorkspaceApproval(response, APPROVAL_REVOKE_OPERATION);
-}
-
-async function didHandleSyntheticWorkspaceApproval(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    if (url.pathname === operationPath(APPROVAL_REVOKE_OPERATION) && request.method === "POST") {
-        await revokeSyntheticWorkspace(request, response);
-        return true;
-    }
-    if (url.pathname === operationPath(APPROVAL_WRITE_OPERATION) && request.method === "POST") {
-        await approveSyntheticWorkspace(request, response);
-        return true;
-    }
-    if (url.pathname !== operationPath(APPROVAL_READ_OPERATION) || request.method !== "GET") return false;
-    if (url.searchParams.get("workspaceId") !== WORKSPACE_ID) {
-        sendOperationFailure(response, APPROVAL_READ_OPERATION, "autodev_control_workspace_unknown", "Unknown workspace.", 404);
-        return true;
-    }
-    sendWorkspaceApproval(response, APPROVAL_READ_OPERATION);
     return true;
-}
-
-function activeSyntheticRunRequest(value: Record<string, unknown> | null): {
-    readonly requestId: string;
-    readonly assignments: readonly {
-        readonly assignmentId: string;
-        readonly scenario: string;
-        readonly policy: string;
-        readonly seed: string;
-        readonly maxSteps: number;
-    }[];
-} | null {
-    if (!value || !playtestingState.workspaceApproval || playtestingState.workspaceApproval.revokedAt !== null) return null;
-    const limits = playtestingState.workspaceApproval.limits as Record<string, unknown> | undefined;
-    const scenarios = playtestingState.workspaceApproval.allowedScenarios;
-    const policies = playtestingState.workspaceApproval.allowedPolicies;
-    const operation =
-        value.schema === "autodev-playtest-launch-v1" &&
-        value.mode === ADAPTER_EXECUTION_MODE &&
-        typeof value.requestId === "string" &&
-        REQUEST_ID_PATTERN.test(value.requestId) &&
-        value.capabilityRevision === "e".repeat(64) &&
-        typeof value.operation === "object" &&
-        value.operation !== null &&
-        !Array.isArray(value.operation)
-            ? (value.operation as Record<string, unknown>)
-            : null;
-    const rawAssignments = operation?.kind === "batch" ? operation.assignments : undefined;
-    if (
-        !limits ||
-        value.workspaceId !== WORKSPACE_ID ||
-        !Array.isArray(rawAssignments) ||
-        rawAssignments.length === 0 ||
-        rawAssignments.length > Number(limits.episodeCount)
-    ) {
-        return null;
-    }
-    const assignments: {
-        assignmentId: string;
-        scenario: string;
-        policy: string;
-        seed: string;
-        maxSteps: number;
-    }[] = [];
-    const seen = new Set<string>();
-    for (const [index, raw] of rawAssignments.entries()) {
-        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-        const assignment = raw as Record<string, unknown>;
-        if (
-            typeof assignment.scenario !== "string" ||
-            !Array.isArray(scenarios) ||
-            !scenarios.includes(assignment.scenario) ||
-            assignment.policy !== "random" ||
-            !Array.isArray(policies) ||
-            !policies.includes(assignment.policy) ||
-            typeof assignment.seed !== "string" ||
-            assignment.seed.length === 0 ||
-            assignment.seed.length > 256 ||
-            typeof assignment.maxSteps !== "number" ||
-            !Number.isSafeInteger(assignment.maxSteps) ||
-            assignment.maxSteps < 1 ||
-            assignment.maxSteps > Number(limits.maxStepsPerEpisode)
-        ) {
-            return null;
-        }
-        const key = JSON.stringify([assignment.scenario, assignment.policy, assignment.seed]);
-        if (seen.has(key)) return null;
-        seen.add(key);
-        assignments.push({
-            assignmentId: "a-" + String(index + 1).padStart(4, "0"),
-            scenario: assignment.scenario,
-            policy: assignment.policy,
-            seed: assignment.seed,
-            maxSteps: assignment.maxSteps
-        });
-    }
-    return { requestId: value.requestId as string, assignments };
 }
 
 function syntheticLaunchIntentKey(actorId: string, requestId: string): string {
@@ -1679,7 +1099,7 @@ function actorIdFromRequest(request: IncomingMessage): string {
     return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
 }
 
-const dispatchOperation = "playtesting/dispatchCrossSessionReview";
+const dispatchOperation = "playtesting/dispatchAnalystReview";
 const listOperation = "playtesting/listAnalystReviewRuns";
 
 async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
@@ -1700,11 +1120,11 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
         }
         const analysisId = `analysis-browser-${String(playtestingState.nextAnalystRunId++).padStart(3, "0")}`;
         const packets = episodeIds.flatMap((episodeId) => {
-            const record = episodeId === episode.episodeId ? episode : syntheticRunEpisodes.get(episodeId);
+            const record = syntheticEpisodeFor(episodeId);
             if (!record) return [];
             return {
                 episodeId,
-                batchId: String(record.batchId),
+                batchId: record.batchId,
                 packetId: `packet-${analysisId}-${episodeId}`
             };
         });
@@ -1733,14 +1153,13 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
             run: {
                 analysisId,
                 workspaceId: WORKSPACE_ID,
+                analysisKind: "discovery",
                 createdAt: FIXTURE_TIMESTAMP,
                 requestedEpisodeIds: episodeIds,
                 packets,
                 receipts,
-                budget,
-                synthesisId: null
+                budget
             },
-            synthesis: null,
             remainingRunningReads: 1,
             status: "running",
             finishedAt: null,
@@ -1760,7 +1179,6 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
                 status: "running",
                 finishedAt: null,
                 reviews: [],
-                synthesis: null,
                 error: null
             }
         });
@@ -1801,92 +1219,6 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
                         };
                     })
                 );
-                if (entry.run.packets.length >= 2) {
-                    const sourcePackets = entry.run.packets
-                        .map((packet) => ({
-                            episodeId: packet.episodeId,
-                            batchId: packet.batchId,
-                            packetId: packet.packetId
-                        }))
-                        .sort((left, right) => compareStrings(left.episodeId, right.episodeId));
-                    const metricSourceIndex = sourcePackets.findIndex((source) => source.episodeId === episode.episodeId);
-                    const metricAggregationRows =
-                        metricSourceIndex === -1
-                            ? []
-                            : [
-                                  {
-                                      metricId: "legal-action-rejection",
-                                      metricVersion: 1,
-                                      phaseId: "tutorial",
-                                      unit: "proportion",
-                                      aggregation: "ratio-of-sums-within-scenario" as const,
-                                      analysisUnit: "episode" as const,
-                                      aggregationWindow: "phase" as const,
-                                      buildSha: BUILD_SHA,
-                                      gameBuild: "fixture-build-1",
-                                      rubricHash: RUBRIC_HASH,
-                                      evaluatorHash: "e".repeat(64),
-                                      measurementVersion: MEASUREMENT_VERSION,
-                                      scenarioId: "tutorial",
-                                      scenarioFamily: "tutorial",
-                                      policyId: "weak-bot",
-                                      policyVersion: "1",
-                                      cohort: "novice",
-                                      observationMode: "headless" as const,
-                                      sourcePacketIndices: [metricSourceIndex],
-                                      sessionCount: 1,
-                                      numerator: 0,
-                                      denominator: 3,
-                                      opportunityCount: 3,
-                                      missing: 0,
-                                      missingReasons: [],
-                                      estimate: 0,
-                                      coverage: 1,
-                                      independentUnits: 1
-                                  }
-                              ];
-                    entry.synthesis = {
-                        schema: PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
-                        synthesisId: `synthesis-${entry.run.analysisId}`,
-                        version: 1,
-                        analysisId: entry.run.analysisId,
-                        workspaceId: WORKSPACE_ID,
-                        authorRole: "playtest-analyst",
-                        authorId: "analyst-browser-fixture",
-                        modelId: null,
-                        modelRevision: null,
-                        promptHash: null,
-                        generatedAt: FIXTURE_TIMESTAMP,
-                        status: "hypothesis",
-                        summary: "Across the selected packets, the warning consistently precedes a no-progress action; this remains a hypothesis.",
-                        contributors: entry.run.packets.map((packet) => ({ ...packet })),
-                        packetEligibleEpisodeIds: entry.run.packets.map((packet) => packet.episodeId),
-                        metricAggregation: {
-                            schema: PLAYTESTS_CROSS_SESSION_METRIC_AGGREGATION_SCHEMA,
-                            workspaceId: WORKSPACE_ID,
-                            analysisId: entry.run.analysisId,
-                            status: metricAggregationRows.length === 0 ? "no-applicable-metrics" : "available",
-                            method: "ratio-of-sums-within-identical-stratum-v1",
-                            sourcePackets,
-                            rows: metricAggregationRows,
-                            omittedMetrics: [],
-                            reason: metricAggregationRows.length === 0 ? "no-applicable-metric-rows" : null
-                        },
-                        claims: [
-                            {
-                                kind: "pattern",
-                                text: "Both packets show the warning before progress stops.",
-                                evidenceRefs: entry.run.packets.map((packet) => ({
-                                    episodeId: packet.episodeId,
-                                    packetId: packet.packetId,
-                                    locator: { kind: "event" as const, id: "event-1", step: 1 }
-                                }))
-                            }
-                        ],
-                        experiments: []
-                    };
-                    entry.run.synthesisId = entry.synthesis.synthesisId;
-                }
             }
             return {
                 ...entry.run,
@@ -1899,52 +1231,11 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
         sendOperationSuccess(response, listOperation, {
             schema: "autodev-control-playtesting-analyses-v1",
             workspaceId: WORKSPACE_ID,
-            runs: playtestingState.isSyntheticAnalystTaskHistoryMissing ? [] : runs,
-            syntheses: Array.from(syntheticAnalystRuns.values()).flatMap((entry) => (entry.synthesis === null ? [] : [entry.synthesis]))
+            runs: playtestingState.isSyntheticAnalystTaskHistoryMissing ? [] : runs
         });
         return true;
     }
     return false;
-}
-
-async function didHandleSyntheticComparisonMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const operationPathname = operationPath("playtesting/decideComparison");
-    if (url.pathname !== operationPathname) return false;
-    const comparisonOperation = "playtest.decideComparison";
-    if (request.method !== "POST") {
-        sendPostMethodNotAllowed(response, comparisonOperation);
-        return true;
-    }
-
-    const body = await readJsonBody(request);
-    if (
-        !body ||
-        body.workspaceId !== WORKSPACE_ID ||
-        body.comparisonId !== playtestingState.comparison.comparisonId ||
-        !Number.isSafeInteger(body.expectedVersion) ||
-        body.expectedVersion !== playtestingState.comparison.version ||
-        (body.disposition !== "promote" && body.disposition !== "hold") ||
-        typeof body.reason !== "string" ||
-        body.reason.trim().length === 0
-    ) {
-        sendOperationFailure(response, comparisonOperation, "autodev_control_playtesting_invalid_request", "Invalid or stale decision.", 409);
-        return true;
-    }
-
-    try {
-        playtestingState.comparison = recordPlaytestOwnerDecision(playtestingState.comparison, {
-            disposition: body.disposition,
-            decidedAt: FIXTURE_TIMESTAMP,
-            decidedBy: "console-e2e-operator",
-            reason: body.reason
-        });
-    } catch {
-        sendOperationFailure(response, comparisonOperation, "autodev_control_playtesting_decision_rejected", "Decision rejected.", 400);
-        return true;
-    }
-
-    sendOperationSuccess(response, comparisonOperation, { ...playtestingState.comparison });
-    return true;
 }
 
 /**
@@ -1964,6 +1255,7 @@ function isSyntheticVisualLaunchShapeValid(launch: Record<string, unknown>, limi
         Object.keys(launch).length !== SYNTHETIC_VISUAL_LAUNCH_KEYS.size ||
         Object.keys(launch).some((key) => !SYNTHETIC_VISUAL_LAUNCH_KEYS.has(key)) ||
         launch.schema !== PLAYTEST_LAUNCH_REQUEST_SCHEMA ||
+        launch.mode !== FIXTURE_AUTONOMOUS_VISUAL_MODE ||
         launch.workspaceId !== WORKSPACE_ID ||
         launch.targetId !== SYNTHETIC_VISUAL_TARGET.targetId ||
         launch.policyId !== FIXTURE_SMART_DIRECT_POLICY ||
@@ -2007,11 +1299,8 @@ function areSyntheticVisualLimitsWithinApproval(launch: Record<string, unknown>,
 }
 
 /**
-The fixture's answer to a visual launch.
-
-A visual launch is a different request from an adapter launch: it names an
-approved target, a budget inside that target, and a focus. It is handled
-on its own so the two launches cannot be confused for one another.
+The fixture's answer to a visual launch, which names an approved target, a
+budget inside that target, and a focus.
 */
 function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request: IncomingMessage, response: ServerResponse): boolean {
     const limits = launch.limits;
@@ -2072,49 +1361,21 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
         return true;
     }
     const batchId = `batch-visual-live-${String(playtestingState.nextRunId++).padStart(3, "0")}`;
-    const visualAssignments: SyntheticRunAssignment[] = Array.from({ length: Number(requestedLimits.episodeCount) }, (_, index) => ({
-        assignmentId: "vis-assign-" + batchId.replace(FIXTURE_BATCH_ID_PREFIX, "") + "-" + String(index),
-        scenario: "visual-exploration",
-        policy: FIXTURE_SMART_DIRECT_POLICY,
-        // The synthetic run remains pending until the test fixture is reset.
-        seed: "hold-visual-" + String(index),
-        maxSteps: Number(requestedLimits.maxStepsPerEpisode)
-    }));
-    const sessions = syntheticSessionReferences(FIXTURE_AUTONOMOUS_VISUAL_MODE, batchId, visualAssignments);
-    const createdAt = FIXTURE_TIMESTAMP;
-    const manifestHash = createHash("sha256").update(JSON.stringify({ batchId, sessions, createdAt })).digest("hex");
-    const launchedRunReviewSelection = selectPlaytestBatchReviews({
-        inventoryHash: manifestHash,
-        maxReviewedSessions: 0,
-        critiqueBudget: 0,
-        surveillanceSessions: 0,
-        discoverySessions: 0,
-        discoverySignal: null,
-        candidates: [],
-        unreviewableAssignments: 0,
-        selectedAt: createdAt
-    });
-    syntheticRuns.set(batchId, {
-        workspaceId: WORKSPACE_ID,
-        mode: FIXTURE_AUTONOMOUS_VISUAL_MODE,
-        createdAt,
-        assignments: visualAssignments,
-        assignmentCount: visualAssignments.length,
-        manifestHash,
-        reviewSelection: launchedRunReviewSelection,
-        episodes: [],
-        status: "running",
-        cancellationRequested: false
-    });
-    const intent = {
+    const assignmentIds = Array.from(
+        { length: Number(requestedLimits.episodeCount) },
+        (_, index) => "vis-assign-" + batchId.replace(FIXTURE_BATCH_ID_PREFIX, "") + "-" + String(index)
+    );
+    const sessions = syntheticSessionReferences(batchId, assignmentIds);
+    const createdAt = new Date().toISOString();
+    syntheticRuns.set(batchId, { workspaceId: WORKSPACE_ID, createdAt, assignmentIds, status: "running", cancellationRequested: false });
+    syntheticLaunchIntents.set(requestKey, {
         launchIntentHash,
         batchId,
-        assignmentCount: visualAssignments.length,
-        assignmentIds: visualAssignments.map((assignment) => assignment.assignmentId),
+        assignmentCount: assignmentIds.length,
+        assignmentIds,
         sessions,
         createdAt
-    };
-    syntheticLaunchIntents.set(requestKey, intent);
+    });
     if (playtestingState.isFailNextRunAcknowledgement) {
         playtestingState.isFailNextRunAcknowledgement = false;
         sendOperationFailure(
@@ -2128,8 +1389,8 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
     }
     sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
         batchId,
-        assignmentCount: visualAssignments.length,
-        assignmentIds: intent.assignmentIds,
+        assignmentCount: assignmentIds.length,
+        assignmentIds,
         sessions,
         createdAt,
         status: "running"
@@ -2157,144 +1418,7 @@ async function didHandleSyntheticLaunchMutation(request: IncomingMessage, respon
         );
         return true;
     }
-    if (launch.mode === FIXTURE_AUTONOMOUS_VISUAL_MODE) {
-        return didHandleSyntheticVisualLaunch(launch, request, response);
-    }
-    const runRequest = activeSyntheticRunRequest(launch);
-    if (!runRequest) {
-        sendOperationFailure(
-            response,
-            PLAYTEST_RUN_OPERATION,
-            "autodev_control_invalid_operation_input",
-            "The launchRequest is invalid for this fixture.",
-            400
-        );
-        return true;
-    }
-    const launchIntentHash = createHash("sha256").update(JSON.stringify(launch)).digest("hex");
-    const actorId = actorIdFromRequest(request);
-    const requestKey = syntheticLaunchIntentKey(actorId, runRequest.requestId);
-    const priorIntent = syntheticLaunchIntents.get(requestKey);
-    if (priorIntent) {
-        if (priorIntent.launchIntentHash !== launchIntentHash) {
-            sendJson(
-                response,
-                {
-                    error: {
-                        code: "autodev_control_playtesting_request_id_conflict",
-                        message: "This requestId is already bound to another payload."
-                    }
-                },
-                409
-            );
-            return true;
-        }
-        const priorRun = syntheticRuns.get(priorIntent.batchId);
-        if (priorRun) completeSyntheticRunIfReady(priorRun);
-        sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
-            batchId: priorIntent.batchId,
-            assignmentCount: priorIntent.assignmentCount,
-            assignmentIds: priorIntent.assignmentIds,
-            sessions: priorIntent.sessions,
-            createdAt: priorIntent.createdAt,
-            status: priorRun?.status ?? "running"
-        });
-        return true;
-    }
-    const batchId = `batch-browser-${String(playtestingState.nextRunId++).padStart(3, "0")}`;
-    const manifestBase = {
-        ...assignmentManifestBase,
-        batchId,
-        assignments: runRequest.assignments.map((assignment) => ({
-            assignmentId: assignment.assignmentId,
-            scenarioId: assignment.scenario,
-            scenarioFamily: assignment.scenario,
-            policyId: assignment.policy,
-            policyVersion: "hmac-sha256-v1",
-            cohort: "exploratory" as const,
-            seed: assignment.seed,
-            maxSteps: assignment.maxSteps
-        }))
-    };
-    const manifestHash = createHash("sha256").update(playtestAssignmentManifestHashInput(manifestBase)).digest("hex");
-    const episodes = runRequest.assignments.map((assignment) => {
-        const episodeId = playtestEpisodeRecordId(batchId, assignment.assignmentId);
-        const record = {
-            ...episode,
-            episodeId,
-            batchId,
-            assignmentId: assignment.assignmentId,
-            branchLineage: null,
-            identity: {
-                ...episode.identity,
-                scenarioId: assignment.scenario,
-                seed: assignment.seed
-            },
-            scenarioFamily: assignment.scenario,
-            stepCount: Math.min(episode.stepCount, assignment.maxSteps)
-        } as Record<string, unknown>;
-        return { episodeId, record };
-    });
-    const selectedReview = selectPlaytestBatchReviews({
-        inventoryHash: manifestHash,
-        maxReviewedSessions: 1,
-        critiqueBudget: 1,
-        surveillanceSessions: 1,
-        discoverySessions: 0,
-        discoverySignal: null,
-        candidates: runRequest.assignments.map((assignment, index) => ({
-            assignmentId: assignment.assignmentId,
-            episodeId: episodes[index]!.episodeId,
-            policyId: assignment.policy,
-            scenarioId: assignment.scenario,
-            outcomeKey: playtestReviewOutcomeKey("completed", episode.outcome),
-            metrics: episode.metrics
-        })),
-        unreviewableAssignments: 0,
-        selectedAt: FIXTURE_TIMESTAMP
-    });
-    const createdAt = new Date().toISOString();
-    syntheticRuns.set(batchId, {
-        workspaceId: WORKSPACE_ID,
-        mode: "adapter-accelerated",
-        createdAt,
-        assignments: runRequest.assignments,
-        assignmentCount: runRequest.assignments.length,
-        manifestHash,
-        reviewSelection: selectedReview,
-        episodes,
-        status: "running",
-        cancellationRequested: false
-    });
-    const intent = {
-        launchIntentHash,
-        batchId,
-        assignmentCount: runRequest.assignments.length,
-        assignmentIds: runRequest.assignments.map((assignment) => assignment.assignmentId),
-        sessions: syntheticSessionReferences("adapter-accelerated", batchId, runRequest.assignments),
-        createdAt
-    };
-    syntheticLaunchIntents.set(requestKey, intent);
-    if (playtestingState.isFailNextRunAcknowledgement) {
-        playtestingState.isFailNextRunAcknowledgement = false;
-        sendOperationFailure(
-            response,
-            PLAYTEST_RUN_OPERATION,
-            "synthetic_ack_lost",
-            "The fixture persisted the launch but lost its acknowledgement.",
-            503
-        );
-        return true;
-    }
-    sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
-        batchId,
-        assignmentCount: runRequest.assignments.length,
-        assignmentIds: runRequest.assignments.map((assignment) => assignment.assignmentId),
-        sessions: intent.sessions,
-        createdAt,
-        status: "running"
-    });
-    return true;
+    return didHandleSyntheticVisualLaunch(launch, request, response);
 }
 
 async function didHandleSyntheticCancellationMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
@@ -2327,7 +1451,6 @@ async function didHandleSyntheticCancellationMutation(request: IncomingMessage, 
 
 async function didHandleSyntheticRunOperations(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     return Boolean(
-        (await didHandleSyntheticComparisonMutation(request, response, url)) ||
         (await didHandleSyntheticLaunchMutation(request, response, url)) ||
         (await didHandleSyntheticCancellationMutation(request, response, url)) ||
         (await didRespondSyntheticRunLookupOperation(request, response, url)) ||
@@ -2335,22 +1458,8 @@ async function didHandleSyntheticRunOperations(request: IncomingMessage, respons
     );
 }
 
-function syntheticModeReadiness(isApproved: boolean, runnableAssignmentCount: number) {
+function syntheticModeReadiness() {
     return {
-        [ADAPTER_EXECUTION_MODE]:
-            isApproved && runnableAssignmentCount > 0
-                ? { status: "ready", reasons: [] }
-                : {
-                      status: "check-required",
-                      reasons: [
-                          {
-                              code: "adapter-approval-required",
-                              label: "Approval required",
-                              message: "Workspaces must approve the adapter checkout before it can run.",
-                              severity: "check-required"
-                          }
-                      ]
-                  },
         "autonomous-visual": playtestingState.isSyntheticVisualReadinessEnabled
             ? {
                   status: "ready",
@@ -2391,18 +1500,7 @@ function syntheticModeReadiness(isApproved: boolean, runnableAssignmentCount: nu
                   targetStore: "available",
                   targets: [],
                   policies: []
-              },
-        "scripted-regression": {
-            status: "unavailable",
-            reasons: [
-                {
-                    code: "scripted-regression-unavailable",
-                    label: "Scripted regression unavailable",
-                    message: "Runtime does not yet have the approved scripted-regression launch path.",
-                    severity: "unavailable"
-                }
-            ]
-        }
+              }
     } as const;
 }
 
@@ -2420,19 +1518,6 @@ function syntheticVisualPolicyReadiness() {
             policyId: FIXTURE_SMART_DIRECT_POLICY,
             status: "ready" as const,
             reasons: []
-        },
-        {
-            policyId: "onejev-local" as const,
-            status: "unavailable" as const,
-            reasons: [
-                {
-                    code: "onejev-local-policy-unavailable",
-                    label: "Local OneJev server unavailable",
-                    message:
-                        "The local OneJev model server is not reachable. Start it with `qev serve` on the approved local endpoint, or choose the Smart-directed route.",
-                    severity: "unavailable" as const
-                }
-            ]
         }
     ];
 }
@@ -2465,8 +1550,11 @@ function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse)
             return true;
         }
         case "/fixture/visual-readiness": {
-            playtestingState.isSyntheticVisualReadinessEnabled = ["ready", "run"].includes(url.searchParams.get("mode") ?? "");
-            playtestingState.isSyntheticVisualRunEnabled = url.searchParams.get("mode") === "run";
+            playtestingState.isSyntheticVisualReadinessEnabled = ["ready", "run", "complete"].includes(url.searchParams.get("mode") ?? "");
+            playtestingState.isSyntheticVisualRunEnabled = ["run", "complete"].includes(url.searchParams.get("mode") ?? "");
+            // A "run" launch stays pending until it is cancelled or reset; a
+            // "complete" launch finishes at the next status read.
+            playtestingState.isSyntheticVisualRunCompleting = url.searchParams.get("mode") === "complete";
             sendJson(response, {
                 syntheticVisualReadinessEnabled: playtestingState.isSyntheticVisualReadinessEnabled,
                 syntheticVisualRunEnabled: playtestingState.isSyntheticVisualRunEnabled
@@ -2494,57 +1582,13 @@ function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse)
 }
 
 function syntheticCapabilities(): Record<string, unknown> {
-    const approval = playtestingState.workspaceApproval;
-    const limits = approval?.limits as Record<string, unknown> | undefined;
-    const scenarios = (approval?.allowedScenarios as string[] | undefined) ?? [];
-    const policies = (approval?.allowedPolicies as string[] | undefined) ?? [];
-    const isApproved = approval !== null && approval.revokedAt === null;
-    const runnableAssignments =
-        isApproved && limits && scenarios.includes("tutorial") && policies.includes("random")
-            ? [
-                  {
-                      scenarioId: "tutorial",
-                      scenarioFamily: "tutorial",
-                      policyId: "random",
-                      policyVersion: "hmac-sha256-v1",
-                      cohort: "exploratory",
-                      strategy: "uniform-legal-action",
-                      maxStepsPerEpisode: Number(limits.maxStepsPerEpisode)
-                  }
-              ]
-            : [];
     return {
         workspaceId: WORKSPACE_ID,
-        capabilityRevision: "e".repeat(64),
+        capabilityRevision: FIXTURE_CAPABILITY_REVISION,
         workspaceCatalog: "valid",
         workspaceEnabled: true,
         operatorActionsAvailable: true,
-        modeReadiness: syntheticModeReadiness(isApproved, runnableAssignments.length),
-        approved: isApproved,
-        approvalRevision: isApproved ? approval.revision : null,
-        // The synthetic checkout's latest committed build.
-        buildSha: isApproved ? BUILD_SHA : null,
-        gameBuild: isApproved ? BUILD_SHA : null,
-        allowedScenarios: scenarios,
-        approvedPolicies: policies,
-        supportedPolicies: ["random"],
-        runnablePolicies: runnableAssignments.length > 0 ? ["random"] : [],
-        unsupportedApprovedPolicies: policies.filter((policy) => policy !== "random"),
-        configurationStatus: isApproved ? "validated" : "not-checked",
-        maxBatchAssignments: isApproved && limits ? Math.min(PLAYTESTS_MAX_BATCH_ASSIGNMENTS, Number(limits.episodeCount)) : 0,
-        runnableAssignments,
-        admissibleSeeds: null,
-        policyProfiles: runnableAssignments.map((assignment) => ({
-            policyId: assignment.policyId,
-            version: assignment.policyVersion,
-            cohort: assignment.cohort,
-            strategy: assignment.strategy
-        })),
-        limits: isApproved ? limits : null,
-        issueReporting: isApproved ? approval.issueReporting : "disabled",
-        configuredIssueReporting: "disabled",
-        humanStudyAllowed: isApproved ? approval.humanStudyAllowed : false,
-        revokedAt: approval?.revokedAt ?? null,
+        modeReadiness: syntheticModeReadiness(),
         runPreflight: "required-at-start"
     };
 }
@@ -2561,11 +1605,27 @@ async function didRespondSyntheticCapabilitiesOperation(request: IncomingMessage
     return true;
 }
 
-function completeSyntheticRunIfReady(run: SyntheticRun): void {
-    if (run.status !== "running" || run.assignments.some((assignment) => assignment.seed === "hold" || assignment.seed.startsWith("hold-"))) return;
+function completeSyntheticRunIfReady(batchId: string, run: SyntheticRun): void {
+    if (run.status !== "running" || !playtestingState.isSyntheticVisualRunCompleting) return;
     run.status = "completed";
-    for (const entry of run.episodes) {
-        syntheticRunEpisodes.set(entry.episodeId, entry.record);
+    for (const assignmentId of run.assignmentIds) {
+        const record = visualEpisodeRecord({
+            workspaceId: WORKSPACE_ID,
+            batchId,
+            assignmentId,
+            overrides: {
+                status: "completed",
+                termination: episode.termination,
+                completionCounts: counts,
+                replayStatus: episode.replayStatus,
+                trace: episode.trace,
+                frames: episode.frames,
+                stepCount: episode.stepCount,
+                completeness: "complete",
+                missingReasons: []
+            }
+        });
+        syntheticRunEpisodes.set(record.episodeId, record);
     }
 }
 
@@ -2573,35 +1633,33 @@ function syntheticRunResult(batchId: string, run: SyntheticRun): Record<string, 
     if (run.status === "running") return null;
     const isCompleted = run.status === "completed";
     const isCancelled = run.status === "cancelled";
-    const outcomes = run.assignments.map((assignment, index) => ({
-        assignmentId: assignment.assignmentId,
-        episodeId: isCompleted ? run.episodes[index]!.episodeId : null,
+    const assignmentCount = run.assignmentIds.length;
+    const outcomes = syntheticSessionReferences(batchId, run.assignmentIds).map(({ assignmentId, episodeId }) => ({
+        assignmentId,
+        episodeId: isCompleted ? episodeId : null,
         state: isCompleted ? "completed" : "cancelled",
         started: isCompleted,
         eligible: isCompleted,
         gameOutcome: isCompleted ? "unknown" : null
     }));
     const runCounts = {
-        assigned: run.assignmentCount,
-        started: isCompleted ? run.assignmentCount : 0,
-        completed: isCompleted ? run.assignmentCount : 0,
+        assigned: assignmentCount,
+        started: isCompleted ? assignmentCount : 0,
+        completed: isCompleted ? assignmentCount : 0,
         crashed: 0,
         infrastructureFailed: 0,
-        cancelled: isCancelled ? run.assignmentCount : 0,
+        cancelled: isCancelled ? assignmentCount : 0,
         budgetTruncated: 0,
         reviewed: 0,
-        eligible: isCompleted ? run.assignmentCount : 0
+        eligible: isCompleted ? assignmentCount : 0
     };
     return {
         batchId,
-        assignmentCount: run.assignmentCount,
-        manifestHash: run.manifestHash,
+        assignmentCount,
         concurrency: 1,
         outcomes,
         counts: runCounts,
-        reviewSelection: isCompleted ? run.reviewSelection : { status: "unavailable", reason: "batch-incomplete" },
-        cancellation: isCancelled ? "cancelled" : null,
-        selectedReviewEpisodeIds: isCompleted ? run.reviewSelection.selected.map((selected) => selected.episodeId) : []
+        cancellation: isCancelled ? "cancelled" : null
     };
 }
 
@@ -2633,7 +1691,7 @@ async function didRespondSyntheticRunWaitOperation(request: IncomingMessage, res
         return true;
     }
 
-    completeSyntheticRunIfReady(run);
+    completeSyntheticRunIfReady(batchId, run);
     sendOperationSuccess(response, waitOperation, {
         batchId,
         status: run.status,
@@ -2689,7 +1747,7 @@ async function didRespondSyntheticRunLookupOperation(request: IncomingMessage, r
     }
 
     const run = syntheticRuns.get(intent.batchId);
-    if (run) completeSyntheticRunIfReady(run);
+    if (run) completeSyntheticRunIfReady(intent.batchId, run);
     sendOperationSuccess(response, lookupOperation, {
         requestId,
         state: run ? "accepted" : "pending",
@@ -2721,7 +1779,7 @@ async function didRespondSyntheticActiveRunsOperation(request: IncomingMessage, 
 
     // Like the Runtime, a batch progresses regardless of which read observes
     // it; the active list then omits it once it is terminal.
-    for (const run of syntheticRuns.values()) completeSyntheticRunIfReady(run);
+    for (const [batchId, run] of syntheticRuns) completeSyntheticRunIfReady(batchId, run);
     if (playtestingState.isSyntheticRunsReadFails) {
         // A deliberately unreadable read: the Console must show an explicit
         // unavailable state rather than freezing the last good frame.
@@ -2733,9 +1791,9 @@ async function didRespondSyntheticActiveRunsOperation(request: IncomingMessage, 
         .filter(([, run]) => run.workspaceId === WORKSPACE_ID && run.status === "running")
         .map(([batchId, run]) => ({
             batchId,
-            assignmentCount: run.assignmentCount,
+            assignmentCount: run.assignmentIds.length,
             createdAt: run.createdAt,
-            sessions: syntheticSessionReferences(run.mode, batchId, run.assignments),
+            sessions: syntheticSessionReferences(batchId, run.assignmentIds),
             // The same status record as playtest.wait, so one workspace read
             // renders every live batch.
             status: {
@@ -2833,18 +1891,14 @@ function syntheticEpisodeDetail(episodeId: string) {
         resource: "episode",
         readOnly: true,
         record,
-        latestReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
-        latestDiscoveryReview: null,
-        visualAssignment:
-            episodeId === VISUAL_EPISODE_ID
-                ? {
-                      targetId: "visual-fixture-target",
-                      targetApprovalId: "visual-fixture-approval",
-                      targetRevision: 1,
-                      targetOrigin: "http://127.0.0.1:5173",
-                      areasOfFocus: "Explore the setup menu without starting a race."
-                  }
-                : null
+        latestDiscoveryReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
+        visualAssignment: {
+            targetId: SYNTHETIC_VISUAL_TARGET.targetId,
+            targetApprovalId: SYNTHETIC_VISUAL_TARGET.approvalId,
+            targetRevision: SYNTHETIC_VISUAL_TARGET.revision,
+            targetOrigin: record.executionProvenance.source.targetOrigin,
+            areasOfFocus: episodeId === VISUAL_EPISODE_ID ? "Explore the setup menu without starting a race." : null
+        }
     });
 }
 
@@ -2887,14 +1941,7 @@ function didRespondSyntheticPlaytestingPageOperation(response: ServerResponse, u
             route: "playtesting/listReviews",
             operation: "playtest.listReviews",
             data: syntheticPlaytestingReviews
-        },
-        {
-            route: "playtesting/listComparisons",
-            operation: "playtest.listComparisons",
-            data: () => page("comparisons", [playtestingState.comparison], 1)
-        },
-        { route: "playtesting/listBenchmarks", operation: "playtest.listBenchmarks", data: () => page("benchmarks", [], 0) },
-        { route: "playtesting/listExperiments", operation: "playtest.listExperiments", data: () => page("experiments", [], 0) }
+        }
     ] as const;
     const match = pages.find(({ route }) => url.pathname === operationPath(route));
     if (!match) return false;
@@ -5359,7 +4406,7 @@ route that does not exist.
 */
 async function didHandleSyntheticMutationRoutes(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     if (
-        (await didHandleSyntheticWorkspaceApproval(request, response, url)) ||
+        didRespondSyntheticVisualTargetsRead(request, response, url) ||
         (await didHandleSyntheticAnalysisMutation(request, response, url)) ||
         (await didHandleSyntheticRunOperations(request, response, url)) ||
         didHandleSyntheticReadinessInitialization(request, response, url) ||

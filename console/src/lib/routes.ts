@@ -314,15 +314,6 @@ export function workspacePath(workspaceId: string): string {
 }
 
 /**
-Same-origin Console mutation URL for the corresponding Runtime approval route.
-*/
-export function workspacePlaytestApprovalPath(workspaceId: string, shouldRevoke = false): string {
-    const [owner, repository] = segmentsForWorkspaceId(workspaceId);
-    const base = "/api/workspaces/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repository) + "/playtesting-approval";
-    return shouldRevoke ? base + "/revoke" : base;
-}
-
-/**
 Same-origin Console mutation URL for one workspace's canonical configuration.
 */
 export function workspaceConfigPath(workspaceId: string): string {

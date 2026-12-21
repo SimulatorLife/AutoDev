@@ -10,12 +10,7 @@ import {
     type ControlApiConfig,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
-import {
-    ConfigRepository,
-    type EvaluationRepository,
-    type WorkspacePlaytestApprovalRepository,
-    type WorkspaceVisualPlaytestTargetRepository
-} from "@simulatorlife/autodev-data";
+import { ConfigRepository, type EvaluationRepository, type WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -65,7 +60,6 @@ export interface ControlApiRequestOptions {
   Must be the same Runtime run-control instance exposed by the MCP facade.
   */
     readonly playtestingRunControl?: PlaytestRunControl;
-    readonly workspacePlaytestApprovalRepository?: WorkspacePlaytestApprovalRepository;
     readonly workspaceVisualPlaytestTargetRepository?: WorkspaceVisualPlaytestTargetRepository;
     /**
   In-process seam for authenticated dispatcher tests; requests cannot provide
@@ -318,9 +312,6 @@ function controlApiOperationsCli(
             sessionProvider,
             playtestRunControl: requestOptions.playtestingRunControl ?? getDefaultPlaytestRunControl(),
             capabilityActor: { actor: actor.actor, role: actor.role },
-            ...(requestOptions.workspacePlaytestApprovalRepository !== undefined && {
-                approvalRepository: requestOptions.workspacePlaytestApprovalRepository
-            }),
             ...(requestOptions.workspaceVisualPlaytestTargetRepository !== undefined && {
                 capabilityVisualTargetRepository: requestOptions.workspaceVisualPlaytestTargetRepository
             }),

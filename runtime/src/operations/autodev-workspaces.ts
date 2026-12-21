@@ -1,19 +1,13 @@
 /**
-Workspace catalog, workspace Playtest approval, visual Playtest target, workspace
-command-script, and GitHub Actions operations for the canonical AutoDev CLI.
+Workspace catalog, visual Playtest target, workspace command-script, and GitHub Actions operations for the canonical AutoDev CLI.
 */
 
 import { randomUUID } from "node:crypto";
 
 import {
-    assertWorkspacePlaytestApproval,
     assertWorkspaceVisualPlaytestTargetApproval,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
@@ -27,30 +21,19 @@ import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacePatchResponseSchema,
-    controlApiWorkspacePlaytestApprovalResponseSchema,
     controlApiWorkspacesResponseSchema,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
-    WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
     WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
     workspaceCatalogRemoveInputSchema,
     workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
-    type WorkspacePlaytestApproval,
-    workspacePlaytestApprovalApproveInputSchema,
-    workspacePlaytestApprovalGetInputSchema,
-    workspacePlaytestApprovalRevokeInputSchema,
     type WorkspaceVisualPlaytestTargetApproval,
     workspaceVisualPlaytestTargetApproveInputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
     workspaceVisualPlaytestTargetsListInputSchema
 } from "@simulatorlife/autodev-core";
 import { WorkspaceCatalogConflictError, WorkspaceCatalogUnknownWorkspaceError, WorkspaceCatalogValidationError } from "@simulatorlife/autodev-data";
-import {
-    WorkspacePlaytestApprovalConflictError,
-    WorkspacePlaytestApprovalRepository,
-    WorkspaceVisualPlaytestTargetConflictError,
-    WorkspaceVisualPlaytestTargetRepository
-} from "@simulatorlife/autodev-data/workspaces";
+import { WorkspaceVisualPlaytestTargetConflictError, WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 import { type Cli, z } from "incur";
 
 import {
@@ -115,11 +98,6 @@ const WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES = {
     autodev_control_api_forbidden: 403,
     autodev_workspace_catalog_unavailable: 503,
     autodev_workspace_not_found: 404,
-    autodev_workspace_playtesting_disabled: 409,
-    autodev_workspace_playtesting_conflict: 409,
-    autodev_workspace_playtesting_invalid_approval: 400,
-    autodev_workspace_playtesting_invalid_revocation: 400,
-    autodev_workspace_playtesting_store_unavailable: 503,
     autodev_workspace_visual_target_disabled: 409,
     autodev_workspace_visual_target_revision_conflict: 409,
     autodev_workspace_visual_target_invalid_body: 400,
@@ -161,23 +139,10 @@ function workspacePlaytestingWorkspace(repositoryRoot: string, workspaceId: stri
     return workspace;
 }
 
-function workspacePlaytestApprovalAuditResource(workspaceId: string): string {
-    return `workspace-playtest-approval:${workspaceId}`;
-}
-
 function workspaceVisualPlaytestTargetAuditResource(workspaceId: string, targetId?: string): string {
     return targetId === undefined
         ? `workspace-visual-playtest-targets:${workspaceId}`
         : `workspace-visual-playtest-target:${workspaceId}:${targetId}`;
-}
-
-function workspacePlaytestApprovalResponse(workspaceId: string, isWorkspaceEnabled: boolean, approval: WorkspacePlaytestApproval | null) {
-    return controlApiWorkspacePlaytestApprovalResponseSchema.parse({
-        schema: CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
-        workspaceId,
-        workspaceEnabled: isWorkspaceEnabled,
-        approval
-    });
 }
 
 function workspaceVisualPlaytestTargetsResponse(
@@ -194,19 +159,6 @@ function workspaceVisualPlaytestTargetsResponse(
     });
 }
 
-function throwWorkspacePlaytestApprovalFailure(error: unknown, action: "approve" | "revoke"): never {
-    if (error instanceof WorkspacePlaytestApprovalConflictError) {
-        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_conflict", error.message);
-    }
-    if (error instanceof TypeError || error instanceof RangeError) {
-        throw new AutoDevelopmentDiagnosticsError(
-            action === "approve" ? "autodev_workspace_playtesting_invalid_approval" : "autodev_workspace_playtesting_invalid_revocation",
-            error.message
-        );
-    }
-    throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_store_unavailable", "Workspace approval storage is unavailable.");
-}
-
 function throwWorkspaceVisualPlaytestTargetFailure(error: unknown): never {
     if (error instanceof WorkspaceVisualPlaytestTargetConflictError) {
         throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_revision_conflict", error.message);
@@ -215,18 +167,6 @@ function throwWorkspaceVisualPlaytestTargetFailure(error: unknown): never {
         throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_invalid_body", error.message);
     }
     throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_store_unavailable", "Visual target approval storage is unavailable.");
-}
-
-function workspaceApprovalFailureReason(_status: number, errorCode: string | undefined): string | null {
-    if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-    if (errorCode === "autodev_workspace_catalog_unavailable") return "workspace_catalog_unavailable";
-    if (errorCode === "autodev_workspace_not_found") return "workspace_not_found";
-    if (errorCode === "autodev_workspace_playtesting_disabled") return "workspace_disabled";
-    if (errorCode === "autodev_workspace_playtesting_conflict") return "revision_conflict";
-    if (errorCode === "autodev_workspace_playtesting_invalid_approval") return "invalid_approval";
-    if (errorCode === "autodev_workspace_playtesting_invalid_revocation") return "invalid_revocation";
-    if (errorCode === "autodev_workspace_playtesting_store_unavailable") return "store_unavailable";
-    return errorCode === "VALIDATION_ERROR" ? "invalid_body" : "workspace_playtesting_failed";
 }
 
 function visualTargetFailureReason(_status: number, errorCode: string | undefined): string | null {
@@ -299,23 +239,6 @@ function registerWorkspacePlaytestMutationPolicy<Schema extends z.ZodType>(
             transportFailureReason: spec.transportFailureReason
         },
         httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-    });
-}
-
-function registerWorkspaceApprovalPolicy<Schema extends z.ZodType>(
-    schema: Schema,
-    action: "approve_workspace_playtest" | "revoke_workspace_playtest",
-    maxRequestBodyBytes: number
-): Schema {
-    return registerWorkspacePlaytestMutationPolicy(schema, {
-        action,
-        resource: (input) => {
-            const workspaceId = operationInputString(input, "workspaceId");
-            return workspaceId === undefined ? "workspace-playtest-approval" : workspacePlaytestApprovalAuditResource(workspaceId);
-        },
-        maxRequestBodyBytes,
-        failureReason: workspaceApprovalFailureReason,
-        transportFailureReason: "workspace_playtesting_approval_failed"
     });
 }
 
@@ -525,150 +448,6 @@ export function registerWorkspaceAndGithubOperations(operations: Cli.Cli, contex
                         }
                     });
                     return workspaceCatalogUpdateResponse(scope.workspace, written);
-                })
-        })
-        .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME, {
-            description: "Read the current playtesting approval and enablement state for one configured workspace.",
-            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestApprovalGetInputSchema, {
-                readOnly: true,
-                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-            }),
-            output: controlApiWorkspacePlaytestApprovalResponseSchema,
-            mcp: {
-                title: "Get workspace playtesting approval",
-                annotations: READ_ONLY_MCP_ANNOTATIONS
-            },
-            run: ({ options, error }) =>
-                execute({ error }, () => {
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
-                    try {
-                        return workspacePlaytestApprovalResponse(
-                            options.workspaceId,
-                            workspace.enabled,
-                            new WorkspacePlaytestApprovalRepository().read(options.workspaceId)
-                        );
-                    } catch {
-                        throw new AutoDevelopmentDiagnosticsError(
-                            "autodev_workspace_playtesting_store_unavailable",
-                            "Workspace approval storage is unavailable."
-                        );
-                    }
-                })
-        })
-        .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME, {
-            description: "Create or replace one workspace's Playtesting approval using the current approval revision. Requires an operator.",
-            options: registerWorkspaceApprovalPolicy(workspacePlaytestApprovalApproveInputSchema, "approve_workspace_playtest", 32_768),
-            output: controlApiWorkspacePlaytestApprovalResponseSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Approve workspace Playtesting",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
-            run: ({ options, error }) =>
-                execute({ error }, () => {
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Workspace Playtesting approvals require an operator.");
-                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
-                    if (!workspace.enabled) {
-                        throw new AutoDevelopmentDiagnosticsError(
-                            "autodev_workspace_playtesting_disabled",
-                            "A disabled workspace cannot receive a Playtesting approval."
-                        );
-                    }
-                    let approved: WorkspacePlaytestApproval;
-                    try {
-                        const candidate: WorkspacePlaytestApproval = {
-                            schema: WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
-                            workspaceId: options.workspaceId,
-                            revision: 1,
-                            approvalId: randomUUID(),
-                            checkoutRoot: options.checkoutRoot,
-                            adapterImageDigest: options.adapterImageDigest,
-                            workingDirectory: options.workingDirectory,
-                            adapterCommand: options.adapterCommand,
-                            allowedScenarios: options.allowedScenarios,
-                            allowedPolicies: options.allowedPolicies,
-                            limits: options.limits,
-                            retentionDays: options.retentionDays,
-                            issueReporting: options.issueReporting,
-                            humanStudyAllowed: options.humanStudyAllowed,
-                            approvedAt: new Date().toISOString(),
-                            approvedBy: actor,
-                            revokedAt: null,
-                            revokedBy: null,
-                            revocationReason: null
-                        };
-                        assertWorkspacePlaytestApproval(candidate);
-                        approved = new WorkspacePlaytestApprovalRepository().approve(candidate, options.expectedRevision);
-                    } catch (error_) {
-                        throwWorkspacePlaytestApprovalFailure(error_, "approve");
-                    }
-                    auditMutation({
-                        actor,
-                        actorVerified: true,
-                        role: "operator",
-                        action: "approve_workspace_playtest",
-                        resource: workspacePlaytestApprovalAuditResource(options.workspaceId),
-                        outcome: "ok",
-                        changes: {
-                            approvalId: approved.approvalId,
-                            revision: approved.revision,
-                            checkoutRoot: approved.checkoutRoot,
-                            adapterImageDigest: approved.adapterImageDigest
-                        }
-                    });
-                    return controlApiWorkspacePlaytestApprovalResponseSchema.parse(
-                        workspacePlaytestApprovalResponse(options.workspaceId, workspace.enabled, approved)
-                    );
-                })
-        })
-        .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME, {
-            description: "Revoke the current workspace Playtesting approval with a revision-fenced reason. Requires an operator.",
-            options: registerWorkspaceApprovalPolicy(workspacePlaytestApprovalRevokeInputSchema, "revoke_workspace_playtest", 4096),
-            output: controlApiWorkspacePlaytestApprovalResponseSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Revoke workspace Playtesting",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
-            run: ({ options, error }) =>
-                execute({ error }, () => {
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Workspace Playtesting revocations require an operator.");
-                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
-                    let revoked: WorkspacePlaytestApproval;
-                    try {
-                        revoked = new WorkspacePlaytestApprovalRepository().revoke(
-                            options.workspaceId,
-                            options.approvalId,
-                            options.expectedRevision,
-                            new Date().toISOString(),
-                            actor,
-                            options.reason.trim()
-                        );
-                    } catch (error_) {
-                        throwWorkspacePlaytestApprovalFailure(error_, "revoke");
-                    }
-                    auditMutation({
-                        actor,
-                        actorVerified: true,
-                        role: "operator",
-                        action: "revoke_workspace_playtest",
-                        resource: workspacePlaytestApprovalAuditResource(options.workspaceId),
-                        outcome: "ok",
-                        changes: {
-                            approvalId: revoked.approvalId,
-                            revision: revoked.revision,
-                            revokedAt: revoked.revokedAt,
-                            reason: options.reason.trim()
-                        }
-                    });
-                    return controlApiWorkspacePlaytestApprovalResponseSchema.parse(
-                        workspacePlaytestApprovalResponse(options.workspaceId, workspace.enabled, revoked)
-                    );
                 })
         })
         .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, {

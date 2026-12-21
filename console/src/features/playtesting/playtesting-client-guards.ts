@@ -14,10 +14,8 @@ import {
     isControlApiPlaytestingRunState,
     isRecord,
     type PlaytestBatchCancellationReason,
-    type PlaytestComparison,
     type PlaytestJsonValue,
     PLAYTESTS_BATCH_CANCELLATION_REASONS,
-    PLAYTESTS_COMPARISON_SCHEMA,
     type PlaytestSessionReference,
     REVIEW_EVIDENCE_STATUS_VALUES
 } from "@simulatorlife/autodev-core";
@@ -121,34 +119,6 @@ export function isPlaytestingRunStarted(value: unknown): value is ControlApiPlay
     return isSessionReferenceList(value.sessions, value.assignmentCount, value.assignmentIds as string[]);
 }
 
-/**
-The decision operation returns the comparison itself. The new revision must
-belong to the requested workspace and comparison, and record the exact
-owner disposition before the client presents a successful mutation.
-*/
-export function isPlaytestingComparisonDecision(
-    value: unknown,
-    expected: {
-        readonly workspaceId: string;
-        readonly comparisonId: string;
-        readonly expectedVersion: number;
-        readonly disposition: "hold" | "promote";
-    }
-): value is PlaytestComparison {
-    return (
-        isRecord(value) &&
-        value.schema === PLAYTESTS_COMPARISON_SCHEMA &&
-        isRecord(value.provenance) &&
-        value.provenance.workspaceId === expected.workspaceId &&
-        value.comparisonId === expected.comparisonId &&
-        value.version === expected.expectedVersion + 1 &&
-        value.ownerDisposition === expected.disposition &&
-        isNonEmptyString(value.ownerDecisionBy) &&
-        isNonEmptyString(value.ownerDecisionReason) &&
-        isNonEmptyString(value.ownerDecisionAt)
-    );
-}
-
 const MAX_JSON_VALUE_DEPTH = 64;
 const ANALYST_RUN_STATUSES = ["running", "completed", "partial", "failed"] as const;
 
@@ -238,8 +208,7 @@ function isPlaytestingAnalystRun(value: unknown): value is ControlApiPlaytesting
         !isRecord(value) ||
         !isNonEmptyString(value.analysisId) ||
         !isNonEmptyString(value.workspaceId) ||
-        (value.analysisKind !== undefined && !["confirmatory", "discovery"].includes(String(value.analysisKind))) ||
-        (value.requireFindings !== undefined && typeof value.requireFindings !== "boolean") ||
+        value.analysisKind !== "discovery" ||
         typeof value.status !== "string" ||
         !(ANALYST_RUN_STATUSES as readonly string[]).includes(value.status) ||
         !isNonEmptyString(value.createdAt) ||
@@ -254,7 +223,6 @@ function isPlaytestingAnalystRun(value: unknown): value is ControlApiPlaytesting
         !value.budget.every(isAnalysisBudgetEntry) ||
         !Array.isArray(value.reviews) ||
         !value.reviews.every(isAnalystReviewSummary) ||
-        (value.synthesisId !== null && !isNonEmptyString(value.synthesisId)) ||
         (value.error !== null && typeof value.error !== "string")
     ) {
         return false;
@@ -315,8 +283,6 @@ export function isPlaytestingAnalysesResponse(value: unknown, workspaceId: strin
         value.schema === CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID &&
         value.workspaceId === workspaceId &&
         Array.isArray(value.runs) &&
-        value.runs.every((run) => isPlaytestingAnalystRun(run) && run.workspaceId === workspaceId) &&
-        Array.isArray(value.syntheses) &&
-        value.syntheses.every(isRecord)
+        value.runs.every((run) => isPlaytestingAnalystRun(run) && run.workspaceId === workspaceId)
     );
 }

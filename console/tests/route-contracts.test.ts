@@ -12,7 +12,6 @@ import {
     singleQueryValue,
     workspaceConfigPath,
     workspacePath,
-    workspacePlaytestApprovalPath,
     workspaceVisualPlaytestTargetRevocationPath
 } from "../src/lib/routes.ts";
 
@@ -36,8 +35,6 @@ test("workspace URLs use canonical owner/repository segments and same-origin API
     assert.ok(isWorkspaceId(workspaceId));
     assert.equal(workspacePath(workspaceId), "/workspaces/Acme/Fixture");
     assert.equal(workspaceConfigPath(workspaceId), "/api/workspaces/Acme/Fixture");
-    assert.equal(workspacePlaytestApprovalPath(workspaceId), "/api/workspaces/Acme/Fixture/playtesting-approval");
-    assert.equal(workspacePlaytestApprovalPath(workspaceId, true), "/api/workspaces/Acme/Fixture/playtesting-approval/revoke");
     assert.equal(
         workspaceVisualPlaytestTargetRevocationPath(workspaceId, "target id"),
         "/api/workspaces/Acme/Fixture/playtesting-visual-targets/target%20id/revoke"

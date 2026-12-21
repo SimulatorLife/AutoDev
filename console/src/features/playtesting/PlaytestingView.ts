@@ -2,8 +2,6 @@ import type {
     ControlApiPlaytestingHumanValidationResponse,
     ControlApiPlaytestingReview,
     PlaytestBatch,
-    PlaytestComparison,
-    PlaytestCoverageCellStatus,
     PlaytestEpisode,
     PlaytestFinding,
     WorkspaceEntry
@@ -22,21 +20,19 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { EmptyState } from "../../components/status/EmptyState.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { isWorkspaceId, workspacePath } from "../../lib/routes.ts";
-import { PlaytestComparisonDecisionForm } from "./PlaytestComparisonDecisionForm.ts";
-import { episodeScenarioLabel, executionStatusBadge, gameOutcomeBadge, sessionMetaLine } from "./playtesting-episode-presentation.ts";
+import { executionStatusBadge, gameOutcomeBadge, sessionMetaLine } from "./playtesting-episode-presentation.ts";
 import {
     batchStateLabel,
     evidenceStatusLabel,
     findingSeverityLabel,
     findingStatusLabel,
-    missingReasonLabel,
     reviewClaimStatusLabel,
     reviewHeadlineText,
     reviewSummaryLine
@@ -79,7 +75,7 @@ const VIEW_TABS = [
     {
         id: "overview",
         label: "Overview",
-        summary: "What the last runs did, what the analyst concluded about them, and how well the run measured the game."
+        summary: "What the last runs did, and what the analyst concluded about them."
     },
     {
         id: "sessions",
@@ -90,11 +86,6 @@ const VIEW_TABS = [
         id: "findings",
         label: "Findings",
         summary: "What the analyst suspected in each session, and the findings that were checked against the evidence."
-    },
-    {
-        id: "compare",
-        label: "Compare",
-        summary: "Sessions of the same run compared with each other, and the decision you make about them."
     }
 ] as const;
 
@@ -127,6 +118,10 @@ export interface PlaytestingOverviewData {
   */
     readonly latestReviews: readonly ControlApiPlaytestingReview[];
     readonly latestEpisodes: readonly PlaytestEpisode[];
+    /**
+  Results of the newest approved human study; null when none is registered.
+  */
+    readonly humanValidation: PlaytestingHumanValidation | null;
 }
 
 export type PlaytestingHumanValidation =
@@ -180,21 +175,12 @@ export type PlaytestingListData =
       finding is not on the page the list happens to be showing.
       */
           readonly selectedFinding?: PlaytestFinding | null | undefined;
-      }
-    | {
-          readonly resource: "comparisons";
-          readonly rows: readonly PlaytestComparison[];
-          readonly total: number;
-          readonly nextCursor: string | null;
-          readonly ownerActionsAvailable?: boolean | undefined;
-          readonly humanValidation?: PlaytestingHumanValidation | undefined;
       };
 
 export interface PlaytestingViewProperties {
     readonly scope: PlaytestingScope;
     readonly workspaces: readonly WorkspaceEntry[];
     readonly overview?: PlaytestingOverviewData | undefined;
-    readonly currentBuildSha?: string | null | undefined;
     readonly list?: PlaytestingListData | undefined;
     readonly runDashboard?: React.ReactNode | undefined;
     readonly workspacePicker?: React.ReactNode | undefined;
@@ -237,12 +223,10 @@ function filterFields(scope: PlaytestingScope): {
     const children: React.ReactNode[] = [];
     const editable: PlaytestingFilterKey[] = [];
     if (scope.view === "sessions") {
-        editable.push("buildSha", "scenario", "policy", "cohort", "status", "gameOutcome");
+        editable.push("buildSha", "policy", "status", "gameOutcome");
         children.push(
             textFilter("Build SHA", "buildSha", scope.filters.buildSha),
-            textFilter("Scenario", "scenario", scope.filters.scenario),
             textFilter("Policy", "policy", scope.filters.policy),
-            textFilter("Cohort", "cohort", scope.filters.cohort),
             selectFilter("Execution status", "status", scope.filters.status, [
                 "assigned",
                 "started",
@@ -267,20 +251,6 @@ function filterFields(scope: PlaytestingScope): {
                 "insufficient-evidence"
             ]),
             selectFilter("Evidence", "evidenceStatus", scope.filters.evidenceStatus, ["verified", "corroborated", "hypothesis", "not observed"])
-        );
-    } else if (scope.view === "compare") {
-        editable.push("benchmarkId", "experimentId", "decision");
-        children.push(
-            textFilter("Benchmark", "benchmarkId", scope.filters.benchmarkId),
-            textFilter("Experiment", "experimentId", scope.filters.experimentId),
-            selectFilter("Decision", "decision", scope.filters.decision, [
-                "eligible-for-owner-promotion",
-                "hold-regression",
-                "hold-inconclusive",
-                "hold-not-comparable",
-                "owner-decided",
-                "denied"
-            ])
         );
     }
     children.push(
@@ -338,42 +308,7 @@ function PageSummary({
 }
 
 /**
-The badge for one measurement-coverage cell.
-
-Each coverage state has its own word: "Not assigned" is not "Partial", and
-neither is "Unsupported". Collapsing them into one badge would claim the
-operator had measured something they had not.
-*/
-function coverageCellBadge(status: PlaytestCoverageCellStatus): {
-    readonly status: StatusBadgeVariant;
-    readonly label: string;
-} {
-    switch (status) {
-        case "covered": {
-            return { status: "valid", label: "Covered" };
-        }
-        case "not-assigned": {
-            return { status: NOT_OBSERVED_STATUS, label: "Not assigned" };
-        }
-        case "unsupported":
-        case "unsupported-modality": {
-            return { status: "unavailable", label: "Unsupported" };
-        }
-        case "partial": {
-            return { status: "unavailable", label: "Partial" };
-        }
-        default: {
-            return { status: "unavailable", label: "Insufficient" };
-        }
-    }
-}
-
-/**
-The panel for the most recent run.
-
-It says what the run was, whether it finished, and which build it ran
-against — including when that build is not the one currently available to
-run, which is the fact an operator comparing results needs most.
+The panel for the most recent run: what it was and whether it finished.
 */
 function latestRunStatus(latest: PlaytestBatch): React.JSX.Element {
     return React.createElement(
@@ -386,38 +321,26 @@ function latestRunStatus(latest: PlaytestBatch): React.JSX.Element {
         React.createElement(
             "span",
             { className: "text-sm" },
-            `${String(latest.counts.completed)} of ${String(latest.counts.assigned)} ${latest.executionMode === "autonomous-visual" ? "sessions" : "assignments"} completed`
+            `${String(latest.counts.completed)} of ${String(latest.counts.assigned)} sessions completed`
         )
     );
 }
 
-function latestRunInformation(latest: PlaytestBatch | undefined, latestSourceLabel: string | null, currentBuildSha: string | null): React.ReactNode {
+function latestRunInformation(latest: PlaytestBatch | undefined, latestSourceLabel: string | null): React.ReactNode {
     if (!latest) {
-        return React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS },
-            "No playtest runs are recorded yet. Start with the recommended bounded assignment above."
-        );
+        return React.createElement("p", { className: MUTED_BODY_CLASS }, "No playtest runs are recorded yet. Start a playtest above.");
     }
 
     const sourceLabel = latestSourceLabel ?? "";
-    const isEarlierBuild = currentBuildSha !== null && latest.executionMode === "adapter-accelerated" && latest.buildSha !== currentBuildSha;
     return React.createElement(
         React.Fragment,
         null,
         latestRunStatus(latest),
         React.createElement("p", { className: MUTED_META_CLASS }, sourceLabel),
-        isEarlierBuild
-            ? React.createElement(
-                  "p",
-                  { className: MUTED_META_CLASS },
-                  "This result is from an earlier commit than the build currently available to run. Its evidence remains tied to the SHA shown here."
-              )
-            : null,
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
-            "Execution records describe whether assignments ran; game outcomes are shown separately on each session."
+            "Execution records describe whether sessions ran; game outcomes are shown separately on each session."
         )
     );
 }
@@ -451,11 +374,7 @@ function latestBatchSessionsLink(latest: PlaytestBatch, scope: PlaytestingScope)
     );
 }
 
-function latestResultHeadingAndInformation(
-    latest: PlaytestBatch | undefined,
-    latestSourceLabel: string | null,
-    currentBuildSha: string | null
-): React.JSX.Element {
+function latestResultHeadingAndInformation(latest: PlaytestBatch | undefined, latestSourceLabel: string | null): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "min-w-0" },
@@ -467,16 +386,11 @@ function latestResultHeadingAndInformation(
             },
             "Latest result"
         ),
-        latestRunInformation(latest, latestSourceLabel, currentBuildSha)
+        latestRunInformation(latest, latestSourceLabel)
     );
 }
 
-function latestResultSection(
-    latest: PlaytestBatch | undefined,
-    latestSourceLabel: string | null,
-    currentBuildSha: string | null,
-    scope: PlaytestingScope
-): React.JSX.Element {
+function latestResultSection(latest: PlaytestBatch | undefined, latestSourceLabel: string | null, scope: PlaytestingScope): React.JSX.Element {
     return React.createElement(
         "section",
         {
@@ -487,7 +401,7 @@ function latestResultSection(
         React.createElement(
             "div",
             { className: "flex flex-wrap items-start justify-between gap-3" },
-            latestResultHeadingAndInformation(latest, latestSourceLabel, currentBuildSha),
+            latestResultHeadingAndInformation(latest, latestSourceLabel),
             latestResultBrowseLink(scope)
         ),
         latest ? latestBatchSessionsLink(latest, scope) : null
@@ -504,7 +418,7 @@ function recentEpisodeStatusLine(episode: PlaytestEpisode): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "flex flex-wrap items-center gap-2" },
-        React.createElement("span", { className: "font-medium" }, episodeScenarioLabel(episode)),
+        React.createElement("span", { className: "font-medium" }, "Visual exploration"),
         executionStatusBadge(episode.status, episode.termination.reason),
         gameOutcomeBadge(episode.outcome)
     );
@@ -704,86 +618,13 @@ function latestConclusions(reviews: readonly ControlApiPlaytestingReview[], revi
     );
 }
 
-type PlaytestCoverageManifest = NonNullable<PlaytestBatch["coverageManifest"]>;
-type PlaytestCoverageCell = PlaytestCoverageManifest["cells"][number];
-
-function coverageCellDescription(cell: PlaytestCoverageCell): string {
-    const independentUnits =
-        cell.observedIndependentUnits === null
-            ? "independent-unit count not observed"
-            : `${String(cell.observedIndependentUnits)}/${String(cell.requiredIndependentUnits)} independent ${cell.analysisUnit}`;
-    return `${cell.scenarioFamily} · ${cell.cohort} · ${cell.policy} · ${cell.modality} · ${String(cell.observedOpportunities)}/${String(cell.requiredOpportunities)} opportunities · ${independentUnits}`;
-}
-
-function coverageCellTitle(cell: PlaytestCoverageCell): string | undefined {
-    return cell.missingReasons.length > 0 ? cell.missingReasons.map(missingReasonLabel).join(", ") : undefined;
-}
-
-function coverageCellDetails(cell: PlaytestCoverageCell): React.JSX.Element {
-    return React.createElement(
-        "div",
-        { className: "min-w-0 flex-1" },
-        React.createElement("p", { className: "font-medium" }, `${cell.coverageMetricId} · ${cell.phaseId ?? "whole episode"}`),
-        React.createElement("p", { className: MUTED_META_CLASS }, coverageCellDescription(cell)),
-        cell.unsupportedReason === null ? null : React.createElement("p", { className: MUTED_META_CLASS }, `Unsupported: ${cell.unsupportedReason}`)
-    );
-}
-
-function coverageCellCard(cell: PlaytestCoverageCell): React.JSX.Element {
-    const badge = coverageCellBadge(cell.status);
-    return React.createElement(
-        "div",
-        {
-            key: `${cell.coverageMetricId}:${cell.phaseId ?? "whole-episode"}:${cell.scenarioFamily}:${cell.cohort}:${cell.policy}:${cell.modality}`,
-            className: "flex flex-wrap items-start justify-between gap-3 rounded-md border border-border p-3",
-            "data-coverage-cell": cell.coverageMetricId
-        },
-        coverageCellDetails(cell),
-        React.createElement(StatusBadge, {
-            status: badge.status,
-            label: badge.label,
-            title: coverageCellTitle(cell)
-        })
-    );
-}
-
-function coverageSummary(coverage: PlaytestCoverageManifest): React.JSX.Element {
-    const coveredCellCount = coverage.cells.filter((cell) => cell.status === "covered").length;
-    return React.createElement(
-        "summary",
-        { className: "cursor-pointer text-sm font-semibold" },
-        "Measurement coverage",
-        React.createElement(
-            "span",
-            { className: `ml-2 ${MUTED_META_CLASS}` },
-            `${String(coverage.observedEpisodes)} of ${String(coverage.assignedEpisodes)} assignments recorded · ${String(coveredCellCount)} metric cells meet their declared thresholds`
-        )
-    );
-}
-
-function coverageDetailsPanel(coverage: PlaytestCoverageManifest): React.JSX.Element {
-    return React.createElement(
-        "details",
-        {
-            className: `${LIST_PANEL_CLASS} group`,
-            "data-coverage-manifest": coverage.contentHash
-        },
-        coverageSummary(coverage),
-        React.createElement("div", { className: "mt-4 flex flex-col gap-3" }, ...coverage.cells.map(coverageCellCard))
-    );
-}
-
-function overview(data: PlaytestingOverviewData, scope: PlaytestingScope, currentBuildSha: string | null): React.JSX.Element {
+function overview(data: PlaytestingOverviewData, scope: PlaytestingScope): React.JSX.Element {
     const latest = data.batches[0];
     const latestSourceLabel =
         latest === undefined
             ? null
-            : latest.executionMode === "autonomous-visual"
-              ? `Autonomous visual · ${latest.assignmentInventory.manifest.targetOrigin} · Commit not applicable · ${latest.measurementVersion} · ${latest.batchId}`
-              : `Build ${latest.buildSha.slice(0, 12)} · ${latest.measurementVersion} · ${latest.batchId}`;
+            : `Autonomous visual · ${latest.assignmentInventory.manifest.targetOrigin} · Commit not applicable · ${latest.measurementVersion} · ${latest.batchId}`;
     const recentEpisodes = data.latestEpisodes.slice(0, 4);
-    const coverage = latest?.coverageManifest ?? null;
-    const coverageDetails = coverage === null ? null : coverageDetailsPanel(coverage);
 
     const summaryMetrics = React.createElement(
         StatGrid,
@@ -817,11 +658,11 @@ function overview(data: PlaytestingOverviewData, scope: PlaytestingScope, curren
         // The order is the order the questions are asked in. What happened comes
         // first, because a conclusion read before the run it came from is a
         // conclusion about nothing; then the sessions it covers; then what the
-        // analyst made of them; then how well the run measured the game at all.
-        latestResultSection(latest, latestSourceLabel, currentBuildSha, scope),
+        // analyst made of them; then what consenting human players reported.
+        latestResultSection(latest, latestSourceLabel, scope),
         recentSessionsSection(recentEpisodes, data.episodeCount, data.batchCount, scope),
         latestConclusions(data.latestReviews, data.reviewCount, scope),
-        coverageDetails
+        data.humanValidation === null ? null : humanValidationPanel(data.humanValidation)
     );
 }
 
@@ -1526,19 +1367,15 @@ function humanValidationSummaryContent(state: Extract<PlaytestingHumanValidation
     return content;
 }
 
-function humanValidationContent(state: PlaytestingHumanValidation | undefined): React.ReactNode[] {
-    if (!state || state.kind === "not-collected") {
+function humanValidationContent(state: PlaytestingHumanValidation): React.ReactNode[] {
+    if (state.kind === "not-collected") {
         return [
             React.createElement(StatusBadge, {
                 key: "status",
                 status: NOT_OBSERVED_STATUS,
                 label: "Not collected"
             }),
-            React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS, key: "reason" },
-                state?.reason ?? "No approved human study is linked to this comparison; model and human outcomes are not inferred from each other."
-            )
+            React.createElement("p", { className: MUTED_BODY_CLASS, key: "reason" }, state.reason)
         ];
     }
     if (state.kind === "unavailable") {
@@ -1555,13 +1392,13 @@ function humanValidationContent(state: PlaytestingHumanValidation | undefined): 
     return humanValidationSummaryContent(state);
 }
 
-function humanValidationPanel(state: PlaytestingHumanValidation | undefined): React.JSX.Element {
+function humanValidationPanel(state: PlaytestingHumanValidation): React.JSX.Element {
     return React.createElement(
         "section",
         {
             className: LIST_PANEL_CLASS,
             "aria-labelledby": "playtesting-human-validation-heading",
-            "data-human-validation": state?.kind ?? "not-collected"
+            "data-human-validation": state.kind
         },
         sectionHeading("playtesting-human-validation-heading", "Human validation"),
         React.createElement(
@@ -1573,134 +1410,6 @@ function humanValidationPanel(state: PlaytestingHumanValidation | undefined): Re
     );
 }
 
-function comparisonsTable(
-    rows: readonly PlaytestComparison[],
-    total: number,
-    scope: PlaytestingScope,
-    nextCursor: string | null,
-    humanValidation: PlaytestingHumanValidation | undefined,
-    areOwnerActionsAvailable: boolean
-): React.JSX.Element {
-    const columns: readonly ColumnDef<DataTableFeatures, PlaytestComparison>[] = [
-        {
-            id: "comparison",
-            header: "Comparison",
-            cell: ({ row: { original: row } }) => row.comparisonId,
-            meta: {
-                weight: 180,
-                align: "tokens"
-            }
-        },
-        {
-            id: "benchmark",
-            header: "Benchmark",
-            cell: ({ row: { original: row } }) => row.benchmarkId,
-            meta: {
-                weight: 160,
-                align: "tokens"
-            }
-        },
-        {
-            id: "decision",
-            header: "Decision",
-            cell: ({ row: { original: row } }) => row.decision,
-            meta: {
-                weight: 220,
-                align: "prose"
-            }
-        },
-        {
-            id: "owner-disposition",
-            header: "Owner decision",
-            cell: ({ row: { original: row } }) =>
-                scope.workspaceId === null
-                    ? React.createElement(StatusBadge, {
-                          status: NOT_OBSERVED_STATUS,
-                          label: "No owner decision recorded"
-                      })
-                    : React.createElement(PlaytestComparisonDecisionForm, {
-                          workspaceId: scope.workspaceId,
-                          comparison: row,
-                          enabled: areOwnerActionsAvailable
-                      }),
-            meta: {
-                weight: 240,
-                align: "prose"
-            }
-        },
-        {
-            id: "metrics",
-            header: "Per-metric conclusions",
-            cell: ({ row: { original: row } }) =>
-                row.metrics.length === 0
-                    ? React.createElement(StatusBadge, {
-                          status: NOT_OBSERVED_STATUS,
-                          label: NOT_OBSERVED_LABEL
-                      })
-                    : React.createElement(
-                          "ul",
-                          { className: "list-disc pl-5" },
-                          ...row.metrics
-                              .slice(0, 4)
-                              .map((metric) =>
-                                  React.createElement(
-                                      "li",
-                                      { key: `${metric.metricId}:${metric.metricVersion}` },
-                                      `${metric.metricId}: ${metric.classification}`
-                                  )
-                              )
-                      ),
-            meta: {
-                weight: 300,
-                align: "prose"
-            }
-        },
-        {
-            id: "human",
-            header: "Human preference",
-            cell: ({ row: { original: row } }) =>
-                row.humanPreference.answer === "not-collected"
-                    ? React.createElement(StatusBadge, {
-                          status: NOT_OBSERVED_STATUS,
-                          label: "Not collected"
-                      })
-                    : row.humanPreference.answer,
-            meta: {
-                weight: 150
-            }
-        }
-    ];
-    return React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(
-            "section",
-            {
-                className: LIST_PANEL_CLASS,
-                "aria-labelledby": "playtesting-comparisons-heading"
-            },
-            sectionHeading("playtesting-comparisons-heading", "Comparisons"),
-            React.createElement<DataTableProperties<PlaytestComparison>>(DataTable, {
-                data: rows,
-                columns,
-                keyExtractor: (row) => `${row.comparisonId}:${row.version}`,
-                emptyMessage:
-                    total === 0
-                        ? "No comparisons are recorded for these filters."
-                        : "No comparisons appear on this page; check the active cursor and filters."
-            }),
-            React.createElement(PageSummary, {
-                total,
-                visible: rows.length,
-                noun: "comparisons",
-                nextCursor,
-                scope
-            })
-        ),
-        humanValidationPanel(humanValidation)
-    );
-}
-
 function activeList(data: PlaytestingListData, scope: PlaytestingScope, sessionsWorkspace: React.ReactNode): React.JSX.Element {
     if (data.resource === "episodes") {
         return sessionsWorkspace
@@ -1709,10 +1418,7 @@ function activeList(data: PlaytestingListData, scope: PlaytestingScope, sessions
                   message: "The session workspace could not be loaded."
               });
     }
-    if (data.resource === "findings") {
-        return findingsTable(data.rows, data.total, scope, data.nextCursor, data.reviews ?? [], data.reviewTotal ?? 0, data.selectedFinding ?? null);
-    }
-    return comparisonsTable(data.rows, data.total, scope, data.nextCursor, data.humanValidation, data.ownerActionsAvailable ?? false);
+    return findingsTable(data.rows, data.total, scope, data.nextCursor, data.reviews ?? [], data.reviewTotal ?? 0, data.selectedFinding ?? null);
 }
 
 /**
@@ -1774,11 +1480,10 @@ function viewContent(
     scope: PlaytestingScope,
     overviewData: PlaytestingOverviewData | undefined,
     list: PlaytestingListData | undefined,
-    sessionsWorkspace: React.ReactNode,
-    currentBuildSha: string | null
+    sessionsWorkspace: React.ReactNode
 ): React.ReactNode {
     if (overviewData && scope.view === "overview") {
-        return overview(overviewData, scope, currentBuildSha);
+        return overview(overviewData, scope);
     }
     if (list) return activeList(list, scope, sessionsWorkspace);
     return React.createElement(EmptyState, {
@@ -1841,7 +1546,6 @@ export function PlaytestingView({
     scope,
     workspaces,
     overview: overviewData,
-    currentBuildSha = null,
     list,
     runDashboard,
     workspacePicker,
@@ -1877,6 +1581,6 @@ export function PlaytestingView({
         ),
         workspaceControls(scope, fields),
         invalidQueryNotice(scope),
-        viewContent(scope, overviewData, list, sessionsWorkspace, currentBuildSha)
+        viewContent(scope, overviewData, list, sessionsWorkspace)
     );
 }

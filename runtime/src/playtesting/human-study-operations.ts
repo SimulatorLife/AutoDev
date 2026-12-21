@@ -24,7 +24,6 @@ import {
     jsonDocumentInput,
     parseHumanStudyExportRows,
     type PlaytestEpisode,
-    type PlaytestExperiment,
     PLAYTESTS_HUMAN_INSTRUMENTS,
     PLAYTESTS_HUMAN_STUDY_SCHEMA,
     SHA256_PATTERN
@@ -40,7 +39,6 @@ import {
     RestrictedHumanStudyNotRegisteredError,
     RestrictedHumanStudyStorageError
 } from "@simulatorlife/autodev-data/playtesting";
-import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 import { EXPECTED_LOCK_TAG, RuntimePlaytestStatAnalysis } from "@simulatorlife/autodev-runtime/playtesting/statistics";
 import { type Cli, z } from "incur";
 
@@ -101,7 +99,6 @@ const studyRegistrationSchema = z
         studyId: z.string().min(1).max(128).regex(ENTITY_ID_PATTERN),
         version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
         workspaceId: z.string().regex(WORKSPACE_ID_PATTERN),
-        benchmarkId: z.string().min(1).max(128).regex(ENTITY_ID_PATTERN),
         allowedBuilds: z.array(versionedBuildSchema).min(1).max(16),
         preferencePlan: humanPreferencePlanSchema.optional(),
         pxiItemConstructMappingHash: z.string().regex(SHA256_PATTERN).nullable(),
@@ -239,10 +236,7 @@ const quarantineResolutionOutputSchema = z.strictObject({
     resolved: z.literal(true)
 });
 
-export type PlaytestingHumanStudyRepository = Pick<
-    PlaytestRepository,
-    "getLatestHumanStudy" | "getLatestBenchmark" | "listExperiments" | "getEpisodesByIds" | "insertHumanStudy"
->;
+export type PlaytestingHumanStudyRepository = Pick<PlaytestRepository, "getLatestHumanStudy" | "getEpisodesByIds" | "insertHumanStudy">;
 
 export interface PlaytestingHumanStudyOperationOptions {
     readonly sessionProvider: {
@@ -251,7 +245,6 @@ export interface PlaytestingHumanStudyOperationOptions {
     readonly repository?: PlaytestingHumanStudyRepository;
     readonly responses?: RestrictedHumanResponseRepository;
     readonly preferenceStatistics?: Pick<RuntimePlaytestStatAnalysis, "exactBinomialProportionInterval">;
-    readonly workspaceApprovals?: WorkspacePlaytestApprovalRepository;
     readonly readWorkspaceCatalog?: () => ReturnType<ConfigRepository["readWorkspaceCatalog"]>;
     readonly repositoryRoot?: string;
 }
@@ -262,7 +255,6 @@ type HumanStudyAuditInput = {
     readonly study?: {
         readonly workspaceId?: string;
         readonly studyId?: string;
-        readonly benchmarkId?: string;
         readonly instrument?: string;
         readonly version?: number;
     };
@@ -279,10 +271,7 @@ const HUMAN_STUDY_HTTP_ERROR_STATUSES: Readonly<Record<string, number>> = {
     autodev_control_playtesting_workspace_catalog_unavailable: 503,
     autodev_control_playtesting_workspace_not_found: 404,
     autodev_control_playtesting_workspace_disabled: 403,
-    autodev_control_playtesting_human_study_not_approved: 403,
-    autodev_control_playtesting_human_study_approval_unavailable: 503,
     autodev_control_playtesting_human_study_not_found: 404,
-    autodev_control_playtesting_human_benchmark_missing: 400,
     autodev_control_playtesting_invalid_study_builds: 400,
     autodev_control_playtesting_human_study_immutable: 409,
     autodev_control_playtesting_preference_plan_missing: 409,
@@ -312,10 +301,6 @@ function repositoryFor(options: PlaytestingHumanStudyOperationOptions): Playtest
 
 function responsesFor(options: PlaytestingHumanStudyOperationOptions): RestrictedHumanResponseRepository {
     return options.responses ?? getDefaultRestrictedHumanResponseRepository();
-}
-
-function approvalsFor(options: PlaytestingHumanStudyOperationOptions): WorkspacePlaytestApprovalRepository {
-    return options.workspaceApprovals ?? new WorkspacePlaytestApprovalRepository();
 }
 
 function catalogFor(options: PlaytestingHumanStudyOperationOptions) {
@@ -368,34 +353,12 @@ function authorizeHumanWorkspace(
     return authorizedWorkspaceId;
 }
 
-function assertHumanStudyApproval(workspaceId: string, options: PlaytestingHumanStudyOperationOptions): void {
-    try {
-        const approval = approvalsFor(options).read(workspaceId);
-        if (!approval || approval.revokedAt !== null || !approval.humanStudyAllowed) {
-            fail(403, "autodev_control_playtesting_human_study_not_approved", "The workspace has no active human-study approval.");
-        }
-    } catch (error) {
-        if (error instanceof PlaytestSessionContextError) throw error;
-        fail(503, "autodev_control_playtesting_human_study_approval_unavailable", "Human-study approval state is unavailable.");
-    }
-}
-
 async function studyFor(workspaceId: string, studyId: string, options: PlaytestingHumanStudyOperationOptions): Promise<HumanPlaytestStudy> {
     const study = await repositoryFor(options).getLatestHumanStudy(workspaceId, studyId);
     if (!study || study.workspaceId !== workspaceId || !study.approved) {
         fail(404, "autodev_control_playtesting_human_study_not_found", "The approved human study was not found in this workspace.");
     }
     return study;
-}
-
-function acceptedExperimentBuildIds(rows: readonly PlaytestExperiment[]): ReadonlySet<string> {
-    const ids = new Set<string>();
-    for (const experiment of rows) {
-        if (!["approved", "completed", "analyzed", "owner-decided"].includes(experiment.state)) continue;
-        ids.add(experiment.baseline.id);
-        ids.add(experiment.treatment.id);
-    }
-    return ids;
 }
 
 function isSameStudy(left: HumanPlaytestStudy, right: HumanPlaytestStudy): boolean {
@@ -619,12 +582,11 @@ async function authorizeOperatorHumanStudy(
     request: Request | undefined,
     requestedWorkspaceId: string,
     options: PlaytestingHumanStudyOperationOptions,
-    requiresApproval: boolean
+    requiresEnabled: boolean
 ): Promise<{ readonly session: PlaytestMcpSession; readonly workspaceId: string }> {
     const session = await options.sessionProvider.current(request, requestedWorkspaceId);
     assertOperator(session);
-    const workspaceId = authorizeHumanWorkspace(requestedWorkspaceId, session, options, requiresApproval);
-    if (requiresApproval) assertHumanStudyApproval(workspaceId, options);
+    const workspaceId = authorizeHumanWorkspace(requestedWorkspaceId, session, options, requiresEnabled);
     return { session, workspaceId };
 }
 
@@ -632,13 +594,13 @@ async function openRegisteredStudy(
     request: Request | undefined,
     input: { readonly workspaceId: string; readonly studyId: string },
     options: PlaytestingHumanStudyOperationOptions,
-    requiresApproval: boolean
+    requiresEnabled: boolean
 ): Promise<{
     readonly workspaceId: string;
     readonly study: HumanPlaytestStudy;
     readonly responseStore: RestrictedHumanResponseRepository;
 }> {
-    const { workspaceId } = await authorizeOperatorHumanStudy(request, input.workspaceId, options, requiresApproval);
+    const { workspaceId } = await authorizeOperatorHumanStudy(request, input.workspaceId, options, requiresEnabled);
     const study = await studyFor(workspaceId, input.studyId, options);
     const responseStore = responsesFor(options);
     responseStore.registerStudy(study);
@@ -766,7 +728,7 @@ const humanStudyRegistrationOptionsSchema = z.strictObject({
 
 export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof Cli.create>, options: PlaytestingHumanStudyOperationOptions): void {
     cli.command("registerHumanStudy", {
-        description: "Register an immutable human-study manifest for a workspace with active human-study approval.",
+        description: "Register an immutable human-study manifest for an enabled workspace.",
         options: registerAutoDevelopmentOperationPolicy(humanStudyRegistrationOptionsSchema, {
             requiredRole: "operator",
             maxRequestBodyBytes: 65_536,
@@ -775,7 +737,6 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
                 input?.study
                     ? {
                           studyId: input.study.studyId ?? null,
-                          benchmarkId: input.study.benchmarkId ?? null,
                           instrument: input.study.instrument ?? null,
                           version: input.study.version ?? null
                       }
@@ -786,24 +747,16 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
         output: controlApiPlaytestingHumanStudyRegistrationResponseSchema,
         run: ({ options: { study: input }, error, request }) =>
             safelyHumanStudy(error, async () => {
-                const { session, workspaceId } = await authorizeOperatorHumanStudy(request, input.workspaceId, options, true);
+                const { session } = await authorizeOperatorHumanStudy(request, input.workspaceId, options, true);
                 const repository = repositoryFor(options);
-                const benchmark = await repository.getLatestBenchmark(workspaceId, input.benchmarkId);
-                if (!benchmark) {
-                    fail(400, "autodev_control_playtesting_human_benchmark_missing", "The approved benchmark for this human study does not exist.");
-                }
-                const experimentPage = await repository.listExperiments({ workspaceId, benchmarkId: input.benchmarkId }, { limit: 500 });
-                const permittedBuilds = new Set([benchmark.referenceBuildSha, ...acceptedExperimentBuildIds(experimentPage.rows)]);
                 if (
-                    input.allowedBuilds.every((build) => build.id !== benchmark.referenceBuildSha) ||
-                    input.allowedBuilds.some((build) => !permittedBuilds.has(build.id)) ||
                     (input.orderDesign === "single-build" && input.allowedBuilds.length !== 1) ||
                     (input.orderDesign !== "single-build" && input.allowedBuilds.length !== 2)
                 ) {
                     fail(
                         400,
                         "autodev_control_playtesting_invalid_study_builds",
-                        "Study builds must be the benchmark reference and, for paired designs, one approved experiment treatment."
+                        "Single-build studies take exactly one build and paired designs exactly two."
                     );
                 }
                 const { preferencePlan, ...studyInput } = input;
@@ -846,7 +799,6 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
                     schema: "autodev-control-playtesting-human-study-registration-v1",
                     workspaceId: study.workspaceId,
                     studyId: study.studyId,
-                    benchmarkId: study.benchmarkId,
                     approved: true,
                     idempotent: prior !== null
                 };
@@ -1008,7 +960,6 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
                     summary: summary
                         ? {
                               revision: summary.revision,
-                              benchmarkId: summary.benchmarkId,
                               instrument: summary.instrument,
                               measurementVersion: summary.measurementVersion,
                               suppressionState: summary.suppressionState,

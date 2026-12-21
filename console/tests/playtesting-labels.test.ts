@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ControlApiPlaytestingReview, PlaytestFinding, PlaytestReviewSectionStatus } from "@simulatorlife/autodev-core";
+import type { ControlApiPlaytestingReview, PlaytestFinding } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { NOT_OBSERVED_LABEL } from "../src/components/status/StatusBadge.ts";
 import {
-    cohortLabel,
     executionStateExplanation,
     executionStateLabel,
     executionStateTone,
@@ -19,8 +18,6 @@ import {
     playtestingSessionFailureHint,
     playtestingSessionFailureTitle,
     policyLabel,
-    reviewSectionStatusLabel,
-    reviewSectionStatusTone,
     runtimeFailureExplanation
 } from "../src/features/playtesting/playtesting-labels.ts";
 import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-url.ts";
@@ -43,7 +40,7 @@ counts that say how often it has been seen.
 function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
     return {
         identity: {
-            identitySchema: "autodev-playtest-finding-identity-v1",
+            identitySchema: "autodev-playtest-finding-identity-v2",
             workspaceId: WORKSPACE,
             mechanicKey: "pit-stop-window",
             failureSignature: {
@@ -51,7 +48,7 @@ function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
                 action: "pit-stop",
                 witness: "The pit-stop countdown reads zero while the car keeps racing."
             },
-            scope: { scenarioFamily: "race", phase: "lap", modality: null }
+            scope: { phase: "lap", modality: null }
         },
         fingerprint: "a".repeat(64),
         findingId: FINDING_ID,
@@ -69,7 +66,6 @@ function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
         totalEligibleOpportunities: 9,
         affectedCohorts: ["novice"],
         evidenceRefs: [{ kind: "episode", id: "episode-17", step: 2 }],
-        experimentIds: [],
         issueRefs: [],
         lastVerifiedBuild: null,
         nextReviewAt: null,
@@ -184,29 +180,6 @@ test("an outcome badge names what it did not observe", () => {
     assert.equal(gameOutcomeBadgeLabel("dnf"), "Did not finish");
 });
 
-test("a review section's status reads as a word, not as the code it was stored as", () => {
-    // The four completeness sections each carry a status from the review
-    // contract, and each of them was reaching the screen as the code the
-    // contract stores: "provided", "none-recommended", "not-recorded".
-    const statuses: readonly PlaytestReviewSectionStatus[] = [
-        "available",
-        "unavailable",
-        "provided",
-        "none-identified",
-        "proposed",
-        "none-recommended",
-        "none",
-        "not-recorded"
-    ];
-
-    for (const status of statuses) {
-        const word = reviewSectionStatusLabel(status);
-        assert.notEqual(word, status, `"${status}" is printed as itself, so the persisted contract is leaking into the Console's voice`);
-        assert.match(word, /^[A-Z]/u, `"${status}" reads as "${word}", which is not a word the Console speaks`);
-        assert.doesNotMatch(word, /-/u, `"${word}" still carries the contract's hyphen`);
-    }
-});
-
 test("a player debrief's status reads as a word, not as the code it was stored as", () => {
     // The debrief panel printed the status as the contract stores it, so a
     // labelled field read "Report status: not-applicable" -- in the readable
@@ -219,26 +192,9 @@ test("a player debrief's status reads as a word, not as the code it was stored a
     assert.equal(playerDebriefStatusLabel("complete"), "Complete");
 });
 
-test("a review section's status is painted as what it is", () => {
-    // A section that could not be assembled is a known gap; a section the
-    // review did not record is missing evidence and is never painted as
-    // anything else.
-    assert.equal(reviewSectionStatusTone("unavailable"), "unavailable");
-    assert.equal(reviewSectionStatusTone("not-recorded"), "not-observed");
-    assert.equal(reviewSectionStatusTone("provided"), "configured");
-    assert.equal(reviewSectionStatusTone("none-recommended"), "configured");
-});
-
 test("the decision backend is named the way an operator names it", () => {
     assert.equal(policyLabel("smart-direct"), "Smart-directed");
-    assert.equal(policyLabel("onejev-local"), "OneJev (local)");
     assert.equal(policyLabel("weak-bot"), "weak-bot");
-});
-
-test("an unassigned cohort says so instead of implying a persona", () => {
-    assert.equal(cohortLabel(null), "No cohort assigned");
-    assert.equal(cohortLabel(""), "No cohort assigned");
-    assert.equal(cohortLabel("novice"), "novice");
 });
 
 test("a missing reason reads as a reason", () => {
@@ -304,7 +260,8 @@ test("the Overview counts analyst reviews and never claims an absence of anomali
                 findingCount: 0,
                 reviewCount: 14,
                 latestReviews: [],
-                latestEpisodes: []
+                latestEpisodes: [],
+                humanValidation: null
             }
         })
     );
@@ -329,7 +286,8 @@ test("the Overview shows the analyst's conclusions, not only how many there are"
                 findingCount: 0,
                 reviewCount: 14,
                 latestReviews: [review()],
-                latestEpisodes: []
+                latestEpisodes: [],
+                humanValidation: null
             }
         })
     );
@@ -356,7 +314,8 @@ test("the Overview says when the analyst has concluded nothing yet", () => {
                 findingCount: 0,
                 reviewCount: 0,
                 latestReviews: [],
-                latestEpisodes: []
+                latestEpisodes: [],
+                humanValidation: null
             }
         })
     );

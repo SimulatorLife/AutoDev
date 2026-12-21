@@ -5,8 +5,7 @@ import type {
     ControlApiProviderHealth,
     ControlApiProviderRecord,
     ControlApiProvidersResponse,
-    ControlApiWorkspaceRecord,
-    WorkspacePlaytestApproval
+    ControlApiWorkspaceRecord
 } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -176,43 +175,6 @@ function workspace(): ControlApiWorkspaceRecord {
     } as ControlApiWorkspaceRecord;
 }
 
-/**
-An approval that was granted and never revoked.
-*/
-function activeApproval(workspaceId: string): WorkspacePlaytestApproval {
-    return {
-        schema: "autodev-workspace-playtest-approval-v2",
-        workspaceId,
-        revision: 1,
-        approvalId: "11111111-1111-1111-1111-111111111111",
-        checkoutRoot: "/home/operator/games/fixture",
-        adapterImageDigest: `fixture/adapter@sha256:${"f".repeat(64)}`,
-        workingDirectory: "server",
-        adapterCommand: ["node", "server.js"],
-        allowedScenarios: ["tutorial"],
-        allowedPolicies: ["random"],
-        limits: {
-            cpuCores: 1,
-            memoryBytes: 134_217_728,
-            processCount: 2,
-            wallTimeMs: 60_000,
-            artifactBytes: 1_048_576,
-            workerCount: 1,
-            episodeCount: 10,
-            maxStepsPerEpisode: 500,
-            critiqueCount: 5
-        },
-        retentionDays: 30,
-        issueReporting: "disabled",
-        humanStudyAllowed: false,
-        approvedAt: "2026-01-01T00:00:00.000Z",
-        approvedBy: "operator",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-}
-
 function renderWorkspaces(workspaces: readonly ControlApiWorkspaceRecord[], approvals: WorkspaceApprovalLookup): string {
     return renderToStaticMarkup(
         React.createElement(WorkspacesView, {
@@ -295,14 +257,14 @@ test("an unreadable workspace approval does not make the approved count a zero",
     const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", "unavailable"]]));
 
     assert.match(markup, /data-status="unavailable"/u, "the row badge must say the approval could not be read");
-    assert.doesNotMatch(markup, /Active checkout approvals/u, "the card must not claim an approval count it could not read");
+    assert.doesNotMatch(markup, /Workspaces with an active visual target/u, "the card must not claim an approval count it could not read");
     assert.match(markup, /Approval state was not observed/u);
 });
 
 test("a readable workspace approval still counts as a number", () => {
-    const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", activeApproval("SimulatorLife/FixtureGame")]]));
+    const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", [{ revokedAt: null }]]]));
 
-    assert.match(markup, /Active checkout approvals/u);
+    assert.match(markup, /Workspaces with an active visual target/u);
     assert.doesNotMatch(markup, /Approval state was not observed/u, "a fully observed scope must keep its count");
 });
 

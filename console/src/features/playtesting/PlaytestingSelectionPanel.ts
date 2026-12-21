@@ -6,13 +6,11 @@ Bounded Console selection and live dispatch to the read-only analyst role.
 import {
     type ControlApiPlaytestingAnalysesResponse,
     type ControlApiPlaytestingAnalysisDispatchResponse,
-    isRecord,
-    PLAYTESTS_MAX_ANALYSIS_SESSIONS
+    isRecord
 } from "@simulatorlife/autodev-core";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
-import { CheckboxField } from "../../components/forms/CheckboxField.ts";
 import { CALLOUT_BAR_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
@@ -42,8 +40,7 @@ async function readJsonOrNull(response: Response): Promise<unknown> {
 
 export async function dispatchAnalystReview(
     workspaceId: string,
-    episodeIds: readonly string[],
-    requiresFindings: boolean
+    episodeIds: readonly string[]
 ): Promise<
     | {
           readonly ok: true;
@@ -53,8 +50,7 @@ export async function dispatchAnalystReview(
 > {
     const body = new URLSearchParams({
         workspaceId,
-        episodeIds: JSON.stringify(episodeIds),
-        requireFindings: requiresFindings ? "true" : "false"
+        episodeIds: JSON.stringify(episodeIds)
     });
     const response = await fetch("/api/playtesting/analyses", {
         method: "POST",
@@ -90,7 +86,6 @@ export function PlaytestingSelectionPanel({
 }: PlaytestingSelectionPanelProperties): React.JSX.Element {
     const workspaceId = scope.workspaceId;
     const [pending, setPending] = useState(false);
-    const [requireFindings, setRequireFindings] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [resultState, setResultState] = useState<{
         readonly workspaceId: string;
@@ -100,7 +95,6 @@ export function PlaytestingSelectionPanel({
     const [runsState, setRunsState] = useState<{
         readonly workspaceId: string;
         readonly runs: ControlApiPlaytestingAnalysesResponse["runs"];
-        readonly syntheses: ControlApiPlaytestingAnalysesResponse["syntheses"];
     } | null>(null);
     const [statusState, setStatusState] = useState<{
         readonly workspaceId: string;
@@ -110,13 +104,11 @@ export function PlaytestingSelectionPanel({
     const knownRuns = useRef<{
         readonly workspaceId: string;
         readonly runs: ControlApiPlaytestingAnalysesResponse["runs"];
-        readonly syntheses: ControlApiPlaytestingAnalysesResponse["syntheses"];
     } | null>(null);
 
     const selectionKey = selectedEpisodeIds.join("\0");
     const result = resultState?.workspaceId === workspaceId && resultState.selectionKey === selectionKey ? resultState.data : null;
     const runs = runsState?.workspaceId === workspaceId ? runsState.runs : [];
-    const syntheses = runsState?.workspaceId === workspaceId ? runsState.syntheses : [];
     const stale = statusState?.workspaceId === workspaceId && statusState.stale;
 
     useEffect(() => {
@@ -147,7 +139,6 @@ export function PlaytestingSelectionPanel({
                 if (isCancelled) return;
                 hasSuccessfulRead = true;
                 const incomingRuns = envelope.data.runs;
-                const incomingSyntheses = envelope.data.syntheses;
                 const previousRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
                 const incomingIds = new Set(incomingRuns.map((run) => run.analysisId));
                 const missingActiveRuns = previousRuns.filter((run) => run.status === "running" && !incomingIds.has(run.analysisId));
@@ -156,13 +147,11 @@ export function PlaytestingSelectionPanel({
                 );
                 knownRuns.current = {
                     workspaceId,
-                    runs: nextRuns,
-                    syntheses: incomingSyntheses
+                    runs: nextRuns
                 };
                 setRunsState({
                     workspaceId,
-                    runs: nextRuns,
-                    syntheses: incomingSyntheses
+                    runs: nextRuns
                 });
                 setStatusState({ workspaceId, stale: missingActiveRuns.length > 0 });
                 isLastKnownActive = nextRuns.some((run) => run.status === "running");
@@ -195,23 +184,20 @@ export function PlaytestingSelectionPanel({
         setPending(true);
         setError(null);
         try {
-            const outcome = await dispatchAnalystReview(workspaceId, selectedEpisodeIds, requireFindings);
+            const outcome = await dispatchAnalystReview(workspaceId, selectedEpisodeIds);
             if (outcome.ok) {
                 setResultState({ workspaceId, selectionKey, data: outcome.data });
                 const analysis = outcome.data.analysis;
                 if (analysis !== null) {
                     const currentRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
                     const nextRuns = [analysis, ...currentRuns.filter((run) => run.analysisId !== analysis.analysisId)];
-                    const currentSyntheses = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.syntheses : [];
                     knownRuns.current = {
                         workspaceId,
-                        runs: nextRuns,
-                        syntheses: currentSyntheses
+                        runs: nextRuns
                     };
                     setRunsState({
                         workspaceId,
-                        runs: nextRuns,
-                        syntheses: currentSyntheses
+                        runs: nextRuns
                     });
                 }
                 setStatusState({ workspaceId, stale: false });
@@ -222,7 +208,7 @@ export function PlaytestingSelectionPanel({
         } finally {
             setPending(false);
         }
-    }, [requireFindings, selectedEpisodeIds, selectionKey, workspaceId]);
+    }, [selectedEpisodeIds, selectionKey, workspaceId]);
 
     const resultRunId = result?.analysis?.analysisId;
     const focusedRun = (resultRunId ? runs.find((run) => run.analysisId === resultRunId) : null) ?? result?.analysis ?? runs[0] ?? null;
@@ -237,7 +223,7 @@ export function PlaytestingSelectionPanel({
                       "ul",
                       {
                           className: "flex min-w-0 flex-1 flex-wrap gap-2",
-                          "aria-label": "Sessions selected for analyst review"
+                          "aria-label": "Session selected for analyst review"
                       },
                       ...selectedEpisodeIds.map((episodeId) =>
                           React.createElement(
@@ -262,21 +248,21 @@ export function PlaytestingSelectionPanel({
                       "Clear selection"
                   )
               )
-            : React.createElement("p", { className: MUTED_BODY_CLASS }, "Choose sessions above to prepare a review.");
+            : React.createElement("p", { className: MUTED_BODY_CLASS }, "Choose a session above to prepare a review.");
 
     return React.createElement(
         "section",
         {
-            "aria-label": "Multi-session analyst review",
+            "aria-label": "Analyst review",
             className: LIST_PANEL_CLASS,
             "data-testid": "playtesting-selection",
             "data-selected": String(selectedEpisodeIds.length)
         },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Analyze selected sessions"),
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Analyze the selected session"),
         React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
-            `Optional read-only review of up to ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} selected sessions. Runtime checks eligibility, uses frozen evidence packets, enforces the approved critique budget, and reports excluded sessions. This does not run gameplay or turn hypotheses into verified findings.`
+            "Optional read-only review of the selected session. Runtime checks eligibility, uses a frozen evidence packet, enforces the approved critique budget, and reports why a session was excluded. This does not run gameplay or turn hypotheses into verified findings."
         ),
         rejectedSelection
             ? React.createElement(
@@ -286,30 +272,10 @@ export function PlaytestingSelectionPanel({
                       role: "alert",
                       "data-testid": "playtesting-selection-invalid-query"
                   },
-                  `The shared session selection was rejected. Choose between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions; nothing was truncated or started.`
+                  "The shared session selection was rejected. Choose one session; nothing was started."
               )
             : null,
         selectedSessionsSummary,
-        React.createElement(
-            "div",
-            {
-                className: "flex flex-col gap-1",
-                "data-testid": "playtesting-findings-option"
-            },
-            React.createElement(CheckboxField, {
-                name: "requireFindings",
-                label: "File findings for the defects this review shows",
-                checked: requireFindings,
-                disabled: pending,
-                onChange: (event) => setRequireFindings(event.target.checked),
-                testId: "playtesting-require-findings"
-            }),
-            React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS },
-                "A findings review files each defect the frozen evidence supports, at hypothesis status, in the findings register. A hypothesis review files none, and a visual discovery session cannot file findings at all."
-            )
-        ),
         React.createElement(
             Button,
             {
@@ -340,7 +306,6 @@ export function PlaytestingSelectionPanel({
         React.createElement(PlaytestingAnalysisResults, {
             result,
             runs: displayedRuns,
-            syntheses,
             stale,
             scope
         })

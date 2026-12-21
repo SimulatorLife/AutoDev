@@ -1,4 +1,4 @@
-import type { ControlApiWorkspaceRecord, ReconciliationView, WorkspacePlaytestApproval } from "@simulatorlife/autodev-core";
+import type { ControlApiWorkspaceRecord, ReconciliationView } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
@@ -27,12 +27,12 @@ import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 
 /**
-One workspace's most recently read playtesting approval, keyed by
-workspace id. `"unavailable"` is distinct from `null`: the Control API
-failing to answer this workspace's approval read is not the same claim as
-it answering "no approval exists".
+Each workspace's visual playtest target approvals, keyed by workspace id.
+`"unavailable"` is distinct from an empty list: the Control API failing to
+answer this workspace's read is not the same claim as it answering "no
+target is approved".
 */
-export type WorkspaceApprovalLookup = ReadonlyMap<string, WorkspacePlaytestApproval | null | "unavailable">;
+export type WorkspaceApprovalLookup = ReadonlyMap<string, readonly { readonly revokedAt: string | null }[] | "unavailable">;
 
 /**
 One workspace's approval state, read the way the table row reads it.
@@ -43,11 +43,11 @@ the Control API could not answer is `unavailable` in the badge and in the
 count, never "not approved" in one place and "unreadable" in the other.
 */
 function workspaceApprovalOf(approvals: WorkspaceApprovalLookup, workspaceId: string): WorkspaceApprovalStatus {
-    const approval = approvals.get(workspaceId);
-    if (approval === undefined || approval === "unavailable") {
+    const targets = approvals.get(workspaceId);
+    if (targets === undefined || targets === "unavailable") {
         return "unavailable";
     }
-    return workspaceApprovalStatus(approval);
+    return workspaceApprovalStatus(targets);
 }
 
 /**
@@ -66,9 +66,9 @@ reads `Idle`, because missing evidence and a measured zero are different
 claims.
 
 Playtesting approval is a *different* fact, and one this view can report:
-Workspaces owns the checkout approval boundary a game adapter runs
-under, and the Control API answers it per workspace, so each row's badge
-is a server-fetched, per-workspace read rather than an inferred summary.
+Workspaces owns the visual target approvals a playtest runs under, and the
+Control API answers them per workspace, so each row's badge is a
+server-fetched, per-workspace read rather than an inferred summary.
 
 Aggregate usage is a fourth fact, from a fourth authority: the Usage
 telemetry store groups logical routed requests by workspace. It is read once
@@ -290,7 +290,7 @@ export function WorkspacesView({
             React.createElement(StatCard, {
                 title: "Approved for Playtesting",
                 value: approvedValue,
-                subtitle: approvedCount.observed ? "Active checkout approvals" : "Approval state was not observed"
+                subtitle: approvedCount.observed ? "Workspaces with an active visual target" : "Approval state was not observed"
             }),
             React.createElement(StatCard, {
                 title: "Tenancy Model",

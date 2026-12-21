@@ -1,4 +1,4 @@
-import type { ControlApiPlaytestingResource, PlaytestComparison, WorkspaceEntry } from "@simulatorlife/autodev-core";
+import type { ControlApiPlaytestingResource, HumanPlaytestStudy, WorkspaceEntry } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
 import React from "react";
 
@@ -137,12 +137,13 @@ async function waitForPlaytestingReadiness(
 async function loadOverview(scope: PlaytestingScope, config: ControlApiConfig): Promise<ViewLoadResult> {
     const readiness = await waitForPlaytestingReadiness(scope, config);
     if (readiness !== null) return readiness;
-    const [batches, episodes, findings, reviews, capabilities] = await Promise.all([
+    const [batches, episodes, findings, reviews, capabilities, humanValidation] = await Promise.all([
         fetchPlaytestingPage("batches", pageRequest(scope, "batches", 5), config),
         fetchPlaytestingEpisodesPage(pageRequest(scope, "episodes", 5), config),
         fetchPlaytestingPage("findings", pageRequest(scope, "findings", 1), config),
         fetchPlaytestingReviews(scope.workspaceId!, config, {}, OVERVIEW_REVIEW_LIMIT),
-        fetchPlaytestingCapabilities(scope.workspaceId!, config)
+        fetchPlaytestingCapabilities(scope.workspaceId!, config),
+        loadHumanValidation(scope.workspaceId!, config)
     ]);
     const failure = firstFailure([batches, episodes, findings, reviews]);
     if (failure !== null) return failure;
@@ -165,34 +166,24 @@ async function loadOverview(scope: PlaytestingScope, config: ControlApiConfig): 
             findingCount: findings.data.page.total,
             reviewCount: reviews.data.total,
             latestReviews: reviews.data.rows,
-            latestEpisodes: episodes.data.page.rows
+            latestEpisodes: episodes.data.page.rows,
+            humanValidation
         },
         runSetup: runSetupFrom(capabilities)
     };
 }
 
-async function loadHumanValidation(
-    scope: PlaytestingScope,
-    comparisons: readonly PlaytestComparison[],
-    config: ControlApiConfig
-): Promise<PlaytestingHumanValidation> {
-    const comparison = comparisons[0];
-    if (!comparison) {
-        return {
-            kind: HUMAN_NOT_COLLECTED,
-            reason: "Human validation is available when a comparison selects a candidate build."
-        };
-    }
-    const benchmarkId = scope.filters.benchmarkId ?? comparison.benchmarkId;
-    const studies = await fetchPlaytestingPage(
-        "human-studies",
-        {
-            workspaceId: scope.workspaceId!,
-            limit: 50,
-            filters: { benchmarkId, approved: "true" }
-        },
-        config
-    );
+/**
+The build a study's results are read for: the candidate of its preference
+plan, or else the last build it was approved to expose.
+*/
+function studyResultBuild(study: HumanPlaytestStudy): string | null {
+    const build = study.preferencePlan?.buildB ?? study.allowedBuilds.at(-1);
+    return build !== undefined && IMMUTABLE_BUILD_SHA_PATTERN.test(build.id) ? build.id : null;
+}
+
+async function loadHumanValidation(workspaceId: string, config: ControlApiConfig): Promise<PlaytestingHumanValidation | null> {
+    const studies = await fetchPlaytestingPage("human-studies", { workspaceId, limit: 1, filters: { approved: "true" } }, config);
     if (studies.kind !== "ok") {
         return {
             kind: "unavailable",
@@ -200,20 +191,16 @@ async function loadHumanValidation(
             message: studies.message
         };
     }
-    const study = studies.data.page.rows.find((candidate) => candidate.approved && candidate.benchmarkId === benchmarkId);
-    if (!study) {
+    const study = studies.data.page.rows[0];
+    if (study === undefined) return null;
+    const buildSha = studyResultBuild(study);
+    if (buildSha === null) {
         return {
             kind: HUMAN_NOT_COLLECTED,
-            reason: "No approved, consent-scoped human study is registered for this benchmark."
+            reason: "The approved human study names no immutable build SHA to read results for."
         };
     }
-    if (!IMMUTABLE_BUILD_SHA_PATTERN.test(comparison.candidate.id)) {
-        return {
-            kind: HUMAN_NOT_COLLECTED,
-            reason: "The comparison candidate has no immutable build SHA for human-label linkage."
-        };
-    }
-    const result = await fetchPlaytestingHumanValidation(scope.workspaceId!, study.studyId, comparison.candidate.id, config);
+    const result = await fetchPlaytestingHumanValidation(workspaceId, study.studyId, buildSha, config);
     if (result.kind !== "ok") {
         return {
             kind: "unavailable",
@@ -256,48 +243,28 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
             }
         };
     }
-    if (scope.view === "findings") {
-        const [result, reviews, capabilities, selected] = await Promise.all([
-            fetchPlaytestingPage("findings", pageRequest(scope, "findings"), config),
-            fetchPlaytestingReviews(scope.workspaceId!, config),
-            fetchPlaytestingCapabilities(scope.workspaceId!, config),
-            scope.selectedFindingId === null ? Promise.resolve(null) : fetchPlaytestingFinding(scope.workspaceId!, scope.selectedFindingId, config)
-        ]);
-        if (result.kind !== "ok") return { kind: "unavailable", result };
-        if (reviews.kind !== "ok") return { kind: "unavailable", result: reviews };
-        return {
-            kind: "list",
-            runSetup: runSetupFrom(capabilities),
-            data: {
-                resource: "findings",
-                rows: result.data.page.rows,
-                total: result.data.page.total,
-                nextCursor: result.data.page.nextCursor,
-                reviews: reviews.data.rows,
-                reviewTotal: reviews.data.total,
-                // The open finding is read on its own so a link that names it
-                // resolves even when the list is showing another page. A failed read
-                // leaves the list intact rather than taking the view down with it.
-                selectedFinding: selected !== null && selected.kind === "ok" ? selected.data : null
-            }
-        };
-    }
-    const [result, capabilities] = await Promise.all([
-        fetchPlaytestingPage("comparisons", pageRequest(scope, "comparisons"), config),
-        fetchPlaytestingCapabilities(scope.workspaceId!, config)
+    const [result, reviews, capabilities, selected] = await Promise.all([
+        fetchPlaytestingPage("findings", pageRequest(scope, "findings"), config),
+        fetchPlaytestingReviews(scope.workspaceId!, config),
+        fetchPlaytestingCapabilities(scope.workspaceId!, config),
+        scope.selectedFindingId === null ? Promise.resolve(null) : fetchPlaytestingFinding(scope.workspaceId!, scope.selectedFindingId, config)
     ]);
     if (result.kind !== "ok") return { kind: "unavailable", result };
-    const humanValidation = await loadHumanValidation(scope, result.data.page.rows, config);
+    if (reviews.kind !== "ok") return { kind: "unavailable", result: reviews };
     return {
         kind: "list",
         runSetup: runSetupFrom(capabilities),
         data: {
-            resource: "comparisons",
+            resource: "findings",
             rows: result.data.page.rows,
             total: result.data.page.total,
             nextCursor: result.data.page.nextCursor,
-            ownerActionsAvailable: capabilities.kind === "ok" && capabilities.data.operatorActionsAvailable,
-            humanValidation
+            reviews: reviews.data.rows,
+            reviewTotal: reviews.data.total,
+            // The open finding is read on its own so a link that names it
+            // resolves even when the list is showing another page. A failed read
+            // leaves the list intact rather than taking the view down with it.
+            selectedFinding: selected !== null && selected.kind === "ok" ? selected.data : null
         }
     };
 }
@@ -329,7 +296,6 @@ function pageResult(
             scope,
             workspaces,
             overview: loaded.data,
-            currentBuildSha: loaded.runSetup.kind === "available" ? loaded.runSetup.capabilities.buildSha : null,
             workspacePicker: React.createElement(PlaytestingWorkspacePicker, {
                 scope,
                 workspaces

@@ -9,15 +9,9 @@ First-milestone bound: one batch freezes at most 1,000 assignments.
 export const PLAYTESTS_MAX_BATCH_ASSIGNMENTS = 1000;
 
 /**
-First-milestone maximum complete sessions reviewed per batch.
+Runtime reviews one session per analyst dispatch, so the Console offers one.
 */
-export const PLAYTESTS_MAX_BATCH_REVIEW_SESSIONS = 40;
-
-/**
-Bound on one explicit Console analyst dispatch. It cannot exceed the
-preregistered per-batch critique ceiling.
-*/
-export const PLAYTESTS_MAX_ANALYSIS_SESSIONS = PLAYTESTS_MAX_BATCH_REVIEW_SESSIONS;
+export const PLAYTESTS_MAX_ANALYSIS_SESSIONS = 1;
 
 export const PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES = 256 * 1024;
 export const PLAYTESTS_ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;

@@ -9,7 +9,6 @@ import {
     isRecord,
     PLAYTEST_RUN_ID_PATTERN,
     type PlaytestCompletionCounts,
-    playtestEpisodeRecordId,
     type PlaytestJsonValue,
     type PlaytestRunAssignmentOutcome,
     PLAYTESTS_EPISODE_STATES,
@@ -64,13 +63,9 @@ function parseSessionReferences(value: unknown, batchId: string, assignmentCount
             typeof candidate.episodeId !== "string" ||
             candidate.episodeId.length === 0 ||
             assignments.has(candidate.assignmentId) ||
-            episodes.has(candidate.episodeId)
+            episodes.has(candidate.episodeId) ||
+            candidate.episodeId !== playtestVisualEpisodeRecordId(batchId, candidate.assignmentId)
         ) {
-            return null;
-        }
-        const adapterEpisodeId = playtestEpisodeRecordId(batchId, candidate.assignmentId);
-        const visualEpisodeId = playtestVisualEpisodeRecordId(batchId, candidate.assignmentId);
-        if (candidate.episodeId !== adapterEpisodeId && candidate.episodeId !== visualEpisodeId) {
             return null;
         }
         assignments.add(candidate.assignmentId);

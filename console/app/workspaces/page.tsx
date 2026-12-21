@@ -7,7 +7,12 @@ import { ResourceUnavailable } from "../../src/components/status/ResourceUnavail
 import { workspaceSaveOutcomeFromQuery } from "../../src/features/workspaces/config.ts";
 import { type WorkspaceApprovalLookup, WorkspacesView } from "../../src/features/workspaces/WorkspacesView.ts";
 import { editorBaseRevisionFromQuery } from "../../src/lib/server/canonical-source.ts";
-import { type ControlApiConfig, controlApiFailureCode, fetchWorkspacePlaytestApproval, fetchWorkspaces } from "../../src/lib/server/control-api.ts";
+import {
+    type ControlApiConfig,
+    controlApiFailureCode,
+    fetchWorkspaces,
+    fetchWorkspaceVisualPlaytestTargets
+} from "../../src/lib/server/control-api.ts";
 import { readRuntimeLiveProjection } from "../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
@@ -22,18 +27,18 @@ function firstSearchParameter(raw: string | string[] | undefined): string | unde
 }
 
 /**
-Each configured workspace's most recent playtesting approval, read
+Each configured workspace's visual playtest target approvals, read
 independently per workspace because the Control API answers this fact
 per workspace rather than embedding it in the catalog read above. A
 workspace whose read failed is kept distinct (`"unavailable"`) from one
-the Control API confirmed has no approval (`null`): one is missing
+the Control API confirmed has no target (an empty list): one is missing
 evidence, the other is an observed absence.
 */
 async function readApprovals(workspaceIds: readonly string[], config: ControlApiConfig): Promise<WorkspaceApprovalLookup> {
     const entries = await Promise.all(
         workspaceIds.map(async (workspaceId) => {
-            const result = await fetchWorkspacePlaytestApproval(workspaceId, config);
-            return [workspaceId, result.kind === "ok" ? result.data.approval : ("unavailable" as const)] as const;
+            const result = await fetchWorkspaceVisualPlaytestTargets(workspaceId, config);
+            return [workspaceId, result.kind === "ok" ? result.data.targets : ("unavailable" as const)] as const;
         })
     );
     return new Map(entries);

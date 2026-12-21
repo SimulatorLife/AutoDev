@@ -36,12 +36,9 @@ import {
     fetchControlApiBinary,
     type FetchControlApiOptions,
     fetchPlaytestingBatches,
-    fetchPlaytestingBenchmarks,
-    fetchPlaytestingComparisons,
     fetchPlaytestingDataReadinessOperation,
     fetchPlaytestingEpisodeDetail,
     fetchPlaytestingEpisodes,
-    fetchPlaytestingExperiments,
     fetchPlaytestingFindings,
     fetchPlaytestingHumanStudies,
     fetchPlaytestingHumanValidationSummaryOperation,
@@ -49,10 +46,7 @@ import {
     fetchPlaytestingWindow as fetchPlaytestingWindowOperation,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS,
     type PlaytestingBatchesQuery,
-    type PlaytestingBenchmarksQuery,
-    type PlaytestingComparisonsQuery,
     type PlaytestingEpisodesQuery,
-    type PlaytestingExperimentsQuery,
     type PlaytestingFindingsQuery,
     type PlaytestingHumanStudiesQuery,
     type PlaytestingReadWindowQuery,
@@ -208,45 +202,9 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
             >;
         }
-        case "comparisons": {
-            const query: PlaytestingComparisonsQuery = {
-                ...operationPageQuery(request),
-                ...(request.filters?.benchmarkId && { benchmarkId: request.filters.benchmarkId }),
-                ...(request.filters?.experimentId && { experimentId: request.filters.experimentId }),
-                ...(request.filters?.decision && {
-                    decision: request.filters.decision as NonNullable<PlaytestingComparisonsQuery["decision"]>
-                })
-            };
-            return (await fetchPlaytestingComparisons(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
-            >;
-        }
-        case "benchmarks": {
-            const query: PlaytestingBenchmarksQuery = {
-                ...operationPageQuery(request),
-                ...(request.filters?.referenceBuildSha && { referenceBuildSha: request.filters.referenceBuildSha }),
-                ...(request.filters?.measurementVersion && { measurementVersion: request.filters.measurementVersion })
-            };
-            return (await fetchPlaytestingBenchmarks(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
-            >;
-        }
-        case "experiments": {
-            const query: PlaytestingExperimentsQuery = {
-                ...operationPageQuery(request),
-                ...(request.filters?.benchmarkId && { benchmarkId: request.filters.benchmarkId }),
-                ...(request.filters?.state && {
-                    state: request.filters.state as NonNullable<PlaytestingExperimentsQuery["state"]>
-                })
-            };
-            return (await fetchPlaytestingExperiments(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
-            >;
-        }
         case "human-studies": {
             const query: PlaytestingHumanStudiesQuery = {
                 ...operationPageQuery(request),
-                ...(request.filters?.benchmarkId && { benchmarkId: request.filters.benchmarkId }),
                 ...(request.filters?.instrument && {
                     instrument: request.filters.instrument as NonNullable<PlaytestingHumanStudiesQuery["instrument"]>
                 }),
@@ -326,9 +284,7 @@ export function fetchPlaytestingEpisodesPage(
         ...(request.filters?.q && { q: request.filters.q }),
         ...(request.filters?.batchId && { batchId: request.filters.batchId }),
         ...(request.filters?.buildSha && { buildSha: request.filters.buildSha }),
-        ...(request.filters?.scenario && { scenario: request.filters.scenario }),
         ...(request.filters?.policy && { policy: request.filters.policy }),
-        ...(request.filters?.cohort && { cohort: request.filters.cohort }),
         ...parsedFilters.filters,
         ...(request.filters?.startedAtFrom && { startedAtFrom: request.filters.startedAtFrom }),
         ...(request.filters?.startedAtTo && { startedAtTo: request.filters.startedAtTo })

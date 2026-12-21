@@ -188,31 +188,16 @@ function inMemoryRepository(episodes: PlaytestEpisode[]): PlaytestingRepositoryO
         listBatches: async () => ({ rows: [], total: 0, nextCursor: null }),
         listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
         listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listComparisons: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listBenchmarks: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listExperiments: async () => ({ rows: [], total: 0, nextCursor: null }),
         listHumanStudies: async () => ({ rows: [], total: 0, nextCursor: null }),
         getEpisode: async () => null,
-        getLatestReviewForEpisode: async () => null,
         getLatestDiscoveryReviewForEpisode: async () => null,
-        getLatestReview: async () => null,
-        getLatestComparison: async () => null,
         insertDiscoveryReview: async () => {},
         getFinding: async () => null,
         getLatestFindingByFingerprint: async () => null,
-        insertComparison: async () => {},
         insertBatch: async () => {},
         insertEpisode: async (episode) => {
             episodes.push(episode);
         },
-        insertCrossSessionSynthesis: async () => {},
-        getCrossSessionSynthesisForAnalysis: async () => null,
-        listCrossSessionSyntheses: async () => ({
-            rows: [],
-            total: 0,
-            nextCursor: null
-        }),
-        insertReview: async () => {},
         insertFinding: async () => {}
     };
 }

@@ -16415,15 +16415,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         ],
         [
             join("src", "features", "workspaces", "WorkspaceDetailView.ts"),
-            "Submits checkout approval and revocation through same-origin routes in place, then renders only the server-confirmed approval state."
-        ],
-        [
-            join("src", "features", "workspaces", "WorkspacePlaytestApprovalForm.ts"),
-            "Provides labelled checkout-approval fields and submits through the in-place workspace mutation handler."
-        ],
-        [
-            join("src", "features", "workspaces", "WorkspacePlaytestRevokeForm.ts"),
-            "Provides revision-bound revocation fields and submits through the in-place workspace mutation handler."
+            "Applies visual-target approval and revocation results in place, rendering only the server-confirmed target list."
         ],
         [
             join("src", "features", "workspaces", "WorkspaceConfigForm.ts"),
@@ -16492,10 +16484,6 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "features", "playtesting", "PlaytestingSpectatorAnalystButton.ts"),
             "Dispatches read-only analysis for the selected persisted session and renders the Runtime-confirmed packet receipt."
-        ],
-        [
-            join("src", "features", "playtesting", "PlaytestComparisonDecisionForm.ts"),
-            "Records version-checked promote/hold decisions through a same-origin route with an explicit immutable-decision confirmation."
         ],
         [join("app", "error.ts"), "Next.js route-level error boundary rendering the shared dark-mode error view with in-place retry."],
         [

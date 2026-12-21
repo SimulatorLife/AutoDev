@@ -6,7 +6,7 @@ import type { QualificationRun } from "@simulatorlife/autodev-core";
 import type { GatewayCommandBackend } from "../src/cli/gateway.ts";
 import type { QualifyCommandBackend, QualifyCommandOptions } from "../src/cli/qualify.ts";
 import type { BrowserTabEnrollmentView } from "../src/mcp/chatgpt-browser-enrollments.ts";
-import { createGatewayCli, createPlaytestCli, createQualifyCli, type PlaytestCommandBackend } from "../src/operations/host/diagnostics.ts";
+import { createGatewayCli, createQualifyCli } from "../src/operations/host/diagnostics.ts";
 
 type ServableCli = Pick<ReturnType<typeof createGatewayCli>, "serve">;
 
@@ -53,11 +53,9 @@ const qualificationRun: QualificationRun = {
 
 test("host CLI families expose generated Incur help and retain their root command names", async () => {
     const gateway = createGatewayCli();
-    const playtest = createPlaytestCli();
     const qualify = createQualifyCli();
 
     assert.equal(gateway.name, "gateway");
-    assert.equal(playtest.name, "playtest");
     assert.equal(qualify.name, "qualify");
 
     const gatewayHelp = await invoke(gateway, ["--help"]);
@@ -70,15 +68,6 @@ test("host CLI families expose generated Incur help and retain their root comman
     assert.match(goalTabsHelp.output, /list/u);
     assert.match(goalTabsHelp.output, /enroll/u);
     assert.match(goalTabsHelp.output, /revoke/u);
-
-    const playtestHelp = await invoke(playtest, ["--help"]);
-    assert.match(playtestHelp.output, /conformance/u);
-
-    const playtestInitHelp = await invoke(playtest, ["init", "--help"]);
-    assert.match(playtestInitHelp.output, /--checkout-root/u);
-
-    const playtestCheckHelp = await invoke(playtest, ["check", "--help"]);
-    assert.match(playtestCheckHelp.output, /--write-hashes/u);
 
     const qualifyHelp = await invoke(qualify, ["--help"]);
     assert.match(qualifyHelp.output, /--area/u);
@@ -190,86 +179,6 @@ test("gateway enrollment actions preserve their validated inputs and enrollment 
     const revoked = await invoke(cli, ["goal-tabs", "revoke", "--enrollment", enrollment.enrollmentId, "--json"]);
     assert.equal((jsonData(revoked.output) as { ok: boolean }).ok, true);
     assert.deepEqual(calls[1], ["revoke", enrollment.enrollmentId, "Revoked by operator."]);
-});
-
-test("playtest definitions parse defaults and flags before calling the injected adapter", async () => {
-    const calls: unknown[][] = [];
-    const backend: PlaytestCommandBackend = {
-        init: async (checkoutRoot, options) => {
-            calls.push(["init", checkoutRoot, options]);
-            return {
-                exitCode: 0,
-                messages: [{ level: "info", text: "initialized" }]
-            };
-        },
-        check: async (checkoutRoot, writeHashes) => {
-            calls.push(["check", checkoutRoot, writeHashes]);
-            return {
-                exitCode: 0,
-                problems: [],
-                hashes: {},
-                messages: [{ level: "info", text: "playtest check passed" }]
-            };
-        },
-        conformance: async (checkoutRoot) => {
-            calls.push(["conformance", checkoutRoot]);
-            return {
-                exitCode: 0,
-                messages: [{ level: "info", text: "conformance passed" }]
-            };
-        }
-    };
-    const cli = createPlaytestCli(backend);
-
-    const initialized = await invoke(cli, [
-        "init",
-        "--checkout-root",
-        "/tmp/game",
-        "--scaffold",
-        "src/adapter.js",
-        "--factory",
-        "makeGame",
-        "--json"
-    ]);
-    assert.equal((jsonData(initialized.output) as { exitCode: number }).exitCode, 0);
-    assert.deepEqual(calls[0], ["init", "/tmp/game", { scaffold: "src/adapter.js", factory: "makeGame" }]);
-
-    await invoke(cli, ["check", "--checkout-root", "/tmp/game", "--write-hashes", "--json"]);
-    assert.deepEqual(calls[1], ["check", "/tmp/game", true]);
-
-    await invoke(cli, ["conformance", "--checkout-root", "/tmp/game", "--json"]);
-    assert.deepEqual(calls[2], ["conformance", "/tmp/game"]);
-
-    await invoke(cli, ["init", "--json"]);
-    assert.deepEqual(calls[3], ["init", ".", { factory: "createGame" }]);
-
-    await invoke(cli, ["check", "--json"]);
-    assert.deepEqual(calls[4], ["check", ".", false]);
-
-    await invoke(cli, ["conformance", "--json"]);
-    assert.deepEqual(calls[5], ["conformance", "."]);
-});
-
-test("playtest Zod validation prevents handlers from receiving invalid scaffold paths", async () => {
-    let calls = 0;
-    const backend: PlaytestCommandBackend = {
-        init: () => {
-            calls += 1;
-            return { exitCode: 0, messages: [] };
-        },
-        check: () => {
-            calls += 1;
-            return { exitCode: 0, problems: [], hashes: {}, messages: [] };
-        },
-        conformance: () => {
-            calls += 1;
-            return { exitCode: 0, messages: [] };
-        }
-    };
-
-    const result = await invoke(createPlaytestCli(backend), ["init", "--scaffold", "", "--json"]);
-    assert.equal(calls, 0);
-    assert.equal(result.exitCode, 1);
 });
 
 test("qualify repeatable areas and resume defaults are parsed by the canonical CLI definition", async () => {

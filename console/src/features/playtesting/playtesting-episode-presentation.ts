@@ -2,15 +2,7 @@ import type { PlaytestEpisode, PlaytestExecutionProvenance, PlaytestGameOutcomeK
 import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
-import {
-    buildLabel,
-    cohortLabel,
-    executionModeLabel,
-    executionStateLabel,
-    executionStateTone,
-    gameOutcomeBadgeLabel,
-    policyLabel
-} from "./playtesting-labels.ts";
+import { buildLabel, executionModeLabel, executionStateLabel, executionStateTone, gameOutcomeBadgeLabel, policyLabel } from "./playtesting-labels.ts";
 
 const LOOP_GUARD_STOP_REASON = "loop-guard" as const;
 
@@ -19,14 +11,6 @@ export function executionSourceSummary(provenance: PlaytestExecutionProvenance):
     const repository = source.repository ? ` · ${source.repository}` : "";
     const target = source.targetOrigin ? ` · ${source.targetOrigin}` : "";
     return `${source.kind}${repository}${target} · ${buildLabel(source)}`;
-}
-
-/**
-Render an absent engine scenario honestly for URL-driven visual episodes.
-*/
-export function episodeScenarioLabel(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance">): string {
-    if (episode.identity.scenarioId) return episode.identity.scenarioId;
-    return episode.executionProvenance.mode === "autonomous-visual" ? "Visual exploration" : "Scenario not recorded";
 }
 
 /**
@@ -72,14 +56,13 @@ The metadata line under a session row.
 
 The fields here are the ones that tell one session from another: the
 execution mode, the decision backend, how much of the episode ran, the
-persona, and the build the session actually ran against.
+and the build the session actually ran against.
 */
-export function sessionMetaLine(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance" | "policyCohort" | "stepCount">): string {
+export function sessionMetaLine(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance" | "stepCount">): string {
     const steps = `${String(episode.stepCount)} ${episode.stepCount === 1 ? "step" : "steps"}`;
     return [
         executionModeLabel(episode.executionProvenance.mode),
         policyLabel(episode.identity.policyId),
-        cohortLabel(episode.policyCohort),
         steps,
         executionSourceSummary(episode.executionProvenance)
     ].join(" · ");

@@ -214,7 +214,6 @@ export async function POST(
         request,
         returnTo,
         result,
-        currentKey: "currentTargets",
         fetchCurrent: () => fetchWorkspaceVisualPlaytestTargets(workspaceId, config),
         redirectMode: "failure"
     });

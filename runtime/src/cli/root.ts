@@ -1,7 +1,7 @@
 import { Cli } from "incur";
 
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
-import { createGatewayCli, createPlaytestCli, createQualifyCli } from "../operations/host/diagnostics.ts";
+import { createGatewayCli, createQualifyCli } from "../operations/host/diagnostics.ts";
 import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "../operations/host/lifecycle.ts";
 import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "../operations/host/setup.ts";
 import { startRouterServer } from "../router/server-api.ts";
@@ -38,7 +38,6 @@ export function createAutoDevelopmentRootCli(environment: NodeJS.ProcessEnv = pr
         )
         .command(createRepositoryCli())
         .command(createQualifyCli())
-        .command(createPlaytestCli())
         .command(createInstallCli())
         .command(createLeaseCli())
         .command(createGatewayCli())

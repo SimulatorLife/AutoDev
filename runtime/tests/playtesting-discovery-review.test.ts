@@ -10,16 +10,16 @@ import {
     canonicalPlaytestJson,
     type PlaytestArtifactReference,
     playtestAssignmentManifestHashInput,
+    type PlaytestBatch,
     type PlaytestDiscoveryEvidencePacketV3,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestVisualBatch
+    PLAYTESTS_MEASUREMENT_VERSION
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 
@@ -38,7 +38,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 
 function manifest() {
     const draft = {
-        schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
         mode: "autonomous-visual" as const,
         batchId: BATCH_ID,
         workspaceId: WORKSPACE,
@@ -68,7 +68,7 @@ function manifest() {
     };
 }
 
-function visualBatch(): PlaytestVisualBatch {
+function visualBatch(): PlaytestBatch {
     const frozenManifest = manifest();
     return {
         schema: PLAYTESTS_BATCH_SCHEMA,
@@ -78,10 +78,7 @@ function visualBatch(): PlaytestVisualBatch {
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
         policyIds: ["smart-direct"],
         cohortIds: [],
-        scenarioIds: [],
-        unobservedAssignments: null,
-        reviewPackets: [],
-        reviewReceipts: [],
+        unobservedAssignments: [],
         status: "truncated",
         cancellationReason: null,
         failureReason: null,
@@ -115,23 +112,10 @@ function visualBatch(): PlaytestVisualBatch {
         evaluationIds: [],
         spanIds: [],
         executionMode: "autonomous-visual",
-        repository: null,
         buildSha: null,
-        gameBuild: null,
-        configHash: null,
-        rubricHash: null,
-        actionSchemaHash: null,
-        observationSchemaHash: null,
-        eventSchemaHash: null,
-        protocolVersion: null,
         assignmentInventory: {
             status: "frozen-visual",
             manifest: frozenManifest
-        },
-        coverageManifest: null,
-        reviewSelection: {
-            status: "unavailable",
-            reason: "visual-discovery-session-level"
         }
     };
 }
@@ -143,7 +127,6 @@ function visualEpisode(traceId: string, frameId: string): PlaytestEpisode {
         revision: 5,
         batchId: BATCH_ID,
         assignmentId: ASSIGNMENT_ID,
-        branchLineage: null,
         executionProvenance: {
             mode: "autonomous-visual",
             source: {
@@ -157,8 +140,7 @@ function visualEpisode(traceId: string, frameId: string): PlaytestEpisode {
                 targetOrigin: "http://127.0.0.1:5173"
             },
             observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
+            actionSource: "browser-input"
         },
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
@@ -170,10 +152,6 @@ function visualEpisode(traceId: string, frameId: string): PlaytestEpisode {
             repository: null,
             buildSha: null,
             gameBuild: null,
-            scenarioId: null,
-            configHash: null,
-            seed: null,
-            protocolVersion: null,
             policyId: "smart-direct",
             policyVersion: "1",
             modelId: "autodev/smart",
@@ -182,18 +160,12 @@ function visualEpisode(traceId: string, frameId: string): PlaytestEpisode {
             actionSchemaHash: "b".repeat(64),
             eventSchemaHash: "c".repeat(64),
             runtimeVersion: "runtime-test",
-            environmentHash: "d".repeat(64),
-            rngAlgorithm: null,
-            rngVersion: null,
-            rngInitialStateHash: null
+            environmentHash: "d".repeat(64)
         },
-        scenarioFamily: null,
-        policyCohort: null,
         strategy: "smart-direct-visual",
         status: "budget-truncated",
         termination: { reason: "step-limit", step: 1 },
         outcome: "unknown",
-        outcomeMetrics: {},
         completionCounts: {
             assigned: 1,
             started: 1,
@@ -209,7 +181,6 @@ function visualEpisode(traceId: string, frameId: string): PlaytestEpisode {
         trace: { kind: "replay-segment", id: traceId },
         frames: [{ kind: "frame", id: frameId, step: 0, frameIndex: 0 }],
         stepCount: 1,
-        metrics: [],
         findingIds: [],
         assignedAt: NOW,
         startedAt: NOW,
@@ -325,20 +296,11 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
             insertedDiscoveryReviewCount += 1;
             latestDiscoveryReview = record;
         },
-        insertReview: async () => {},
-        getLatestReviewForEpisode: async () => null,
-        getLatestReview: async () => null,
         listEpisodes: async () => ({
             rows: [episode],
             total: 1,
             nextCursor: null
-        }),
-        listCrossSessionSyntheses: async () => ({
-            rows: [],
-            total: 0,
-            nextCursor: null
-        }),
-        getCrossSessionSynthesisForAnalysis: async () => null
+        })
     } as unknown as PlaytestingRepositoryOps;
     const analystInputs: PlaytestAnalystProcessInput[] = [];
     const finishProcess: ((result: PlaytestAnalystProcessResult) => void)[] = [];
@@ -363,13 +325,11 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
             role: "operator",
             actor: "operator-1"
         };
-        const dispatch = await runControl.dispatchCrossSessionReview(operatorSession, WORKSPACE, [episode.episodeId]);
+        const dispatch = await runControl.dispatchAnalystReview(operatorSession, WORKSPACE, [episode.episodeId]);
         const dispatchedRun = dispatch.run;
         assert.ok(dispatchedRun);
         assert.equal(dispatchedRun.analysisKind, "discovery");
-        const analystInput = analystInputs[0]!;
-        assert.equal(analystInput.analysisKind, "discovery");
-        assert.equal(analystInput.metricAggregation, null);
+        assert.deepEqual(analystInputs[0]?.episodeIds, [episode.episodeId]);
         assert.equal(dispatch.packets.length, 1);
         const dispatchedPacket = dispatch.packets[0]!;
         assert.equal("analysisKind" in dispatchedPacket.packet, true);
@@ -382,7 +342,6 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
             taskId: "analysis-task",
             runId: "analysis-run",
             analysisId: dispatchedRun.analysisId,
-            analysisKind: "discovery" as const,
             selectedEpisodeIds: [episode.episodeId]
         };
         const mcp = createPlaytestMcpServer({
@@ -394,11 +353,10 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
         });
         const prepare = await (mcp as any)._registeredTools["playtest.prepareReview"].handler({ episodeId: episode.episodeId });
         const prepared = mcpResult(prepare) as {
-            readonly analysisKind: string;
             readonly packet: PlaytestDiscoveryEvidencePacketV3;
             readonly packetArtifact: PlaytestArtifactReference;
         };
-        assert.equal(prepared.analysisKind, "discovery");
+        assert.equal(prepared.packet.analysisKind, "discovery");
         assert.equal(prepared.packet.packetId, dispatchedPacket.packet.packetId);
         assert.equal(prepared.packetArtifact.sha256, dispatchedPacket.artifact.sha256);
         assert.equal(prepared.packet.frames[0]?.frameId, frameReference.artifactId);
@@ -469,51 +427,6 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
 
         const strictSchema = (mcp as any)._registeredTools["playtest.submitDiscoveryReview"].inputSchema;
         assert.equal((await strictSchema.safeParseAsync({ ...submission, score: 9 })).success, false);
-        const submittedObservation = submission.observations[0]!;
-        const submittedInterpretation = submission.interpretations[0]!;
-        const scoredSubmission = await (mcp as any)._registeredTools["playtest.submitReview"].handler({
-            workspaceId: WORKSPACE,
-            episodeId: episode.episodeId,
-            packetId: prepared.packet.packetId,
-            packetArtifactId: prepared.packetArtifact.artifactId,
-            packetSha256: prepared.packetArtifact.sha256,
-            chronologicalSummary: "This visual session has evidence.",
-            status: "hypothesis",
-            evidenceRefs: submittedObservation.evidenceRefs,
-            observations: [
-                {
-                    text: submittedObservation.text,
-                    evidenceRefs: submittedObservation.evidenceRefs
-                }
-            ],
-            interpretations: [
-                {
-                    text: submittedInterpretation.text,
-                    evidenceRefs: submittedInterpretation.evidenceRefs
-                }
-            ],
-            dimensionEvidence: [],
-            alternativeExplanations: [],
-            reportCompleteness: {
-                crossSessionContext: {
-                    status: "unavailable",
-                    reason: "No sibling session was supplied."
-                },
-                alternatives: {
-                    status: "none-identified",
-                    reason: "No alternative was found in this single-frame packet."
-                },
-                experiments: {
-                    status: "none-recommended",
-                    reason: "No confirmatory metric was authorized."
-                },
-                followUp: { status: "none", reason: "No further action is needed." }
-            },
-            experiments: [],
-            findings: [],
-            rubricHash: "fabricated"
-        });
-        assert.equal(scoredSubmission.isError, true);
         finishProcess[0]?.({
             exitCode: 0,
             signal: null,
@@ -609,20 +522,11 @@ test("an analyst that submits no review reports its own words in the failure", a
         getEpisode: async () => episode,
         getLatestDiscoveryReviewForEpisode: async () => null,
         insertDiscoveryReview: async () => {},
-        insertReview: async () => {},
-        getLatestReviewForEpisode: async () => null,
-        getLatestReview: async () => null,
         listEpisodes: async () => ({
             rows: [episode],
             total: 1,
             nextCursor: null
-        }),
-        listCrossSessionSyntheses: async () => ({
-            rows: [],
-            total: 0,
-            nextCursor: null
-        }),
-        getCrossSessionSynthesisForAnalysis: async () => null
+        })
     } as unknown as PlaytestingRepositoryOps;
     const finishProcess: ((result: PlaytestAnalystProcessResult) => void)[] = [];
     const runControl = createPlaytestRunControl({
@@ -644,7 +548,7 @@ test("an analyst that submits no review reports its own words in the failure", a
             role: "operator",
             actor: "operator-1"
         };
-        const dispatch = await runControl.dispatchCrossSessionReview(operatorSession, WORKSPACE, [episode.episodeId]);
+        const dispatch = await runControl.dispatchAnalystReview(operatorSession, WORKSPACE, [episode.episodeId]);
         assert.equal(dispatch.packets.length, 1);
         finishProcess[0]?.({
             exitCode: 0,
@@ -843,7 +747,7 @@ test("runtime-prepared discovery packet keeps a null operator focus null and bin
         }).reference;
         const frozenManifest = manifest();
         const nullFocusDraft = {
-            schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA as typeof frozenManifest.schema,
+            schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA as typeof frozenManifest.schema,
             mode: "autonomous-visual" as const,
             batchId: frozenManifest.batchId,
             workspaceId: frozenManifest.workspaceId,
@@ -863,7 +767,7 @@ test("runtime-prepared discovery packet keeps a null operator focus null and bin
             ...nullFocusDraft,
             contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(nullFocusDraft)).digest("hex")
         };
-        const batch: PlaytestVisualBatch = {
+        const batch: PlaytestBatch = {
             ...visualBatch(),
             assignmentInventory: {
                 status: "frozen-visual",

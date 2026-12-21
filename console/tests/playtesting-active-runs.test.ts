@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { playtestVisualEpisodeRecordId } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -67,13 +68,13 @@ function run(batchId: string, status: string): PlaytestingActiveRun {
         batchId,
         assignmentCount: 1,
         createdAt: "2026-10-12T00:00:00.000Z",
-        sessions: [{ assignmentId: "a-1", episodeId: batchId + ".a-1" }],
+        sessions: [{ assignmentId: "a-1", episodeId: playtestVisualEpisodeRecordId(batchId, "a-1") }],
         record: record(status, batchId)
     };
 }
 
 test("doesActiveRunOwnEpisode checks exact frozen session references, never a derived ID", () => {
-    const adapterRun = run("batch-abc", "running");
+    const runningRun = run("batch-abc", "running");
     const visualRun: PlaytestingActiveRun = {
         batchId: "batch-vis-1",
         assignmentCount: 1,
@@ -83,19 +84,19 @@ test("doesActiveRunOwnEpisode checks exact frozen session references, never a de
     };
     const terminalRun = run("batch-finished", "completed");
 
-    assert.equal(doesActiveRunOwnEpisode(adapterRun, "batch-abc.a-1"), true);
+    assert.equal(doesActiveRunOwnEpisode(runningRun, "ep-abc-a-1"), true);
     assert.equal(doesActiveRunOwnEpisode(visualRun, "ep-vis-1-vis-assign-1"), true);
     // An episode ID that merely shares the batch prefix but is not in the
     // frozen session list must not be treated as owned by heuristic matching.
     assert.equal(doesActiveRunOwnEpisode(visualRun, "ep-vis-1-other-assign"), false);
-    assert.equal(doesActiveRunOwnEpisode(adapterRun, "another-batch.a-1"), false);
-    assert.equal(doesActiveRunOwnEpisode(terminalRun, "batch-finished.a-1"), false);
+    assert.equal(doesActiveRunOwnEpisode(runningRun, "ep-another-a-1"), false);
+    assert.equal(doesActiveRunOwnEpisode(terminalRun, "ep-finished-a-1"), false);
     assert.equal(
         doesActiveRunOwnEpisode(
             {
-                ...adapterRun,
+                ...runningRun,
                 record: {
-                    ...adapterRun.record,
+                    ...runningRun.record,
                     result: {
                         outcomes: [{ assignmentId: "a-1", episodeId: "recovered-episode" }]
                     }
@@ -145,8 +146,8 @@ test("a live read fails closed rather than showing a partial view", () => {
                     ...run("batch-1", "running"),
                     assignmentCount: 2,
                     sessions: [
-                        { assignmentId: "a-1", episodeId: "batch-1.a-1" },
-                        { assignmentId: "a-1", episodeId: "batch-1.a-2" }
+                        { assignmentId: "a-1", episodeId: "ep-1-a-1" },
+                        { assignmentId: "a-1", episodeId: "ep-1-a-2" }
                     ]
                 }
             ])
@@ -397,7 +398,7 @@ test("a live assignment exposes its exact Watch link before an outcome is record
     assert.match(markup, /data-testid="playtesting-live-session-links"/u);
     assert.match(markup, /data-assignment-id="a-1"/u);
     assert.match(markup, /Watch session/u);
-    assert.match(markup, /href="\/playtesting\/sessions\/batch-live-link\.a-1\?[^"]*workspaceId=acme%2Fgame/u);
+    assert.match(markup, /href="\/playtesting\/sessions\/ep-live-link-a-1\?[^"]*workspaceId=acme%2Fgame/u);
     assert.match(markup, /Watch sessions \(1\)/u);
     assert.doesNotMatch(markup, /data-game-outcome=/u);
 });
@@ -409,7 +410,7 @@ test("the panel never presents an unread read as current", () => {
         createdAt: "2026-10-12T00:00:00.000Z",
         sessions: Array.from({ length: 4 }, (_, index) => ({
             assignmentId: `a-${String(index + 1).padStart(4, "0")}`,
-            episodeId: `batch-live-1.a-${String(index + 1).padStart(4, "0")}`
+            episodeId: `ep-live-1-a-${String(index + 1).padStart(4, "0")}`
         })),
         record: record("running", "batch-live-1")
     };
@@ -471,7 +472,7 @@ test("a terminal batch offers no cancel action and is marked terminal", () => {
                     batchId: "batch-done",
                     assignmentCount: 1,
                     createdAt: "2026-10-12T00:00:00.000Z",
-                    sessions: [{ assignmentId: "a-1", episodeId: "batch-done.a-1" }],
+                    sessions: [{ assignmentId: "a-1", episodeId: "ep-done-a-1" }],
                     record: record("completed", "batch-done")
                 }
             ],
@@ -487,9 +488,8 @@ test("a terminal batch offers no cancel action and is marked terminal", () => {
     );
     assert.match(markup, /data-terminal="true"/);
     assert.doesNotMatch(markup, /Cancel batch/);
-    // An unreported count is named as absent evidence, not a fabricated zero,
-    // and uses the Console's single spelling for that.
-    assert.match(markup, /Not observed/);
+    // Counts the owner never reported are absent, not a fabricated zero.
+    assert.doesNotMatch(markup, /Assignment counts/);
     assert.doesNotMatch(markup, />Not reported</);
 });
 
@@ -531,7 +531,7 @@ test("the panel renders the owner's own counts rather than an absent reading", (
                     createdAt: "2026-10-13T12:00:00.000Z",
                     sessions: Array.from({ length: 4 }, (_, index) => ({
                         assignmentId: `assignment-${String(index + 1).padStart(3, "0")}`,
-                        episodeId: `batch-1.assignment-${String(index + 1).padStart(3, "0")}`
+                        episodeId: `ep-1-assignment-${String(index + 1).padStart(3, "0")}`
                     })),
                     record: {
                         ...record("running"),
@@ -759,7 +759,7 @@ function tracked(batchId: string, status: string): PlaytestingActiveRun {
         batchId,
         assignmentCount: 1,
         createdAt: "2026-10-15T00:00:00.000Z",
-        sessions: [{ assignmentId: "a-1", episodeId: `${batchId}.a-1` }],
+        sessions: [{ assignmentId: "a-1", episodeId: playtestVisualEpisodeRecordId(batchId, "a-1") }],
         record: record(status, batchId)
     };
 }

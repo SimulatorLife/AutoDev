@@ -87,10 +87,7 @@ function getDefaultPlaytestingRepository(): Promise<PlaytestRepository> {
 /**
 The repository reads shared by Runtime-owned Playtesting operations.
 */
-export type PlaytestingReadRepository = Pick<
-    PlaytestRepository,
-    "listBatches" | "listFindings" | "listComparisons" | "listBenchmarks" | "listExperiments" | "listHumanStudies" | "getEpisode" | "getBatch"
->;
+export type PlaytestingReadRepository = Pick<PlaytestRepository, "listBatches" | "listFindings" | "listHumanStudies" | "getEpisode" | "getBatch">;
 
 /**
 The episode projection needed by the binary evidence transport.

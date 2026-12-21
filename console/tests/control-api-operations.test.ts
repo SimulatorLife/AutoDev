@@ -103,29 +103,8 @@ test("Playtesting capability and active-run reads use generated Incur operations
         workspaceEnabled: true,
         operatorActionsAvailable: true,
         modeReadiness: {
-            "adapter-accelerated": { status: "ready", reasons: [] },
-            "autonomous-visual": { status: "ready", reasons: [], targetStore: "available", targets: [], policies: [] },
-            "scripted-regression": { status: "ready", reasons: [] }
+            "autonomous-visual": { status: "ready", reasons: [], targetStore: "available", targets: [], policies: [] }
         },
-        approved: true,
-        approvalRevision: 1,
-        buildSha: "a".repeat(40),
-        gameBuild: null,
-        allowedScenarios: [],
-        approvedPolicies: [],
-        supportedPolicies: [],
-        runnablePolicies: [],
-        unsupportedApprovedPolicies: [],
-        configurationStatus: "validated",
-        maxBatchAssignments: 0,
-        runnableAssignments: [],
-        admissibleSeeds: null,
-        policyProfiles: [],
-        limits: null,
-        issueReporting: "disabled",
-        configuredIssueReporting: "disabled",
-        humanStudyAllowed: false,
-        revokedAt: null,
         runPreflight: "required-at-start"
     };
     const capabilitiesFetch = stubbedFetch(incurSuccess(capabilities));

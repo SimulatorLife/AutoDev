@@ -49,7 +49,7 @@ test("runtime exports canonical Control API paths", () => {
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_SKILLS_OPERATION_NAME}`, "/control/operations/get-skills");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_SKILL_CONTENT_OPERATION_NAME}`, "/control/operations/get-skill-content");
     assert.equal(CONTROL_API_PATHS.playtesting, "/control/playtesting");
-    assert.equal(typeof playtesting.runPlaytestEpisode, "function");
+    assert.equal(typeof playtesting.createPlaytestRunControl, "function");
     assert.equal(typeof playtesting.RuntimePlaytestStatAnalysis, "function");
 });
 

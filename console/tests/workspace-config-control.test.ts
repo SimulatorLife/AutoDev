@@ -46,7 +46,6 @@ function detailMarkup(revision: string | null = REVISION): string {
     return renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
             workspace: WORKSPACE,
-            approval: null,
             revision,
             catalogStatus: revision === null ? "unavailable" : "valid"
         })

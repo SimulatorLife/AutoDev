@@ -12,7 +12,6 @@ import { EmptyState } from "../../components/status/EmptyState.ts";
 import { CHECKBOX_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import {
-    episodeScenarioLabel,
     executionStatusBadge,
     gameOutcomeBadge,
     NO_ANALYSIS_LABEL,
@@ -297,7 +296,7 @@ export function PlaytestingSessionsWorkspace({
                           primaryHighlight === null
                               ? null
                               : `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(primaryHighlight.id)}?workspaceId=${encodeURIComponent(episode.identity.workspaceId)}`;
-                      const scenarioLabel = React.createElement("span", { className: "font-medium" }, episodeScenarioLabel(episode));
+                      const scenarioLabel = React.createElement("span", { className: "font-medium" }, "Visual exploration");
                       const statusBadge = executionStatusBadge(episode.status, episode.termination.reason);
                       const outcomeBadge = gameOutcomeBadge(episode.outcome);
                       const analysisLine =

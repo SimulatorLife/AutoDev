@@ -1,24 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fetchWorkspacePlaytestApproval, PLAYTESTING_CONTROL_API_TIMEOUT_MS } from "../src/lib/server/control-api.ts";
+import { fetchWorkspaceVisualPlaytestTargets, PLAYTESTING_CONTROL_API_TIMEOUT_MS } from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
     serviceToken: "test-control-token"
 };
 const WORKSPACE_ID = "SimulatorLife/RacingGame";
-const APPROVAL = {
-    schema: "autodev-control-workspace-playtest-approval-v1",
+const TARGETS = {
+    schema: "autodev-control-workspace-visual-playtest-targets-v1",
     workspaceId: WORKSPACE_ID,
     workspaceEnabled: true,
-    approval: null
+    targets: []
 };
 
 /**
 A Control API that accepts the request and answers it after `delayMs`.
 
-The Workspaces page reads one approval per workspace as a single fan-out,
+The Workspaces page reads one target list per workspace as a single fan-out,
 and the Control API answers that read set from the ClickHouse-backed
 playtesting store.
 */
@@ -28,7 +28,7 @@ function answerAfter(delayMs: number): typeof globalThis.fetch {
             const signal = init?.signal;
             const timer = setTimeout(() => {
                 signal?.removeEventListener("abort", abort);
-                resolve(Response.json({ ok: true, data: APPROVAL, meta: { command: "get-workspace-playtest-approval", duration: "1ms" } }));
+                resolve(Response.json({ ok: true, data: TARGETS, meta: { command: "list-workspace-visual-playtest-targets", duration: "1ms" } }));
             }, delayMs);
             const abort = () => {
                 clearTimeout(timer);
@@ -38,13 +38,13 @@ function answerAfter(delayMs: number): typeof globalThis.fetch {
         })) as typeof globalThis.fetch;
 }
 
-test("the workspace playtesting approval read carries the playtesting budget", { timeout: 30_000 }, async () => {
+test("the workspace visual target read carries the playtesting budget", { timeout: 30_000 }, async () => {
     // Six seconds is past the generic 5-second Control API deadline and well
     // inside the playtesting budget. This read is a playtesting read: the
     // Control API answers it from the same ClickHouse-backed store as the
     // playtesting page's own reads, and the Workspaces page reads one per
     // workspace as a single fan-out.
-    const result = await fetchWorkspacePlaytestApproval(WORKSPACE_ID, CONFIG, {
+    const result = await fetchWorkspaceVisualPlaytestTargets(WORKSPACE_ID, CONFIG, {
         maxRetries: 0,
         fetchImpl: answerAfter(6000)
     });
@@ -61,12 +61,12 @@ test("the workspace playtesting approval read carries the playtesting budget", {
 });
 
 test(
-    "a caller may still state its own deadline for the workspace approval read",
+    "a caller may still state its own deadline for the workspace visual target read",
     {
         timeout: 30_000
     },
     async () => {
-        const result = await fetchWorkspacePlaytestApproval(WORKSPACE_ID, CONFIG, {
+        const result = await fetchWorkspaceVisualPlaytestTargets(WORKSPACE_ID, CONFIG, {
             maxRetries: 0,
             timeoutMs: 200,
             fetchImpl: ((_input: RequestInfo | URL, init?: RequestInit) =>

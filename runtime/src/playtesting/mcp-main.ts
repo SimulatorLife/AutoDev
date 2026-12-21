@@ -1,11 +1,6 @@
-import {
-    assertPlaytestCrossSessionMetricAggregation,
-    type PlaytestCrossSessionMetricAggregation,
-    PLAYTESTS_MAX_ANALYSIS_SESSIONS
-} from "@simulatorlife/autodev-core";
+import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "@simulatorlife/autodev-core";
 import { ConfigRepository, type WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
-import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 
 import { errorMessage } from "../shared/error-message.ts";
@@ -14,7 +9,6 @@ import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { PlaytestArtifactStore } from "./artifact-store.ts";
 import { playtestControlApiRunClientFromEnvironment } from "./control-api-run-control-client.ts";
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions, type PlaytestMcpSessionProvider } from "./mcp.ts";
-import { reconcilePendingPlaytestPackets } from "./packet-artifact-reconciliation.ts";
 import { type PlaytestMcpSession } from "./run-control.ts";
 
 export interface PlaytestStdioConfig {
@@ -26,8 +20,6 @@ export interface PlaytestStdioConfig {
     readonly repositoryRoot: string | null;
     readonly analysisId?: string;
     readonly selectedEpisodeIds?: readonly string[];
-    readonly analysisKind?: "confirmatory" | "discovery";
-    readonly metricAggregation?: PlaytestCrossSessionMetricAggregation;
 }
 
 export function playtestWorkspaceCatalogRoot(environment: NodeJS.ProcessEnv = process.env, moduleDirectory: string = import.meta.dirname): string {
@@ -41,21 +33,9 @@ export function assertPlaytestStdioSessionBinding(
 ): void {
     if (
         config.role === ANALYST_ROLE &&
-        (!config.analysisId ||
-            !SESSION_VALUE_PATTERN.test(config.analysisId) ||
-            !isValidSelectedEpisodeIds(config.selectedEpisodeIds) ||
-            (config.analysisKind !== "confirmatory" && config.analysisKind !== "discovery") ||
-            (config.analysisKind === "confirmatory" && !config.metricAggregation) ||
-            (config.analysisKind === "discovery" && config.metricAggregation !== undefined))
+        (!config.analysisId || !SESSION_VALUE_PATTERN.test(config.analysisId) || !isValidSelectedEpisodeIds(config.selectedEpisodeIds))
     ) {
         throw new Error(ANALYST_SELECTION_ERROR);
-    }
-    if (config.role === ANALYST_ROLE && config.analysisKind === "confirmatory") {
-        try {
-            assertPlaytestCrossSessionMetricAggregation(config.metricAggregation, config.workspaceId, config.analysisId!, config.selectedEpisodeIds!);
-        } catch {
-            throw new Error(ANALYST_SELECTION_ERROR);
-        }
     }
     if (catalog.status !== "valid") {
         throw new Error("The canonical workspace catalog is unavailable.");
@@ -120,26 +100,6 @@ function selectedEpisodeIdsFromEnvironment(environment: NodeJS.ProcessEnv): read
     return parsed;
 }
 
-function metricAggregationFromEnvironment(input: {
-    readonly env: NodeJS.ProcessEnv;
-    readonly workspaceId: string;
-    readonly analysisId: string;
-    readonly episodeIds: readonly string[];
-}): PlaytestCrossSessionMetricAggregation {
-    const raw = input.env.AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION?.trim();
-    if (!raw || new TextEncoder().encode(raw).byteLength > 64 * 1024) {
-        throw new Error(ANALYST_SELECTION_ERROR);
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(raw);
-        assertPlaytestCrossSessionMetricAggregation(parsed, input.workspaceId, input.analysisId, input.episodeIds);
-    } catch {
-        throw new Error(ANALYST_SELECTION_ERROR);
-    }
-    return parsed;
-}
-
 export function playtestStdioConfig(environment: NodeJS.ProcessEnv = process.env): PlaytestStdioConfig {
     const workspaceId = requiredSessionValue(environment, "AUTODEV_PLAYTEST_WORKSPACE_ID");
     if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
@@ -152,19 +112,6 @@ export function playtestStdioConfig(environment: NodeJS.ProcessEnv = process.env
     const repositoryRoot = environment.AUTODEV_PLAYTEST_REPOSITORY_ROOT?.trim() || null;
     const analysisId = role === ANALYST_ROLE ? requiredSessionValue(environment, "AUTODEV_PLAYTEST_ANALYSIS_ID") : undefined;
     const selectedEpisodeIds = role === ANALYST_ROLE ? selectedEpisodeIdsFromEnvironment(environment) : undefined;
-    const analysisKind = role === ANALYST_ROLE ? environment.AUTODEV_PLAYTEST_ANALYSIS_KIND?.trim() : undefined;
-    if (role === ANALYST_ROLE && analysisKind !== "confirmatory" && analysisKind !== "discovery") {
-        throw new Error(ANALYST_SELECTION_ERROR);
-    }
-    const metricAggregation =
-        role === ANALYST_ROLE && analysisKind === "confirmatory"
-            ? metricAggregationFromEnvironment({
-                  env: environment,
-                  workspaceId,
-                  analysisId: analysisId!,
-                  episodeIds: selectedEpisodeIds!
-              })
-            : undefined;
 
     return {
         workspaceId,
@@ -174,11 +121,7 @@ export function playtestStdioConfig(environment: NodeJS.ProcessEnv = process.env
         runId,
         repositoryRoot,
         ...(analysisId !== undefined && { analysisId }),
-        ...(selectedEpisodeIds !== undefined && { selectedEpisodeIds }),
-        ...(analysisKind !== undefined && {
-            analysisKind: analysisKind as "confirmatory" | "discovery"
-        }),
-        ...(metricAggregation !== undefined && { metricAggregation })
+        ...(selectedEpisodeIds !== undefined && { selectedEpisodeIds })
     };
 }
 
@@ -193,12 +136,6 @@ export function playtestMcpSessionProvider(config: PlaytestStdioConfig): Playtes
         ...(config.analysisId !== undefined && { analysisId: config.analysisId }),
         ...(config.selectedEpisodeIds !== undefined && {
             selectedEpisodeIds: config.selectedEpisodeIds
-        }),
-        ...(config.analysisKind !== undefined && {
-            analysisKind: config.analysisKind
-        }),
-        ...(config.metricAggregation !== undefined && {
-            metricAggregation: config.metricAggregation
         })
     };
     return {
@@ -212,11 +149,9 @@ type PlaytestingOperationOverrides = Partial<
         | "sessionProvider"
         | "playtestRunControl"
         | "playtestRepository"
-        | "approvalRepository"
         | "playtestingHumanStudyRepository"
         | "restrictedHumanResponseRepository"
         | "humanStudyPreferenceStatistics"
-        | "humanStudyApprovalRepository"
         | "readWorkspaceCatalog"
         | "capabilityVisualTargetRepository"
         | "capabilityActor"
@@ -250,19 +185,11 @@ export function createPlaytestingOperationOptions({
     const playtestRunControl =
         overrides.playtestRunControl === undefined ? playtestControlApiRunClientFromEnvironment(environment) : overrides.playtestRunControl;
 
-    // The unified CLI builds every operation for discovery. Approval storage
-    // performs filesystem mutations on construction, so initialize it only
-    // when a playtesting operation actually needs it.
-    let approvalRepository = overrides.approvalRepository;
     return {
         sessionProvider: overrides.sessionProvider ?? defaultSessionProvider,
         artifactStoreForWorkspace,
         playtestRunControl,
         playtestRepository: overrides.playtestRepository ?? new PlaytestRepository(),
-        get approvalRepository() {
-            approvalRepository ??= new WorkspacePlaytestApprovalRepository();
-            return approvalRepository;
-        },
         ...(overrides.playtestingHumanStudyRepository !== undefined && {
             playtestingHumanStudyRepository: overrides.playtestingHumanStudyRepository
         }),
@@ -271,9 +198,6 @@ export function createPlaytestingOperationOptions({
         }),
         ...(overrides.humanStudyPreferenceStatistics !== undefined && {
             humanStudyPreferenceStatistics: overrides.humanStudyPreferenceStatistics
-        }),
-        ...(overrides.humanStudyApprovalRepository !== undefined && {
-            humanStudyApprovalRepository: overrides.humanStudyApprovalRepository
         }),
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog()),
         ...(overrides.capabilityVisualTargetRepository !== undefined && {
@@ -321,16 +245,6 @@ export async function main(environment: NodeJS.ProcessEnv = process.env): Promis
             readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog()
         }
     });
-    // Read once to fail closed on corrupt/unreadable approval storage, but an
-    // absent or revoked approval is a capabilities state, not a server error.
-    operationOptions.approvalRepository?.read(config.workspaceId);
-    const artifactStore = operationOptions.artifactStoreForWorkspace(config.workspaceId);
-    await reconcilePendingPlaytestPackets({
-        workspaceId: config.workspaceId,
-        artifacts: artifactStore,
-        repository: playtestRepository
-    });
-
     const cli = createPlaytestingOperationsCli(operationOptions);
 
     await cli.serve(["--mcp"]);

@@ -700,21 +700,17 @@ type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestin
 type PlaytestingListHumanStudiesOperation = AutoDevelopmentOperations["getPlaytestingListHumanStudies"];
 type PlaytestingListReviewsOperation = AutoDevelopmentOperations["getPlaytestingListReviews"];
 type PlaytestingListBatchesOperation = AutoDevelopmentOperations["getPlaytestingListBatches"];
-type PlaytestingListComparisonsOperation = AutoDevelopmentOperations["getPlaytestingListComparisons"];
-type PlaytestingListBenchmarksOperation = AutoDevelopmentOperations["getPlaytestingListBenchmarks"];
-type PlaytestingListExperimentsOperation = AutoDevelopmentOperations["getPlaytestingListExperiments"];
 type PlaytestingFindingsOperation = AutoDevelopmentOperations["postPlaytestingFindings"];
 type PlaytestingReadEpisodeOperation = AutoDevelopmentOperations["getPlaytestingReadEpisode"];
 type PlaytestingActiveRunsOperation = AutoDevelopmentOperations["postPlaytestingActiveRuns"];
 type PlaytestingListAnalystReviewRunsOperation = AutoDevelopmentOperations["getPlaytestingListAnalystReviewRuns"];
-type PlaytestingDispatchCrossSessionReviewOperation = AutoDevelopmentOperations["postPlaytestingDispatchCrossSessionReview"];
+type PlaytestingDispatchAnalystReviewOperation = AutoDevelopmentOperations["postPlaytestingDispatchAnalystReview"];
 export type PlaytestingCapabilitiesOutput = ControlApiPlaytestingCapabilitiesOperationOutput;
 type PlaytestingActiveRunsOpenApiOutput = PlaytestingActiveRunsOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingActiveRunsOutput = PlaytestingActiveRunsOpenApiOutput;
 export type PlaytestingAnalystRunsOutput = PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
-export type PlaytestingAnalysisDispatchInput = PlaytestingDispatchCrossSessionReviewOperation["requestBody"]["content"]["application/json"];
-export type PlaytestingAnalysisDispatchOutput =
-    PlaytestingDispatchCrossSessionReviewOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingAnalysisDispatchInput = PlaytestingDispatchAnalystReviewOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingAnalysisDispatchOutput = PlaytestingDispatchAnalystReviewOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
@@ -725,15 +721,6 @@ export type PlaytestingReviewsQuery = NonNullable<PlaytestingListReviewsOperatio
     readonly workspaceId: string;
 };
 export type PlaytestingBatchesQuery = NonNullable<PlaytestingListBatchesOperation["parameters"]["query"]> & {
-    readonly workspaceId: string;
-};
-export type PlaytestingComparisonsQuery = NonNullable<PlaytestingListComparisonsOperation["parameters"]["query"]> & {
-    readonly workspaceId: string;
-};
-export type PlaytestingBenchmarksQuery = NonNullable<PlaytestingListBenchmarksOperation["parameters"]["query"]> & {
-    readonly workspaceId: string;
-};
-export type PlaytestingExperimentsQuery = NonNullable<PlaytestingListExperimentsOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
 export type PlaytestingFindingsQuery = NonNullable<PlaytestingFindingsOperation["requestBody"]>["content"]["application/json"] & {
@@ -750,7 +737,6 @@ type PlaytestingRunOperation = AutoDevelopmentOperations["postPlaytestingRun"];
 type PlaytestingLookupRequestOperation = AutoDevelopmentOperations["postPlaytestingLookupRequest"];
 type PlaytestingWaitOperation = AutoDevelopmentOperations["postPlaytestingWait"];
 type PlaytestingCancelOperation = AutoDevelopmentOperations["postPlaytestingCancel"];
-type PlaytestingDecideComparisonOperation = AutoDevelopmentOperations["postPlaytestingDecideComparison"];
 export type PlaytestingRunInput = PlaytestingRunOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingRunOutput = PlaytestingRunOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingLookupRequestInput = PlaytestingLookupRequestOperation["requestBody"]["content"]["application/json"];
@@ -759,8 +745,6 @@ export type PlaytestingWaitInput = PlaytestingWaitOperation["requestBody"]["cont
 export type PlaytestingWaitOutput = PlaytestingWaitOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingCancelInput = PlaytestingCancelOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingCancelOutput = PlaytestingCancelOperation["responses"][200]["content"]["application/json"]["data"];
-export type PlaytestingDecideComparisonInput = PlaytestingDecideComparisonOperation["requestBody"]["content"]["application/json"];
-export type PlaytestingDecideComparisonOutput = PlaytestingDecideComparisonOperation["responses"][200]["content"]["application/json"]["data"];
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
@@ -779,17 +763,9 @@ export type ProviderHostUpdateInput = ProviderHostUpdateOperation["requestBody"]
 type ProviderHostUpdateResponse = ProviderHostUpdateOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderSettingsResetOperation = AutoDevelopmentOperations["postResetProviderSettings"];
 type ProviderSettingsResetResponse = ProviderSettingsResetOperation["responses"][200]["content"]["application/json"]["data"];
-type WorkspacePlaytestApprovalGetOperation = AutoDevelopmentOperations["getGetWorkspacePlaytestApproval"];
-type WorkspacePlaytestApprovalApproveOperation = AutoDevelopmentOperations["postApproveWorkspacePlaytest"];
-type WorkspacePlaytestApprovalRevokeOperation = AutoDevelopmentOperations["postRevokeWorkspacePlaytest"];
 type WorkspaceVisualPlaytestTargetsListOperation = AutoDevelopmentOperations["getListWorkspaceVisualPlaytestTargets"];
 type WorkspaceVisualPlaytestTargetApproveOperation = AutoDevelopmentOperations["postApproveWorkspaceVisualPlaytestTarget"];
 type WorkspaceVisualPlaytestTargetRevokeOperation = AutoDevelopmentOperations["postRevokeWorkspaceVisualPlaytestTarget"];
-export type WorkspacePlaytestApprovalResponse = WorkspacePlaytestApprovalGetOperation["responses"][200]["content"]["application/json"]["data"];
-type WorkspacePlaytestApprovalApproveInput = WorkspacePlaytestApprovalApproveOperation["requestBody"]["content"]["application/json"];
-export type WorkspacePlaytestApprovalApproveSubmission = Omit<WorkspacePlaytestApprovalApproveInput, "workspaceId">;
-type WorkspacePlaytestApprovalRevokeInput = WorkspacePlaytestApprovalRevokeOperation["requestBody"]["content"]["application/json"];
-export type WorkspacePlaytestApprovalRevokeSubmission = Omit<WorkspacePlaytestApprovalRevokeInput, "workspaceId">;
 export type WorkspaceVisualPlaytestTargetsResponse =
     WorkspaceVisualPlaytestTargetsListOperation["responses"][200]["content"]["application/json"]["data"];
 type WorkspaceVisualPlaytestTargetApproveInput = WorkspaceVisualPlaytestTargetApproveOperation["requestBody"]["content"]["application/json"];
@@ -908,48 +884,6 @@ export function fetchPlaytestingBatches(
         "batches",
         request.workspaceId,
         (client, signal) => client.GET("/playtesting/listBatches", { params: { query: request }, signal }),
-        config,
-        options
-    );
-}
-
-export function fetchPlaytestingComparisons(
-    request: PlaytestingComparisonsQuery,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["comparisons"]>>> {
-    return fetchPlaytestingPageOperation(
-        "comparisons",
-        request.workspaceId,
-        (client, signal) => client.GET("/playtesting/listComparisons", { params: { query: request }, signal }),
-        config,
-        options
-    );
-}
-
-export function fetchPlaytestingBenchmarks(
-    request: PlaytestingBenchmarksQuery,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["benchmarks"]>>> {
-    return fetchPlaytestingPageOperation(
-        "benchmarks",
-        request.workspaceId,
-        (client, signal) => client.GET("/playtesting/listBenchmarks", { params: { query: request }, signal }),
-        config,
-        options
-    );
-}
-
-export function fetchPlaytestingExperiments(
-    request: PlaytestingExperimentsQuery,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["experiments"]>>> {
-    return fetchPlaytestingPageOperation(
-        "experiments",
-        request.workspaceId,
-        (client, signal) => client.GET("/playtesting/listExperiments", { params: { query: request }, signal }),
         config,
         options
     );
@@ -1144,9 +1078,9 @@ export async function dispatchPlaytestingAnalysis(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<PlaytestingAnalysisDispatchOutput>> {
-    type ResponseBody = PlaytestingDispatchCrossSessionReviewOperation["responses"][200]["content"]["application/json"]["data"];
+    type ResponseBody = PlaytestingDispatchAnalystReviewOperation["responses"][200]["content"]["application/json"]["data"];
     const result = await fetchIncurOperation<ResponseBody>(
-        (client, signal) => client.POST("/playtesting/dispatchCrossSessionReview", { body: request, signal }),
+        (client, signal) => client.POST("/playtesting/dispatchAnalystReview", { body: request, signal }),
         config,
         { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
     );
@@ -1213,18 +1147,6 @@ export function cancelPlaytestingRun(
         maxRetries: 0,
         timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS
     });
-}
-
-export function decidePlaytestingComparison(
-    request: PlaytestingDecideComparisonInput,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<PlaytestingDecideComparisonOutput>> {
-    return fetchIncurOperation<PlaytestingDecideComparisonOutput>(
-        (client, signal) => client.POST("/playtesting/decideComparison", { body: request, signal }),
-        config,
-        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
-    );
 }
 
 export function controlApiFailureCode(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): string {
@@ -1987,105 +1909,44 @@ export function updateWorkspaceCatalogEntry(
     );
 }
 
-/**
-One workspace's playtesting approval. The page fans this read out across
-workspaces, so it keeps the extended Playtesting read budget.
-*/
-export async function fetchWorkspacePlaytestApproval(
-    workspaceId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
-    const result = await fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
-        (client, signal) => client.GET("/get-workspace-playtest-approval", { params: { query: { workspaceId } }, signal }),
-        config,
-        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
-    );
-    if (result.kind !== "ok") return result;
-    return result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_playtest_approval",
-              message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
-          };
-}
-
-const WORKSPACE_PLAYTEST_APPROVAL_INVALID_CODE = "autodev_control_api_invalid_workspace_playtest_approval";
-const WORKSPACE_PLAYTEST_APPROVAL_INVALID_MESSAGE = "AutoDev Control API returned an incompatible Workspace Playtesting approval response.";
 const WORKSPACE_VISUAL_TARGETS_INVALID_CODE = "autodev_control_api_invalid_workspace_visual_targets";
 const WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE = "AutoDev Control API returned an incompatible Workspace visual targets response.";
 
-async function postWorkspacePlaytestMutation<Result extends { readonly workspaceId: string }>(
+/**
+Every visual target operation answers with the workspace's own target list; a
+response for another workspace is refused.
+*/
+async function requestWorkspaceVisualTargets(
     workspaceId: string,
-    call: IncurOperationRequest<Result>,
-    invalidCode: string,
-    invalidMessage: string,
+    call: IncurOperationRequest<WorkspaceVisualPlaytestTargetsResponse>,
     config: ControlApiConfig,
     options: FetchControlApiOptions
-): Promise<ControlApiResult<Result>> {
-    const result = await fetchIncurOperation<Result>(call, config, { ...options, maxRetries: 0 });
-    return result.kind !== "ok" || result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: invalidCode,
-              message: invalidMessage
-          };
-}
-
-export function postWorkspacePlaytestApproval(
-    workspaceId: string,
-    payload: WorkspacePlaytestApprovalApproveSubmission,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
-    const body: WorkspacePlaytestApprovalApproveInput = { ...payload, workspaceId };
-    return postWorkspacePlaytestMutation<WorkspacePlaytestApprovalResponse>(
-        workspaceId,
-        (client, signal) => client.POST("/approve-workspace-playtest", { body, signal }),
-        WORKSPACE_PLAYTEST_APPROVAL_INVALID_CODE,
-        WORKSPACE_PLAYTEST_APPROVAL_INVALID_MESSAGE,
-        config,
-        options
-    );
-}
-
-export function postWorkspacePlaytestRevocation(
-    workspaceId: string,
-    payload: WorkspacePlaytestApprovalRevokeSubmission,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
-    const body: WorkspacePlaytestApprovalRevokeInput = { ...payload, workspaceId };
-    return postWorkspacePlaytestMutation<WorkspacePlaytestApprovalResponse>(
-        workspaceId,
-        (client, signal) => client.POST("/revoke-workspace-playtest", { body, signal }),
-        WORKSPACE_PLAYTEST_APPROVAL_INVALID_CODE,
-        WORKSPACE_PLAYTEST_APPROVAL_INVALID_MESSAGE,
-        config,
-        options
-    );
-}
-
-export async function fetchWorkspaceVisualPlaytestTargets(
-    workspaceId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
-    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
-        (client, signal) => client.GET("/list-workspace-visual-playtest-targets", { params: { query: { workspaceId } }, signal }),
-        config,
-        options
-    );
-    if (result.kind !== "ok") return result;
-    return result.data.workspaceId === workspaceId
+    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(call, config, options);
+    return result.kind !== "ok" || result.data.workspaceId === workspaceId
         ? result
         : {
               kind: INVALID_RESPONSE_KIND,
               code: WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
               message: WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE
           };
+}
+
+/**
+One workspace's visual target approvals. The Workspaces page fans this read
+out across workspaces, so it keeps the extended Playtesting read budget.
+*/
+export function fetchWorkspaceVisualPlaytestTargets(
+    workspaceId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
+    return requestWorkspaceVisualTargets(
+        workspaceId,
+        (client, signal) => client.GET("/list-workspace-visual-playtest-targets", { params: { query: { workspaceId } }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
 }
 
 export function postWorkspaceVisualPlaytestTarget(
@@ -2095,13 +1956,11 @@ export function postWorkspaceVisualPlaytestTarget(
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
     const body: WorkspaceVisualPlaytestTargetApproveInput = { ...payload, workspaceId };
-    return postWorkspacePlaytestMutation<WorkspaceVisualPlaytestTargetsResponse>(
+    return requestWorkspaceVisualTargets(
         workspaceId,
         (client, signal) => client.POST("/approve-workspace-visual-playtest-target", { body, signal }),
-        WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
-        WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE,
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
 }
 
@@ -2112,13 +1971,11 @@ export function postWorkspaceVisualPlaytestTargetRevocation(
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
     const body: WorkspaceVisualPlaytestTargetRevokeInput = { ...payload, workspaceId };
-    return postWorkspacePlaytestMutation<WorkspaceVisualPlaytestTargetsResponse>(
+    return requestWorkspaceVisualTargets(
         workspaceId,
         (client, signal) => client.POST("/revoke-workspace-visual-playtest-target", { body, signal }),
-        WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
-        WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE,
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
 }
 

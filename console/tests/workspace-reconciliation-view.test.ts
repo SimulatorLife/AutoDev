@@ -101,7 +101,6 @@ test("the workspace's own page renders the same verdict as the list", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
             workspace: workspace(),
-            approval: null,
             revision: "a".repeat(64),
             catalogStatus: "valid",
             reconciliation: reconciliation("converged")

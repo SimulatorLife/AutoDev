@@ -2,16 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    postWorkspacePlaytestApproval,
-    postWorkspacePlaytestRevocation,
+    postWorkspaceVisualPlaytestTarget,
+    postWorkspaceVisualPlaytestTargetRevocation,
     refreshProvider,
     resetProviderSettings,
     updateModelEnablement,
     updateProviderHost,
     updateProviderLimits,
     updateProviderRouting,
-    type WorkspacePlaytestApprovalApproveSubmission,
-    type WorkspacePlaytestApprovalRevokeSubmission
+    type WorkspaceVisualPlaytestTargetApproveSubmission,
+    type WorkspaceVisualPlaytestTargetRevokeSubmission
 } from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
@@ -80,36 +80,33 @@ test("provider and workspace mutations reject responses outside their operation 
         actor: "autodev-local"
     });
     const workspaceApi = stubFetch({
-        schema: "autodev-control-workspace-playtest-approval-v1",
+        schema: "autodev-control-workspace-visual-playtest-targets-v1",
         workspaceId: "SimulatorLife/OtherRepo",
         workspaceEnabled: true,
-        approval: null
+        targets: []
     });
     const workspaceId = "SimulatorLife/AutoDev";
-    const approval: WorkspacePlaytestApprovalApproveSubmission = {
+    const approval: WorkspaceVisualPlaytestTargetApproveSubmission = {
         expectedRevision: null,
-        checkoutRoot: "/tmp/playtest",
-        adapterImageDigest: `ghcr.io/owner/adapter@sha256:${"c".repeat(64)}`,
-        workingDirectory: ".",
-        adapterCommand: ["/usr/bin/node", "adapter.mjs"],
-        allowedScenarios: ["tutorial"],
-        allowedPolicies: ["heuristic"],
+        targetId: "fixture-browser",
+        name: "Fixture browser",
+        entryUrl: "http://localhost:5173/",
+        allowedOrigins: ["http://localhost:5173"],
+        inputCapabilities: ["keyboard"],
+        controlTimingClass: "turn-based",
+        entryRequirements: "none",
         limits: {
-            cpuCores: 1,
-            memoryBytes: 1024 * 1024 * 1024,
-            processCount: 64,
-            wallTimeMs: 60_000,
-            artifactBytes: 1024 * 1024,
-            workerCount: 1,
             episodeCount: 1,
             maxStepsPerEpisode: 10,
-            critiqueCount: 0
-        },
-        retentionDays: 14,
-        issueReporting: "review",
-        humanStudyAllowed: false
+            wallTimeMs: 60_000,
+            smartRequestsPerEpisode: 10,
+            smartTokensPerEpisode: 10_000,
+            screenshotCountPerEpisode: 20,
+            artifactBytesPerEpisode: 1024 * 1024
+        }
     };
-    const revoke: WorkspacePlaytestApprovalRevokeSubmission = {
+    const revoke: WorkspaceVisualPlaytestTargetRevokeSubmission = {
+        targetId: "fixture-browser",
         expectedRevision: 1,
         approvalId: "approval-stale",
         reason: "stale"
@@ -121,8 +118,8 @@ test("provider and workspace mutations reject responses outside their operation 
         updateProviderHost({ provider: "codex", host: null }, CONFIG, { fetchImpl: api.fetchImpl }),
         resetProviderSettings(CONFIG, { fetchImpl: api.fetchImpl }),
         updateProviderRouting({ provider: "codex", enabled: false }, CONFIG, { fetchImpl: api.fetchImpl }),
-        postWorkspacePlaytestApproval(workspaceId, approval, CONFIG, { fetchImpl: workspaceApi.fetchImpl }),
-        postWorkspacePlaytestRevocation(workspaceId, revoke, CONFIG, { fetchImpl: workspaceApi.fetchImpl })
+        postWorkspaceVisualPlaytestTarget(workspaceId, approval, CONFIG, { fetchImpl: workspaceApi.fetchImpl }),
+        postWorkspaceVisualPlaytestTargetRevocation(workspaceId, revoke, CONFIG, { fetchImpl: workspaceApi.fetchImpl })
     ]);
 
     assert.deepEqual(
@@ -143,7 +140,9 @@ test("provider and workspace mutations reject responses outside their operation 
     );
     assert.deepEqual(
         workspaceApi.requests.map(({ request }) => new URL(request.url).pathname).sort(compareRequestPaths),
-        ["/control/operations/approve-workspace-playtest", "/control/operations/revoke-workspace-playtest"].sort(compareRequestPaths)
+        ["/control/operations/approve-workspace-visual-playtest-target", "/control/operations/revoke-workspace-visual-playtest-target"].sort(
+            compareRequestPaths
+        )
     );
 });
 

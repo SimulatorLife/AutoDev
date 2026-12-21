@@ -11,10 +11,7 @@ import type { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting
 
 import { PlaytestSessionContextError } from "./run-control.ts";
 
-type PlaytestingEpisodeDetailRepository = Pick<
-    PlaytestRepository,
-    "getEpisode" | "getBatch" | "getLatestReviewForEpisode" | "getLatestDiscoveryReviewForEpisode"
->;
+type PlaytestingEpisodeDetailRepository = Pick<PlaytestRepository, "getEpisode" | "getBatch" | "getLatestDiscoveryReviewForEpisode">;
 
 class PlaytestVisualAssignmentUnavailableError extends PlaytestSessionContextError {
     constructor(message: string) {
@@ -34,10 +31,8 @@ function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestE
     if (batch === null) {
         throw new PlaytestVisualAssignmentUnavailableError("The episode's visual assignment manifest batch could not be read.");
     }
-    if (batch.executionMode !== "autonomous-visual" || batch.workspaceId !== workspaceId || batch.batchId !== episode.batchId) {
-        throw new PlaytestVisualAssignmentMismatchError(
-            "The episode's visual batch does not match the requested workspace, batch, or execution mode."
-        );
+    if (batch.workspaceId !== workspaceId || batch.batchId !== episode.batchId) {
+        throw new PlaytestVisualAssignmentMismatchError("The episode's visual batch does not match the requested workspace or batch.");
     }
     const manifest = batch.assignmentInventory.manifest;
     const assignmentId = episode.assignmentId;
@@ -49,7 +44,6 @@ function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestE
         episode.episodeId !== playtestVisualEpisodeRecordId(episode.batchId, assignmentId) ||
         manifest.workspaceId !== workspaceId ||
         manifest.batchId !== episode.batchId ||
-        provenance.mode !== "autonomous-visual" ||
         provenance.source.targetId !== manifest.targetId ||
         provenance.source.targetOrigin !== manifest.targetOrigin
     ) {
@@ -72,13 +66,11 @@ export async function readPlaytestingEpisodeDetail(
     const record = await repository.getEpisode(workspaceId, episodeId);
     if (record === null) return null;
 
-    const isVisual = record.executionProvenance.mode === "autonomous-visual";
-    const [latestReview, latestDiscoveryReview, batch] = await Promise.all([
-        repository.getLatestReviewForEpisode(workspaceId, episodeId),
+    const [latestDiscoveryReview, batch] = await Promise.all([
         repository.getLatestDiscoveryReviewForEpisode(workspaceId, episodeId),
-        isVisual ? repository.getBatch(workspaceId, record.batchId) : Promise.resolve(null)
+        repository.getBatch(workspaceId, record.batchId)
     ]);
-    const visualAssignment = isVisual ? resolveVisualAssignment(batch, record, workspaceId) : null;
+    const visualAssignment = resolveVisualAssignment(batch, record, workspaceId);
 
     return controlApiPlaytestingEpisodeDetailResponseSchema.parse({
         schema: CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
@@ -86,7 +78,6 @@ export async function readPlaytestingEpisodeDetail(
         resource: "episode",
         readOnly: true,
         record,
-        latestReview,
         latestDiscoveryReview,
         visualAssignment
     });

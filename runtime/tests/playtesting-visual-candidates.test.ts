@@ -7,15 +7,11 @@ import test from "node:test";
 
 import {
     admitPlaytestVisualAction,
-    PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
     type PlaytestVisualControl,
     type PlaytestVisualObservation,
-    playtestVisualProgressPolicy,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 
-import { OneJevLocalVisualPolicy } from "../src/playtesting/onejev-local-policy.ts";
 import {
     buildVisualCandidates,
     buildVisualCandidateSet,
@@ -333,53 +329,4 @@ test("the trace explains the candidate a decision chose and stays silent about a
         }),
         null
     );
-});
-
-test("the OneJev backend accepts the built candidates and answers with one of them", async () => {
-    const approved = target();
-    const observed = observation({ controls: gridControls(3) });
-    const candidates = buildVisualCandidates(observed);
-    const chosen = candidates[1]!;
-    const policy = new OneJevLocalVisualPolicy(approved, {
-        endpoint: "http://127.0.0.1:8000",
-        imageRoot: IMAGE_ROOT,
-        now: () => 0,
-        fetchImpl: async () =>
-            Response.json({
-                model: "veyra-qwen3.5-2b",
-                answers: {
-                    action: {
-                        type: "choice",
-                        choice: chosen.id,
-                        probabilities: { [chosen.id]: 1 },
-                        confidence: 0.82,
-                        abstained: false
-                    }
-                },
-                usage: { input_tokens: 120, output_tokens: 8 }
-            })
-    });
-
-    const decision = await policy.decide({
-        target: approved,
-        observation: observed,
-        frameBytes: FRAME_BYTES,
-        areasOfFocus: null,
-        history: [],
-        deadlineMonotonicMs: 5000,
-        candidates,
-        progress: {
-            version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
-            stuckPolicyVersion: PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
-            advanced: true,
-            loading: false,
-            unchangedSteps: 0,
-            unchangedMs: 0,
-            policy: playtestVisualProgressPolicy(approved)
-        }
-    });
-
-    assert.equal(decision.status, "act");
-    assert.deepEqual(decision.action, chosen.action);
-    assert.equal(describeVisualCandidateChoice(candidates, decision.action), chosen.description);
 });

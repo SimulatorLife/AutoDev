@@ -3,22 +3,8 @@ import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gateway
 import { Cli, z } from "incur";
 
 import { defaultGatewayBackend, type GatewayCommandBackend } from "../../cli/gateway.ts";
-import {
-    initPlaytestIntegration,
-    type PlaytestCheckCommandResult,
-    playtestCheckCommandResultSchema,
-    type PlaytestCommandResult,
-    playtestCommandResultSchema,
-    runPlaytestCheck,
-    runPlaytestConformanceCommand,
-    scaffoldPlaytestIntegration
-} from "../../cli/playtest.ts";
 import { defaultQualifyBackend, type QualifyCommandBackend, type QualifyCommandOptions } from "../../cli/qualify.ts";
 import { formatQualificationRun } from "../../qualification/format.ts";
-
-function renderPlaytestMessages(result: PlaytestCommandResult): string {
-    return result.messages.map((message) => message.text).join("\n");
-}
 
 /**
 Build the gateway's local diagnostics commands. The backend is injectable so
@@ -158,85 +144,6 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
             }
         })
         .command(goalTabs);
-}
-
-export interface PlaytestCommandBackend {
-    init(
-        checkoutRoot: string,
-        options: { readonly scaffold?: string; readonly factory: string }
-    ): PlaytestCommandResult | Promise<PlaytestCommandResult>;
-    check(checkoutRoot: string, shouldWriteHashes: boolean): PlaytestCheckCommandResult | Promise<PlaytestCheckCommandResult>;
-    conformance(checkoutRoot: string): PlaytestCommandResult | Promise<PlaytestCommandResult>;
-}
-
-const defaultPlaytestBackend: PlaytestCommandBackend = {
-    init: (checkoutRoot, options) =>
-        options.scaffold ? scaffoldPlaytestIntegration(checkoutRoot, options.scaffold, options.factory) : initPlaytestIntegration(checkoutRoot),
-    check: runPlaytestCheck,
-    conformance: runPlaytestConformanceCommand
-};
-
-/**
-Build the Playtest onboarding commands. The backend seam keeps filesystem and
-adapter execution deterministic in tests; the CLI schemas own every argument.
-*/
-export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlaytestBackend, isMcpVisible = false) {
-    const checkoutRootSchema = z.string().default(".").describe("Workspace checkout to inspect; defaults to the current working directory.");
-
-    return Cli.create("playtest", {
-        description: "Initialize, validate, and run conformance checks for a workspace Playtest adapter.",
-        ...(!isMcpVisible && { mcp: false })
-    })
-        .command("init", {
-            description: "Add the declarative Playtest section or generate an adapter scaffold.",
-            options: z
-                .object({
-                    checkoutRoot: checkoutRootSchema,
-                    scaffold: z.string().min(1).optional().describe("Adapter module path to generate inside the checkout."),
-                    factory: z.string().default("createGame").describe("Export name used by a generated adapter scaffold.")
-                })
-                .strict(),
-            output: playtestCommandResultSchema,
-            ...(!isMcpVisible && { mcp: false }),
-            render: renderPlaytestMessages,
-            run: async ({ options }) => {
-                const result = await backend.init(options.checkoutRoot, {
-                    ...(options.scaffold !== undefined && { scaffold: options.scaffold }),
-                    factory: options.factory
-                });
-                if (result.exitCode !== 0) process.exitCode = result.exitCode;
-                return result;
-            }
-        })
-        .command("check", {
-            description: "Validate the workspace Playtest integration and optionally regenerate its digests.",
-            options: z
-                .object({
-                    checkoutRoot: checkoutRootSchema,
-                    writeHashes: z.boolean().default(false).describe("Regenerate the digests AutoDev owns.")
-                })
-                .strict(),
-            output: playtestCheckCommandResultSchema,
-            ...(!isMcpVisible && { mcp: false }),
-            render: renderPlaytestMessages,
-            run: async ({ options }) => {
-                const result = await backend.check(options.checkoutRoot, options.writeHashes);
-                if (result.exitCode !== 0) process.exitCode = result.exitCode;
-                return result;
-            }
-        })
-        .command("conformance", {
-            description: "Run one real adapter episode against the workspace's declared integration.",
-            options: z.object({ checkoutRoot: checkoutRootSchema }).strict(),
-            output: playtestCommandResultSchema,
-            ...(!isMcpVisible && { mcp: false }),
-            render: renderPlaytestMessages,
-            run: async ({ options }) => {
-                const result = await backend.conformance(options.checkoutRoot);
-                if (result.exitCode !== 0) process.exitCode = result.exitCode;
-                return result;
-            }
-        });
 }
 
 const qualificationAreaSchema = z.enum(QUALIFICATION_AREAS);

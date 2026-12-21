@@ -257,7 +257,6 @@ function renderDetail(): string {
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             },
-            approval: null,
             visualTargets: null
         })
     );

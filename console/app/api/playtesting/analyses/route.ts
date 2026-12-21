@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const MAX_BODY_BYTES = 64 * 1024;
-const ALLOWED_FIELDS = new Set(["workspaceId", "episodeIds", "requireFindings"]);
+const ALLOWED_FIELDS = new Set(["workspaceId", "episodeIds"]);
 
 /**
 Request analysis over an explicit selection of sessions. Runtime owns
@@ -32,8 +32,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     const workspaceIds = form.getAll("workspaceId");
     const selections = form.getAll("episodeIds");
-    const findingsFlags = form.getAll("requireFindings");
-    if (workspaceIds.length !== 1 || selections.length !== 1 || findingsFlags.length > 1) {
+    if (workspaceIds.length !== 1 || selections.length !== 1) {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The playtesting analysis form is invalid.");
     }
     let episodeIds: readonly string[];
@@ -47,14 +46,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The session selection is malformed.");
     }
 
-    const rawRequireFindings = findingsFlags[0];
-    if (rawRequireFindings !== undefined && !["true", "false"].includes(rawRequireFindings)) {
-        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The findings request flag is malformed.");
-    }
     const operationInput: PlaytestingAnalysisDispatchInput = {
         workspaceId: workspaceIds[0]!,
-        episodeIds: [...episodeIds],
-        ...(rawRequireFindings !== undefined && { requireFindings: rawRequireFindings === "true" })
+        episodeIds: [...episodeIds]
     };
     const config = readControlApiConfig();
     if (!config) {

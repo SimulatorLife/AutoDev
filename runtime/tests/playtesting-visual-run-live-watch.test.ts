@@ -9,7 +9,6 @@ import {
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestBatch,
     type PlaytestEpisode,
-    type PlaytestVisualBatch,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
@@ -557,7 +556,7 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             completeness: "partial",
             missingReasons: []
         };
-        const runningCheckpointBatch: PlaytestVisualBatch = {
+        const runningCheckpointBatch: PlaytestBatch = {
             ...completedBatch,
             revision: completedBatch.revision + 1,
             status: "running",
@@ -652,7 +651,7 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
         };
         const failedBatch = batchRows.get(interruptedRun.batchId);
         assert.ok(failedBatch?.executionMode === "autonomous-visual");
-        const runningWithoutCheckpoint: PlaytestVisualBatch = {
+        const runningWithoutCheckpoint: PlaytestBatch = {
             ...failedBatch,
             revision: failedBatch.revision + 1,
             status: "running",

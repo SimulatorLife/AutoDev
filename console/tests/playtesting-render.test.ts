@@ -7,34 +7,26 @@ import {
     buildPlaytestFindingIdentity,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
-    playtestAssignmentManifestHashInput,
-    type PlaytestComparison,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
     playtestFindingIdentityHashInput,
     type PlaytestingReadWindowOutput,
     type PlaytestJsonValue,
-    PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestSessionReview,
-    type PlaytestVisualBatch,
     type WorkspaceEntry
 } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-url.ts";
 import { PlaytestingSessionsWorkspace } from "../src/features/playtesting/PlaytestingSessionsWorkspace.ts";
 import { PlaytestingSessionView } from "../src/features/playtesting/PlaytestingSessionView.ts";
 import { PlaytestingView } from "../src/features/playtesting/PlaytestingView.ts";
 
 const WORKSPACE = "owner/game";
-const BUILD_SHA = "a".repeat(40);
 const workspace: WorkspaceEntry = {
     id: WORKSPACE,
     baseBranch: "main",
@@ -42,103 +34,50 @@ const workspace: WorkspaceEntry = {
     agentRoles: null
 };
 
+/**
+A finished visual session with a recorded trace and a terminal game outcome.
+*/
 function episode(): PlaytestEpisode {
-    return {
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        episodeId: "episode-17",
-        revision: 2,
+    return visualEpisodeRecord({
+        workspaceId: WORKSPACE,
         batchId: "batch-1",
         assignmentId: "a-0017",
-        branchLineage: null,
-        playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
-            status: "absent",
-            reason: "legacy-no-report"
-        },
-        executionProvenance: {
-            mode: "adapter-accelerated",
-            source: {
-                kind: "repo-checkout",
-                repository: WORKSPACE,
-                revision: BUILD_SHA,
-                revisionConfidence: "verified",
-                checkoutState: "clean",
-                artifactFingerprint: null,
-                targetId: null,
-                targetOrigin: null
+        overrides: {
+            episodeId: "episode-17",
+            revision: 2,
+            playerDebrief: {
+                schema: "autodev-playtest-player-debrief-v1",
+                status: "absent",
+                reason: "legacy-no-report"
             },
-            observationSource: "engine-adapter",
-            actionSource: "engine-policy",
-            derivedFrom: null
-        },
-        identity: {
-            workspaceId: WORKSPACE,
-            repository: WORKSPACE,
-            buildSha: BUILD_SHA,
-            gameBuild: "fixture-build",
-            scenarioId: "tutorial",
-            configHash: "config-hash",
-            seed: "seed-17",
-            rngInitialStateHash: "b".repeat(64),
-            rngAlgorithm: "fixture-rng",
-            rngVersion: "1",
-            policyId: "weak-bot",
-            policyVersion: "v1",
-            modelId: null,
-            modelRevision: null,
-            observationSchemaHash: "obs-hash",
-            actionSchemaHash: "action-hash",
-            eventSchemaHash: "event-hash",
-            protocolVersion: 1,
-            runtimeVersion: "runtime-v1",
-            environmentHash: "env-hash"
-        },
-        scenarioFamily: "tutorial",
-        policyCohort: "novice",
-        strategy: "weak-policy-fixture",
-        status: "completed",
-        termination: { reason: "game-terminal", step: 2 },
-        outcome: "loss",
-        outcomeMetrics: {},
-        completionCounts: {
-            assigned: 1,
-            started: 1,
-            completed: 1,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 0,
-            reviewed: 0,
-            eligible: 1
-        },
-        replayStatus: "trace-replayable",
-        trace: { kind: "replay-segment", id: "trace-window-1" },
-        frames: [],
-        stepCount: 3,
-        metrics: [],
-        findingIds: [],
-        assignedAt: "2026-10-10T00:00:00.000Z",
-        startedAt: "2026-10-10T00:00:01.000Z",
-        completedAt: "2026-10-10T00:00:02.000Z",
-        simulationWallMs: 100,
-        logicalTicks: 3,
-        policyInferenceMs: 1,
-        nativeDurationMs: null,
-        completeness: "complete",
-        missingReasons: []
-    };
+            status: "completed",
+            termination: { reason: "game-terminal", step: 2 },
+            outcome: "loss",
+            replayStatus: "trace-replayable",
+            trace: { kind: "replay-segment", id: "trace-window-1" },
+            stepCount: 3,
+            logicalTicks: 3,
+            completeness: "complete",
+            missingReasons: []
+        }
+    });
 }
 
 function detail(record = episode()): ControlApiPlaytestingEpisodeDetailResponse {
     return {
-        schema: "autodev-control-playtesting-detail-v4",
+        schema: "autodev-control-playtesting-detail-v5",
         workspaceId: WORKSPACE,
         resource: "episode",
         readOnly: true,
         record,
-        latestReview: null,
         latestDiscoveryReview: null,
-        visualAssignment: null
+        visualAssignment: {
+            targetId: "fixture-target",
+            targetApprovalId: "fixture-approval",
+            targetRevision: 1,
+            targetOrigin: "http://127.0.0.1:5173",
+            areasOfFocus: null
+        }
     };
 }
 
@@ -194,106 +133,12 @@ function traceWindow(
     };
 }
 
-function visualBatch(): PlaytestVisualBatch {
-    const manifestDraft = {
-        schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-        mode: "autonomous-visual" as const,
-        batchId: "visual-batch-1",
-        workspaceId: WORKSPACE,
-        targetId: "racing-target",
-        targetApprovalId: "approval-1",
-        targetRevision: 2,
-        targetOrigin: "http://racing.local",
-        policyId: "smart-direct" as const,
-        policyVersion: "smart-direct-v1",
-        cohortId: null,
-        areasOfFocus: null,
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 40,
-            wallTimeMs: 60_000,
-            smartRequestsPerEpisode: 20,
-            smartTokensPerEpisode: 10_000,
-            screenshotCountPerEpisode: 40,
-            artifactBytesPerEpisode: 10_000_000
-        },
-        createdAt: "2026-10-17T12:00:00.000Z",
-        assignments: [{ assignmentId: "v-0001", ordinal: 0, maxSteps: 30 }]
-    } as const;
-    const manifest = {
-        ...manifestDraft,
-        contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(manifestDraft)).digest("hex")
-    };
-    return {
-        schema: PLAYTESTS_BATCH_SCHEMA,
-        executionMode: "autonomous-visual",
-        batchId: manifest.batchId,
-        revision: 1,
-        workspaceId: WORKSPACE,
-        repository: null,
-        buildSha: null,
-        gameBuild: null,
-        configHash: null,
-        rubricHash: null,
-        actionSchemaHash: null,
-        observationSchemaHash: null,
-        eventSchemaHash: null,
-        measurementVersion: "playtesting-measurement-v2",
-        protocolVersion: null,
-        policyIds: ["smart-direct"],
-        cohortIds: [],
-        scenarioIds: [],
-        assignmentInventory: { status: "frozen-visual", manifest },
-        coverageManifest: null,
-        unobservedAssignments: [],
-        reviewSelection: {
-            status: "unavailable",
-            reason: "visual-discovery-session-level"
-        },
-        reviewPackets: [],
-        reviewReceipts: [],
-        status: "completed",
-        cancellationReason: null,
-        failureReason: null,
-        counts: {
-            assigned: 1,
-            started: 1,
-            completed: 1,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 0,
-            reviewed: 0,
-            eligible: 0
-        },
-        budget: {
-            assignedEpisodes: 1,
-            maxStepsPerEpisode: 30,
-            wallTimeMs: 60_000,
-            critiqueBudget: 0,
-            actualCritiques: 0
-        },
-        startedAt: manifest.createdAt,
-        completedAt: manifest.createdAt,
-        createdAt: manifest.createdAt,
-        provenance: {
-            workspaceId: WORKSPACE,
-            buildSha: null,
-            measurementVersion: "playtesting-measurement-v2",
-            generatedAt: manifest.createdAt
-        },
-        evaluationIds: [],
-        spanIds: []
-    };
-}
-
 test("overview renders visual batches without fabricating a source commit", () => {
-    const current = visualBatch();
+    const current = visualBatchRecord({ workspaceId: WORKSPACE, batchId: "visual-batch-1", assignmentIds: ["v-0001"] });
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingView, {
             scope: scope({ view: "overview" }),
             workspaces: [workspace],
-            currentBuildSha: BUILD_SHA,
             overview: {
                 batches: [current],
                 batchCount: 1,
@@ -301,14 +146,14 @@ test("overview renders visual batches without fabricating a source commit", () =
                 findingCount: 0,
                 reviewCount: 0,
                 latestReviews: [],
-                latestEpisodes: []
+                latestEpisodes: [],
+                humanValidation: null
             }
         })
     );
-    assert.match(html, /Autonomous visual · http:\/\/racing\.local · Commit not applicable/u);
-    assert.match(html, /1 of 1 sessions completed/u);
-    assert.doesNotMatch(html, /Build aaaaaaaaaaaa/u);
-    assert.doesNotMatch(html, /earlier commit than the build currently/u);
+    assert.match(html, /Autonomous visual · http:\/\/127\.0\.0\.1:5173 · Commit not applicable/u);
+    assert.match(html, /0 of 1 sessions completed/u);
+    assert.doesNotMatch(html, /Human validation/u);
 });
 
 test("the decision policy is named the way an operator names it", () => {
@@ -332,85 +177,6 @@ test("the decision policy is named the way an operator names it", () => {
     assert.match(html, /Decision Policy/u);
     assert.match(html, /Smart-directed/u);
     assert.doesNotMatch(html, />smart-direct</u);
-});
-
-test("deterministic episode metrics use the shared table and keep metric row headers", () => {
-    const record = episode();
-    const html = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionView, {
-            detail: detail({
-                ...record,
-                metrics: [
-                    {
-                        metricId: "legal-action-rejection",
-                        metricVersion: 1,
-                        phaseId: "race-1",
-                        numerator: 2,
-                        denominator: 4,
-                        opportunityCount: 4,
-                        coverage: 1,
-                        unit: "rejections",
-                        estimate: 0.5,
-                        missing: 0,
-                        missingReasons: [],
-                        independentUnits: 4,
-                        provenance: {
-                            workspaceId: WORKSPACE,
-                            measurementVersion: "v1",
-                            generatedAt: "2026-10-10T00:00:00.000Z"
-                        },
-                        notes: "Fixture metric."
-                    },
-                    {
-                        metricId: "unobserved-metric",
-                        metricVersion: 1,
-                        phaseId: null,
-                        numerator: 0,
-                        denominator: 0,
-                        opportunityCount: 0,
-                        coverage: 0,
-                        unit: "rejections",
-                        estimate: null,
-                        missing: 0,
-                        missingReasons: [],
-                        independentUnits: 0,
-                        provenance: {
-                            workspaceId: WORKSPACE,
-                            measurementVersion: "v1",
-                            generatedAt: "2026-10-10T00:00:00.000Z"
-                        },
-                        notes: "No estimate was recorded."
-                    }
-                ]
-            }),
-            scope: scope({ view: "sessions" }),
-            window: null
-        })
-    );
-
-    assert.match(html, /aria-label="Deterministic episode metrics"/u);
-    assert.match(html, /<th scope="row"[^>]*>legal-action-rejection · race-1<\/th>/u);
-    assert.match(html, /<th scope="row"[^>]*>unobserved-metric<\/th>/u);
-    assert.match(html, /<th scope="row"[^>]*>unobserved-metric<\/th><td[^>]*><span class="font-mono"><span[^>]*data-status="not-observed"/u);
-    assert.match(html, /Numerator \/ denominator/u);
-    assert.match(html, /<span class="font-mono">0\.5 rejections<\/span>/u);
-    assert.match(html, /<span class="font-mono">2 \/ 4<\/span>/u);
-    assert.match(html, />1 · 4 independent units</u);
-    assert.doesNotMatch(html, /No deterministic metric results were recorded/u);
-});
-
-test("empty deterministic episode metrics use the shared table empty state", () => {
-    const html = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionView, {
-            detail: detail(),
-            scope: scope({ view: "sessions" }),
-            window: null
-        })
-    );
-
-    assert.match(html, /data-empty-state="table"/u);
-    assert.match(html, /rounded-lg border border-border p-8/u);
-    assert.match(html, /No deterministic metric results were recorded for this episode\./u);
 });
 
 test("Playtesting list view uses accessible links and explicit empty/unavailable distinctions", () => {
@@ -457,10 +223,11 @@ test("session rows own analyst selection and link directly to diagnosis", () => 
     assert.match(html, /Include session episode-17 in analyst review/u);
     assert.match(html, /data-playtest-episode-link="episode-17"/u);
     assert.match(html, /Open session/u);
-    assert.match(html, /Adapter-accelerated/u);
-    assert.match(html, /Verified aaaaaaaaaaaa/u);
+    assert.match(html, /Autonomous visual/u);
+    assert.match(html, /Commit not applicable/u);
+    assert.match(html, /http:\/\/127\.0\.0\.1:5173/u);
     assert.doesNotMatch(html, /playtesting-selection-option/u);
-    assert.match(html, /0 of 40 selected/u);
+    assert.match(html, /0 of 1 selected/u);
     assert.match(html, /aria-label="List view" aria-pressed="true"/u);
     assert.match(html, /aria-label="Grid view" aria-pressed="false"/u);
 
@@ -475,56 +242,6 @@ test("session rows own analyst selection and link directly to diagnosis", () => 
     assert.match(gridHtml, /sm:grid-cols-2 xl:grid-cols-3/u);
     assert.match(gridHtml, /aria-label="Grid view" aria-pressed="true"/u);
 
-    const visualEpisode: PlaytestEpisode = {
-        ...current,
-        scenarioFamily: null,
-        policyCohort: null,
-        identity: {
-            ...current.identity,
-            repository: null,
-            buildSha: null,
-            gameBuild: null,
-            scenarioId: null,
-            configHash: null,
-            seed: null,
-            rngInitialStateHash: null,
-            rngAlgorithm: null,
-            rngVersion: null,
-            observationSchemaHash: "f".repeat(64),
-            actionSchemaHash: "e".repeat(64),
-            eventSchemaHash: "d".repeat(64),
-            protocolVersion: null
-        },
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-target",
-                targetOrigin: "http://racing.local"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        }
-    };
-    const visualHtml = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionsWorkspace, {
-            scope: scope({ view: "sessions" }),
-            rows: [visualEpisode],
-            total: 1,
-            nextCursor: null
-        })
-    );
-    assert.match(visualHtml, /Autonomous visual/u);
-    assert.match(visualHtml, /Commit not applicable/u);
-    assert.match(visualHtml, /No cohort assigned/u);
-    assert.match(visualHtml, /http:\/\/racing\.local/u);
-    assert.doesNotMatch(visualHtml, /Verified aaaaaaaaaaaa/u);
     // The row leads with the outcome; the exact stored token stays in the
     // session page's own disclosure rather than in every list row.
     assert.match(gridHtml, />Loss</u);
@@ -540,9 +257,8 @@ test("finding witness links open the exact cited step while execution and outcom
             witness: "tutorial-step-2"
         },
         scope: {
-            scenarioFamily: "tutorial",
             phase: "tutorial",
-            modality: "headless"
+            modality: "browser"
         }
     });
     const fingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(identity)).digest("hex");
@@ -563,7 +279,6 @@ test("finding witness links open the exact cited step while execution and outcom
         totalEligibleOpportunities: 8,
         affectedCohorts: ["novice"],
         evidenceRefs: [{ kind: "episode", id: "episode-17", step: 2 }],
-        experimentIds: [],
         issueRefs: [],
         lastVerifiedBuild: null,
         nextReviewAt: null
@@ -617,8 +332,8 @@ test("inspector renders only recorded structured evidence and labels missing fra
     );
     assert.match(html, /Execution status/u);
     assert.match(html, /Game outcome/u);
-    assert.match(html, /Adapter-accelerated/u);
-    assert.match(html, /Verified aaaaaaaaaaaa/u);
+    assert.match(html, /Autonomous visual/u);
+    assert.match(html, /Commit not applicable/u);
     assert.match(html, /Completed/u);
     assert.match(html, /Loss/u);
     assert.match(html, /No frame was recorded/u);
@@ -626,97 +341,7 @@ test("inspector renders only recorded structured evidence and labels missing fra
     assert.match(html, /Back to sessions/u);
     assert.match(html, /cursor=page-2/u);
     assert.doesNotMatch(html, /<video|<img/u);
-    assert.doesNotMatch(html, /data-testid="visual-player-debrief"/u);
-});
-
-test("inspector renders each review claim with its exact citations and legacy missing-citation state", () => {
-    const review: PlaytestSessionReview = {
-        schema: PLAYTESTS_SESSION_REVIEW_SCHEMA,
-        reviewId: "review-episode-17",
-        version: 1,
-        episodeId: "episode-17",
-        supersedes: null,
-        evidencePacket: {
-            packetId: "packet-episode-17",
-            artifact: {
-                artifactId: "packet-artifact",
-                sha256: "c".repeat(64),
-                bytes: 128,
-                mediaType: "application/vnd.autodev.playtest-evidence-packet+json"
-            }
-        },
-        authorRole: "playtest-analyst",
-        authorId: "analyst-1",
-        rubricHash: "d".repeat(64),
-        measurementVersion: "playtesting-measurement-v2",
-        provenance: {
-            workspaceId: WORKSPACE,
-            measurementVersion: "playtesting-measurement-v2",
-            generatedAt: "2026-10-12T00:00:00.000Z"
-        },
-        chronologicalSummary: "A source-linked review summary.",
-        authoritativeMetrics: [],
-        observations: [
-            {
-                text: "The collision was emitted after the jump action.",
-                evidenceRefs: [
-                    { kind: "event", id: "event-1", step: 1, revision: 2 },
-                    { kind: "episode", id: "episode-18" }
-                ]
-            }
-        ],
-        interpretations: [{ text: "The policy may have missed a safer choice.", evidenceRefs: [] }],
-        anchors: [],
-        alternativeExplanations: [],
-        reportCompleteness: {
-            crossSessionContext: {
-                status: "available",
-                evidenceRefs: [{ kind: "episode", id: "episode-18" }]
-            },
-            alternatives: {
-                status: "none-identified",
-                reason: "No alternative is included in this fixture."
-            },
-            experiments: {
-                status: "none-recommended",
-                reason: "No experiment is included in this fixture."
-            },
-            followUp: {
-                status: "none",
-                reason: "No follow-up is included in this fixture."
-            }
-        },
-        experiments: [],
-        status: "hypothesis",
-        findings: [],
-        evidenceRefs: [
-            { kind: "episode", id: "episode-17" },
-            { kind: "event", id: "event-1", step: 1, revision: 2 }
-        ],
-        createdAt: "2026-10-12T00:00:00.000Z",
-        notes: ""
-    };
-    const html = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionView, {
-            detail: { ...detail(), latestReview: review },
-            scope: scope({ view: "sessions" }),
-            window: null
-        })
-    );
-    assert.match(html, /The collision was emitted after the jump action/u);
-    assert.match(html, /data-review-claim-evidence="event-1"/u);
-    assert.match(html, /data-review-claim-evidence="episode-18"/u);
-    assert.match(html, /href="[^"]*sessions\/episode-18/u);
-    assert.match(html, /event event-1/u);
-    assert.match(html, /step=1/u);
-    assert.match(html, /The policy may have missed a safer choice/u);
-    assert.match(html, /No citations recorded/u);
-    assert.match(html, /Review completeness and follow-up/u);
-    assert.match(html, /Cross-session context/u);
-    assert.match(html, /Cites 1 packet-supplied sibling episode/u);
-    assert.match(html, /data-cross-session-episode="episode-18"/u);
-    assert.match(html, /episode episode-18/u);
-    assert.match(html, /Alternative explanations/u);
+    assert.match(html, /data-testid="visual-player-debrief"/u);
 });
 
 test("inspector step window shows an exact recorded event and preserves episode source", () => {
@@ -992,42 +617,7 @@ test("session status strip stays scannable and keeps exact tokens in a disclosur
     assert.match(html, /Execution status token<\/dt>[^]*?<dd[^>]*>completed<\/dd>/u);
 });
 
-test("Compare shows native human outcomes separately and never reconstructs suppressed cells", () => {
-    const comparison: PlaytestComparison = {
-        schema: "autodev-playtest-comparison-v2",
-        comparisonId: "comparison-1",
-        version: 1,
-        benchmarkId: "benchmark-1",
-        experimentId: "experiment-1",
-        baseline: { id: BUILD_SHA, version: 1 },
-        candidate: { id: "b".repeat(40), version: 1 },
-        freezeStatus: "frozen",
-        pairing: {
-            mode: "paired-initial-condition",
-            pairMap: {},
-            allocationPlanHash: null,
-            rngAlgorithm: "fixture-rng",
-            rngStreamVersion: "v1",
-            couplingDiagnostics: [],
-            exclusions: []
-        },
-        sourceFindingIds: [],
-        episodeRefs: [],
-        measurementVersion: "playtesting-measurement-v2",
-        metrics: [],
-        decision: "hold-inconclusive",
-        ownerDecisionAt: "2026-10-10T00:00:00.000Z",
-        ownerDecisionReason: "Wait for a fresh confirmation cohort.",
-        ownerDecisionBy: "release-owner",
-        ownerDisposition: "hold",
-        humanPreference: { answer: "not-collected", interval: null },
-        provenance: {
-            workspaceId: WORKSPACE,
-            measurementVersion: "playtesting-measurement-v2",
-            generatedAt: "2026-10-10T00:00:00.000Z"
-        },
-        notes: "Synthetic view fixture."
-    };
+test("the overview shows native human outcomes and never reconstructs suppressed cells", () => {
     const humanValidation: ControlApiPlaytestingHumanValidationResponse = {
         schema: "autodev-control-playtesting-human-validation-v1",
         workspaceId: WORKSPACE,
@@ -1059,9 +649,8 @@ test("Compare shows native human outcomes separately and never reconstructs supp
         },
         summary: {
             revision: 2,
-            benchmarkId: comparison.benchmarkId,
             instrument: "miniPXI",
-            measurementVersion: comparison.measurementVersion,
+            measurementVersion: "playtesting-measurement-v2",
             suppressionState: "suppressed",
             retainedParticipants: null,
             items: [
@@ -1081,22 +670,20 @@ test("Compare shows native human outcomes separately and never reconstructs supp
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingView, {
-            scope: scope({ view: "compare", benchmarkId: comparison.benchmarkId }),
+            scope: scope({ view: "overview" }),
             workspaces: [workspace],
-            list: {
-                resource: "comparisons",
-                rows: [comparison],
-                total: 1,
-                nextCursor: null,
-                humanValidation: {
-                    kind: "available",
-                    studyId: "study-1",
-                    data: humanValidation
-                }
+            overview: {
+                batches: [],
+                batchCount: 0,
+                episodeCount: 0,
+                findingCount: 0,
+                reviewCount: 0,
+                latestReviews: [],
+                latestEpisodes: [],
+                humanValidation: { kind: "available", studyId: "study-1", data: humanValidation }
             }
         })
     );
-    assert.match(html, /hold by release-owner: Wait for a fresh confirmation cohort/u);
     assert.match(html, /Human validation/u);
     assert.match(html, /miniPXI/u);
     assert.match(html, /Suppressed to protect small cells/u);
@@ -1105,24 +692,23 @@ test("Compare shows native human outcomes separately and never reconstructs supp
     assert.match(html, /Evidence supports a preference for build B beyond the registered margin/u);
     assert.match(html, /Pr\(B preferred \| decisive response\)/u);
     assert.match(html, /exact interval \[0.650, 0.950\]/u);
-    assert.match(html, /Not collected/u);
     assert.doesNotMatch(html, /participantId|responseId|pseudonymousParticipantId/u);
 });
 
-test("Compare labels an absent human study as not collected rather than zero", () => {
+test("the overview labels a study without responses as not collected rather than zero", () => {
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingView, {
-            scope: scope({ view: "compare" }),
+            scope: scope({ view: "overview" }),
             workspaces: [workspace],
-            list: {
-                resource: "comparisons",
-                rows: [],
-                total: 0,
-                nextCursor: null,
-                humanValidation: {
-                    kind: "not-collected",
-                    reason: "No approved human study exists for this benchmark."
-                }
+            overview: {
+                batches: [],
+                batchCount: 0,
+                episodeCount: 0,
+                findingCount: 0,
+                reviewCount: 0,
+                latestReviews: [],
+                latestEpisodes: [],
+                humanValidation: { kind: "not-collected", reason: "No retained responses are available for this build and study." }
             }
         })
     );
@@ -1134,22 +720,6 @@ test("Compare labels an absent human study as not collected rather than zero", (
 test("visualGameSpectatorStage renders live game screen, AI intentions, scrubber, and 1-click analyst button when visual frames exist", () => {
     const visualEpisode: PlaytestEpisode = {
         ...episode(),
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
         frames: [
             { id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 },
             { id: "frame-step-1", kind: "frame", step: 1, frameIndex: 1 }
@@ -1208,23 +778,7 @@ test("visualGameSpectatorStage renders live game screen, AI intentions, scrubber
 
 test("a step that recorded no intention, prediction or action says so instead of narrating one", () => {
     const visualEpisode: PlaytestEpisode = {
-        ...episode(),
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        }
+        ...episode()
     };
     const window = traceWindow(
         [
@@ -1272,22 +826,6 @@ test("a step that recorded no intention, prediction or action says so instead of
 test("the cockpit says how much of the screen the decision was made from", () => {
     const visualEpisode: PlaytestEpisode = {
         ...episode(),
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
         frames: [{ id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 }],
         stepCount: 1
     };
@@ -1332,22 +870,6 @@ test("the cockpit says how much of the screen the decision was made from", () =>
 test("the cockpit says nothing about the offer when the whole screen was offered", () => {
     const visualEpisode: PlaytestEpisode = {
         ...episode(),
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
         frames: [{ id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 }],
         stepCount: 1
     };
@@ -1393,23 +915,7 @@ test("a run the runtime ended says which failure it recorded, not only that it f
         termination: { reason: "runtime-failure", step: 0 },
         stepCount: 1,
         missingReasons: ["infrastructure-failed"],
-        outcome: "unknown",
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        }
+        outcome: "unknown"
     };
     const window = traceWindow(
         [
@@ -1486,23 +992,7 @@ test("a recorded failure the Console does not recognise is shown as it was recor
 
 test("the visible controls are listed one name per line and the overflow is counted", () => {
     const visualEpisode: PlaytestEpisode = {
-        ...episode(),
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        }
+        ...episode()
     };
     // A game whose controls carry whole sentences as their accessible names:
     // nine of them is more than the preview names, and each one is long.
@@ -1550,26 +1040,10 @@ test("the visible controls are listed one name per line and the overflow is coun
     assert.match(disclosure, /<li>Control 6 - Lap 4[^<]*<\/li>/u);
 });
 
-test("visual spectator derives the latest step from frames, follows live, and shows Persisted Analyst Hypotheses only", () => {
+test("visual spectator derives the latest step from frames, follows live and says when no review exists", () => {
     const visualEpisode: PlaytestEpisode = {
         ...episode(),
         status: "started",
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
         frames: [
             { id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 },
             { id: "frame-step-1", kind: "frame", step: 1, frameIndex: 1 },
@@ -1577,82 +1051,16 @@ test("visual spectator derives the latest step from frames, follows live, and sh
         ],
         stepCount: 3
     };
-    const baseDetail = detail();
-    const detailWithReview: typeof baseDetail = {
-        ...baseDetail,
-        record: visualEpisode,
-        latestReview: {
-            schema: "autodev-playtest-session-review-v6",
-            reviewId: "rev-1",
-            version: 1,
-            episodeId: visualEpisode.episodeId,
-            supersedes: null,
-            evidencePacket: null,
-            authorRole: "playtest-analyst",
-            authorId: "analyst",
-            rubricHash: "a".repeat(64),
-            measurementVersion: "v1",
-            provenance: {
-                workspaceId: WORKSPACE,
-                measurementVersion: "v1",
-                generatedAt: "2026-10-17T00:00:00.000Z"
-            },
-            chronologicalSummary: "Summary only",
-            authoritativeMetrics: [],
-            observations: [
-                {
-                    text: "The visible prediction banner named the next betting phase.",
-                    evidenceRefs: [{ kind: "frame", id: "frame-step-0", step: 0 }]
-                }
-            ],
-            interpretations: [
-                {
-                    text: "The prediction may help the player prepare a wager.",
-                    evidenceRefs: [{ kind: "frame", id: "frame-step-1", step: 1 }]
-                }
-            ],
-            anchors: [],
-            alternativeExplanations: [],
-            reportCompleteness: {
-                crossSessionContext: {
-                    status: "not-recorded",
-                    reason: "no cross-session packet provided"
-                },
-                alternatives: {
-                    status: "not-recorded",
-                    reason: "no alternatives in this fixture"
-                },
-                experiments: { status: "proposed" },
-                followUp: { status: "proposed", text: "follow" }
-            },
-            experiments: [
-                {
-                    hypothesis: "Slow chicane exit reduces lap time",
-                    falsifier: "Time trial exit 5x slower than baseline",
-                    metricId: "lap-time-ms",
-                    controls: ["lap-time-ms", "track-position"],
-                    budget: "10s extra wall-time"
-                }
-            ],
-            status: "hypothesis",
-            findings: [],
-            evidenceRefs: [],
-            createdAt: "2026-10-17T00:00:00.000Z",
-            notes: "no notes"
-        }
-    };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
-            detail: detailWithReview,
+            detail: detail(visualEpisode),
             scope: scope({ view: "sessions" }),
             window: null
         })
     );
     assert.match(html, /Following live/u);
     assert.match(html, /data-testid="follow-live-active"/u);
-    assert.match(html, /Persisted Analyst Hypotheses/u);
-    assert.match(html, /Slow chicane exit reduces lap time/u);
-    assert.match(html, /data-testid="analyst-hypotheses-list"/u);
+    assert.match(html, /No analyst review is recorded/u);
     assert.match(html, /data-testid="session-live-watch"/u);
     assert.doesNotMatch(html, /Executive Debrief/u);
     assert.doesNotMatch(html, /9.0 \/ 10/u);
@@ -1667,23 +1075,6 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
         status: "completed" as const,
         termination: { reason: "unknown" as const, step: 0 },
         outcome: "unknown" as const,
-        outcomeMetrics: {},
-        executionProvenance: {
-            mode: "autonomous-visual" as const,
-            source: {
-                kind: "URL-only" as const,
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable" as const,
-                checkoutState: "not-applicable" as const,
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://127.0.0.1:5173"
-            },
-            observationSource: "browser-ui" as const,
-            actionSource: "browser-input" as const,
-            derivedFrom: null
-        },
         frames: [
             {
                 id: "discovery-frame-0",
@@ -1774,22 +1165,6 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
 test("player debrief renders persisted self-report and exact stored frame/trace references, not raw trace text", () => {
     const visual: PlaytestEpisode = {
         ...episode(),
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "target",
-                targetOrigin: "http://localhost"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
         frames: [{ id: "debrief-frame", kind: "frame", step: 1, frameIndex: 4 }],
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
@@ -1852,7 +1227,7 @@ test("player debrief renders persisted self-report and exact stored frame/trace 
     assert.doesNotMatch(panel, /TRACE PREDICTION MUST NOT BECOME REPORT/u);
 });
 
-test("adapter episode renders its persisted not-applicable debrief state", () => {
+test("an episode renders its persisted not-applicable debrief state", () => {
     const record: PlaytestEpisode = {
         ...episode(),
         playerDebrief: {
@@ -1876,22 +1251,6 @@ test("visual spectator surfaces the Follow live jump link when the operator navi
     const visualEpisode: PlaytestEpisode = {
         ...episode(),
         status: "completed",
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "racing-game-local",
-                targetOrigin: "http://localhost:5173"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
         frames: [
             { id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 },
             { id: "frame-step-1", kind: "frame", step: 1, frameIndex: 1 }
@@ -1900,7 +1259,7 @@ test("visual spectator surfaces the Follow live jump link when the operator navi
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
-            detail: { ...detail(), record: visualEpisode, latestReview: null },
+            detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window: null
         })
@@ -2108,14 +1467,13 @@ test("session detail and session list render recorded highlight GIFs and thumbna
     const detailHtml = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
             detail: {
-                schema: "autodev-control-playtesting-detail-v4",
+                schema: "autodev-control-playtesting-detail-v5",
                 workspaceId: WORKSPACE,
                 resource: "episode",
                 readOnly: true,
                 record: withHighlights,
-                latestReview: null,
                 latestDiscoveryReview: null,
-                visualAssignment: null
+                visualAssignment: detail().visualAssignment
             },
             scope: scope({ view: "sessions" }),
             window: null
@@ -2137,7 +1495,7 @@ test("single-pass trace window decoding handles out-of-order duplicate steps, fa
                 type: "event",
                 event: { step: 2, eventId: "e-2a", type: "start" },
                 action: { actionId: "dash" },
-                authoritativeOutcome: { runtimeFailureCode: "adapter_timeout" }
+                authoritativeOutcome: { runtimeFailureCode: "browser_timeout" }
             },
             { type: "event", event: { step: 2, eventId: "e-2b", type: "dup" }, action: { actionId: "other" } }
         ],

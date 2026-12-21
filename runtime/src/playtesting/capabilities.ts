@@ -16,7 +16,6 @@ import {
 } from "@simulatorlife/autodev-core";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { isOneJevLocalVisualPolicyAvailable } from "./onejev-local-policy.ts";
 import { type PlaytestMcpSession, PlaytestMcpUnavailableError, type PlaytestRunControl } from "./run-control.ts";
 import { isSmartDirectVisualPolicyAvailable } from "./smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "./visual-browser-driver.ts";
@@ -31,7 +30,6 @@ export interface PlaytestingCapabilitiesOptions {
     readonly visualReadinessProbes?: {
         readonly visualDriverAvailable?: () => boolean;
         readonly smartDirectPolicyAvailable?: () => Promise<boolean>;
-        readonly oneJevLocalPolicyAvailable?: () => Promise<boolean>;
     };
 }
 
@@ -68,73 +66,6 @@ function addCapabilityReason(
     if (reasons.every((reason) => reason.code !== input.code)) {
         reasons.push(input);
     }
-}
-
-function adapterModeReadiness(
-    capabilities: Awaited<ReturnType<PlaytestRunControl["getCapabilities"]>>,
-    areOperatorActionsAvailable: boolean
-): ControlApiPlaytestingModeReadiness {
-    const reasons: ControlApiPlaytestingCapabilityReason[] = [];
-    if (!areOperatorActionsAvailable) {
-        addCapabilityReason(reasons, OPERATOR_REQUIRED_REASON);
-    }
-    if (capabilities.workspaceCatalog !== "valid") {
-        addCapabilityReason(reasons, {
-            code: "workspace-catalog-unavailable",
-            label: "Workspace catalog unavailable",
-            message: "Runtime could not verify the canonical workspace catalog.",
-            severity: UNAVAILABLE_STATUS
-        });
-    }
-    if (!capabilities.workspaceEnabled) {
-        addCapabilityReason(reasons, {
-            code: "workspace-disabled",
-            label: "Workspace disabled",
-            message: "Enable this workspace before starting an adapter run.",
-            severity: UNAVAILABLE_STATUS
-        });
-    }
-    if (!capabilities.approved) {
-        addCapabilityReason(reasons, {
-            code: "adapter-approval-required",
-            label: "Approval required",
-            message: "Workspaces must approve the checkout and adapter before an adapter run can start.",
-            severity: CHECK_REQUIRED_STATUS
-        });
-    }
-    if (capabilities.limits === null) {
-        addCapabilityReason(reasons, {
-            code: "adapter-budget-unavailable",
-            label: "Budget unavailable",
-            message: "The active adapter approval has no readable resource budget.",
-            severity: UNAVAILABLE_STATUS
-        });
-    }
-    if (capabilities.maxBatchAssignments < 1) {
-        addCapabilityReason(reasons, {
-            code: "adapter-batch-budget-unavailable",
-            label: "Batch budget unavailable",
-            message: "The approved target budget does not permit a batch assignment.",
-            severity: UNAVAILABLE_STATUS
-        });
-    }
-    if (capabilities.configurationStatus !== "validated") {
-        addCapabilityReason(reasons, {
-            code: "adapter-preflight-required",
-            label: capabilities.configurationStatus === "invalid" ? "Target configuration invalid" : "Preflight required",
-            message: "The latest committed target configuration must pass Runtime preflight before it can run.",
-            severity: capabilities.configurationStatus === "invalid" ? UNAVAILABLE_STATUS : CHECK_REQUIRED_STATUS
-        });
-    }
-    if (capabilities.runnableAssignments.length === 0) {
-        addCapabilityReason(reasons, {
-            code: "adapter-policy-unavailable",
-            label: "No runnable policy",
-            message: "No approved policy is currently supported by Runtime; no baseline is substituted silently.",
-            severity: UNAVAILABLE_STATUS
-        });
-    }
-    return readinessFromReasons(reasons);
 }
 
 function visualModeReadiness(input: {
@@ -220,8 +151,7 @@ function visualModeReadiness(input: {
         addCapabilityReason(reasons, {
             code: "visual-policy-unavailable",
             label: "No decision backend available",
-            message:
-                "None of the decision backends this mode offers can be reached: the local model router and the local OneJev server are both unavailable.",
+            message: "The Smart-direct decision backend cannot be reached.",
             severity: UNAVAILABLE_STATUS
         });
     }
@@ -234,12 +164,8 @@ function visualModeReadiness(input: {
 }
 
 /**
-One decision backend's readiness.
-
-The Smart-directed route needs the authenticated local model router; the
-local OneJev route needs the operator's own model server. They are
-different services with different reasons to be down, and a reader
-choosing a backend needs to know which one is missing.
+One decision backend's readiness: the Smart-directed route needs an
+eligible Codex Smart allocation through the authenticated local router.
 */
 function visualPolicyReadiness(input: {
     readonly policyId: PlaytestVisualPolicyId;
@@ -254,20 +180,6 @@ function visualPolicyReadiness(input: {
         status: "unavailable",
         reasons: [input.unavailableReason]
     };
-}
-
-function scriptedModeReadiness(areOperatorActionsAvailable: boolean): ControlApiPlaytestingModeReadiness {
-    const reasons: ControlApiPlaytestingCapabilityReason[] = [];
-    if (!areOperatorActionsAvailable) {
-        addCapabilityReason(reasons, OPERATOR_REQUIRED_REASON);
-    }
-    addCapabilityReason(reasons, {
-        code: "scripted-regression-unavailable",
-        label: "Scripted regression unavailable",
-        message: "Runtime does not yet have the approved scripted-regression launch path.",
-        severity: UNAVAILABLE_STATUS
-    });
-    return readinessFromReasons(reasons);
 }
 
 function visualTargetsForWorkspace(
@@ -314,7 +226,6 @@ export async function projectPlaytestingCapabilities(input: {
         ...baseCapabilities,
         operatorActionsAvailable: isOperatorActionsAvailable,
         modeReadiness: {
-            "adapter-accelerated": adapterModeReadiness(runCapabilities, isOperatorActionsAvailable),
             "autonomous-visual": visualModeReadiness({
                 workspaceEnabled: runCapabilities.workspaceEnabled,
                 operatorActionsAvailable: isOperatorActionsAvailable,
@@ -330,22 +241,10 @@ export async function projectPlaytestingCapabilities(input: {
                                 "Smart-direct requires an eligible Codex Smart allocation: install and sign in to Codex, enable the role and model on Providers, and check quota and cooldown availability.",
                             severity: UNAVAILABLE_STATUS
                         }
-                    }),
-                    visualPolicyReadiness({
-                        policyId: "onejev-local",
-                        available: (await (probes?.oneJevLocalPolicyAvailable?.() ?? isOneJevLocalVisualPolicyAvailable())) === true,
-                        unavailableReason: {
-                            code: "onejev-local-policy-unavailable",
-                            label: "Local OneJev server unavailable",
-                            message:
-                                "The local OneJev model server is not reachable, or the image root it reads frames from is not configured. Start it with `qev serve --image-root <dir>` on the approved local endpoint and point AUTODEV_ONEJEV_IMAGE_ROOT at that same directory, or choose the Smart-directed route.",
-                            severity: UNAVAILABLE_STATUS
-                        }
                     })
                 ],
                 ...visualTargets
-            }),
-            "scripted-regression": scriptedModeReadiness(isOperatorActionsAvailable)
+            })
         }
     };
     const capabilityRevision = createHash("sha256")

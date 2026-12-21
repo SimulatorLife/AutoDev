@@ -1,9 +1,9 @@
 import type { StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 
 /**
-One playtesting approval lifecycle, read from the two facts that decide it:
-whether the workspace carries an approval record at all, and whether that
-record has been revoked.
+Whether a workspace has an approved visual playtest target, read from its
+target approvals: one active target approves it, and a workspace whose every
+target was revoked is `revoked`.
 
 `unavailable` is kept distinct from `none` on purpose. The Control API
 failing to answer is not the same claim as it answering "there is no
@@ -13,9 +13,9 @@ and collapsing them would let a store outage render as a quiet, confident
 */
 export type WorkspaceApprovalStatus = "unavailable" | "none" | "active" | "revoked";
 
-export function workspaceApprovalStatus(approval: { readonly revokedAt: string | null } | null): WorkspaceApprovalStatus {
-    if (approval === null) return "none";
-    return approval.revokedAt === null ? "active" : "revoked";
+export function workspaceApprovalStatus(targets: readonly { readonly revokedAt: string | null }[]): WorkspaceApprovalStatus {
+    if (targets.length === 0) return "none";
+    return targets.some((target) => target.revokedAt === null) ? "active" : "revoked";
 }
 
 const STATUS_BADGE_VARIANT: Readonly<Record<WorkspaceApprovalStatus, StatusBadgeVariant>> = {

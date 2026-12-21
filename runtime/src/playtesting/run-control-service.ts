@@ -3,7 +3,7 @@ One Runtime-process Playtesting run owner shared by Control API routes.
 */
 import { ConfigRepository } from "@simulatorlife/autodev-data";
 import { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
-import { WorkspacePlaytestApprovalRepository, WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
+import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { setPlaytestingShutdown } from "../router/playtesting-shutdown.ts";
 import { launchPlaytestAnalystProcess } from "./analyst-process.ts";
@@ -18,13 +18,12 @@ const runControlHolder: { owner: PlaytestRunOwner | null } = { owner: null };
 
 /**
 The authenticated Control API and any in-process Runtime facade share this
-exact manager. It owns run IDs, cancellation, worker/episode reservations,
-approval revocation monitoring and terminal status.
+exact manager. It owns run IDs, cancellation, episode reservations and
+terminal status.
 */
 export function getDefaultPlaytestRunControl(): PlaytestRunOwner {
     if (runControlHolder.owner !== null) return runControlHolder.owner;
     const configRepository = new ConfigRepository();
-    const approvalRepository = new WorkspacePlaytestApprovalRepository();
     const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository();
     const playtestRepository = new PlaytestRepository();
     const artifactStores = new Map<string, PlaytestArtifactStore>();
@@ -37,7 +36,6 @@ export function getDefaultPlaytestRunControl(): PlaytestRunOwner {
             }
             return store;
         },
-        approvalRepository,
         visualTargetRepository,
         playtestRepository,
         launchIntentRepository: playtestRepository,
@@ -52,7 +50,7 @@ export function getDefaultPlaytestRunControl(): PlaytestRunOwner {
 }
 
 /**
-Cancel live adapter containers before the Runtime process exits.
+Cancel live runs before the Runtime process exits.
 */
 export async function shutdownDefaultPlaytestRunControl(): Promise<void> {
     await runControlHolder.owner?.shutdown();

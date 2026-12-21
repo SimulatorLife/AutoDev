@@ -31,7 +31,7 @@ function finding(overrides: Partial<PlaytestFinding> & { findingId: string }): P
                 events: ["action.rejected"],
                 witness: overrides.findingId
             },
-            scope: { scenarioFamily: "onboarding" }
+            scope: {}
         }),
         fingerprint: "a".repeat(64),
         version: 1,
@@ -47,7 +47,6 @@ function finding(overrides: Partial<PlaytestFinding> & { findingId: string }): P
         totalEligibleOpportunities: null,
         affectedCohorts: ["novice"],
         evidenceRefs: [{ kind: "episode", id: "episode-17", step: 23 }],
-        experimentIds: [],
         issueRefs: [],
         lastVerifiedBuild: null,
         nextReviewAt: null,

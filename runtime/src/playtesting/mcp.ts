@@ -1,22 +1,12 @@
 /**
 Runtime-hosted Playtesting MCP server implementation.
 */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 
 import {
-    assertPlaytestAdapterEpisode,
-    assertPlaytestCrossSessionMetricAggregation,
-    assertPlaytestCrossSessionSynthesis,
     assertPlaytestDiscoveryReviewDraft,
     assertPlaytestDiscoveryReviewGroundedInPacket,
     assertPlaytestDiscoverySessionReview,
-    assertPlaytestEvidenceLocatorsWithinPacket,
-    assertPlaytestFindingEvidenceStatusConsistent,
-    assertPlaytestReviewNarrativeGroundedInPacket,
-    assertPlaytestReviewNarrativeMinimums,
-    assertPlaytestSessionReviewHasEvidence,
-    buildPlaytestFindingIdentity,
-    buildPlaytestIssueDrafts,
     canonicalPlaytestJson,
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
@@ -37,46 +27,20 @@ import {
     controlApiPlaytestingWindowReadOutputSchema,
     hasControlCharacters,
     isPlaytestFindingId,
-    jsonDocumentInput,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
-    type PlaytestAdapterBatch,
-    type PlaytestBenchmark,
-    type PlaytestCrossSessionClaim,
-    type PlaytestCrossSessionExperiment,
-    type PlaytestCrossSessionSynthesis,
-    type PlaytestDimensionAnchor,
     type PlaytestDiscoveryReviewDraft,
     type PlaytestDiscoverySessionReview,
-    type PlaytestEpisode,
     type PlaytestEvidenceLocator,
-    type PlaytestEvidencePacket,
-    type PlaytestFinding,
-    type PlaytestFindingIdentity,
-    playtestFindingIdentityHashInput,
-    playtestFindingIdFromFingerprint,
-    type PlaytestIssueDraft,
-    playtestIssueReportingRefusal,
-    type PlaytestKnownEvidenceIndex,
-    type PlaytestReviewCompleteness,
-    type PlaytestReviewReceipt,
     PLAYTESTS_BATCH_STATES,
-    PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
-    PLAYTESTS_DECISION_STATUSES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
-    PLAYTESTS_EXPERIMENT_STATES,
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_HUMAN_INSTRUMENTS,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
-    PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
-    PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_SEVERITIES,
     PLAYTESTS_VERIFICATION_STAGES,
-    type PlaytestSessionReview,
-    scorePlaytestDimensionAnchor,
     SHA256_PATTERN,
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
@@ -90,51 +54,35 @@ import {
     startDefaultPlaytestingRepositoryWarmupIfIdle
 } from "../control-api/playtesting.ts";
 import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
-import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
-import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
+import { type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
 import { type PlaytestingCapabilitiesActor, type PlaytestingCapabilitiesOptions, projectPlaytestingCapabilities } from "./capabilities.ts";
-import { standardizePlaytestCohorts } from "./cohort-standardization-run.ts";
-import { preparePlaytestSandbox } from "./docker-sandbox.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import {
     type PlaytestingHumanStudyOperationOptions,
     type PlaytestingHumanStudyRepository,
     registerPlaytestingHumanStudyOperations
 } from "./human-study-operations.ts";
-import { playtestBranchLaunchRequestSchema, playtestLaunchRequestSchema } from "./launch-request-schema.ts";
+import { playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import {
     PLAYTEST_EVIDENCE_STATUSES,
     playtestActiveRunsOutputSchema,
     playtestCapabilitiesOutputSchema,
-    playtestCohortMixShiftOutputSchema,
-    playtestComparisonOutputSchema,
-    playtestCrossSessionReviewPreparationOutputSchema,
-    playtestCrossSessionSynthesisOutputSchema,
     playtestDiscoverySessionReviewOutputSchema,
     playtestEpisodePageOutputSchema,
     playtestEpisodeReadOutputSchema,
     playtestEvidencePacketPreparationOutputSchema,
     playtestFindingTriageOutputSchema,
-    playtestIssueDraftsOutputSchema,
-    playtestMetricOutputSchema,
-    playtestPolicyValidityOutputSchema,
     playtestRunCancellationOutputSchema,
     playtestRunRequestLookupOutputSchema,
     playtestRunStartedOutputSchema,
-    playtestRunStatusOutputSchema,
-    playtestSessionReviewOutputSchema
+    playtestRunStatusOutputSchema
 } from "./operation-output-schemas.ts";
-import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
-    ANALYSIS_READER_ROLES,
     assertPlaytestToolRole,
     authorizeWorkspace,
-    CROSS_SESSION_PACKET_READER_ROLES,
     LAUNCH_INTENT_REQUEST_ID_PATTERN,
-    OWNER_DECISION_ROLES,
-    PLAYTEST_ADAPTER_MODE,
+    PLAYTEST_OWNER_ROLES,
     PLAYTEST_REPLAY_SEGMENT_KIND,
     type PlaytestAnalystPacketReference,
     type PlaytestAnalystReviewDispatch,
@@ -146,21 +94,15 @@ import {
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     PlaytestMcpValidationError,
-    PlaytestReviewGroundingValidationError,
     PlaytestReviewNarrativeValidationError,
     type PlaytestRunControl,
     type PlaytestRunControlOptions,
     PlaytestSessionContextError,
     readPreparedReviewPacket,
-    requiredRunRepository,
     REVIEWER_ROLE,
     RUN_STATUS_READER_ROLES,
     RUNTIME_VERSION
 } from "./run-control.ts";
-
-function preparedAnalystPacketCacheKey(session: PlaytestMcpSession, workspaceId: string, episodeId: string): string | null {
-    return session.role === REVIEWER_ROLE && session.analysisId ? JSON.stringify([workspaceId, session.analysisId, episodeId]) : null;
-}
 
 const PLAYTEST_READ_ONLY_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false } as const;
 const PLAYTEST_MUTATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false } as const;
@@ -191,9 +133,7 @@ const playtestEpisodeListInputSchema = z
         q: episodeFilterTextSchema.optional(),
         batchId: episodeFilterTextSchema.optional(),
         buildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
-        scenario: episodeFilterTextSchema.optional(),
         policy: episodeFilterTextSchema.optional(),
-        cohort: episodeFilterTextSchema.optional(),
         status: z.enum([...PLAYTESTS_EPISODE_STATES]).optional(),
         gameOutcome: z.enum([...PLAYTESTS_GAME_OUTCOMES]).optional(),
         reviewStatus: z.enum([...CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES]).optional(),
@@ -223,7 +163,6 @@ export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     readonly playtestingHumanStudyRepository?: PlaytestingHumanStudyRepository;
     readonly restrictedHumanResponseRepository?: PlaytestingHumanStudyOperationOptions["responses"];
     readonly humanStudyPreferenceStatistics?: PlaytestingHumanStudyOperationOptions["preferenceStatistics"];
-    readonly humanStudyApprovalRepository?: PlaytestingHumanStudyOperationOptions["workspaceApprovals"];
     readonly capabilityActor?: PlaytestingCapabilitiesActor;
     readonly visualReadinessProbes?: PlaytestingCapabilitiesOptions["visualReadinessProbes"];
     readonly playtestingDataReadiness?: {
@@ -249,7 +188,7 @@ function analystPacketReferences(packets: readonly PlaytestAnalystReviewDispatch
 function requirePlaytestAnalystReviewDispatch(
     control: (PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>>) | null
 ): PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket> {
-    if (!control?.dispatchCrossSessionReview || !control.listAnalystReviewRuns) {
+    if (!control?.dispatchAnalystReview || !control.listAnalystReviewRuns) {
         throw new PlaytestMcpUnavailableError("The Runtime analyst review owner is unavailable to this MCP role.");
     }
     return control as PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>;
@@ -326,12 +265,6 @@ function assertPlaytestRepositoryCapability<T extends object, K extends keyof T>
     throw new PlaytestMcpUnavailableError(message);
 }
 
-function assertExactlyOneMetricScope(episodeId: string | undefined, batchId: string | undefined): void {
-    if (Boolean(episodeId) === Boolean(batchId)) {
-        throw new PlaytestMcpValidationError("Provide exactly one episodeId or batchId.");
-    }
-}
-
 function assertPlaytestStepRange(fromStep: number, toStep: number): void {
     if (toStep < fromStep || toStep - fromStep > 4095 || toStep >= 100_000) {
         throw new PlaytestMcpValidationError("The requested step range must be ordered and bounded to at most 4096 steps.");
@@ -352,10 +285,7 @@ const PLAYTEST_PAGE_HTTP_ERROR_STATUSES = {
     playtest_data_source_unavailable: 503,
     playtest_unavailable: 503
 } as const;
-const MAX_FINDINGS_PER_REVIEW = 64;
-const FINDING_APPEND_CONCURRENCY = 4;
 const REVIEW_NARRATIVE_WORD_SEPARATOR_PATTERN = /\s+/u;
-const REVIEWABLE_STATUSES = ["hypothesis", "not observed"] as const;
 
 function isReviewerRole(role: string): role is typeof REVIEWER_ROLE {
     return role === REVIEWER_ROLE;
@@ -369,22 +299,17 @@ function assertAnalystEpisodeSelected(session: PlaytestMcpSession, episodeId: st
 }
 
 const evidenceLocatorSchema = z.strictObject({
-    kind: z.enum(["episode", "event", "frame", "review", "finding", "comparison", PLAYTEST_REPLAY_SEGMENT_KIND]),
+    kind: z.enum(["episode", "event", "frame", "review", "finding", PLAYTEST_REPLAY_SEGMENT_KIND]),
     id: z.string().min(1).max(256),
     step: z.number().int().min(0).optional(),
     revision: z.number().int().min(0).optional(),
     frameIndex: z.number().int().min(0).optional(),
     phaseId: z.string().max(256).optional()
 });
-
-const requiredPlaytestText128Schema = z.string().min(1).max(128);
 const requiredPlaytestText256Schema = z.string().min(1).max(256);
 const requiredPlaytestText1024Schema = z.string().min(1).max(1024);
-const requiredPlaytestText2000Schema = z.string().min(1).max(2000);
-const requiredPlaytestText4000Schema = z.string().min(1).max(4000);
 const requiredPlaytestText4096Schema = z.string().min(1).max(4096);
 const evidenceLocatorListSchema = z.array(evidenceLocatorSchema).min(1).max(64);
-const shortEvidenceLocatorListSchema = z.array(evidenceLocatorSchema).min(1).max(4);
 const discoveryControlListSchema = z.array(requiredPlaytestText1024Schema).min(1).max(16);
 
 const discoveryExperimentSchema = z.strictObject({
@@ -403,282 +328,6 @@ const findingOverrideSchema = z.object({
     forcedSeverity: z.enum([...PLAYTESTS_SEVERITIES])
 });
 const findingOverridesSchema = z.array(findingOverrideSchema).max(200).optional();
-
-/**
-Strict finding input. Caller-supplied event types, episode scope, IDs,
-fingerprints, and revisions are rejected: Runtime derives event types
-from cited persisted trace entries and derives scope from the stored
-episode. Only the proposed mechanic/action/witness and descriptive
-finding content cross this boundary. Workflow state, prevalence,
-cohorts, external links and verification dates are supplied only by their
-source-owning Runtime/Data workflows.
-*/
-const findingIdentityFailureSignatureSchema = z.strictObject({
-    action: z.string().min(1).max(200).nullable().optional(),
-    witness: z.string().min(1).max(200)
-});
-
-const findingIdentityInputSchema = z.strictObject({
-    mechanicKey: z.string().min(1).max(200),
-    failureSignature: findingIdentityFailureSignatureSchema
-});
-
-const findingSchema = z.strictObject({
-    identity: findingIdentityInputSchema,
-    title: z.string().min(1).max(500),
-    description: z.string().min(1).max(10_000),
-    evidenceStatus: z.literal("hypothesis"),
-    evidenceRefs: z.array(evidenceLocatorSchema)
-});
-
-const reviewDimensionEvidenceSchema = z.strictObject({
-    dimensionId: z.string().min(1).max(128),
-    rationale: z.string().min(1).max(4000),
-    evidenceRefs: z.array(evidenceLocatorSchema).max(64).default([]),
-    counterexampleId: z.string().min(1).max(256).optional()
-});
-
-const reviewClaimSchema = z.strictObject({
-    text: z.string().min(1).max(4000),
-    evidenceRefs: z.array(evidenceLocatorSchema).min(1).max(64)
-});
-const crossSessionEpisodeIdsSchema = z.array(z.string().min(1).max(256)).min(1).max(PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS);
-const reviewAlternativeExplanationsSchema = z.array(z.string().min(1).max(4000)).max(32);
-
-const crossSessionEvidenceReferenceSchema = z.strictObject({
-    episodeId: requiredPlaytestText256Schema,
-    packetId: requiredPlaytestText128Schema,
-    locator: evidenceLocatorSchema
-});
-const crossSessionEvidenceReferenceListSchema = z.array(crossSessionEvidenceReferenceSchema).min(1).max(64);
-
-const crossSessionClaimSchema = z.strictObject({
-    kind: z.enum(["pattern", "counterexample", "confounder"]),
-    text: z.string().min(1).max(8000),
-    evidenceRefs: crossSessionEvidenceReferenceListSchema
-});
-
-const crossSessionControlListSchema = z.array(requiredPlaytestText4000Schema).min(1).max(16);
-const crossSessionExperimentSchema = z.strictObject({
-    hypothesis: requiredPlaytestText4000Schema,
-    falsifier: requiredPlaytestText4000Schema,
-    metricId: requiredPlaytestText256Schema,
-    controls: crossSessionControlListSchema,
-    budget: requiredPlaytestText4000Schema,
-    evidenceRefs: crossSessionEvidenceReferenceListSchema
-});
-
-const availableCrossSessionContextSchema = z.strictObject({
-    status: z.literal("available"),
-    evidenceRefs: shortEvidenceLocatorListSchema
-});
-const unavailableCrossSessionContextSchema = z.strictObject({
-    status: z.literal("unavailable"),
-    reason: requiredPlaytestText2000Schema
-});
-const providedAlternativesSchema = z.strictObject({ status: z.literal("provided") });
-const noAlternativesSchema = z.strictObject({
-    status: z.literal("none-identified"),
-    reason: requiredPlaytestText2000Schema
-});
-const proposedExperimentsSchema = z.strictObject({ status: z.literal("proposed") });
-const noExperimentsSchema = z.strictObject({
-    status: z.literal("none-recommended"),
-    reason: requiredPlaytestText2000Schema
-});
-const proposedFollowUpSchema = z.strictObject({
-    status: z.literal("proposed"),
-    text: requiredPlaytestText4000Schema
-});
-const noFollowUpSchema = z.strictObject({
-    status: z.literal("none"),
-    reason: requiredPlaytestText2000Schema
-});
-
-const reviewCompletenessSchema = z.strictObject({
-    crossSessionContext: z.union([availableCrossSessionContextSchema, unavailableCrossSessionContextSchema]),
-    alternatives: z.union([providedAlternativesSchema, noAlternativesSchema]),
-    experiments: z.union([proposedExperimentsSchema, noExperimentsSchema]),
-    followUp: z.union([proposedFollowUpSchema, noFollowUpSchema])
-});
-
-function playtestEvidenceLocatorFromInput(locator: z.infer<typeof evidenceLocatorSchema>): PlaytestEvidenceLocator {
-    return {
-        kind: locator.kind,
-        id: locator.id,
-        ...(locator.step !== undefined && { step: locator.step }),
-        ...(locator.revision !== undefined && { revision: locator.revision }),
-        ...(locator.frameIndex !== undefined && { frameIndex: locator.frameIndex }),
-        ...(locator.phaseId !== undefined && { phaseId: locator.phaseId })
-    };
-}
-
-const reviewExperimentSchema = z.strictObject({
-    hypothesis: z.string().min(1).max(4000),
-    falsifier: z.string().min(1).max(4000),
-    metricId: z.string().min(1).max(256),
-    controls: z.array(z.string().min(1).max(1000)).min(1).max(32),
-    budget: z.string().min(1).max(1000)
-});
-
-/**
-§11's missed-known-issue / duplicate-flood gate lives here: the stable
-`findingId` is derived from the SHA-256 fingerprint of the canonical
-identity (not from anything a caller controls), so the same underlying
-defect across builds/policies/seed/batches deterministically produces the
-same finding ID. Prefix is fixed so Data/Console can recognize the
-namespace without parsing the hash.
-*/
-function deriveStableFindingId(fingerprint: string): string {
-    if (!SHA256_PATTERN.test(fingerprint)) {
-        throw new PlaytestMcpValidationError("Computed fingerprint is not a SHA-256 hexadecimal digest.");
-    }
-    return playtestFindingIdFromFingerprint(fingerprint);
-}
-
-/**
-Compute the SHA-256 fingerprint over `playtestFindingIdentityHashInput`.
-Runtime owns the actual hashing; Core never computes the digest itself,
-matching the division of responsibility used by `playtestBenchmarkHashInput`
-in `core/src/playtesting/benchmark.ts`.
-*/
-function computeFindingFingerprint(identity: PlaytestFindingIdentity): string {
-    return createHash("sha256").update(playtestFindingIdentityHashInput(identity)).digest("hex");
-}
-
-/**
-JSON-stable key for a locator used by the duplicate-flood merge.
-*/
-function evidenceLocatorKey(locator: PlaytestEvidenceLocator): string {
-    const parts = [
-        locator.kind,
-        locator.id,
-        locator.step ?? "",
-        locator.frameIndex ?? "",
-        locator.phaseId ?? "",
-        "stepIndex" in locator ? String(locator.stepIndex ?? "") : "",
-        "frameIndex" in locator ? String(locator.frameIndex ?? "") : ""
-    ];
-    return JSON.stringify(parts);
-}
-
-function unionEvidenceReferences(a: readonly PlaytestEvidenceLocator[], b: readonly PlaytestEvidenceLocator[]): readonly PlaytestEvidenceLocator[] {
-    const seen = new Map<string, PlaytestEvidenceLocator>();
-    for (const locator of a) seen.set(evidenceLocatorKey(locator), locator);
-    for (const locator of b) seen.set(evidenceLocatorKey(locator), locator);
-    // Filter out any locator-derived artifacts whose `frameIndex` is set to
-    // `undefined` (allowed in zod's input, forbidden by
-    // exactOptionalPropertyTypes in the canonical type).
-    return seen
-        .values()
-        .filter((locator) => !("frameIndex" in locator) || typeof locator.frameIndex === "number")
-        .toArray();
-}
-
-function unionStringSet(a: readonly string[], b: readonly string[]): readonly string[] {
-    return [...new Set([...a, ...b])];
-}
-
-/**
-Per-(workspace, fingerprint) in-process serialization point for finding
-writes. The MCP server reads the latest revision and persists the
-resulting append inside the same keyed queue, so concurrent submitReview
-calls for one identity cannot race to insert a colliding revision. ClickHouse
-does not enforce cross-process uniqueness of `(workspace_id, fingerprint,
-version)`; a distributed Runtime would still need a coordinating store. The
-shared queue removes an idle key queue after its work settles.
-*/
-const findingAppendQueue = createKeyedSerialQueue();
-const batchReviewQueue = createKeyedSerialQueue();
-const crossSessionSynthesisQueue = createKeyedSerialQueue();
-
-function serializeBatchReview<T>(workspaceId: string, batchId: string, operation: () => Promise<T>): Promise<T> {
-    return batchReviewQueue(JSON.stringify([workspaceId, batchId]), operation);
-}
-
-type PlaytestReviewReceiptInput = Omit<PlaytestReviewReceipt, "status">;
-
-function assertReviewReceiptMatchesBatch(batch: PlaytestAdapterBatch, receipt: PlaytestReviewReceiptInput): void {
-    if (batch.reviewSelection.status !== "selected") {
-        throw new PlaytestMcpValidationError("The batch has no frozen critique selection.");
-    }
-    if (
-        batch.reviewPackets.every(
-            (packet) =>
-                packet.status !== "prepared" ||
-                packet.packetId !== receipt.packetId ||
-                packet.assignmentId !== receipt.assignmentId ||
-                packet.episodeId !== receipt.episodeId
-        )
-    ) {
-        throw new PlaytestMcpUnavailableError("The review receipt has no matching persisted evidence packet.");
-    }
-    if (
-        batch.reviewSelection.selected.every((selected) => selected.assignmentId !== receipt.assignmentId || selected.episodeId !== receipt.episodeId)
-    ) {
-        throw new PlaytestMcpAuthorizationError("The review receipt does not match a selected session.");
-    }
-}
-
-async function reserveBatchReviewReceipt(
-    batch: PlaytestAdapterBatch,
-    receipt: PlaytestReviewReceiptInput,
-    repository: PlaytestingRepositoryOps
-): Promise<PlaytestAdapterBatch> {
-    const existing = batch.reviewReceipts.find((entry) => entry.reviewId === receipt.reviewId);
-    if (existing) {
-        if (existing.packetId !== receipt.packetId || existing.assignmentId !== receipt.assignmentId || existing.episodeId !== receipt.episodeId) {
-            throw new PlaytestMcpUnavailableError("The review id already has a conflicting packet receipt.");
-        }
-        return batch;
-    }
-    if (batch.reviewSelection.status !== "selected") {
-        throw new PlaytestMcpValidationError("The batch has no frozen critique selection.");
-    }
-    assertReviewReceiptMatchesBatch(batch, receipt);
-    const reserved = batch.reviewReceipts.filter((entry) => entry.status === "reserved").length;
-    if (batch.budget.actualCritiques + reserved >= batch.reviewSelection.reviewCap) {
-        throw new PlaytestMcpValidationError("The frozen batch critique budget is exhausted.");
-    }
-    const updated: PlaytestAdapterBatch = {
-        ...batch,
-        revision: batch.revision + 1,
-        reviewReceipts: [...batch.reviewReceipts, { ...receipt, status: "reserved" }]
-    };
-    await repository.insertBatch(updated);
-    return updated;
-}
-
-async function persistBatchReviewReceipt(
-    batch: PlaytestAdapterBatch,
-    reviewId: string,
-    repository: PlaytestingRepositoryOps
-): Promise<PlaytestAdapterBatch> {
-    const existing = batch.reviewReceipts.find((receipt) => receipt.reviewId === reviewId);
-    if (!existing) {
-        throw new PlaytestMcpUnavailableError("The review has no durable critique reservation.");
-    }
-    if (existing.status === "persisted") return batch;
-    assertReviewReceiptMatchesBatch(batch, existing);
-    const reviewReceipts = batch.reviewReceipts.map((receipt) =>
-        receipt.reviewId === reviewId ? { ...receipt, status: "persisted" as const } : receipt
-    );
-    const persisted = reviewReceipts.filter((receipt) => receipt.status === "persisted");
-    const reviewedAssignments = new Set(persisted.map((receipt) => receipt.assignmentId));
-    const updated: PlaytestAdapterBatch = {
-        ...batch,
-        revision: batch.revision + 1,
-        reviewReceipts,
-        counts: { ...batch.counts, reviewed: reviewedAssignments.size },
-        budget: { ...batch.budget, actualCritiques: persisted.length }
-    };
-    await repository.insertBatch(updated);
-    return updated;
-}
-
-function serializeFindingAppend<T>(workspaceId: string, fingerprint: string, operation: () => Promise<T>): Promise<T> {
-    return findingAppendQueue(JSON.stringify([workspaceId, fingerprint]), operation);
-}
 function selectWindowRange(input: {
     readonly result: PlaytestArtifactWindowReadResult;
     readonly fromStep: number;
@@ -719,133 +368,7 @@ function selectWindowRange(input: {
     return { bytes, lineCount: matchedLines.length };
 }
 
-/**
-Build the known-evidence index from real stored records -- never from the
-locators the caller is simultaneously trying to get verified. Episode
-identity and frames come from the indexed episode row; event identity
-comes from parsing the episode's own persisted trace artifact; review,
-finding and comparison identity come from the real repository.
-*/
-interface PlaytestTraceEvent {
-    readonly eventId: string;
-    readonly type: string;
-    readonly phaseId: string | null;
-    readonly step: number | null;
-}
-
-interface PlaytestEpisodeTraceFacts {
-    readonly eventEpisodeOf: ReadonlyMap<string, string>;
-    readonly events: readonly PlaytestTraceEvent[];
-    readonly selectedActionIds: ReadonlySet<string>;
-}
-
-/**
-Parse one JSONL line into a structured trace entry, or null if it is not one.
-*/
-function parseTraceLine(line: string): Record<string, unknown> | null {
-    const trimmed = line.trim();
-    if (!trimmed) return null;
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(trimmed);
-    } catch {
-        return null;
-    }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return null;
-    }
-    return parsed as Record<string, unknown>;
-}
-
-/**
-Normalize a trace entry's selectedActionId to its lower-cased NFKC form, or null.
-*/
-function normalizeTraceSelectedActionId(entry: Record<string, unknown>): string | null {
-    if (typeof entry.selectedActionId !== "string") return null;
-    return entry.selectedActionId.normalize("NFKC").trim().toLowerCase();
-}
-
-/**
-Build a PlaytestTraceEvent from a raw event payload, or null if invalid.
-*/
-function tryCreateTraceEvent(
-    rawEvent: unknown,
-    step: number | null,
-    episodeId: string
-): { readonly fact: PlaytestTraceEvent; readonly episodeId: string } | null {
-    if (rawEvent === null || typeof rawEvent !== "object" || Array.isArray(rawEvent)) {
-        return null;
-    }
-    const event = rawEvent as Record<string, unknown>;
-    if (typeof event.eventId !== "string" || event.eventId.length === 0 || typeof event.type !== "string" || event.type.length === 0) {
-        return null;
-    }
-    return {
-        fact: {
-            eventId: event.eventId,
-            type: event.type,
-            phaseId: typeof event.phaseId === "string" ? event.phaseId : null,
-            step
-        },
-        episodeId
-    };
-}
-
-/**
-Decode the trace artifact window as UTF-8 text, or null if it cannot be authorized/read.
-*/
-function readEpisodeTraceWindow(episode: PlaytestEpisode, artifacts: PlaytestArtifactStore): string | null {
-    if (!episode.trace) return null;
-    try {
-        const traceReference = artifacts.referenceForId(episode.trace.id);
-        if (!traceReference) throw new Error("trace artifact not authorized");
-        const window = artifacts.readWindow(traceReference);
-        return new TextDecoder("utf-8", { fatal: true }).decode(window.bytes);
-    } catch {
-        // Unreadable/expired trace means no event/action identity can be proven.
-        return null;
-    }
-}
-
-/**
-Parse an episode's persisted JSONL trace as authoritative event/action facts.
-*/
-function readEpisodeTraceFacts(episode: PlaytestEpisode, artifacts: PlaytestArtifactStore): PlaytestEpisodeTraceFacts {
-    const eventEpisodeOf = new Map<string, string>();
-    const events: PlaytestTraceEvent[] = [];
-    const selectedActionIds = new Set<string>();
-    const text = readEpisodeTraceWindow(episode, artifacts);
-    if (text === null) {
-        return { eventEpisodeOf, events, selectedActionIds };
-    }
-    for (const line of text.split("\n")) {
-        const entry = parseTraceLine(line);
-        if (!entry) continue;
-        const step = Number.isSafeInteger(entry.step) ? (entry.step as number) : null;
-        const selectedActionId = normalizeTraceSelectedActionId(entry);
-        if (selectedActionId !== null) {
-            selectedActionIds.add(selectedActionId);
-        }
-        const rawEvents = entry.events;
-        if (!Array.isArray(rawEvents)) continue;
-        for (const rawEvent of rawEvents) {
-            const created = tryCreateTraceEvent(rawEvent, step, episode.episodeId);
-            if (created === null) continue;
-            events.push(created.fact);
-            eventEpisodeOf.set(created.fact.eventId, created.episodeId);
-        }
-    }
-    return { eventEpisodeOf, events, selectedActionIds };
-}
-
-/**
-Shape accepted by `resolveSubmittedFinding`. Mirrors `findingSchema`
-but is structurally typed so we can keep callers strictly typed through
-zod while passing the resolved shape to the helper.
-*/
-type SubmittedFinding = z.infer<typeof findingSchema>;
-
-function normalizeEvidenceReferences(locators: SubmittedFinding["evidenceRefs"]): readonly PlaytestEvidenceLocator[] {
+function normalizeEvidenceReferences(locators: readonly z.infer<typeof evidenceLocatorSchema>[]): readonly PlaytestEvidenceLocator[] {
     // Strip zod-output `undefined`s from optional numeric fields so the
     // resulting objects satisfy PlaytestEvidenceLocator under
     // exactOptionalPropertyTypes. Anything not actually set is dropped.
@@ -868,362 +391,6 @@ function normalizeEvidenceReferences(locators: SubmittedFinding["evidenceRefs"])
         }
         return out;
     });
-}
-
-/**
-Derive finding scope/events from the stored episode and cited trace, never caller claims.
-*/
-function buildSubmittedFindingIdentity(
-    episode: PlaytestEpisode,
-    traceFacts: PlaytestEpisodeTraceFacts,
-    submitted: SubmittedFinding
-): {
-    readonly identity: PlaytestFindingIdentity;
-    readonly fingerprint: string;
-} {
-    assertPlaytestAdapterEpisode(episode);
-    const citedEventIds = new Set(submitted.evidenceRefs.filter((reference) => reference.kind === "event").map((reference) => reference.id));
-    const events = traceFacts.events.filter((event) => citedEventIds.has(event.eventId)).map((event) => event.type);
-    if (events.length === 0) {
-        throw new PlaytestMcpValidationError("A finding identity requires at least one cited event from the stored episode trace.");
-    }
-    const requestedAction = submitted.identity.failureSignature.action;
-    if (requestedAction !== undefined && requestedAction !== null) {
-        const normalizedAction = requestedAction.normalize("NFKC").trim().toLowerCase();
-        if (!traceFacts.selectedActionIds.has(normalizedAction)) {
-            throw new PlaytestMcpValidationError("Finding identity action must match a selected action recorded in the stored episode trace.");
-        }
-    }
-    const identity = buildPlaytestFindingIdentity({
-        workspaceId: episode.identity.workspaceId,
-        mechanicKey: submitted.identity.mechanicKey,
-        failureSignature: {
-            events,
-            ...(requestedAction !== undefined && { action: requestedAction }),
-            witness: submitted.identity.failureSignature.witness
-        },
-        scope: {
-            // These fields are deliberately server-derived. Phase and modality
-            // remain null until the stored evidence contains a verified mapping.
-            scenarioFamily: episode.scenarioFamily,
-            phase: null,
-            modality: null
-        }
-    });
-    return { identity, fingerprint: computeFindingFingerprint(identity) };
-}
-
-interface SubmittedFindingGroup {
-    readonly identity: PlaytestFindingIdentity;
-    readonly fingerprint: string;
-    readonly submitted: SubmittedFinding;
-    readonly affectedCohorts: readonly string[];
-}
-
-/**
-Collapse findings within ONE submitted review that resolve to the same
-stable identity fingerprint before any Data read/append happens, so a
-single review can never create two persisted revisions -- or two
-entries in its own findings array -- for the same underlying defect.
-The first occurrence in review order keeps its severity/title/description;
-later in-review duplicates only contribute additional validated evidence.
-Cohort is derived from the stored episode. Workflow state, prevalence,
-external links and verification dates are owned by separate workflows.
-*/
-function collapseInReviewDuplicateFindings(
-    episode: PlaytestEpisode,
-    traceFacts: PlaytestEpisodeTraceFacts,
-    findings: readonly SubmittedFinding[]
-): readonly SubmittedFindingGroup[] {
-    assertPlaytestAdapterEpisode(episode);
-    const order: string[] = [];
-    const byFingerprint = new Map<string, SubmittedFindingGroup>();
-    for (const submitted of findings) {
-        const { identity, fingerprint } = buildSubmittedFindingIdentity(episode, traceFacts, submitted);
-        const group = byFingerprint.get(fingerprint);
-        if (!group) {
-            byFingerprint.set(fingerprint, {
-                identity,
-                fingerprint,
-                submitted,
-                affectedCohorts: [episode.policyCohort]
-            });
-            order.push(fingerprint);
-            continue;
-        }
-        byFingerprint.set(fingerprint, {
-            identity: group.identity,
-            fingerprint,
-            submitted: {
-                ...group.submitted,
-                evidenceRefs: [...group.submitted.evidenceRefs, ...submitted.evidenceRefs]
-            },
-            affectedCohorts: [...unionStringSet(group.affectedCohorts, [episode.policyCohort])]
-        });
-    }
-    return order.map((fingerprint) => byFingerprint.get(fingerprint)!);
-}
-
-/**
-Resolve the finding revision from the latest workspace-owned fingerprint.
-*/
-interface PreparedSubmittedFinding {
-    readonly finding: PlaytestFinding;
-    readonly shouldInsert: boolean;
-}
-
-function resolveSubmittedFinding(group: SubmittedFindingGroup, existing: PlaytestFinding | null): PreparedSubmittedFinding {
-    const { identity, fingerprint, submitted } = group;
-    if (existing) {
-        const evidenceReferences = unionEvidenceReferences(existing.evidenceRefs, normalizeEvidenceReferences(submitted.evidenceRefs));
-        const affectedCohorts = unionStringSet(existing.affectedCohorts, group.affectedCohorts);
-        if (
-            canonicalPlaytestJson(evidenceReferences) === canonicalPlaytestJson(existing.evidenceRefs) &&
-            canonicalPlaytestJson(affectedCohorts) === canonicalPlaytestJson(existing.affectedCohorts)
-        ) {
-            return { finding: existing, shouldInsert: false };
-        }
-        return {
-            shouldInsert: true,
-            finding: {
-                // Keep source-owned workflow state and merge only newly cited evidence.
-                identity: existing.identity,
-                fingerprint: existing.fingerprint,
-                findingId: existing.findingId,
-                version: existing.version + 1,
-                title: existing.title,
-                description: existing.description,
-                severity: existing.severity,
-                status: existing.status,
-                verificationStage: existing.verificationStage,
-                evidenceStatus: existing.evidenceStatus,
-                affectedEpisodes: existing.affectedEpisodes,
-                totalEligibleEpisodes: existing.totalEligibleEpisodes,
-                affectedOpportunities: existing.affectedOpportunities,
-                totalEligibleOpportunities: existing.totalEligibleOpportunities,
-                affectedCohorts,
-                evidenceRefs: evidenceReferences,
-                experimentIds: existing.experimentIds,
-                issueRefs: existing.issueRefs,
-                lastVerifiedBuild: existing.lastVerifiedBuild,
-                nextReviewAt: existing.nextReviewAt
-            }
-        };
-    }
-    const findingId = deriveStableFindingId(fingerprint);
-    return {
-        shouldInsert: true,
-        finding: {
-            identity,
-            fingerprint,
-            findingId,
-            version: 1,
-            title: submitted.title,
-            description: submitted.description,
-            severity: "informational",
-            status: "open",
-            verificationStage: "not-yet-validated",
-            evidenceStatus: "hypothesis",
-            affectedEpisodes: null,
-            totalEligibleEpisodes: null,
-            affectedOpportunities: null,
-            totalEligibleOpportunities: null,
-            affectedCohorts: [...group.affectedCohorts],
-            evidenceRefs: normalizeEvidenceReferences(submitted.evidenceRefs),
-            experimentIds: [],
-            issueRefs: [],
-            lastVerifiedBuild: null,
-            nextReviewAt: null
-        }
-    };
-}
-
-function assertSubmittedFindingEvidenceStatus(
-    finding: PlaytestFinding,
-    group: SubmittedFindingGroup,
-    evidenceIndex: PlaytestKnownEvidenceIndex
-): void {
-    try {
-        // Prior revisions may cite other episodes and were validated when they
-        // were recorded. Validate this submission against this episode's index.
-        assertPlaytestFindingEvidenceStatusConsistent(
-            {
-                ...finding,
-                evidenceRefs: normalizeEvidenceReferences(group.submitted.evidenceRefs)
-            },
-            evidenceIndex
-        );
-    } catch {
-        throw new PlaytestMcpValidationError("A submitted finding conflicts with its existing evidence status.");
-    }
-}
-
-async function resolveAndValidateSubmittedFinding(
-    workspaceId: string,
-    group: SubmittedFindingGroup,
-    evidenceIndex: PlaytestKnownEvidenceIndex,
-    playtestRepository: PlaytestingRepositoryOps
-): Promise<PreparedSubmittedFinding> {
-    const existing = await playtestRepository.getLatestFindingByFingerprint(workspaceId, group.fingerprint);
-    const resolved = resolveSubmittedFinding(group, existing);
-    assertSubmittedFindingEvidenceStatus(resolved.finding, group, evidenceIndex);
-    return resolved;
-}
-
-async function preflightSubmittedFindingGroups(
-    workspaceId: string,
-    groups: readonly SubmittedFindingGroup[],
-    evidenceIndex: PlaytestKnownEvidenceIndex,
-    playtestRepository: PlaytestingRepositoryOps
-): Promise<void> {
-    await mapConcurrentOrdered(groups, FINDING_APPEND_CONCURRENCY, (group) =>
-        resolveAndValidateSubmittedFinding(workspaceId, group, evidenceIndex, playtestRepository)
-    );
-}
-
-/**
-Persist one already preflight-validated finding under its fingerprint lock.
-*/
-async function appendSubmittedFindingGroup(
-    workspaceId: string,
-    group: SubmittedFindingGroup,
-    evidenceIndex: PlaytestKnownEvidenceIndex,
-    playtestRepository: PlaytestingRepositoryOps
-): Promise<PlaytestFinding> {
-    const resolved = await resolveAndValidateSubmittedFinding(workspaceId, group, evidenceIndex, playtestRepository);
-    if (resolved.shouldInsert) {
-        await playtestRepository.insertFinding(workspaceId, resolved.finding);
-    }
-    return resolved.finding;
-}
-
-async function buildKnownPlaytestEvidenceIndex(
-    workspaceId: string,
-    episode: PlaytestEpisode,
-    evidenceReferences: readonly PlaytestEvidenceLocator[],
-    traceFacts: PlaytestEpisodeTraceFacts,
-    playtestRepository: PlaytestingRepositoryOps
-): Promise<PlaytestKnownEvidenceIndex> {
-    const episodeIds = new Set<string>([episode.episodeId]);
-
-    const frameEpisodeOf = new Map<string, string>();
-    for (const frame of episode.frames) {
-        frameEpisodeOf.set(frame.id, episode.episodeId);
-    }
-
-    const eventEpisodeOf = traceFacts.eventEpisodeOf;
-
-    const reviewIds = new Set<string>();
-    const latestReview = await playtestRepository.getLatestReviewForEpisode(workspaceId, episode.episodeId);
-    if (latestReview) reviewIds.add(latestReview.reviewId);
-
-    const findingIds = new Set<string>();
-    const findingReferences = new Set(evidenceReferences.filter((reference) => reference.kind === "finding").map((reference) => reference.id));
-    const findings = await Promise.all(Array.from(findingReferences, (findingId) => playtestRepository.getFinding(workspaceId, findingId)));
-    for (const finding of findings) {
-        if (finding) findingIds.add(finding.findingId);
-    }
-
-    const comparisonIds = new Set<string>();
-    const comparisonReferences = new Set(evidenceReferences.filter((reference) => reference.kind === "comparison").map((reference) => reference.id));
-    const comparisons = await Promise.all(
-        Array.from(comparisonReferences, (comparisonId) => playtestRepository.getLatestComparison(workspaceId, comparisonId))
-    );
-    for (const comparison of comparisons) {
-        if (comparison) comparisonIds.add(comparison.comparisonId);
-    }
-
-    return {
-        episodeIds,
-        eventEpisodeOf,
-        eventRelevantRuleOf: new Map(),
-        reviewIds,
-        findingIds,
-        comparisonIds,
-        frameEpisodeOf
-    };
-}
-
-function assertKnownEvidenceLocators(references: readonly PlaytestEvidenceLocator[], index: PlaytestKnownEvidenceIndex): void {
-    for (const reference of references) {
-        if (!isKnownEvidenceLocator(reference, index)) {
-            throw new PlaytestMcpValidationError("Every review locator must resolve to evidence stored by Runtime or Data.");
-        }
-    }
-}
-
-function isKnownEvidenceLocator(reference: PlaytestEvidenceLocator, index: PlaytestKnownEvidenceIndex): boolean {
-    switch (reference.kind) {
-        case "episode":
-        case PLAYTEST_REPLAY_SEGMENT_KIND: {
-            return index.episodeIds.has(reference.id);
-        }
-        case "event": {
-            return index.eventEpisodeOf.has(reference.id);
-        }
-        case "frame": {
-            return index.frameEpisodeOf.has(reference.id);
-        }
-        case "review": {
-            return index.reviewIds.has(reference.id);
-        }
-        case "finding": {
-            return index.findingIds.has(reference.id);
-        }
-        case "comparison": {
-            return index.comparisonIds.has(reference.id);
-        }
-        default: {
-            return false;
-        }
-    }
-}
-
-type ReviewDimensionEvidence = z.infer<typeof reviewDimensionEvidenceSchema>;
-type ReviewExperiment = z.infer<typeof reviewExperimentSchema>;
-
-function anchorsForReview(packet: PlaytestEvidencePacket, evidence: readonly ReviewDimensionEvidence[]): readonly PlaytestDimensionAnchor[] {
-    const notes = new Map<string, ReviewDimensionEvidence>();
-    const rubricIds = new Set(packet.dimensionRubrics.map((rubric) => rubric.dimensionId));
-    for (const item of evidence) {
-        if (!rubricIds.has(item.dimensionId) || notes.has(item.dimensionId)) {
-            throw new PlaytestMcpValidationError("Dimension evidence must refer to one unique rubric dimension in the prepared packet.");
-        }
-        notes.set(item.dimensionId, item);
-    }
-
-    return packet.dimensionRubrics.map((rubric) => {
-        const note = notes.get(rubric.dimensionId);
-        const evidenceReferences = note ? normalizeEvidenceReferences(note.evidenceRefs) : [];
-        const matchingMetrics = packet.metrics.filter((metric) => rubric.indicator === `${metric.metricId}@${String(metric.metricVersion)}`);
-        const metric =
-            matchingMetrics.length === 1 && evidenceReferences.length > 0 && rubric.modality === packet.observationMode ? matchingMetrics[0]! : null;
-        const anchor = scorePlaytestDimensionAnchor(rubric, {
-            dimensionId: rubric.dimensionId,
-            ratio: metric?.estimate ?? null,
-            independentUnits: metric?.independentUnits ?? null,
-            eligibleOpportunities: metric?.opportunityCount ?? null,
-            evidenceRefs: evidenceReferences,
-            ...(note?.counterexampleId !== undefined && {
-                counterexampleId: note.counterexampleId
-            })
-        });
-        return {
-            ...anchor,
-            rationale: note?.rationale ?? anchor.rationale,
-            ...(metric === null &&
-                rubric.modality !== packet.observationMode && {
-                    insufficientReason: "unsupported-modality" as const
-                })
-        };
-    });
-}
-
-function assertReviewExperimentMetrics(packet: PlaytestEvidencePacket, experiments: readonly ReviewExperiment[]): void {
-    const metricIds = new Set([...packet.metrics.map((metric) => metric.metricId), ...packet.metricIntent.map((metric) => metric.metricId)]);
-    if (experiments.some((experiment) => !metricIds.has(experiment.metricId))) {
-        throw new PlaytestMcpValidationError("Review experiments must target a metric declared by the prepared packet.");
-    }
 }
 
 /**
@@ -1255,25 +422,9 @@ const readEpisodeOptionsSchema = z.object({
     episodeId: z.string().min(1).max(256),
     workspaceId: z.string().min(1).max(256).optional()
 });
-const metricsOptionsSchema = z.object({
-    workspaceId: z.string().min(1).max(256).optional(),
-    episodeId: z.string().max(256).optional(),
-    batchId: z.string().max(256).optional(),
-    cursor: z.string().max(2048).optional(),
-    limit: z.number().int().min(1).max(500).default(50)
-});
-const compareOptionsSchema = z.object({
-    workspaceId: z.string().min(1).max(256).optional(),
-    benchmarkId: z.string().min(1).max(256),
-    experimentId: z.string().min(1).max(256)
-});
 const prepareReviewOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     episodeId: z.string().min(1).max(256)
-});
-const prepareCrossSessionReviewOptionsSchema = z.object({
-    workspaceId: z.string().min(1).max(256).optional(),
-    episodeIds: crossSessionEpisodeIdsSchema
 });
 const listAnalystReviewRunsOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN)
@@ -1283,10 +434,9 @@ const analystDispatchEpisodeIdsSchema = z
     .min(1)
     .max(PLAYTESTS_MAX_ANALYSIS_SESSIONS)
     .refine((episodeIds) => new Set(episodeIds).size === episodeIds.length, "Selected sessions must be distinct.");
-const dispatchCrossSessionReviewOptionsSchema = z.strictObject({
+const dispatchAnalystReviewOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
-    episodeIds: analystDispatchEpisodeIdsSchema,
-    requireFindings: z.boolean().default(false)
+    episodeIds: analystDispatchEpisodeIdsSchema
 });
 const playtestingPageInputShape = {
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
@@ -1299,38 +449,19 @@ const playtestingPageInputShape = {
         .optional(),
     limit: z.union([z.number().int().min(1).max(500), z.string().regex(PLAYTESTING_PAGE_LIMIT_PATTERN).transform(Number)]).default(50)
 };
-const playtestingPageFilterTextSchema = episodeFilterTextSchema.trim();
 const listBatchesOptionsSchema = z.strictObject({
     ...playtestingPageInputShape,
     buildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
     status: z.enum([...PLAYTESTS_BATCH_STATES]).optional()
 });
-const listComparisonsOptionsSchema = z.strictObject({
-    ...playtestingPageInputShape,
-    benchmarkId: playtestingPageFilterTextSchema.optional(),
-    experimentId: playtestingPageFilterTextSchema.optional(),
-    decision: z.enum([...PLAYTESTS_DECISION_STATUSES]).optional()
-});
-const listBenchmarksOptionsSchema = z.strictObject({
-    ...playtestingPageInputShape,
-    referenceBuildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
-    measurementVersion: playtestingPageFilterTextSchema.optional()
-});
-const listExperimentsOptionsSchema = z.strictObject({
-    ...playtestingPageInputShape,
-    benchmarkId: playtestingPageFilterTextSchema.optional(),
-    state: z.enum([...PLAYTESTS_EXPERIMENT_STATES]).optional()
-});
 const listHumanStudiesOptionsSchema = z.strictObject({
     ...playtestingPageInputShape,
-    benchmarkId: playtestingPageFilterTextSchema.optional(),
     instrument: z.enum([...PLAYTESTS_HUMAN_INSTRUMENTS]).optional(),
     approved: z.enum(["true", "false"]).optional()
 });
 const listReviewsOptionsSchema = z.strictObject({
     ...playtestingPageInputShape,
-    episodeId: episodeFilterTextSchema.optional(),
-    kind: z.enum(["discovery", "confirmatory"]).optional()
+    episodeId: episodeFilterTextSchema.optional()
 });
 const findingsOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN).optional(),
@@ -1378,11 +509,6 @@ function listPlaytestFindings(
         }
     );
 }
-
-const policyValidityOptionsSchema = z.object({
-    workspaceId: z.string().min(1).max(256).optional(),
-    batchId: z.string().min(1).max(256)
-});
 const triageFindingsOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
@@ -1392,12 +518,6 @@ const triageFindingsOptionsSchema = z.object({
     cursor: z.string().max(2048).optional(),
     limit: z.number().int().min(1).max(500).default(50)
 });
-const cohortMixShiftOptionsSchema = z.object({
-    workspaceId: z.string().min(1).max(256).optional(),
-    referenceBatchId: z.string().min(1).max(256),
-    candidateBatchId: z.string().min(1).max(256),
-    metricId: z.string().min(1).max(256)
-});
 
 export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     const cli = Cli.create("playtesting", {
@@ -1406,14 +526,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         mcp: { name: "playtest", stateless: true, tools: { discovery: "direct" } }
     });
 
-    const {
-        sessionProvider,
-        artifactStoreForWorkspace,
-        playtestRepository,
-        playtestRunControl,
-        prepareSandboxHandler = preparePlaytestSandbox
-    } = options;
-    const preparedAnalystPackets = new Map<string, PlaytestEvidencePacket>();
+    const { sessionProvider, artifactStoreForWorkspace, playtestRepository, playtestRunControl } = options;
     const playtestingDataReadiness = options.playtestingDataReadiness ?? {
         status: defaultPlaytestingRepositoryReadiness,
         startIfIdle: startDefaultPlaytestingRepositoryWarmupIfIdle,
@@ -1474,7 +587,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         run: ({ options: { workspaceId }, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
-                assertPlaytestToolRole(session.role, OWNER_DECISION_ROLES, "playtest.initializeData");
+                assertPlaytestToolRole(session.role, PLAYTEST_OWNER_ROLES, "playtest.initializeData");
                 const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
                 playtestingDataReadiness.retry();
                 const status = playtestingDataReadiness.status();
@@ -1495,7 +608,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     // 1. playtest.capabilities
     cli.command("capabilities", {
-        description: "Inspect playtesting capabilities, budget limits, allowed scenarios and policies for an approved workspace.",
+        description: "Inspect playtesting capabilities, budget limits, approved visual targets and policies for a workspace.",
         options: registerAutoDevelopmentOperationPolicy(capabilitiesOptionsSchema, { readOnly: true }),
         mcp: { name: "playtest.capabilities", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestCapabilitiesOutputSchema,
@@ -1524,7 +637,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 2. playtest.run
     cli.command("run", {
         description:
-            "Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. mode=adapter-accelerated with operation.kind=batch runs an ordered approved assignment set; mode=autonomous-visual requires a Workspaces-approved target and policyId=smart-direct; mode=scripted-regression requires an approved replay recipe. Runtime refuses unavailable modes and never substitutes another mode.",
+            "Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. mode=autonomous-visual requires a Workspaces-approved target and policyId=smart-direct.",
         options: z.strictObject({
             launchRequest: playtestLaunchRequestSchema
         }),
@@ -1638,109 +751,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             })
     });
 
-    cli.command("listComparisons", {
-        description: "List workspace Playtesting comparisons with validated filters and keyset pagination.",
-        options: registerAutoDevelopmentOperationPolicy(listComparisonsOptionsSchema, {
-            readOnly: true,
-            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
-        }),
-        mcp: { name: "playtest.listComparisons", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: controlApiPlaytestingPageResponseSchema("comparisons"),
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listComparisons");
-                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
-                assertPlaytestRepositoryAvailable(
-                    playtestRepository,
-                    targetWorkspaceId,
-                    session,
-                    "Playtest data repository is not configured for comparison listing."
-                );
-                const page = await playtestRepository.listComparisons(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        ...(arguments_.benchmarkId && { benchmarkId: arguments_.benchmarkId }),
-                        ...(arguments_.experimentId && { experimentId: arguments_.experimentId }),
-                        ...(arguments_.decision && { decision: arguments_.decision })
-                    },
-                    {
-                        limit: arguments_.limit,
-                        ...(arguments_.cursor && { cursor: arguments_.cursor })
-                    }
-                );
-                return playtestingPageEnvelope("comparisons", targetWorkspaceId, page);
-            })
-    });
-
-    cli.command("listBenchmarks", {
-        description: "List workspace Playtesting benchmarks with validated filters and keyset pagination.",
-        options: registerAutoDevelopmentOperationPolicy(listBenchmarksOptionsSchema, {
-            readOnly: true,
-            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
-        }),
-        mcp: { name: "playtest.listBenchmarks", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: controlApiPlaytestingPageResponseSchema("benchmarks"),
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listBenchmarks");
-                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
-                assertPlaytestRepositoryAvailable(
-                    playtestRepository,
-                    targetWorkspaceId,
-                    session,
-                    "Playtest data repository is not configured for benchmark listing."
-                );
-                const page = await playtestRepository.listBenchmarks(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        ...(arguments_.referenceBuildSha && { referenceBuildSha: arguments_.referenceBuildSha }),
-                        ...(arguments_.measurementVersion && { measurementVersion: arguments_.measurementVersion })
-                    },
-                    {
-                        limit: arguments_.limit,
-                        ...(arguments_.cursor && { cursor: arguments_.cursor })
-                    }
-                );
-                return playtestingPageEnvelope("benchmarks", targetWorkspaceId, page);
-            })
-    });
-
-    cli.command("listExperiments", {
-        description: "List workspace Playtesting experiments with validated filters and keyset pagination.",
-        options: registerAutoDevelopmentOperationPolicy(listExperimentsOptionsSchema, {
-            readOnly: true,
-            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
-        }),
-        mcp: { name: "playtest.listExperiments", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: controlApiPlaytestingPageResponseSchema("experiments"),
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listExperiments");
-                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
-                assertPlaytestRepositoryAvailable(
-                    playtestRepository,
-                    targetWorkspaceId,
-                    session,
-                    "Playtest data repository is not configured for experiment listing."
-                );
-                const page = await playtestRepository.listExperiments(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        ...(arguments_.benchmarkId && { benchmarkId: arguments_.benchmarkId }),
-                        ...(arguments_.state && { state: arguments_.state })
-                    },
-                    {
-                        limit: arguments_.limit,
-                        ...(arguments_.cursor && { cursor: arguments_.cursor })
-                    }
-                );
-                return playtestingPageEnvelope("experiments", targetWorkspaceId, page);
-            })
-    });
-
     // Canonical page reads used by both the CLI and Console.
     cli.command("listHumanStudies", {
         description: "List workspace human studies with validated filters and keyset pagination.",
@@ -1766,7 +776,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     page = await playtestRepository.listHumanStudies(
                         {
                             workspaceId: targetWorkspaceId,
-                            ...(arguments_.benchmarkId && { benchmarkId: arguments_.benchmarkId }),
                             ...(arguments_.instrument && { instrument: arguments_.instrument }),
                             ...(arguments_.approved !== undefined && { approved: arguments_.approved === "true" })
                         },
@@ -1807,8 +816,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     page = await reviewRepository.listReviews(
                         {
                             workspaceId: targetWorkspaceId,
-                            ...(arguments_.episodeId && { episodeId: arguments_.episodeId }),
-                            ...(arguments_.kind && { kind: arguments_.kind })
+                            ...(arguments_.episodeId && { episodeId: arguments_.episodeId })
                         },
                         {
                             limit: arguments_.limit,
@@ -1851,9 +859,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                         ...(arguments_.q && { query: arguments_.q }),
                         ...(arguments_.batchId && { batchId: arguments_.batchId }),
                         ...(arguments_.buildSha && { buildSha: arguments_.buildSha }),
-                        ...(arguments_.scenario && { scenario: arguments_.scenario }),
                         ...(arguments_.policy && { policy: arguments_.policy }),
-                        ...(arguments_.cohort && { cohort: arguments_.cohort }),
                         ...(arguments_.status && { status: arguments_.status }),
                         ...(arguments_.gameOutcome && {
                             gameOutcome: arguments_.gameOutcome
@@ -1887,7 +893,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     // 4. playtest.readEpisode
     cli.command("readEpisode", {
-        description: "Read an indexed playtest episode, latest reviews, and its validated visual assignment when applicable.",
+        description: "Read an indexed playtest episode, its latest discovery review, and its validated visual assignment.",
         options: registerAutoDevelopmentOperationPolicy(readEpisodeOptionsSchema, {
             readOnly: true,
             httpErrorStatuses: {
@@ -1990,135 +996,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             })
     });
 
-    // 6. playtest.metrics
-    cli.command("metrics", {
-        description: "Calculate or retrieve deterministic playtest metrics for an episode or batch.",
-        options: registerAutoDevelopmentOperationPolicy(metricsOptionsSchema, { readOnly: true }),
-        mcp: { name: "playtest.metrics", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestMetricOutputSchema,
-        run: ({ options: { workspaceId, episodeId, batchId, cursor, limit }, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, workspaceId);
-                assertPlaytestToolRole(session.role, ANALYSIS_READER_ROLES, "playtest.metrics");
-                const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                assertExactlyOneMetricScope(episodeId, batchId);
-                assertPlaytestRepositoryAvailable(
-                    playtestRepository,
-                    workspaceId,
-                    session,
-                    "Playtest data repository is not configured for metrics."
-                );
-
-                if (episodeId) {
-                    const episode = await playtestRepository.getEpisode(targetWorkspaceId, episodeId);
-                    if (!episode) {
-                        throw new PlaytestMcpValidationError('Episode "' + episodeId + '" not found in workspace "' + targetWorkspaceId + '".');
-                    }
-                    const output: z.output<typeof playtestMetricOutputSchema> = {
-                        episodeId,
-                        outcome: episode.outcome,
-                        numericResults: episode.metrics
-                    };
-                    return output;
-                }
-
-                if (batchId) {
-                    const page = await playtestRepository.listEpisodes(
-                        { workspaceId: targetWorkspaceId, batchId },
-                        { limit: limit ?? 50, ...(cursor && { cursor }) }
-                    );
-                    const output: z.output<typeof playtestMetricOutputSchema> = {
-                        kind: "per-episode-metrics",
-                        batchId,
-                        rows: page.rows.map((episode) => ({
-                            episodeId: episode.episodeId,
-                            metrics: episode.metrics
-                        })),
-                        total: page.total,
-                        nextCursor: page.nextCursor
-                    };
-                    return output;
-                }
-                throw new PlaytestMcpValidationError("A metric identifier is required.");
-            })
-    });
-
-    // 7. playtest.compare
-    cli.command("compare", {
-        description:
-            "Return the latest code-owned PlaytestComparison stored for a benchmark/experiment pair. Never computes or fabricates a comparison inline.",
-        options: registerAutoDevelopmentOperationPolicy(compareOptionsSchema, { readOnly: true }),
-        mcp: { name: "playtest.compare", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestComparisonOutputSchema,
-        run: ({ options: { workspaceId, benchmarkId, experimentId }, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, workspaceId);
-                assertPlaytestToolRole(session.role, ANALYSIS_READER_ROLES, "playtest.compare");
-                assertPlaytestRepositoryAvailable(
-                    playtestRepository,
-                    workspaceId,
-                    session,
-                    "Playtest data repository is not configured for comparisons."
-                );
-                const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-
-                const page = await playtestRepository.listComparisons(
-                    {
-                        workspaceId: targetWorkspaceId,
-                        benchmarkId,
-                        experimentId
-                    },
-                    { limit: 1 }
-                );
-
-                const latest = page.rows[0];
-                if (!latest) {
-                    throw new PlaytestMcpValidationError(
-                        'No stored comparison exists for benchmark "' +
-                            benchmarkId +
-                            '" and experiment "' +
-                            experimentId +
-                            '". A comparison must be computed and persisted by the owning analysis pipeline before it can be read here.'
-                    );
-                }
-
-                const output: z.output<typeof playtestComparisonOutputSchema> = latest;
-                return output;
-            })
-    });
-
-    cli.command("decideComparison", {
-        description:
-            "Append a root/operator-authored promote-or-hold decision to the exact current stored comparison revision. Promotion records eligibility only; this tool never deploys, merges, or changes a workspace approval.",
-        options: z.strictObject({
-            workspaceId: z.string().min(1).max(256).optional(),
-            comparisonId: z.string().min(1).max(256),
-            expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-            disposition: z.enum(["promote", "hold"]),
-            reason: z.string().min(1).max(4000)
-        }),
-        mcp: { name: "playtest.decideComparison", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestComparisonOutputSchema,
-        run: ({ options: { workspaceId, comparisonId, expectedVersion, disposition, reason }, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, workspaceId);
-                assertPlaytestToolRole(session.role, OWNER_DECISION_ROLES, "playtest.decideComparison");
-                const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                return requirePlaytestRunControl(playtestRunControl).recordComparisonDecision(
-                    session,
-                    targetWorkspaceId,
-                    comparisonId,
-                    expectedVersion,
-                    disposition,
-                    reason
-                );
-            })
-    });
-
     // 8. playtest.prepareReview
     cli.command("prepareReview", {
         description:
-            "Return the frozen, prebuilt and bounded evidence packet for one preselected completed session. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.",
+            "Return the frozen, prebuilt and bounded evidence packet for one completed session. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.",
         options: registerAutoDevelopmentOperationPolicy(prepareReviewOptionsSchema, { readOnly: true }),
         mcp: { name: "playtest.prepareReview", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestEvidencePacketPreparationOutputSchema,
@@ -2146,45 +1027,15 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     repository: playtestRepository,
                     artifacts: artifactStoreForWorkspace(targetWorkspaceId)
                 });
-                const cacheKey = preparedAnalystPacketCacheKey(session, targetWorkspaceId, episodeId);
-                if (cacheKey !== null && packet.analysisKind === "confirmatory") {
-                    preparedAnalystPackets.set(cacheKey, packet.packet);
-                }
                 return playtestEvidencePacketPreparationOutputSchema.parse({
-                    analysisKind: packet.analysisKind,
                     packet: packet.packet,
                     packetArtifact: packet.artifact
                 });
             })
     });
 
-    // 8b. playtest.prepareCrossSessionReview
-    cli.command("prepareCrossSessionReview", {
-        description:
-            "Prepare bounded evidence packets for an explicit selection of persisted sessions. Runtime owns eligibility, the per-batch critique cap, and a named receipt for every selected session that contributed no packet. This tool does not invoke a model. Each packet belongs to exactly one session, so later cross-session synthesis must cite each contributing session's own packet and be reported as cross-session.",
-        options: registerAutoDevelopmentOperationPolicy(prepareCrossSessionReviewOptionsSchema, { readOnly: true }),
-        mcp: { name: "playtest.prepareCrossSessionReview", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestCrossSessionReviewPreparationOutputSchema,
-        run: ({ options: { workspaceId, episodeIds }, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, workspaceId);
-                assertPlaytestToolRole(session.role, CROSS_SESSION_PACKET_READER_ROLES, "playtest.prepareCrossSessionReview");
-                const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                const result = await requirePlaytestRunControl(playtestRunControl).prepareCrossSessionReview(session, targetWorkspaceId, episodeIds);
-                // Every requested session appears exactly once, in packets or receipts,
-                // so a silent drop is structurally impossible.
-                return playtestCrossSessionReviewPreparationOutputSchema.parse({
-                    schema: "autodev-playtest-cross-session-v1",
-                    requested: episodeIds.length,
-                    packets: result.packets,
-                    receipts: result.receipts,
-                    budget: result.budget
-                });
-            })
-    });
-
     cli.command("listAnalystReviewRuns", {
-        description: "List active Runtime analyst runs and persisted cross-session syntheses in one authorized workspace.",
+        description: "List active and recent Runtime analyst runs in one authorized workspace.",
         options: registerAutoDevelopmentOperationPolicy(listAnalystReviewRunsOptionsSchema, {
             readOnly: true,
             httpErrorStatuses: {
@@ -2208,16 +1059,15 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 return controlApiPlaytestingAnalysesResponseSchema.parse({
                     schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
                     workspaceId: targetWorkspaceId,
-                    runs: status.runs,
-                    syntheses: status.syntheses
+                    runs: status.runs
                 });
             })
     });
 
-    cli.command("dispatchCrossSessionReview", {
+    cli.command("dispatchAnalystReview", {
         description:
-            "Dispatch one bounded analyst review over distinct persisted sessions. Runtime owns packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.",
-        options: registerAutoDevelopmentOperationPolicy(dispatchCrossSessionReviewOptionsSchema, {
+            "Dispatch one bounded analyst review of one persisted session. Runtime owns packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(dispatchAnalystReviewOptionsSchema, {
             requiredRole: "operator",
             maxRequestBodyBytes: 65_536,
             httpErrorStatuses: {
@@ -2252,17 +1102,16 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 transportFailureReason: "runtime_unavailable"
             }
         }),
-        mcp: { name: "playtest.dispatchCrossSessionReview", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        mcp: { name: "playtest.dispatchAnalystReview", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
         output: controlApiPlaytestingAnalysisDispatchResponseSchema,
-        run: ({ options: { workspaceId, episodeIds, requireFindings }, error, request }) =>
+        run: ({ options: { workspaceId, episodeIds }, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
                 const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
-                const result = await requirePlaytestAnalystReviewDispatch(playtestRunControl).dispatchCrossSessionReview(
+                const result = await requirePlaytestAnalystReviewDispatch(playtestRunControl).dispatchAnalystReview(
                     session,
                     targetWorkspaceId,
-                    episodeIds,
-                    { requireFindings }
+                    episodeIds
                 );
                 return controlApiPlaytestingAnalysisDispatchResponseSchema.parse({
                     schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
@@ -2284,8 +1133,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         evidenceRefs: z.array(evidenceLocatorSchema).min(1).max(64)
     });
 
-    // Discovery reviews are a separate unscored write contract; the confirmatory
-    // submitReview DTO stays adapter/rubric-bound.
     cli.command("submitDiscoveryReview", {
         description:
             "Persist one unscored, evidence-cited hypothesis review for an autonomous visual discovery packet. This tool cannot score a session, assert a verified bug, or produce a finding.",
@@ -2309,9 +1156,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 if (!isReviewerRole(session.role)) {
                     throw new PlaytestMcpAuthorizationError("playtest.submitDiscoveryReview requires the read-only playtest analyst role.");
                 }
-                if (session.analysisKind !== "discovery") {
-                    throw new PlaytestMcpAuthorizationError("Discovery reviews may only be submitted from a Runtime-bound discovery analysis.");
-                }
                 assertAnalystEpisodeSelected(session, arguments_.episodeId, "playtest.submitDiscoveryReview");
                 assertPlaytestRepositoryCapability(
                     playtestRepository,
@@ -2331,9 +1175,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     repository: playtestRepository,
                     artifacts: artifactStoreForWorkspace(workspaceId)
                 });
-                if (prepared.analysisKind !== "discovery") {
-                    throw new PlaytestMcpAuthorizationError("The requested episode has a confirmatory packet, not a discovery packet.");
-                }
                 if (
                     prepared.packet.packetId !== arguments_.packetId ||
                     prepared.artifact.artifactId !== arguments_.packetArtifactId ||
@@ -2462,484 +1303,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             })
     });
 
-    // 9. playtest.submitReview
-    cli.command("submitReview", {
-        description: "Submit an immutable playtest review for an episode with evidence locator validation against the real stored evidence index.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            episodeId: z.string().min(1).max(256),
-            packetId: z.string().min(1).max(128),
-            packetArtifactId: z.string().min(1).max(128),
-            packetSha256: z.string().regex(SHA256_PATTERN),
-            chronologicalSummary: z.string().min(1).max(10_000),
-            status: z.enum(REVIEWABLE_STATUSES),
-            evidenceRefs: z.array(evidenceLocatorSchema).min(1),
-            observations: z.array(reviewClaimSchema).min(1).max(64),
-            interpretations: z.array(reviewClaimSchema).min(1).max(64),
-            dimensionEvidence: z.array(reviewDimensionEvidenceSchema).max(32).default([]),
-            alternativeExplanations: reviewAlternativeExplanationsSchema,
-            reportCompleteness: jsonDocumentInput(reviewCompletenessSchema).describe("JSON document describing the review's report completeness."),
-            experiments: z.array(reviewExperimentSchema).max(32),
-            findings: z.array(findingSchema).max(MAX_FINDINGS_PER_REVIEW).default([]),
-            rubricHash: z.string().min(1).max(256),
-            notes: z.string().max(4000).optional()
-        }),
-        mcp: { name: "playtest.submitReview", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestSessionReviewOutputSchema,
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                const reviewerRole = session.role;
-                if (!isReviewerRole(reviewerRole)) {
-                    throw new PlaytestMcpAuthorizationError("playtest.submitReview requires an authorized reviewer role.");
-                }
-                assertAnalystEpisodeSelected(session, arguments_.episodeId, "playtest.submitReview");
-                if (
-                    !Array.isArray(arguments_.observations) ||
-                    arguments_.observations.length === 0 ||
-                    !Array.isArray(arguments_.interpretations) ||
-                    arguments_.interpretations.length === 0 ||
-                    !Array.isArray(arguments_.alternativeExplanations) ||
-                    !Array.isArray(arguments_.experiments)
-                ) {
-                    throw new PlaytestMcpValidationError(
-                        "A review must include observed and interpreted claims, alternatives, and an explicit experiment list."
-                    );
-                }
-                const evidenceReferences = normalizeEvidenceReferences(arguments_.evidenceRefs ?? []);
-                const observations = (arguments_.observations ?? []).map((claim) => ({
-                    text: claim.text,
-                    evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
-                }));
-                const interpretations = (arguments_.interpretations ?? []).map((claim) => ({
-                    text: claim.text,
-                    evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
-                }));
-                const submittedFindings = arguments_.findings ?? [];
-                if (submittedFindings.length > MAX_FINDINGS_PER_REVIEW) {
-                    throw new PlaytestMcpValidationError(`A review may include at most ${String(MAX_FINDINGS_PER_REVIEW)} findings.`);
-                }
-                let findings: SubmittedFinding[];
-                try {
-                    findings = submittedFindings.map((finding) => findingSchema.parse(finding));
-                } catch {
-                    throw new PlaytestMcpValidationError("Submitted finding does not satisfy the finding schema.");
-                }
-                assertPlaytestRepositoryCapability(
-                    playtestRepository,
-                    "insertReview",
-                    arguments_.workspaceId,
-                    session,
-                    "Playtest data repository does not support review persistence."
-                );
-                const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                if (arguments_.status !== "hypothesis" && arguments_.status !== "not observed") {
-                    throw new PlaytestMcpValidationError(
-                        "Reviewer conclusions remain hypothesis or not-observed until independent validation is available."
-                    );
-                }
-                const episode = await playtestRepository.getEpisode(targetWorkspaceId, arguments_.episodeId);
-                if (!episode) {
-                    throw new PlaytestMcpValidationError(
-                        'Playtest episode "' + arguments_.episodeId + '" was not found in workspace "' + targetWorkspaceId + '".'
-                    );
-                }
-                const assignmentId = episode.assignmentId;
-                if (!assignmentId) {
-                    throw new PlaytestMcpValidationError("Historical episodes without assignment identity cannot receive batch-budgeted reviews.");
-                }
-                const packet = await readPreparedReviewPacket({
-                    workspaceId: targetWorkspaceId,
-                    episode,
-                    repository: playtestRepository,
-                    artifacts: artifactStoreForWorkspace(targetWorkspaceId)
-                });
-                if (packet.analysisKind !== "confirmatory") {
-                    throw new PlaytestMcpValidationError(
-                        "Autonomous visual episodes require playtest.submitDiscoveryReview; scored confirmatory review is unavailable."
-                    );
-                }
-                if (
-                    packet.packet.packetId !== arguments_.packetId ||
-                    packet.artifact.artifactId !== arguments_.packetArtifactId ||
-                    packet.artifact.sha256.toLowerCase() !== arguments_.packetSha256.toLowerCase() ||
-                    arguments_.rubricHash !== packet.packet.rubricHash
-                ) {
-                    throw new PlaytestMcpValidationError("The submitted review does not match the frozen evidence packet.");
-                }
-                const dimensionEvidence = arguments_.dimensionEvidence ?? [];
-                const alternativeExplanations = arguments_.alternativeExplanations ?? [];
-                const experiments = arguments_.experiments ?? [];
-                const reportCompleteness = arguments_.reportCompleteness as PlaytestReviewCompleteness;
-                assertReviewExperimentMetrics(packet.packet, experiments);
-                const anchors = anchorsForReview(packet.packet, dimensionEvidence);
-                const packetEvidenceReferences = [
-                    ...evidenceReferences,
-                    ...(reportCompleteness.crossSessionContext.status === "available" ? reportCompleteness.crossSessionContext.evidenceRefs : []),
-                    ...findings.flatMap((finding) => finding.evidenceRefs),
-                    ...observations.flatMap((claim) => claim.evidenceRefs),
-                    ...interpretations.flatMap((claim) => claim.evidenceRefs),
-                    ...dimensionEvidence.flatMap((dimension) => dimension.evidenceRefs)
-                ] as PlaytestEvidenceLocator[];
-                try {
-                    assertPlaytestEvidenceLocatorsWithinPacket(packetEvidenceReferences, packet.packet);
-                } catch {
-                    throw new PlaytestMcpValidationError("Review citations include evidence that was not supplied in the frozen analyst packet.");
-                }
-                const reviewId =
-                    "review-" +
-                    createHash("sha256")
-                        .update(
-                            canonicalPlaytestJson({
-                                workspaceId: targetWorkspaceId,
-                                batchId: episode.batchId,
-                                episodeId: episode.episodeId,
-                                chronologicalSummary: arguments_.chronologicalSummary,
-                                status: arguments_.status,
-                                evidenceRefs: evidenceReferences,
-                                observations,
-                                interpretations,
-                                dimensionEvidence,
-                                alternativeExplanations,
-                                reportCompleteness,
-                                experiments,
-                                findings,
-                                rubricHash: arguments_.rubricHash,
-                                packetId: packet.packet.packetId,
-                                packetSha256: packet.artifact.sha256,
-                                notes: arguments_.notes ?? ""
-                            })
-                        )
-                        .digest("hex");
-
-                return serializeBatchReview(targetWorkspaceId, episode.batchId, async () => {
-                    const batch = await playtestRepository.getBatch(targetWorkspaceId, episode.batchId);
-                    if (
-                        !batch ||
-                        batch.executionMode !== PLAYTEST_ADAPTER_MODE ||
-                        batch.assignmentInventory.status !== "frozen" ||
-                        batch.reviewSelection.status !== "selected"
-                    ) {
-                        throw new PlaytestMcpValidationError("This episode has no frozen, completed batch review selection.");
-                    }
-                    const assignment = batch.assignmentInventory.manifest.assignments.find((candidate) => candidate.assignmentId === assignmentId);
-                    const selected = batch.reviewSelection.selected.find(
-                        (candidate) => candidate.assignmentId === assignmentId && candidate.episodeId === episode.episodeId
-                    );
-                    if (
-                        !selected ||
-                        !assignment ||
-                        assignment.scenarioId !== episode.identity.scenarioId ||
-                        assignment.policyId !== episode.identity.policyId ||
-                        assignment.seed !== episode.identity.seed
-                    ) {
-                        throw new PlaytestMcpAuthorizationError("The episode was not selected for this batch's bounded analyst review.");
-                    }
-                    const storedPacketReceipt = batch.reviewPackets.find(
-                        (receipt) =>
-                            receipt.status === "prepared" &&
-                            receipt.packetId === packet.packet.packetId &&
-                            receipt.assignmentId === assignmentId &&
-                            receipt.episodeId === episode.episodeId &&
-                            receipt.artifact.artifactId === packet.artifact.artifactId &&
-                            receipt.artifact.sha256 === packet.artifact.sha256
-                    );
-                    if (!storedPacketReceipt) {
-                        throw new PlaytestMcpAuthorizationError("The evidence packet is not a durable packet receipt for this selected assignment.");
-                    }
-                    const receiptInput: PlaytestReviewReceiptInput = {
-                        reviewId,
-                        assignmentId,
-                        episodeId: episode.episodeId,
-                        packetId: packet.packet.packetId
-                    };
-                    const existing = await playtestRepository.getLatestReview(targetWorkspaceId, episode.episodeId, reviewId);
-                    if (existing) {
-                        if (
-                            existing.evidencePacket === null ||
-                            existing.evidencePacket.packetId !== packet.packet.packetId ||
-                            existing.evidencePacket.artifact.sha256 !== packet.artifact.sha256
-                        ) {
-                            throw new PlaytestMcpUnavailableError("The persisted review does not match the selected evidence packet.");
-                        }
-                        const reservedBatch = await reserveBatchReviewReceipt(batch, receiptInput, playtestRepository);
-                        await persistBatchReviewReceipt(reservedBatch, reviewId, playtestRepository);
-                        return existing;
-                    }
-                    const priorReceipt = batch.reviewReceipts.find((receipt) => receipt.reviewId === reviewId);
-                    if (priorReceipt?.status === "persisted") {
-                        throw new PlaytestMcpUnavailableError("A persisted batch review receipt has no matching review record.");
-                    }
-
-                    const allEvidenceReferences = [
-                        ...evidenceReferences,
-                        ...findings.flatMap((finding) => finding.evidenceRefs),
-                        ...observations.flatMap((claim) => claim.evidenceRefs),
-                        ...interpretations.flatMap((claim) => claim.evidenceRefs)
-                    ] as PlaytestEvidenceLocator[];
-                    const traceFacts = readEpisodeTraceFacts(episode, artifactStoreForWorkspace(targetWorkspaceId));
-                    const knownIndex = await buildKnownPlaytestEvidenceIndex(
-                        targetWorkspaceId,
-                        episode,
-                        allEvidenceReferences,
-                        traceFacts,
-                        playtestRepository
-                    );
-
-                    try {
-                        assertKnownEvidenceLocators(allEvidenceReferences, knownIndex);
-                        assertPlaytestSessionReviewHasEvidence({
-                            reviewId: "review-precheck",
-                            evidenceRefs: evidenceReferences,
-                            observations,
-                            interpretations,
-                            alternativeExplanations,
-                            experiments,
-                            reportCompleteness,
-                            findings: findings.map((finding, index) => ({
-                                findingId: "review-precheck-finding-" + String(index + 1),
-                                evidenceRefs: normalizeEvidenceReferences(finding.evidenceRefs)
-                            }))
-                        });
-                    } catch {
-                        throw new PlaytestMcpValidationError("Review evidence references do not satisfy the stored-evidence contract.");
-                    }
-
-                    try {
-                        assertPlaytestReviewNarrativeMinimums({
-                            reviewId: "review-precheck",
-                            chronologicalSummary: arguments_.chronologicalSummary,
-                            observations,
-                            interpretations,
-                            alternativeExplanations,
-                            experiments,
-                            reportCompleteness,
-                            anchors
-                        });
-                    } catch {
-                        throw new PlaytestReviewNarrativeValidationError();
-                    }
-                    try {
-                        assertPlaytestReviewNarrativeGroundedInPacket(
-                            {
-                                chronologicalSummary: arguments_.chronologicalSummary,
-                                observations,
-                                interpretations,
-                                alternativeExplanations,
-                                experiments,
-                                reportCompleteness
-                            },
-                            packet.packet
-                        );
-                    } catch (validationError) {
-                        throw new PlaytestReviewGroundingValidationError(
-                            validationError instanceof Error ? validationError.message : "include a packet-specific fact with its citation."
-                        );
-                    }
-
-                    // §11 missed-known-issue / duplicate-flood gate. Collapse any
-                    // findings in THIS review that resolve to the same stable
-                    // identity fingerprint (so one review can never persist two
-                    // revisions of the same defect), then, per distinct fingerprint,
-                    // read the latest persisted revision and append the merged
-                    // result inside one serialized (workspace, fingerprint) critical
-                    // section so a concurrent submitReview on the same identity
-                    // cannot race to the same version number.
-                    const findingGroups = collapseInReviewDuplicateFindings(episode, traceFacts, findings);
-                    await preflightSubmittedFindingGroups(targetWorkspaceId, findingGroups, knownIndex, playtestRepository);
-                    const reservedBatch = await reserveBatchReviewReceipt(batch, receiptInput, playtestRepository);
-                    const resolvedFindings = await mapConcurrentOrdered(findingGroups, FINDING_APPEND_CONCURRENCY, (group) =>
-                        serializeFindingAppend(targetWorkspaceId, group.fingerprint, () =>
-                            appendSubmittedFindingGroup(targetWorkspaceId, group, knownIndex, playtestRepository)
-                        )
-                    );
-
-                    const review: PlaytestSessionReview = {
-                        schema: PLAYTESTS_SESSION_REVIEW_SCHEMA,
-                        reviewId,
-                        version: 1,
-                        episodeId: arguments_.episodeId,
-                        supersedes: null,
-                        evidencePacket: {
-                            packetId: packet.packet.packetId,
-                            artifact: packet.artifact
-                        },
-                        authorRole: reviewerRole,
-                        authorId: session.actor,
-                        rubricHash: arguments_.rubricHash,
-                        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-                        provenance: {
-                            workspaceId: targetWorkspaceId,
-                            measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-                            generatedAt: new Date().toISOString()
-                        },
-                        chronologicalSummary: arguments_.chronologicalSummary,
-                        authoritativeMetrics: packet.packet.metrics,
-                        observations,
-                        interpretations,
-                        anchors,
-                        alternativeExplanations,
-                        reportCompleteness,
-                        experiments,
-                        status: arguments_.status,
-                        findings: resolvedFindings,
-                        evidenceRefs: evidenceReferences,
-                        createdAt: new Date().toISOString(),
-                        notes: arguments_.notes ?? ""
-                    };
-
-                    await playtestRepository.insertReview(review);
-                    await persistBatchReviewReceipt(reservedBatch, reviewId, playtestRepository);
-                    return review;
-                });
-            })
-    });
-
-    // 9b. playtest.submitCrossSessionSynthesis
-    cli.command("submitCrossSessionSynthesis", {
-        description:
-            "Persist one hypothesis-only batch synthesis. Every cited locator must belong to the exact Runtime-selected packet for that episode; this artifact is distinct from all per-session reviews.",
-        options: z.strictObject({
-            summary: z.string().min(1).max(16_000),
-            claims: z.array(crossSessionClaimSchema).min(1).max(64),
-            experiments: z.array(crossSessionExperimentSchema).max(32)
-        }),
-        mcp: { name: "playtest.submitCrossSessionSynthesis", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestCrossSessionSynthesisOutputSchema,
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, undefined);
-                if (session.role !== REVIEWER_ROLE) {
-                    throw new PlaytestMcpAuthorizationError("Cross-session synthesis is only available to Runtime-dispatched playtest analysts.");
-                }
-                const analysisId = session.analysisId;
-                const selectedEpisodeIds = session.selectedEpisodeIds;
-                const metricAggregation = session.metricAggregation;
-                if (
-                    !analysisId ||
-                    !metricAggregation ||
-                    !selectedEpisodeIds ||
-                    selectedEpisodeIds.length < 2 ||
-                    selectedEpisodeIds.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS ||
-                    new Set(selectedEpisodeIds).size !== selectedEpisodeIds.length
-                ) {
-                    throw new PlaytestMcpAuthorizationError(
-                        "The trusted Runtime analysis identity, metric aggregation, or multi-session selection is missing."
-                    );
-                }
-                const workspaceId = authorizeWorkspace(undefined, session);
-                try {
-                    assertPlaytestCrossSessionMetricAggregation(metricAggregation, workspaceId, analysisId, selectedEpisodeIds);
-                } catch {
-                    throw new PlaytestMcpAuthorizationError("The Runtime metric aggregation is not bound to this analysis selection.");
-                }
-                const repository = requiredRunRepository(playtestRepository);
-                const lockKey = JSON.stringify([workspaceId, analysisId]);
-                return crossSessionSynthesisQueue(lockKey, async () => {
-                    const existing = await repository.getCrossSessionSynthesisForAnalysis(workspaceId, analysisId);
-                    if (existing) return existing;
-
-                    const packetsByEpisode = new Map<
-                        string,
-                        {
-                            readonly episodeId: string;
-                            readonly batchId: string;
-                            readonly packet: PlaytestEvidencePacket;
-                        }
-                    >();
-                    for (const episodeId of selectedEpisodeIds) {
-                        const cacheKey = preparedAnalystPacketCacheKey(session, workspaceId, episodeId);
-                        const packet = cacheKey === null ? undefined : preparedAnalystPackets.get(cacheKey);
-                        if (packet) {
-                            packetsByEpisode.set(episodeId, {
-                                episodeId,
-                                batchId: packet.batchId,
-                                packet
-                            });
-                        }
-                    }
-                    const referencedEpisodes = new Set<string>();
-                    const normalizedClaims: PlaytestCrossSessionClaim[] = [];
-                    const normalizedExperiments: PlaytestCrossSessionExperiment[] = [];
-                    const validateReferences = (references: readonly z.infer<typeof crossSessionEvidenceReferenceSchema>[]): void => {
-                        for (const reference of references) {
-                            assertAnalystEpisodeSelected(session, reference.episodeId, "playtest.submitCrossSessionSynthesis");
-                            const packet = packetsByEpisode.get(reference.episodeId);
-                            if (!packet || packet.packet.packetId !== reference.packetId) {
-                                throw new PlaytestMcpAuthorizationError(
-                                    "Every synthesis citation must match the frozen packet for its selected episode."
-                                );
-                            }
-                            try {
-                                assertPlaytestEvidenceLocatorsWithinPacket([playtestEvidenceLocatorFromInput(reference.locator)], packet.packet);
-                            } catch {
-                                throw new PlaytestMcpValidationError("Every synthesis locator must resolve inside its cited frozen packet.");
-                            }
-                            referencedEpisodes.add(reference.episodeId);
-                        }
-                    };
-                    for (const claim of arguments_.claims) {
-                        validateReferences(claim.evidenceRefs);
-                        normalizedClaims.push({
-                            ...claim,
-                            evidenceRefs: claim.evidenceRefs.map((reference) => ({
-                                episodeId: reference.episodeId,
-                                packetId: reference.packetId,
-                                locator: playtestEvidenceLocatorFromInput(reference.locator)
-                            }))
-                        });
-                    }
-                    for (const experiment of arguments_.experiments) {
-                        validateReferences(experiment.evidenceRefs);
-                        normalizedExperiments.push({
-                            ...experiment,
-                            evidenceRefs: experiment.evidenceRefs.map((reference) => ({
-                                episodeId: reference.episodeId,
-                                packetId: reference.packetId,
-                                locator: playtestEvidenceLocatorFromInput(reference.locator)
-                            }))
-                        });
-                    }
-                    if (referencedEpisodes.size < 2) {
-                        throw new PlaytestMcpValidationError("A batch synthesis must cite evidence from at least two distinct selected sessions.");
-                    }
-                    const contributors = selectedEpisodeIds.flatMap((episodeId) => {
-                        const packet = packetsByEpisode.get(episodeId);
-                        return packet && referencedEpisodes.has(episodeId)
-                            ? {
-                                  episodeId,
-                                  batchId: packet.batchId,
-                                  packetId: packet.packet.packetId
-                              }
-                            : [];
-                    });
-                    const synthesis: PlaytestCrossSessionSynthesis = {
-                        schema: PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
-                        synthesisId: randomUUID(),
-                        version: 1,
-                        analysisId,
-                        workspaceId,
-                        authorRole: REVIEWER_ROLE,
-                        authorId: session.actor,
-                        modelId: null,
-                        modelRevision: null,
-                        promptHash: null,
-                        generatedAt: new Date().toISOString(),
-                        status: "hypothesis",
-                        summary: arguments_.summary,
-                        contributors,
-                        packetEligibleEpisodeIds: [...selectedEpisodeIds],
-                        metricAggregation,
-                        claims: normalizedClaims,
-                        experiments: normalizedExperiments
-                    };
-                    assertPlaytestCrossSessionSynthesis(synthesis);
-                    await repository.insertCrossSessionSynthesis(synthesis);
-                    return playtestCrossSessionSynthesisOutputSchema.parse(synthesis);
-                });
-            })
-    });
-
     // 9. playtest.findings
     cli.command("findings", {
         description: "List verified or hypothesized playtest findings with filter and pagination.",
@@ -2965,124 +1328,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
 
                 return playtestingPageEnvelope("findings", targetWorkspaceId, page);
-            })
-    });
-
-    // 10. playtest.issueDrafts
-    cli.command("issueDrafts", {
-        description:
-            "Propose review-gated issue drafts for a workspace's findings. AutoDev never publishes: drafts are returned for an operator to read, and every draft carries requiresOperatorAction.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
-            status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
-            verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
-            cursor: z.string().max(2048).optional(),
-            limit: z.number().int().min(1).max(500).default(50)
-        }),
-        mcp: { name: "playtest.issueDrafts", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestIssueDraftsOutputSchema,
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, FINDING_READER_ROLES, "playtest.issueDrafts");
-                assertPlaytestRepositoryAvailable(
-                    playtestRepository,
-                    arguments_.workspaceId,
-                    session,
-                    "Playtest data repository is not configured for drafting issues."
-                );
-                const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                // Both gates come from the owner's capabilities view, which already
-                // resolves the operator's grant and the game's checked-in declaration.
-                // Reading either from anywhere else would give the gate two answers.
-                const capabilities = await requirePlaytestRunControl(playtestRunControl).getCapabilities(session, targetWorkspaceId);
-                const gates = {
-                    configuredReporting: capabilities.configuredIssueReporting,
-                    approvedReporting: capabilities.issueReporting
-                };
-                const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
-                const drafts: readonly PlaytestIssueDraft[] = buildPlaytestIssueDrafts({
-                    ...gates,
-                    findings: page.rows
-                });
-                return {
-                    drafts,
-                    // A non-null refusal names the gate that withheld authority, so a
-                    // caller can explain an empty result instead of guessing.
-                    refusal: playtestIssueReportingRefusal({
-                        ...gates,
-                        findings: page.rows
-                    }),
-                    // Explicit about the window examined: a truncated page must not read
-                    // as "these were all the issues worth filing".
-                    examinedFindings: page.total,
-                    nextCursor: page.nextCursor,
-                    published: false as const,
-                    requiresOperatorAction: true as const
-                };
-            })
-    });
-
-    // 10b. playtest.policyValidity
-    cli.command("policyValidity", {
-        description:
-            "Derive PlayerPolicyValidity for the policies a batch actually ran, per measurement contract §6. Reports a validity record plus the sentence a caller must carry when a policy may not stand in for a human player. This tool takes no human-evidence input: the held-out decision states and acceptance bounds are the project's preregistration, so with none registered every record is unvalidated-synthetic.",
-        options: registerAutoDevelopmentOperationPolicy(policyValidityOptionsSchema, { readOnly: true }),
-        mcp: { name: "playtest.policyValidity", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestPolicyValidityOutputSchema,
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, ANALYSIS_READER_ROLES, "playtest.policyValidity");
-                const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                const repository = requiredRunRepository(playtestRepository);
-                const batch = await repository.getBatch(targetWorkspaceId, arguments_.batchId);
-                if (!batch) {
-                    throw new PlaytestMcpValidationError(`No batch '${arguments_.batchId}' exists in this workspace.`);
-                }
-
-                // Policy versions come from the approved benchmark rather than from
-                // this call: an id means whatever the approval said it means, and a
-                // validity record pinned to a guessed version would look checkable
-                // without being checkable. An unreadable approval is reported as an
-                // absent basis rather than silently substituted.
-                let policyVersions: Readonly<Record<string, string>> = {};
-                let policyVersionsBasis: string | null = null;
-                try {
-                    const approval = options.approvalRepository?.read(targetWorkspaceId);
-                    if (approval && approval.revokedAt === null) {
-                        const prepared = prepareSandboxHandler(approval);
-                        if (prepared.benchmark) {
-                            policyVersions = prepared.benchmark.policyVersions;
-                            policyVersionsBasis = prepared.benchmarkHash;
-                        }
-                    }
-                } catch {
-                    policyVersions = {};
-                    policyVersionsBasis = null;
-                }
-
-                const derived = derivePlaytestPolicyValidity({
-                    batch,
-                    policyVersions,
-                    createdAt: new Date().toISOString()
-                });
-
-                return playtestPolicyValidityOutputSchema.parse({
-                    batchId: batch.batchId,
-                    batchStatus: batch.status,
-                    buildSha: batch.buildSha,
-                    // The content address of the frozen manifest the records rest on, so
-                    // a reader can verify the basis rather than trust this summary.
-                    coverageManifestHash: batch.coverageManifest?.contentHash ?? null,
-                    policyVersionsBasis,
-                    records: derived.records,
-                    unmeasurable: derived.unmeasurable,
-                    // No human-evidence source is wired yet; stating it keeps an absent
-                    // preregistration from reading as an omitted field.
-                    preregisteredHumanEvidence: false
-                });
             })
     });
 
@@ -3124,122 +1369,11 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             })
     });
 
-    // 10d. playtest.cohortMixShift
-    cli.command("cohortMixShift", {
-        description:
-            "Standardize per-cohort observation counts across runs against the approved benchmark's frozen cohort weights (§10/§11 mix-shift gate). This is a comparison, so it takes a reference and a candidate batch: a cohort mix can only have shifted between two builds. Refuses rather than padding: if the benchmark weights a cohort any supplied build never observed, or a build observed a cohort the benchmark does not weight, it names those cohorts and returns no result, because a zero-filled cohort would claim the run looked and observed nothing.",
-        options: registerAutoDevelopmentOperationPolicy(cohortMixShiftOptionsSchema, { readOnly: true }),
-        mcp: { name: "playtest.cohortMixShift", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestCohortMixShiftOutputSchema,
-        run: ({ options: arguments_, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, ANALYSIS_READER_ROLES, "playtest.cohortMixShift");
-                const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                const repository = requiredRunRepository(playtestRepository);
-                const reference = await repository.getBatch(targetWorkspaceId, arguments_.referenceBatchId);
-                if (!reference) {
-                    throw new PlaytestMcpValidationError(`No batch '${arguments_.referenceBatchId}' exists in this workspace.`);
-                }
-                const candidate = await repository.getBatch(targetWorkspaceId, arguments_.candidateBatchId);
-                if (!candidate) {
-                    throw new PlaytestMcpValidationError(`No batch '${arguments_.candidateBatchId}' exists in this workspace.`);
-                }
-                if (reference.executionMode !== PLAYTEST_ADAPTER_MODE || candidate.executionMode !== PLAYTEST_ADAPTER_MODE) {
-                    throw new PlaytestMcpValidationError(
-                        "Cohort mix-shift standardization requires adapter batches with verified builds; visual batches are not comparable on that axis."
-                    );
-                }
-
-                // The weights are the approved benchmark's, so the gate is judged
-                // against the frozen distribution rather than this build's sample mix.
-                let benchmark: PlaytestBenchmark | null = null;
-                let benchmarkHash: string | null = null;
-                try {
-                    const approval = options.approvalRepository?.read(targetWorkspaceId);
-                    if (approval && approval.revokedAt === null) {
-                        const prepared = prepareSandboxHandler(approval);
-                        if (prepared.benchmark) {
-                            benchmark = prepared.benchmark;
-                            benchmarkHash = prepared.benchmarkHash;
-                        }
-                    }
-                } catch {
-                    benchmark = null;
-                    benchmarkHash = null;
-                }
-                if (!benchmark) {
-                    throw new PlaytestMcpValidationError("No approved benchmark declares cohort weights for this workspace.");
-                }
-
-                const pages = await Promise.all(
-                    [reference, candidate].map((run) =>
-                        repository.listEpisodes({
-                            workspaceId: targetWorkspaceId,
-                            batchId: run.batchId
-                        })
-                    )
-                );
-                const outcome = standardizePlaytestCohorts({
-                    benchmark,
-                    runs: [
-                        { batch: reference, episodes: pages[0]!.rows },
-                        { batch: candidate, episodes: pages[1]!.rows }
-                    ],
-                    metricId: arguments_.metricId
-                });
-
-                return {
-                    referenceBatchId: reference.batchId,
-                    candidateBatchId: candidate.batchId,
-                    referenceBuildSha: reference.buildSha,
-                    candidateBuildSha: candidate.buildSha,
-                    metricId: arguments_.metricId,
-                    benchmarkId: benchmark.benchmarkId,
-                    benchmarkContentHash: benchmarkHash,
-                    standardized: outcome.result !== null,
-                    result: outcome.result,
-                    buildObservations: outcome.buildObservations,
-                    contributingEpisodesByBuild: outcome.contributingEpisodesByBuild,
-                    skippedRowsByBuild: outcome.skippedRowsByBuild,
-                    // Named rather than folded into the result, because a non-empty list
-                    // is the whole reason there is no result.
-                    refusals: outcome.refusals,
-                    // Explicit about the window: a truncated episode page undercounts
-                    // every cohort, so the counts must not read as complete.
-                    examinedEpisodes: pages.map((page) => page.total),
-                    scoredEpisodes: pages.map((page) => page.rows.length),
-                    nextCursor: pages.map((page) => page.nextCursor)
-                };
-            })
-    });
-
-    // 11. playtest.branch
-    cli.command("branch", {
-        description:
-            "Accept `{launchRequest}` using the same Core PlaytestLaunchRequest schema as playtest.run, including its current capabilityRevision and unique client requestId, with mode=adapter-accelerated and operation.kind=branch. Runtime requires a complete source episode, verified full-state/RNG checkpoint, an alternate legal action, and exact approved build/config provenance.",
-        options: z.strictObject({
-            launchRequest: jsonDocumentInput(playtestBranchLaunchRequestSchema).describe("JSON document describing the branch launch request.")
-        }),
-        mcp: { name: "playtest.branch", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestRunStartedOutputSchema,
-        run: ({ options: { launchRequest }, error, request }) =>
-            safely(error, async () => {
-                const session = await sessionProvider.current(request, launchRequest.workspaceId);
-                return requirePlaytestRunControl(playtestRunControl).startRun(session, launchRequest);
-            })
-    });
-
     registerPlaytestingHumanStudyOperations(cli, {
         sessionProvider,
         ...(options.playtestingHumanStudyRepository && { repository: options.playtestingHumanStudyRepository }),
         ...(options.restrictedHumanResponseRepository && { responses: options.restrictedHumanResponseRepository }),
         ...(options.humanStudyPreferenceStatistics && { preferenceStatistics: options.humanStudyPreferenceStatistics }),
-        ...(options.humanStudyApprovalRepository
-            ? { workspaceApprovals: options.humanStudyApprovalRepository }
-            : options.approvalRepository
-              ? { workspaceApprovals: options.approvalRepository }
-              : {}),
         ...(options.readWorkspaceCatalog && { readWorkspaceCatalog: options.readWorkspaceCatalog })
     });
 
@@ -3255,7 +1389,7 @@ async function safely<T>(errorHandler: PlaytestOperationError, operation: () => 
         const safeError = playtestMcpErrorDetails(error);
         if (safeError.code === "playtest_internal_error") {
             // Keep a breadcrumb without serializing stacks that can contain
-            // checkout paths or untrusted adapter/Data error text.
+            // checkout paths or untrusted Data error text.
             writeErrorLine("playtest-mcp: internal operation failure.");
         }
         return errorHandler({

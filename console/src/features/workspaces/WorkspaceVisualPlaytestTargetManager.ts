@@ -720,7 +720,7 @@ export function WorkspaceVisualPlaytestTargetManager({
         React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
-            "This approval is separate from the adapter checkout approval. It pins a browser entry URL, exact origins, permitted inputs, and per-episode budgets; it never grants shell or repository access and does not require re-approval for each game commit."
+            "This approval pins a browser entry URL, exact origins, permitted inputs, and per-episode budgets; it never grants shell or repository access and does not require re-approval for each game commit."
         ),
         React.createElement(
             "p",

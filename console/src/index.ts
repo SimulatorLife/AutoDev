@@ -79,7 +79,6 @@ export {
     usageSessionHref,
     workspaceConfigPath,
     workspacePath,
-    workspacePlaytestApprovalPath,
     WORKSPACES_PATH,
     workspaceVisualPlaytestTargetRevocationPath,
     workspaceVisualPlaytestTargetsPath

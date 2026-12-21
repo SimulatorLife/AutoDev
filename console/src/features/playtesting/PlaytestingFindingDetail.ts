@@ -246,10 +246,6 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
             children: identity.mechanicKey
         }),
         React.createElement(DetailValue, {
-            label: "Scenario family",
-            children: identity.scope.scenarioFamily
-        }),
-        React.createElement(DetailValue, {
             label: "Phase",
             children: identity.scope.phase === null ? NOT_OBSERVED_VALUE : identity.scope.phase
         }),

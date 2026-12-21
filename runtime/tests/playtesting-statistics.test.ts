@@ -157,7 +157,6 @@ test("[host] SciPy exact interval flows through Core's frozen preference decisio
         studyId: "synthetic-preference-study",
         version: 1,
         workspaceId: "fixture/game",
-        benchmarkId: "fixture-benchmark",
         allowedBuilds: [plan.buildA, plan.buildB],
         preferencePlan: plan,
         pxiItemConstructMappingHash: null,

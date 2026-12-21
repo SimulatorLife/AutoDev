@@ -181,9 +181,7 @@ test("the shared select draws the shared chevron", () => {
 
 test("a select wears the shared chrome and draws the shared chevron", () => {
     for (const source of [
-        "../src/features/playtesting/PlaytestingRunControls.tsx",
         "../src/features/playtesting/PlaytestingRunDashboard.tsx",
-        "../src/features/playtesting/PlaytestComparisonDecisionForm.ts",
         "../src/features/workspaces/WorkspaceVisualPlaytestTargetManager.ts"
     ]) {
         const text = readFileSync(new URL(source, import.meta.url), "utf8");
@@ -200,10 +198,7 @@ test("a select wears the shared chrome and draws the shared chevron", () => {
 });
 
 test("a text control wears the shared chrome and no second focus ring", () => {
-    for (const source of [
-        "../src/features/playtesting/PlaytestingRunDashboard.tsx",
-        "../src/features/playtesting/PlaytestComparisonDecisionForm.ts"
-    ]) {
+    for (const source of ["../src/features/playtesting/PlaytestingRunDashboard.tsx"]) {
         const text = readFileSync(new URL(source, import.meta.url), "utf8");
         assert.match(text, /TEXT_CONTROL_CLASS/u, `${source} must use the shared text chrome`);
         assert.doesNotMatch(
@@ -253,11 +248,7 @@ test("a quiet button wears the shared chrome", () => {
     assert.match(QUIET_BUTTON_CLASS, /hover:bg-hover/u, "the quiet button shows the product's hover surface");
     assert.match(QUIET_BUTTON_CLASS, /cursor-pointer/u);
 
-    for (const source of [
-        "../src/features/playtesting/PlaytestingRunControls.tsx",
-        "../src/features/playtesting/PlaytestingRunDashboard.tsx",
-        "../src/features/playtesting/PlaytestingReadiness.tsx"
-    ]) {
+    for (const source of ["../src/features/playtesting/PlaytestingRunDashboard.tsx", "../src/features/playtesting/PlaytestingReadiness.tsx"]) {
         const text = readFileSync(new URL(source, import.meta.url), "utf8");
         assert.doesNotMatch(text, /rounded-md border border-border px-3 py-2/u, `${source} must not spell a quiet button's chrome itself`);
         assert.match(text, /variant[:=]\s*"quiet"/u, `${source} must use the shared quiet button`);

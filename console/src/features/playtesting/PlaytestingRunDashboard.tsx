@@ -30,17 +30,7 @@ import { cancellationAvailability, isTerminal, usePlaytestingActiveRuns } from "
 import { policyLabel } from "./playtesting-labels.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingLiveRuns } from "./PlaytestingLiveRuns.ts";
-import {
-    PlaytestingRunControls,
-    type PlaytestingRunSetup,
-    playtestingRunSetupBlocker,
-    type PlaytestLaunchRequestDraft,
-    usePlaytestingLaunchRecovery
-} from "./PlaytestingRunControls.tsx";
-
-function adapterReadinessStatus(setup: PlaytestingRunSetup): "ready" | "check-required" | "unavailable" {
-    return setup.kind === "available" ? setup.capabilities.modeReadiness[ADAPTER_ACCELERATED_MODE].status : "unavailable";
-}
+import { type PlaytestingRunSetup, type PlaytestLaunchRequestDraft, usePlaytestingLaunchRecovery } from "./PlaytestingRunControls.tsx";
 
 function VisualReadinessReason({ reason }: { readonly reason: VisualModeReadiness["reasons"][number] }): React.JSX.Element {
     return React.createElement(
@@ -145,40 +135,10 @@ function visualModeReadinessCard(setup: PlaytestingRunSetup, workspaceId: string
     );
 }
 
-function adapterModeReadinessCard(setup: PlaytestingRunSetup): React.JSX.Element {
-    const blocker = playtestingRunSetupBlocker(setup);
-    return React.createElement(
-        "section",
-        {
-            className: blocker ? "rounded-lg border border-border bg-background/50 p-4" : "rounded-lg border border-accent/60 bg-accent/5 p-4",
-            "aria-label": "Adapter-accelerated mode",
-            "data-playtesting-mode": ADAPTER_ACCELERATED_MODE,
-            "data-mode-status": adapterReadinessStatus(setup)
-        },
-        React.createElement("p", { className: "font-semibold" }, "Adapter-accelerated"),
-        React.createElement("p", { className: "mt-1 text-xs font-medium text-fg-muted" }, blocker?.label ?? "Ready to run"),
-        React.createElement(
-            "p",
-            { className: "mt-3 text-sm text-fg-secondary" },
-            "Runs the approved game adapter against the latest committed checkout. Results are structured and fast, but do not represent what a player sees."
-        )
-    );
-}
-
-/**
-The playtest modes the dashboard offers.
-
-They are named once because the dashboard reads the same mode in more than
-one place -- the readiness it asks for, the mode it records, the tab it
-marks as selected -- and a mode spelled two ways in two places is a mode
-whose readiness is read from one vocabulary and written to another.
-*/
 const TARGET_GRID_CLASS = "grid gap-1.5";
 const FORM_LABEL_CLASS = `${SECTION_LABEL_CLASS} font-semibold`;
 
 const AUTONOMOUS_VISUAL_MODE = "autonomous-visual";
-const ADAPTER_ACCELERATED_MODE = "adapter-accelerated";
-type PlaytestingDashboardMode = typeof AUTONOMOUS_VISUAL_MODE | typeof ADAPTER_ACCELERATED_MODE;
 type VisualModeReadiness = Extract<
     PlaytestingRunSetup,
     { readonly kind: "available" }
@@ -922,23 +882,6 @@ function VisualPlaytestLaunchCockpit({
     );
 }
 
-function PlaytestingModeReadinessCards({
-    setup,
-    workspaceId
-}: {
-    readonly setup: PlaytestingRunSetup;
-    readonly workspaceId: string | null;
-}): React.JSX.Element {
-    return React.createElement(
-        "div",
-        {
-            className: "grid gap-3 border-b border-border px-5 py-4 sm:grid-cols-2 sm:px-6"
-        },
-        visualModeReadinessCard(setup, workspaceId),
-        adapterModeReadinessCard(setup)
-    );
-}
-
 /**
 Keeps the browser's own dialog open or closed with the page's state.
 
@@ -971,21 +914,11 @@ function liveRunStatusLabel(activeCount: number, totalCount: number): string {
     return totalCount > 0 ? "Most recent run status" : "No live runs";
 }
 
-/**
-The tab's own styling: the selected tab is the accent one.
-*/
-function modeTabClass(isSelected: boolean): string {
-    return isSelected ? "border-accent text-accent" : "border-transparent text-fg-muted hover:text-fg";
-}
-
 interface PlaytestingLaunchDialogProperties {
     readonly setup: PlaytestingRunSetup;
     readonly workspaceId: string | null;
     readonly isOpen: boolean;
     readonly onClose: () => void;
-    readonly isVisualReady: boolean;
-    readonly selectedMode: PlaytestingDashboardMode;
-    readonly onSelectMode: (mode: PlaytestingDashboardMode) => void;
     readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
 }
 
@@ -1000,110 +933,14 @@ function PlaytestingLaunchDialogHeader({ onClose }: { readonly onClose: () => vo
             React.createElement(
                 "p",
                 { className: "mt-1 text-sm text-fg-muted" },
-                "Review visual readiness first. Adapter runs are a separate, structured-data option—not a visual-mode fallback."
+                "An AI player opens the approved game in a browser and plays it from what the screen shows."
             )
         ),
         React.createElement(Button, { variant: "quiet", onClick: onClose, ariaLabel: "Close new playtest dialog" }, "Close")
     );
 }
 
-function PlaytestingModeTabs({
-    selectedMode,
-    isVisualReady,
-    onSelectMode
-}: {
-    readonly selectedMode: PlaytestingDashboardMode;
-    readonly isVisualReady: boolean;
-    readonly onSelectMode: (mode: PlaytestingDashboardMode) => void;
-}): React.JSX.Element {
-    return React.createElement(
-        "div",
-        { className: "flex border-b border-border bg-surface-raised px-5 sm:px-6" },
-        React.createElement(
-            "button",
-            {
-                type: "button",
-                className:
-                    "flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition " +
-                    modeTabClass(selectedMode === AUTONOMOUS_VISUAL_MODE),
-                onClick: () => onSelectMode(AUTONOMOUS_VISUAL_MODE),
-                "data-playtesting-tab": AUTONOMOUS_VISUAL_MODE
-            },
-            React.createElement(Icon, { name: "globe", size: 16 }),
-            React.createElement("span", null, "Autonomous Visual AI Player"),
-            isVisualReady ? React.createElement("span", { className: "rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent" }, "Ready") : null
-        ),
-        React.createElement(
-            "button",
-            {
-                type: "button",
-                className:
-                    "flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition " +
-                    modeTabClass(selectedMode === ADAPTER_ACCELERATED_MODE),
-                onClick: () => onSelectMode(ADAPTER_ACCELERATED_MODE),
-                "data-playtesting-tab": ADAPTER_ACCELERATED_MODE
-            },
-            React.createElement(Icon, { name: "bolt", size: 16 }),
-            React.createElement("span", null, "Adapter Simulation")
-        )
-    );
-}
-
-function AdapterPlaytestLaunchPanel({
-    setup,
-    workspaceId,
-    onRunStarted
-}: {
-    readonly setup: PlaytestingRunSetup;
-    readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
-}): React.JSX.Element {
-    return React.createElement(
-        "section",
-        {
-            className: "grid gap-3 rounded-lg border border-border bg-surface-raised p-4 sm:p-5",
-            "aria-labelledby": "playtesting-adapter-launch-title",
-            "data-testid": "playtesting-adapter-launch"
-        },
-        React.createElement(
-            "div",
-            null,
-            React.createElement("h3", { id: "playtesting-adapter-launch-title", className: "font-semibold" }, "Adapter-accelerated run"),
-            React.createElement(
-                "p",
-                { className: "mt-1 text-sm text-fg-muted" },
-                "Runs the game adapter and reports structured game state. It does not observe the rendered UI or stand in for autonomous visual play."
-            )
-        ),
-        React.createElement(PlaytestingRunControls, { setup, workspaceId, onRunStarted })
-    );
-}
-
-function PlaytestingLaunchModePanel({
-    selectedMode,
-    setup,
-    workspaceId,
-    onRunStarted
-}: {
-    readonly selectedMode: PlaytestingDashboardMode;
-    readonly setup: PlaytestingRunSetup;
-    readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
-}): React.JSX.Element {
-    const LaunchPanel = selectedMode === AUTONOMOUS_VISUAL_MODE ? VisualPlaytestLaunchCockpit : AdapterPlaytestLaunchPanel;
-    return React.createElement("div", { className: "p-5 sm:p-6" }, React.createElement(LaunchPanel, { setup, workspaceId, onRunStarted }));
-}
-
-function PlaytestingLaunchDialog({
-    setup,
-    workspaceId,
-    isOpen,
-    onClose,
-    isVisualReady,
-    selectedMode,
-    onSelectMode,
-    onRunStarted
-}: PlaytestingLaunchDialogProperties): React.JSX.Element {
+function PlaytestingLaunchDialog({ setup, workspaceId, isOpen, onClose, onRunStarted }: PlaytestingLaunchDialogProperties): React.JSX.Element {
     const dialogReference = useRef<HTMLDialogElement>(null);
     useEffect(() => {
         syncPlaytestDialog(dialogReference.current, isOpen);
@@ -1120,9 +957,12 @@ function PlaytestingLaunchDialog({
             onClose
         },
         React.createElement(PlaytestingLaunchDialogHeader, { onClose }),
-        React.createElement(PlaytestingModeReadinessCards, { setup, workspaceId }),
-        React.createElement(PlaytestingModeTabs, { selectedMode, isVisualReady, onSelectMode }),
-        React.createElement(PlaytestingLaunchModePanel, { selectedMode, setup, workspaceId, onRunStarted })
+        React.createElement("div", { className: "border-b border-border px-5 py-4 sm:px-6" }, visualModeReadinessCard(setup, workspaceId)),
+        React.createElement(
+            "div",
+            { className: "p-5 sm:p-6" },
+            React.createElement(VisualPlaytestLaunchCockpit, { setup, workspaceId, onRunStarted })
+        )
     );
 }
 
@@ -1150,9 +990,6 @@ function PlaytestingStartControls({
     isOpen,
     onOpen,
     onClose,
-    isVisualReady,
-    selectedMode,
-    onSelectMode,
     onRunStarted
 }: PlaytestingLaunchDialogProperties & {
     readonly onOpen: () => void;
@@ -1166,9 +1003,6 @@ function PlaytestingStartControls({
             workspaceId,
             isOpen,
             onClose,
-            isVisualReady,
-            selectedMode,
-            onSelectMode,
             onRunStarted
         })
     );
@@ -1180,7 +1014,6 @@ function PlaytestingRunStatusDisclosure({
     focusedBatchId,
     activeCount,
     totalCount,
-    wallTimeMs,
     allowCancel,
     cancelUnavailableReason,
     live
@@ -1190,7 +1023,6 @@ function PlaytestingRunStatusDisclosure({
     readonly focusedBatchId: string | null;
     readonly activeCount: number;
     readonly totalCount: number;
-    readonly wallTimeMs: number | null;
     readonly allowCancel: boolean;
     readonly cancelUnavailableReason: string | null;
     readonly live: ReturnType<typeof usePlaytestingActiveRuns>;
@@ -1214,7 +1046,6 @@ function PlaytestingRunStatusDisclosure({
                 workspaceId,
                 scope,
                 initialFocusedBatchId: focusedBatchId,
-                wallTimeMs,
                 showEmptyState: true,
                 allowCancel,
                 cancelUnavailableReason,
@@ -1239,9 +1070,6 @@ export function PlaytestingRunDashboard({
         workspaceId: scope.workspaceId ?? null
     });
     const [focusedBatchId, setFocusedBatchId] = useState(scope.liveBatchId);
-    const visualReadiness = setup.kind === "available" ? setup.capabilities.modeReadiness[AUTONOMOUS_VISUAL_MODE] : null;
-    const isVisualReady = visualReadiness?.status === "ready";
-    const [selectedMode, setSelectedMode] = useState<PlaytestingDashboardMode>(isVisualReady ? AUTONOMOUS_VISUAL_MODE : ADAPTER_ACCELERATED_MODE);
 
     const onRunStarted = useCallback(
         (started: ControlApiPlaytestingRunStartedOperationOutput) => {
@@ -1278,7 +1106,6 @@ export function PlaytestingRunDashboard({
     }, [router, terminalBatches]);
 
     const activeCount = live.state.runs.filter((run) => !isTerminal(run.record)).length;
-    const wallTimeMs = setup.kind === "available" ? (setup.capabilities.limits?.wallTimeMs ?? null) : null;
     return React.createElement(
         React.Fragment,
         null,
@@ -1289,9 +1116,6 @@ export function PlaytestingRunDashboard({
                   isOpen: playDialogOpen,
                   onOpen: () => setPlayDialogOpen(true),
                   onClose: () => setPlayDialogOpen(false),
-                  isVisualReady,
-                  selectedMode,
-                  onSelectMode: setSelectedMode,
                   onRunStarted
               })
             : null,
@@ -1302,7 +1126,6 @@ export function PlaytestingRunDashboard({
                   focusedBatchId,
                   activeCount,
                   totalCount: live.state.runs.length,
-                  wallTimeMs,
                   allowCancel: canCancel,
                   cancelUnavailableReason,
                   live

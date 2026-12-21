@@ -13,16 +13,10 @@ import { useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
-import { SELECT_CONTROL_BLOCK_WRAPPER_CLASS, SelectChevron } from "../../components/forms/SelectChevron.ts";
-import { Icon } from "../../components/icons/Icon.ts";
-import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
-import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
-import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
-import { MUTED_BODY_CLASS, MUTED_META_CLASS, SECTION_LABEL_CLASS } from "../../components/ui/text-classes.ts";
+import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "./playtesting-client-guards.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
-import { initialPlaytestingSeed, isAdmissiblePlaytestingSeed, nextPlaytestingSeed } from "./playtesting-run-seeds.ts";
 
 type PlaytestingCapabilitiesOutput = ControlApiPlaytestingCapabilitiesOperationOutput;
 
@@ -36,572 +30,6 @@ export type PlaytestingRunSetup =
           readonly code: string;
           readonly message: string;
       };
-
-/**
-One editable, ordered set submitted through the canonical batch API.
-*/
-interface RunSubmission {
-    readonly workspaceId: string;
-    readonly assignments: readonly {
-        readonly scenario: string;
-        readonly policy: string;
-        readonly seed: string;
-        readonly maxSteps: number;
-    }[];
-}
-
-interface RunAssignmentDraft {
-    readonly id: number;
-    readonly scenarioId: string;
-    readonly policyId: string;
-    readonly seed: string;
-    readonly maxSteps: string;
-}
-
-function stepsFor(capabilities: PlaytestingCapabilitiesOutput, scenarioId: string, policyId: string): number {
-    return (
-        capabilities.runnableAssignments.find((assignment) => assignment.scenarioId === scenarioId && assignment.policyId === policyId)
-            ?.maxStepsPerEpisode ?? 1
-    );
-}
-
-function RunRequestForm({
-    capabilities,
-    pending,
-    onSubmit
-}: {
-    readonly capabilities: PlaytestingCapabilitiesOutput;
-    readonly pending: boolean;
-    readonly onSubmit: (request: RunSubmission) => void;
-}): React.JSX.Element {
-    const buildSha = capabilities.buildSha;
-    const runnableAssignments = capabilities.runnableAssignments;
-    const admissibleSeeds = capabilities.admissibleSeeds;
-    const first = runnableAssignments[0]!;
-    const maxAssignments = capabilities.maxBatchAssignments;
-    const nextId = useRef(2);
-    const [assignments, setAssignments] = useState<readonly RunAssignmentDraft[]>([
-        {
-            id: 1,
-            scenarioId: first.scenarioId,
-            policyId: first.policyId,
-            seed: initialPlaytestingSeed(admissibleSeeds),
-            maxSteps: String(first.maxStepsPerEpisode)
-        }
-    ]);
-    const [seedPrefix, setSeedPrefix] = useState("seed");
-    const [additionalAssignments, setAdditionalAssignments] = useState("1");
-    const [showAllAssignments, setShowAllAssignments] = useState(false);
-    const duplicateCells = new Set<string>();
-    const seenCells = new Set<string>();
-    for (const assignment of assignments) {
-        const key = JSON.stringify([assignment.scenarioId, assignment.policyId, assignment.seed.trim()]);
-        if (seenCells.has(key)) duplicateCells.add(key);
-        seenCells.add(key);
-    }
-    const valid =
-        assignments.length > 0 &&
-        assignments.length <= maxAssignments &&
-        assignments.every((assignment) => {
-            const maximumSteps = stepsFor(capabilities, assignment.scenarioId, assignment.policyId);
-            const steps = Number(assignment.maxSteps);
-            return (
-                isAdmissiblePlaytestingSeed(admissibleSeeds, assignment.seed) &&
-                !duplicateCells.has(JSON.stringify([assignment.scenarioId, assignment.policyId, assignment.seed.trim()])) &&
-                Number.isSafeInteger(steps) &&
-                steps >= 1 &&
-                steps <= maximumSteps
-            );
-        });
-    const additionalCount = Number(additionalAssignments);
-    const remainingBatchCapacity = maxAssignments - assignments.length;
-    const canGenerateAssignments =
-        Number.isSafeInteger(additionalCount) && additionalCount > 0 && additionalCount <= remainingBatchCapacity && seedPrefix.trim().length > 0;
-    const displayedAssignments = showAllAssignments || assignments.length <= 10 ? assignments : assignments.slice(0, 10);
-    const defaultAssignment = assignments[0]!;
-    const defaultPolicy = runnableAssignments.find(
-        (candidate) => candidate.scenarioId === defaultAssignment.scenarioId && candidate.policyId === defaultAssignment.policyId
-    )!;
-    const defaultSeedPurpose = admissibleSeeds?.find((entry) => entry.seed === defaultAssignment.seed)?.purpose;
-
-    function updateAssignment(id: number, update: (assignment: RunAssignmentDraft) => RunAssignmentDraft): void {
-        setAssignments((current) => current.map((assignment) => (assignment.id === id ? update(assignment) : assignment)));
-    }
-
-    function changeScenario(id: number, scenarioId: string): void {
-        const policy = runnableAssignments.find((assignment) => assignment.scenarioId === scenarioId);
-        if (!policy) return;
-        updateAssignment(id, (assignment) => ({
-            ...assignment,
-            scenarioId,
-            policyId: policy.policyId,
-            maxSteps: String(Math.min(Number(assignment.maxSteps) || policy.maxStepsPerEpisode, policy.maxStepsPerEpisode))
-        }));
-    }
-
-    function changePolicy(id: number, policyId: string): void {
-        updateAssignment(id, (assignment) => {
-            const maxSteps = stepsFor(capabilities, assignment.scenarioId, policyId);
-            return {
-                ...assignment,
-                policyId,
-                maxSteps: String(Math.min(Number(assignment.maxSteps) || maxSteps, maxSteps))
-            };
-        });
-    }
-
-    const addableSeed = nextPlaytestingSeed(admissibleSeeds, assignments, assignments[0]!.scenarioId, assignments[0]!.policyId);
-
-    function addAssignment(): void {
-        if (addableSeed === null || assignments.length >= maxAssignments) return;
-        const template = assignments[0]!;
-        const id = nextId.current++;
-        setAssignments((current) => [
-            ...current,
-            {
-                id,
-                scenarioId: template.scenarioId,
-                policyId: template.policyId,
-                seed: addableSeed,
-                maxSteps: template.maxSteps
-            }
-        ]);
-    }
-
-    function generateAssignments(): void {
-        if (!canGenerateAssignments) return;
-        const template = assignments[0]!;
-        const seeds = new Set(
-            assignments
-                .filter((assignment) => assignment.scenarioId === template.scenarioId && assignment.policyId === template.policyId)
-                .map((assignment) => assignment.seed.trim())
-        );
-        const prefix = seedPrefix.trim();
-        let sequence = assignments.length + 1;
-        const generated: RunAssignmentDraft[] = [];
-        while (generated.length < additionalCount) {
-            const seed = prefix + "-" + String(sequence++);
-            if (seeds.has(seed)) continue;
-            seeds.add(seed);
-            generated.push({
-                id: nextId.current++,
-                scenarioId: template.scenarioId,
-                policyId: template.policyId,
-                seed,
-                maxSteps: template.maxSteps
-            });
-        }
-        setAssignments((current) => [...current, ...generated]);
-    }
-
-    function submit(event: React.FormEvent<HTMLFormElement>): void {
-        event.preventDefault();
-        if (!valid) return;
-        onSubmit({
-            workspaceId: capabilities.workspaceId,
-            assignments: assignments.map((assignment) => ({
-                scenario: assignment.scenarioId,
-                policy: assignment.policyId,
-                seed: assignment.seed.trim(),
-                maxSteps: Number(assignment.maxSteps)
-            }))
-        });
-    }
-
-    return (
-        <form aria-label="Start an adapter-accelerated playtest" className="grid gap-4" onSubmit={submit}>
-            <button
-                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-6 py-3.5 text-base font-semibold text-fg-inverse shadow-md transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-                data-playtesting-run-submit="true"
-                disabled={pending || !valid}
-                type="submit"
-            >
-                <Icon name="rocket" size={18} />
-                {pending
-                    ? "Starting adapter playtest…"
-                    : assignments.length === 1
-                      ? "Start Adapter Playtest"
-                      : "Start " + String(assignments.length) + " Adapter Playtests"}
-            </button>
-            <div className="grid gap-1 rounded-lg border border-border bg-surface-raised px-4 py-3" aria-label="Suggested playtest configuration">
-                <p className={MUTED_META_CLASS}>Suggested run · 1 session</p>
-                <p className="break-words text-sm font-medium">
-                    {defaultAssignment.scenarioId} · {defaultPolicy.policyId} ({defaultPolicy.cohort}) · seed {defaultAssignment.seed}
-                    {defaultSeedPurpose && defaultSeedPurpose !== defaultAssignment.seed ? " (" + defaultSeedPurpose + ")" : ""} · up to{" "}
-                    {defaultAssignment.maxSteps} steps
-                </p>
-            </div>
-            <p className={MUTED_META_CLASS} data-testid="playtesting-build-context">
-                {buildSha ? "Build observed at preflight: " + buildSha.slice(0, 12) + ". " : "Build not observed. "}
-                Runtime resolves the latest committed HEAD at start; new commits do not need separate approval; uncommitted edits are excluded.
-            </p>
-            <div className="grid gap-2">
-                <label className={`${SECTION_LABEL_CLASS} font-semibold`}>1. Choose Playtest Objective</label>
-                <div className="grid gap-2 sm:grid-cols-3">
-                    {[
-                        {
-                            id: "championship",
-                            title: "Championship Tournament",
-                            icon: "trophy" as const,
-                            description: "Full multi-race championship run with wagering, dynamic track conditions, and race standings.",
-                            steps: Math.min(2500, first.maxStepsPerEpisode)
-                        },
-                        {
-                            id: "smoke",
-                            title: "Quick Smoke Check",
-                            icon: "bolt" as const,
-                            description: "Fast 100-step smoke check verifying vehicle physics, rule engine, and simulation stability.",
-                            steps: Math.min(100, first.maxStepsPerEpisode)
-                        },
-                        {
-                            id: "handling",
-                            title: "Speed & Wall Recovery",
-                            icon: "clock" as const,
-                            description: "1,000-step stress test evaluating cornering precision, wall collision, and bounce-back behavior.",
-                            steps: Math.min(1000, first.maxStepsPerEpisode)
-                        }
-                    ].map((preset) => {
-                        const isSelected = Number(defaultAssignment.maxSteps) === preset.steps;
-                        return (
-                            <button
-                                key={preset.id}
-                                type="button"
-                                onClick={() => {
-                                    updateAssignment(defaultAssignment.id, (a) => ({
-                                        ...a,
-                                        maxSteps: String(preset.steps)
-                                    }));
-                                }}
-                                className={
-                                    "flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition " +
-                                    (isSelected
-                                        ? "border-accent bg-accent/10 shadow-sm ring-1 ring-accent"
-                                        : "border-border bg-surface-raised hover:border-fg-muted/40 hover:bg-surface")
-                                }
-                            >
-                                <span className="flex items-center gap-1.5 text-sm font-semibold text-fg">
-                                    <Icon name={preset.icon} size={16} /> {preset.title}
-                                </span>
-                                <span className="text-xs text-fg-secondary leading-relaxed">{preset.description}</span>
-                                <span className="mt-1 text-xs font-medium text-accent">Up to {preset.steps.toLocaleString()} steps</span>
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
-
-            <div className="grid gap-2">
-                <label className={`${SECTION_LABEL_CLASS} font-semibold`}>2. Player Strategy & Persona</label>
-                <div className="grid gap-2 sm:grid-cols-2">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            updateAssignment(defaultAssignment.id, (a) => ({
-                                ...a,
-                                policyId: "random"
-                            }));
-                        }}
-                        className={
-                            "flex items-start gap-3 rounded-xl border p-3 text-left transition " +
-                            (defaultAssignment.policyId === "random"
-                                ? "border-accent bg-accent/10 ring-1 ring-accent"
-                                : "border-border bg-surface-raised hover:bg-surface")
-                        }
-                    >
-                        <Icon name="dice" size={20} className="mt-0.5" />
-                        <div>
-                            <p className="text-sm font-semibold text-fg">Exploratory Racer (Uniform Legal)</p>
-                            <p className="text-xs text-fg-secondary">
-                                Samples diverse legal actions uniformly to stress test physics edge cases and collision boundaries.
-                            </p>
-                        </div>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            updateAssignment(defaultAssignment.id, (a) => ({
-                                ...a,
-                                policyId: "first-legal"
-                            }));
-                        }}
-                        className={
-                            "flex items-start gap-3 rounded-xl border p-3 text-left transition " +
-                            (defaultAssignment.policyId === "first-legal"
-                                ? "border-accent bg-accent/10 ring-1 ring-accent"
-                                : "border-border bg-surface-raised hover:bg-surface")
-                        }
-                    >
-                        <Icon name="target" size={20} className="mt-0.5" />
-                        <div>
-                            <p className="text-sm font-semibold text-fg">Goal-Driven Racer (First Legal)</p>
-                            <p className="text-xs text-fg-secondary">
-                                Deterministic action selection prioritizing progression, finishing races, and resource management.
-                            </p>
-                        </div>
-                    </button>
-                </div>
-            </div>
-
-            <div className="grid gap-1.5">
-                <label htmlFor="playtest-focus-notes" className={`${SECTION_LABEL_CLASS} font-semibold`}>
-                    3. Areas of Focus & Operator Intent (Optional)
-                </label>
-                <input
-                    id="playtest-focus-notes"
-                    type="text"
-                    placeholder="e.g., Check if pit cars get stuck behind parked bodies on four-team field"
-                    className="rounded-lg border border-border bg-surface px-3.5 py-2 text-sm text-fg placeholder:text-fg-muted/60 focus:border-accent"
-                />
-            </div>
-
-            <details className="rounded-lg border border-border bg-surface p-4">
-                <summary className="cursor-pointer text-sm font-medium">
-                    Customize run
-                    <span className={`ml-2 ${MUTED_META_CLASS}`}>Scenario, policy, seed, step cap, and batch size</span>
-                </summary>
-                <div className="mt-4 grid gap-4">
-                    {admissibleSeeds === null ? (
-                        <fieldset className={`${NESTED_PANEL_CLASS} grid gap-3 md:grid-cols-3`}>
-                            <legend className="px-1 text-sm font-semibold">Generate seed variations</legend>
-                            <label className="flex flex-col gap-1 text-xs text-fg-muted">
-                                Seed prefix
-                                <input
-                                    className={TEXT_CONTROL_CLASS}
-                                    disabled={pending}
-                                    maxLength={256}
-                                    value={seedPrefix}
-                                    onChange={(event) => setSeedPrefix(event.currentTarget.value)}
-                                />
-                            </label>
-                            <label className="flex flex-col gap-1 text-xs text-fg-muted">
-                                Additional assignments
-                                <input
-                                    className={TEXT_CONTROL_CLASS}
-                                    disabled={pending || remainingBatchCapacity < 1}
-                                    max={remainingBatchCapacity}
-                                    min={1}
-                                    type="number"
-                                    value={additionalAssignments}
-                                    onChange={(event) => setAdditionalAssignments(event.currentTarget.value)}
-                                />
-                            </label>
-                            <Button
-                                className="min-h-10 justify-self-start"
-                                disabled={pending || !canGenerateAssignments}
-                                onClick={generateAssignments}
-                                variant="quiet"
-                            >
-                                Generate assignments
-                            </Button>
-                            <p className={`${MUTED_META_CLASS} md:col-span-3`}>
-                                Generated rows copy the first assignment&apos;s scenario, policy and step cap, using distinct prefix-number seeds.
-                            </p>
-                        </fieldset>
-                    ) : (
-                        <p className={MUTED_META_CLASS}>
-                            Available seeds: {admissibleSeeds.map((entry) => `${entry.seed} (${entry.purpose})`).join(", ")}
-                        </p>
-                    )}
-                    <ol aria-label="Batch assignments" className="grid gap-3">
-                        {displayedAssignments.map((assignment, index) => {
-                            const row = index + 1;
-                            const optionsForScenario = runnableAssignments.filter((candidate) => candidate.scenarioId === assignment.scenarioId);
-                            const selected = runnableAssignments.find(
-                                (candidate) => candidate.scenarioId === assignment.scenarioId && candidate.policyId === assignment.policyId
-                            )!;
-                            const isDuplicate = duplicateCells.has(
-                                JSON.stringify([assignment.scenarioId, assignment.policyId, assignment.seed.trim()])
-                            );
-                            return (
-                                <li key={assignment.id}>
-                                    <fieldset className={`${NESTED_PANEL_CLASS} grid gap-3 md:grid-cols-2`}>
-                                        <legend className="px-1 text-sm font-semibold">Session {row}</legend>
-                                        <label className="flex flex-col gap-1 text-xs text-fg-muted">
-                                            Scenario
-                                            <span className={SELECT_CONTROL_BLOCK_WRAPPER_CLASS}>
-                                                <select
-                                                    className={`${SELECT_CONTROL_CLASS} w-full`}
-                                                    disabled={pending}
-                                                    name={`scenario-${row}`}
-                                                    value={assignment.scenarioId}
-                                                    onChange={(event) => changeScenario(assignment.id, event.currentTarget.value)}
-                                                >
-                                                    {Array.from(new Set(runnableAssignments.map((item) => item.scenarioId)), (scenarioId) => (
-                                                        <option key={scenarioId} value={scenarioId}>
-                                                            {scenarioId}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                                <SelectChevron />
-                                            </span>
-                                        </label>
-                                        <label className="flex flex-col gap-1 text-xs text-fg-muted">
-                                            Policy and cohort
-                                            <span className={SELECT_CONTROL_BLOCK_WRAPPER_CLASS}>
-                                                <select
-                                                    className={`${SELECT_CONTROL_CLASS} w-full`}
-                                                    disabled={pending}
-                                                    name={`policy-${row}`}
-                                                    value={assignment.policyId}
-                                                    onChange={(event) => changePolicy(assignment.id, event.currentTarget.value)}
-                                                >
-                                                    {optionsForScenario.map((option) => (
-                                                        <option key={option.policyId} value={option.policyId}>
-                                                            {option.policyId} · {option.cohort} · {option.strategy}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                                <SelectChevron />
-                                            </span>
-                                        </label>
-                                        <p className={`${MUTED_META_CLASS} md:col-span-2`}>
-                                            Family {selected.scenarioFamily} · policy version {selected.policyVersion} · maximum{" "}
-                                            {selected.maxStepsPerEpisode} steps for this workspace.
-                                        </p>
-                                        <label className="flex flex-col gap-1 text-xs text-fg-muted">
-                                            Seed
-                                            {admissibleSeeds === null ? (
-                                                <input
-                                                    className={TEXT_CONTROL_CLASS}
-                                                    disabled={pending}
-                                                    maxLength={256}
-                                                    name={`seed-${row}`}
-                                                    required
-                                                    value={assignment.seed}
-                                                    onChange={(event) => {
-                                                        const seed = event.currentTarget.value;
-                                                        updateAssignment(assignment.id, (current) => ({
-                                                            ...current,
-                                                            seed
-                                                        }));
-                                                    }}
-                                                />
-                                            ) : (
-                                                <span className={SELECT_CONTROL_BLOCK_WRAPPER_CLASS}>
-                                                    <select
-                                                        className={`${SELECT_CONTROL_CLASS} w-full`}
-                                                        disabled={pending}
-                                                        name={`seed-${row}`}
-                                                        required
-                                                        value={assignment.seed}
-                                                        onChange={(event) => {
-                                                            const seed = event.currentTarget.value;
-                                                            updateAssignment(assignment.id, (current) => ({
-                                                                ...current,
-                                                                seed
-                                                            }));
-                                                        }}
-                                                    >
-                                                        {admissibleSeeds.map((entry) => (
-                                                            <option key={entry.seed} value={entry.seed}>
-                                                                {entry.seed} · {entry.purpose}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                    <SelectChevron />
-                                                </span>
-                                            )}
-                                        </label>
-                                        <label className="flex flex-col gap-1 text-xs text-fg-muted">
-                                            Step cap
-                                            <input
-                                                className={TEXT_CONTROL_CLASS}
-                                                disabled={pending}
-                                                max={selected.maxStepsPerEpisode}
-                                                min={1}
-                                                name={`maxSteps-${row}`}
-                                                type="number"
-                                                value={assignment.maxSteps}
-                                                onChange={(event) => {
-                                                    const maxSteps = event.currentTarget.value;
-                                                    updateAssignment(assignment.id, (current) => ({
-                                                        ...current,
-                                                        maxSteps
-                                                    }));
-                                                }}
-                                            />
-                                        </label>
-                                        {isDuplicate ? (
-                                            <p className="text-sm text-error" role="alert">
-                                                Scenario, policy, and seed must identify a unique session in this batch.
-                                            </p>
-                                        ) : null}
-                                        <Button
-                                            className="min-h-10 justify-self-start"
-                                            disabled={pending || assignments.length === 1}
-                                            onClick={() => setAssignments((current) => current.filter((entry) => entry.id !== assignment.id))}
-                                            variant="quiet"
-                                        >
-                                            Remove session {row}
-                                        </Button>
-                                    </fieldset>
-                                </li>
-                            );
-                        })}
-                    </ol>
-                    {assignments.length > displayedAssignments.length ? (
-                        <Button className="min-h-10 justify-self-start" onClick={() => setShowAllAssignments(true)} variant="quiet">
-                            {`Show ${String(assignments.length - displayedAssignments.length)} more sessions`}
-                        </Button>
-                    ) : null}
-                    {showAllAssignments && assignments.length > 10 ? (
-                        <Button className="min-h-10 justify-self-start" onClick={() => setShowAllAssignments(false)} variant="quiet">
-                            Show the first 10 sessions
-                        </Button>
-                    ) : null}
-                    <Button
-                        className="min-h-10 justify-self-start"
-                        disabled={pending || assignments.length >= maxAssignments || addableSeed === null}
-                        onClick={addAssignment}
-                        variant="quiet"
-                    >
-                        Add session
-                    </Button>
-                    <details className="rounded-md border border-border p-3">
-                        <summary className="cursor-pointer text-sm font-medium">Batch, time, and analysis limits</summary>
-                        <div className="mt-3 grid gap-2">
-                            <p className={MUTED_META_CLASS}>
-                                {assignments.length} of {maxAssignments} sessions · {capabilities.limits!.workerCount} concurrent worker(s) ·{" "}
-                                {String(capabilities.limits!.wallTimeMs / 1000)} seconds maximum · {capabilities.limits!.critiqueCount} later
-                                critiques maximum.
-                            </p>
-                            <p className={MUTED_META_CLASS}>
-                                Runtime checks the remaining approved workspace budget before launching a sandbox. Starting a playtest does not run an
-                                analyst review.
-                            </p>
-                            <p className={MUTED_META_CLASS}>
-                                The exact commit for each run is recorded in its results. New commits in this approved checkout do not require another
-                                approval; uncommitted edits are not run.
-                            </p>
-                        </div>
-                    </details>
-                </div>
-            </details>
-        </form>
-    );
-}
-
-export function playtestingRunSetupBlocker(setup: PlaytestingRunSetup): {
-    readonly label: string;
-    readonly message: string;
-    readonly code?: string;
-} | null {
-    if (setup.kind === "unavailable") {
-        return {
-            label: "Run control unavailable",
-            message: setup.message,
-            code: setup.code
-        };
-    }
-    const readiness = setup.capabilities.modeReadiness["adapter-accelerated"];
-    if (readiness.status === "ready") return null;
-    const firstReason = readiness.reasons[0];
-    return {
-        label: firstReason?.label ?? "Adapter mode unavailable",
-        message: readiness.reasons.map((reason) => reason.message).join(" "),
-        ...(firstReason !== undefined && { code: firstReason.code })
-    };
-}
 
 function RunStatusMessage({ notice, failure }: { readonly notice: string | null; readonly failure: string | null }): React.JSX.Element | null {
     if (failure) {
@@ -618,13 +46,9 @@ const LAST_ACCEPTED_LAUNCH_STORAGE_PREFIX = "autodev.playtesting.last-accepted."
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
 const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-type AdapterPlaytestLaunchRequest = Extract<PlaytestLaunchRequest, { readonly mode: "adapter-accelerated" }>;
-type AdapterPlaytestLaunchRequestDraft = Omit<AdapterPlaytestLaunchRequest, "requestId">;
-type AutonomousVisualPlaytestLaunchRequest = Extract<PlaytestLaunchRequest, { readonly mode: "autonomous-visual" }>;
-type RecoverablePlaytestLaunchRequest = AdapterPlaytestLaunchRequest | AutonomousVisualPlaytestLaunchRequest;
-export type PlaytestLaunchRequestDraft = AdapterPlaytestLaunchRequestDraft | Omit<AutonomousVisualPlaytestLaunchRequest, "requestId">;
+export type PlaytestLaunchRequestDraft = Omit<PlaytestLaunchRequest, "requestId">;
 
-function restorePendingLaunch(serialized: string, workspaceId: string): RecoverablePlaytestLaunchRequest | null {
+function restorePendingLaunch(serialized: string, workspaceId: string): PlaytestLaunchRequest | null {
     let value: unknown;
     try {
         value = JSON.parse(serialized);
@@ -638,30 +62,10 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Recovera
         typeof value.requestId !== "string" ||
         !REQUEST_ID_PATTERN.test(value.requestId) ||
         typeof value.capabilityRevision !== "string" ||
-        !CAPABILITY_REVISION_PATTERN.test(value.capabilityRevision)
-    ) {
+        !CAPABILITY_REVISION_PATTERN.test(value.capabilityRevision) ||
+        value.mode !== "autonomous-visual"
+    )
         return null;
-    }
-    if (value.mode === "adapter-accelerated") {
-        if (
-            !isRecord(value.operation) ||
-            value.operation.kind !== "batch" ||
-            !Array.isArray(value.operation.assignments) ||
-            value.operation.assignments.length === 0 ||
-            value.operation.assignments.some(
-                (assignment) =>
-                    !isRecord(assignment) ||
-                    typeof assignment.scenario !== "string" ||
-                    typeof assignment.policy !== "string" ||
-                    typeof assignment.seed !== "string" ||
-                    !Number.isSafeInteger(assignment.maxSteps)
-            )
-        ) {
-            return null;
-        }
-        return value as unknown as AdapterPlaytestLaunchRequest;
-    }
-    if (value.mode !== "autonomous-visual") return null;
     const allowedKeys = new Set([
         "schema",
         "mode",
@@ -684,10 +88,10 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Recovera
         return null;
     }
     if (!isWorkspaceVisualPlaytestLimits(value.limits)) return null;
-    return value as unknown as AutonomousVisualPlaytestLaunchRequest;
+    return value as unknown as PlaytestLaunchRequest;
 }
 
-function payloadFingerprint(request: RecoverablePlaytestLaunchRequest): string {
+function payloadFingerprint(request: PlaytestLaunchRequest): string {
     const { requestId: _requestId, ...payload } = request;
     return JSON.stringify(payload);
 }
@@ -702,7 +106,7 @@ function requestForConcurrentTab(
     workspaceId: string,
     expectedFingerprint: string,
     clickStartedAt: number
-): RecoverablePlaytestLaunchRequest | null {
+): PlaytestLaunchRequest | null {
     let value: unknown;
     try {
         value = JSON.parse(serialized);
@@ -766,7 +170,7 @@ type LaunchPostResult =
     | { readonly kind: "invalid-receipt" }
     | { readonly kind: "unreachable" };
 
-async function postRunLaunch(launchRequest: RecoverablePlaytestLaunchRequest): Promise<LaunchPostResult> {
+async function postRunLaunch(launchRequest: PlaytestLaunchRequest): Promise<LaunchPostResult> {
     try {
         const form = new URLSearchParams({
             launchRequest: JSON.stringify(launchRequest)
@@ -796,11 +200,11 @@ async function postRunLaunch(launchRequest: RecoverablePlaytestLaunchRequest): P
 async function submitPlaytestLaunch(input: {
     readonly capabilities: PlaytestingCapabilitiesOutput | null;
     readonly storageKey: string | null;
-    readonly launchRequest: RecoverablePlaytestLaunchRequest;
+    readonly launchRequest: PlaytestLaunchRequest;
     readonly setPending: (isPending: boolean) => void;
     readonly setNotice: (notice: string | null) => void;
     readonly setFailure: (failure: string | null) => void;
-    readonly setPendingLaunch: (launch: RecoverablePlaytestLaunchRequest | null) => void;
+    readonly setPendingLaunch: (launch: PlaytestLaunchRequest | null) => void;
     readonly requestIdRef: { current: string | null };
     readonly clearPendingLaunch: () => void;
     readonly onRunStarted: (receipt: ControlApiPlaytestingRunStartedOperationOutput) => void;
@@ -869,13 +273,13 @@ async function beginPlaytestLaunch(input: {
     readonly capabilities: PlaytestingCapabilitiesOutput | null;
     readonly storageKey: string | null;
     readonly launchPayload: PlaytestLaunchRequestDraft;
-    readonly pendingLaunch: RecoverablePlaytestLaunchRequest | null;
+    readonly pendingLaunch: PlaytestLaunchRequest | null;
     readonly requestIdRef: { current: string | null };
-    readonly setPendingLaunch: (launch: RecoverablePlaytestLaunchRequest | null) => void;
+    readonly setPendingLaunch: (launch: PlaytestLaunchRequest | null) => void;
     readonly setFailure: (failure: string | null) => void;
     readonly setNotice: (notice: string | null) => void;
     readonly withLaunchLock: <Result>(operation: () => Promise<Result>) => Promise<Result>;
-    readonly submit: (launch: RecoverablePlaytestLaunchRequest) => Promise<void>;
+    readonly submit: (launch: PlaytestLaunchRequest) => Promise<void>;
 }): Promise<void> {
     const { capabilities } = input;
     if (!capabilities || input.pendingLaunch) return;
@@ -916,16 +320,16 @@ async function beginPlaytestLaunch(input: {
                 // The durable Data idempotency record guards every accepted request.
             }
         }
-        const launchRequest: RecoverablePlaytestLaunchRequest = {
+        const launchRequest: PlaytestLaunchRequest = {
             ...launchPayload,
             requestId: (input.requestIdRef.current ??= crypto.randomUUID())
-        } as RecoverablePlaytestLaunchRequest;
+        };
         await input.submit(launchRequest);
     });
 }
 
 async function recoverPlaytestLaunch(input: {
-    readonly pendingLaunch: RecoverablePlaytestLaunchRequest | null;
+    readonly pendingLaunch: PlaytestLaunchRequest | null;
     readonly workspaceId: string | null;
     readonly setPending: (isPending: boolean) => void;
     readonly setFailure: (failure: string | null) => void;
@@ -970,7 +374,7 @@ async function recoverPlaytestLaunch(input: {
 }
 
 function pendingRunPanel(input: {
-    readonly launch: RecoverablePlaytestLaunchRequest | null;
+    readonly launch: PlaytestLaunchRequest | null;
     readonly lookup: ControlApiPlaytestingRunRequestLookupOperationOutput | null;
     readonly pending: boolean;
     readonly workspaceId: string | null;
@@ -980,14 +384,7 @@ function pendingRunPanel(input: {
 }): React.JSX.Element | null {
     const { launch, lookup, pending } = input;
     if (!launch) return null;
-    const assignmentCount =
-        launch.mode === "adapter-accelerated"
-            ? launch.operation.kind === "batch"
-                ? launch.operation.assignments.length
-                : 1
-            : launch.limits.episodeCount;
-    const countLabel =
-        launch.mode === "autonomous-visual" ? (assignmentCount === 1 ? "episode" : "episodes") : assignmentCount === 1 ? "assignment" : "assignments";
+    const episodeCount = launch.limits.episodeCount;
     const isLookupPending = lookup?.state === "pending";
     const canDiscard = lookup?.state === "not-found" || lookup?.state === "expired";
     const retryLabel = lookup?.state === "not-found" ? "Retry same request" : isLookupPending ? "Resume same request" : "Check request status";
@@ -1000,7 +397,11 @@ function pendingRunPanel(input: {
             "aria-live": "polite"
         },
         React.createElement("h3", { className: "font-semibold" }, "Pending run request"),
-        React.createElement("p", { className: MUTED_BODY_CLASS }, `${String(assignmentCount)} ${countLabel} · request ${launch.requestId}`),
+        React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            `${String(episodeCount)} ${episodeCount === 1 ? "episode" : "episodes"} · request ${launch.requestId}`
+        ),
         isLookupPending
             ? React.createElement(
                   "p",
@@ -1060,7 +461,7 @@ export function usePlaytestingLaunchRecovery({
 }): {
     readonly pending: boolean;
     readonly recoveryReady: boolean;
-    readonly pendingLaunch: RecoverablePlaytestLaunchRequest | null;
+    readonly pendingLaunch: PlaytestLaunchRequest | null;
     readonly recoveryPanel: React.JSX.Element | null;
     readonly statusMessage: React.JSX.Element | null;
     readonly startLaunch: (payload: PlaytestLaunchRequestDraft) => Promise<void>;
@@ -1073,7 +474,7 @@ export function usePlaytestingLaunchRecovery({
     const [recoveryReady, setRecoveryReady] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
-    const [pendingLaunch, setPendingLaunch] = useState<RecoverablePlaytestLaunchRequest | null>(null);
+    const [pendingLaunch, setPendingLaunch] = useState<PlaytestLaunchRequest | null>(null);
     const [requestLookup, setRequestLookup] = useState<ControlApiPlaytestingRunRequestLookupOperationOutput | null>(null);
     const launchRequestId = useRef<string | null>(null);
 
@@ -1136,7 +537,7 @@ export function usePlaytestingLaunchRecovery({
         return () => globalThis.removeEventListener("storage", onStorage);
     }, [workspaceId, storageKey, router]);
 
-    const submitLaunch = (launchRequest: RecoverablePlaytestLaunchRequest) =>
+    const submitLaunch = (launchRequest: PlaytestLaunchRequest) =>
         submitPlaytestLaunch({
             capabilities,
             storageKey,
@@ -1214,73 +615,4 @@ export function usePlaytestingLaunchRecovery({
         statusMessage: RunStatusMessage({ notice, failure }),
         startLaunch
     };
-}
-
-function blockedRunPanel(unavailable: ReturnType<typeof playtestingRunSetupBlocker>): React.JSX.Element | null {
-    if (!unavailable) return null;
-    return React.createElement(
-        "div",
-        {
-            className: "mt-4 flex flex-col gap-2 rounded-md border border-warning/40 bg-surface-raised p-4",
-            "data-testid": "playtesting-run-blocked"
-        },
-        React.createElement(StatusBadge, {
-            status: unavailable.label === "Approval required" || unavailable.label === "Operator required" ? NOT_OBSERVED_STATUS : "unavailable",
-            label: unavailable.label
-        }),
-        React.createElement("p", { className: MUTED_BODY_CLASS }, unavailable.message),
-        unavailable.code ? React.createElement("code", { className: MUTED_META_CLASS }, unavailable.code) : null
-    );
-}
-
-export function PlaytestingRunControls({
-    setup,
-    workspaceId: requestedWorkspaceId,
-    onRunStarted
-}: {
-    readonly setup: PlaytestingRunSetup;
-    readonly workspaceId: string | null;
-    readonly onRunStarted: (started: ControlApiPlaytestingRunStartedOperationOutput) => void;
-}): React.JSX.Element {
-    const capabilities = setup.kind === "available" ? setup.capabilities : null;
-    const launchRecovery = usePlaytestingLaunchRecovery({
-        setup,
-        workspaceId: requestedWorkspaceId,
-        onRunStarted
-    });
-    const unavailable = playtestingRunSetupBlocker(setup);
-    const isAdapterRunReady = capabilities?.modeReadiness["adapter-accelerated"].status === "ready" && capabilities.runnableAssignments.length > 0;
-
-    const startRun = (request: RunSubmission): void => {
-        if (!capabilities) return;
-        const launchPayload: AdapterPlaytestLaunchRequestDraft = {
-            schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-            mode: "adapter-accelerated",
-            workspaceId: request.workspaceId,
-            capabilityRevision: capabilities.capabilityRevision,
-            operation: {
-                kind: "batch",
-                assignments: request.assignments
-            }
-        };
-        void launchRecovery.startLaunch(launchPayload);
-    };
-
-    return React.createElement(
-        "section",
-        {
-            className: "grid gap-3",
-            "data-run-setup": setup.kind
-        },
-        blockedRunPanel(unavailable),
-        capabilities && isAdapterRunReady && launchRecovery.recoveryReady && !launchRecovery.pendingLaunch
-            ? React.createElement(RunRequestForm, {
-                  capabilities,
-                  pending: launchRecovery.pending,
-                  onSubmit: startRun
-              })
-            : null,
-        launchRecovery.recoveryPanel,
-        launchRecovery.statusMessage
-    );
 }

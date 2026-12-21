@@ -4,12 +4,8 @@ import type {
     PlaytestEpisode,
     PlaytestingReadWindowOutput,
     PlaytestJsonValue,
-    PlaytestPlayerEvidenceReference,
-    PlaytestReviewClaim,
-    PlaytestReviewSectionStatus,
-    PlaytestSessionReview
+    PlaytestPlayerEvidenceReference
 } from "@simulatorlife/autodev-core";
-import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { Icon } from "../../components/icons/Icon.ts";
@@ -20,7 +16,6 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { EmptyState } from "../../components/status/EmptyState.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
-import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import {
     ACTION_LINK_CLASS,
     MONO_ID_CLASS,
@@ -45,8 +40,6 @@ import {
     missingReasonLabel,
     playerDebriefStatusLabel,
     policyLabel,
-    reviewSectionStatusLabel,
-    reviewSectionStatusTone,
     RUNTIME_FAILURE_TERMINATION_REASON,
     runtimeFailureExplanation as runtimeFailureSentence
 } from "./playtesting-labels.ts";
@@ -329,54 +322,6 @@ function stepFor(entry: PlaytestJsonValue): number | null {
         return (event as Readonly<Record<string, unknown>>).step as number;
     }
     return null;
-}
-
-function metricTable(episode: ControlApiPlaytestingEpisodeDetailResponse["record"]): React.JSX.Element {
-    type Metric = (typeof episode.metrics)[number];
-    const columns: ColumnDef<DataTableFeatures, Metric, unknown>[] = [
-        {
-            id: "metric",
-            header: "Metric",
-            cell: ({ row: { original: metric } }) => (metric.phaseId === null ? metric.metricId : `${metric.metricId} · ${metric.phaseId}`),
-            meta: { rowHeader: true, weight: 220, align: "tokens" }
-        },
-        {
-            id: "estimate",
-            header: "Estimate",
-            cell: ({ row: { original: metric } }) =>
-                React.createElement(
-                    "span",
-                    { className: "font-mono" },
-                    metric.estimate === null
-                        ? React.createElement(StatusBadge, {
-                              status: NOT_OBSERVED_STATUS,
-                              label: NOT_OBSERVED_LABEL
-                          })
-                        : `${metric.estimate} ${metric.unit}`
-                ),
-            meta: { weight: 160, align: "tokens" }
-        },
-        {
-            id: "numerator-denominator",
-            header: "Numerator / denominator",
-            cell: ({ row: { original: metric } }) =>
-                React.createElement("span", { className: "font-mono" }, `${metric.numerator} / ${metric.denominator}`),
-            meta: { weight: 220, align: "tokens" }
-        },
-        {
-            id: "coverage",
-            header: "Coverage",
-            cell: ({ row: { original: metric } }) => `${metric.coverage} · ${metric.independentUnits} independent units`,
-            meta: { weight: 220, align: "prose" }
-        }
-    ];
-    return React.createElement<DataTableProperties<Metric>>(DataTable, {
-        data: episode.metrics,
-        columns,
-        keyExtractor: (metric) => `${metric.metricId}:${metric.metricVersion}:${metric.phaseId ?? "episode"}`,
-        emptyMessage: "No deterministic metric results were recorded for this episode.",
-        label: "Deterministic episode metrics"
-    });
 }
 
 interface DecodedTraceWindow {
@@ -674,231 +619,6 @@ function episodeSteps(
         ...rows
     );
     return React.createElement(React.Fragment, null, navigation, stepList);
-}
-
-function reviewPanel(detail: ControlApiPlaytestingEpisodeDetailResponse, scope: PlaytestingScope): React.JSX.Element {
-    const review = detail.latestReview;
-    if (review === null) {
-        return React.createElement(EmptyState, {
-            message:
-                detail.latestDiscoveryReview === null
-                    ? "No analyst review is recorded. This is not a negative review or a score of zero."
-                    : "An unscored visual discovery review is shown separately. No confirmatory/scored review is recorded."
-        });
-    }
-    const completenessSection = (
-        title: string,
-        status: PlaytestReviewSectionStatus,
-        explanation: string,
-        children: readonly React.ReactNode[] = []
-    ): React.JSX.Element =>
-        React.createElement(
-            "li",
-            {
-                className: "space-y-1",
-                "data-review-completeness-section": title.toLowerCase().replaceAll(" ", "-")
-            },
-            React.createElement("h4", { className: "font-medium" }, title),
-            React.createElement(StatusBadge, {
-                status: reviewSectionStatusTone(status),
-                label: reviewSectionStatusLabel(status)
-            }),
-            explanation.length > 0 ? React.createElement("p", { className: MUTED_BODY_CLASS }, explanation) : null,
-            ...children
-        );
-    const completeness = review.reportCompleteness;
-    const crossSessionContext = completeness.crossSessionContext;
-    const crossSessionExplanation =
-        crossSessionContext.status === "available"
-            ? `Cites ${crossSessionContext.evidenceRefs.length} packet-supplied sibling episode${crossSessionContext.evidenceRefs.length === 1 ? "" : "s"}.`
-            : crossSessionContext.reason;
-    const crossSessionEvidence =
-        crossSessionContext.status === "available"
-            ? crossSessionContext.evidenceRefs.map((reference, index) =>
-                  React.createElement(
-                      "li",
-                      { key: `${reference.id}:${index}` },
-                      React.createElement(
-                          NavigationLink,
-                          {
-                              href: playtestingEpisodeHref(scope, reference.id, null),
-                              className: EVIDENCE_LINK_CLASS,
-                              dataAttributes: {
-                                  "data-cross-session-episode": reference.id
-                              }
-                          },
-                          `episode ${reference.id}`
-                      )
-                  )
-              )
-            : [];
-    const alternativeSection = completenessSection(
-        "Alternative explanations",
-        completeness.alternatives.status,
-        completeness.alternatives.status === "provided" ? "Competing explanations are listed below." : completeness.alternatives.reason,
-        review.alternativeExplanations.map((alternative, index) =>
-            React.createElement("p", { key: `alternative:${index}`, className: "text-sm" }, alternative)
-        )
-    );
-    const experimentSection = completenessSection(
-        "Experiments",
-        completeness.experiments.status,
-        completeness.experiments.status === "proposed" ? "Proposed tests and their falsifiers are listed below." : completeness.experiments.reason,
-        review.experiments.map((experiment, index) =>
-            React.createElement(
-                "div",
-                {
-                    key: `experiment:${index}`,
-                    className: "rounded border border-border p-2 text-sm"
-                },
-                React.createElement("p", {}, experiment.hypothesis),
-                React.createElement("p", { className: MUTED_META_CLASS }, `Falsifier: ${experiment.falsifier}`),
-                React.createElement("p", { className: MUTED_META_CLASS }, `Controls: ${experiment.controls.join(", ")}`),
-                React.createElement("p", { className: MUTED_META_CLASS }, `Metric: ${experiment.metricId} · Budget: ${experiment.budget}`)
-            )
-        )
-    );
-    const followUpDetail = completeness.followUp.status === "proposed" ? completeness.followUp.text : completeness.followUp.reason;
-    const completenessPanel = React.createElement(
-        "section",
-        { className: "space-y-2", "aria-label": "Review completeness" },
-        React.createElement("h3", { className: "font-semibold" }, "Review completeness and follow-up"),
-        React.createElement(
-            "ul",
-            { className: "grid gap-3 sm:grid-cols-2" },
-            completenessSection("Cross-session context", crossSessionContext.status, crossSessionExplanation, crossSessionEvidence),
-            alternativeSection,
-            experimentSection,
-            completenessSection("Follow-up", completeness.followUp.status, followUpDetail)
-        )
-    );
-    const renderClaims = (
-        kind: "observation" | "interpretation",
-        claims: readonly PlaytestReviewClaim[],
-        className: string
-    ): React.JSX.Element | null =>
-        claims.length === 0
-            ? null
-            : React.createElement(
-                  "ul",
-                  { className, "data-review-claim-kind": kind },
-                  ...claims.map((claim, index) =>
-                      React.createElement(
-                          "li",
-                          { key: `${kind}:${index}`, className: "space-y-1" },
-                          React.createElement("p", {}, claim.text),
-                          claim.evidenceRefs.length > 0
-                              ? React.createElement(
-                                    "ul",
-                                    { className: "flex flex-wrap gap-2 pl-3" },
-                                    ...claim.evidenceRefs.map((reference, referenceIndex) =>
-                                        React.createElement(
-                                            "li",
-                                            { key: `${reference.id}:${referenceIndex}` },
-                                            React.createElement(
-                                                NavigationLink,
-                                                {
-                                                    href: playtestingEpisodeHref(
-                                                        scope,
-                                                        reference.kind === "episode" ? reference.id : detail.record.episodeId,
-                                                        reference.step ?? null
-                                                    ),
-                                                    className: EVIDENCE_LINK_CLASS,
-                                                    dataAttributes: {
-                                                        "data-review-claim-evidence": reference.id
-                                                    }
-                                                },
-                                                `${reference.kind} ${reference.id}`
-                                            )
-                                        )
-                                    )
-                                )
-                              : React.createElement(StatusBadge, {
-                                    status: NOT_OBSERVED_STATUS,
-                                    label: "No citations recorded"
-                                })
-                      )
-                  )
-              );
-    return React.createElement(
-        "div",
-        { className: "flex flex-col gap-4", "data-review-status": review.status },
-        React.createElement("p", { className: "text-sm leading-6" }, review.chronologicalSummary),
-        React.createElement(
-            "p",
-            { className: MUTED_META_CLASS },
-            "Review ",
-            // The review id and the rubric hash are the two runs on the line that
-            // cannot break on their own, and they are what the line says: which
-            // review, against which rubric. They break between characters rather
-            // than being shortened, because a shortened digest is a different claim.
-            React.createElement("span", { className: "break-all" }, review.reviewId),
-            " · rubric ",
-            React.createElement("span", { className: "break-all" }, review.rubricHash),
-            ` · ${review.measurementVersion}`
-        ),
-        completenessPanel,
-        review.anchors.length === 0
-            ? React.createElement(EmptyState, {
-                  variant: "inline",
-                  message: "No dimension anchors were recorded."
-              })
-            : React.createElement(
-                  "ul",
-                  { className: "grid gap-3 sm:grid-cols-2" },
-                  ...review.anchors.map((anchor) =>
-                      React.createElement(
-                          "li",
-                          {
-                              key: `${anchor.dimensionId}:${anchor.version}`,
-                              className: "rounded border border-border bg-surface-raised p-3"
-                          },
-                          React.createElement(
-                              "div",
-                              {
-                                  className: "flex flex-wrap items-center justify-between gap-2"
-                              },
-                              React.createElement("h3", { className: "font-medium" }, anchor.dimensionId),
-                              anchor.score === null
-                                  ? React.createElement(StatusBadge, {
-                                        status: NOT_OBSERVED_STATUS,
-                                        label: NOT_OBSERVED_LABEL
-                                    })
-                                  : React.createElement("span", { className: "font-mono" }, `${anchor.score} / 4`)
-                          ),
-                          React.createElement("p", { className: "mt-2 text-sm text-fg-muted" }, anchor.rationale),
-                          anchor.evidenceRefs.length > 0
-                              ? React.createElement(
-                                    "ul",
-                                    { className: "mt-2 flex flex-wrap gap-2" },
-                                    ...anchor.evidenceRefs.map((reference, index) =>
-                                        React.createElement(
-                                            "li",
-                                            { key: `${reference.id}:${index}` },
-                                            React.createElement(
-                                                NavigationLink,
-                                                {
-                                                    href: playtestingEpisodeHref(scope, detail.record.episodeId, reference.step ?? null),
-                                                    className: EVIDENCE_LINK_CLASS,
-                                                    dataAttributes: {
-                                                        "data-review-evidence": reference.id
-                                                    }
-                                                },
-                                                `${reference.kind} ${reference.id}`
-                                            )
-                                        )
-                                    )
-                                )
-                              : React.createElement(StatusBadge, {
-                                    status: NOT_OBSERVED_STATUS,
-                                    label: "No citations"
-                                })
-                      )
-                  )
-              ),
-        renderClaims("observation", review.observations, "list-disc space-y-2 pl-5 text-sm"),
-        renderClaims("interpretation", review.interpretations, "list-disc space-y-2 pl-5 text-sm text-fg-muted")
-    );
 }
 
 /**
@@ -1323,13 +1043,6 @@ function spectatorOfferSummary(facts: TraceStepFacts | null): React.JSX.Element 
     );
 }
 
-/**
-The telemetry strip: the run's own facts about itself.
-
-A purse is a fact about a particular game. A game that records no
-bankroll gets no purse tile: a default of "100 Gold" would be a number
-the run never observed, sitting in a panel that says it is the game's.
-*/
 function spectatorTelemetryCard(title: string, content: React.ReactNode): React.JSX.Element {
     const label = React.createElement("p", { className: SECTION_LABEL_CLASS }, title);
     return React.createElement("div", { className: SURFACE_PANEL_CLASS }, label, content);
@@ -1337,7 +1050,6 @@ function spectatorTelemetryCard(title: string, content: React.ReactNode): React.
 
 function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: string | null, phaseText: string | null): React.JSX.Element {
     const policyText = policyLabel(episode.identity.policyId);
-    const bankroll = episode.outcomeMetrics?.bankroll_gold ?? null;
     const ticks = episode.logicalTicks ?? episode.stepCount;
     const actionContent = React.createElement(
         "p",
@@ -1363,15 +1075,6 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
         },
         phaseText ?? NOT_RECORDED_LABEL
     );
-    const bankrollContent =
-        bankroll === null
-            ? null
-            : React.createElement(
-                  "p",
-                  { className: "mt-1 flex items-center gap-1.5 font-mono text-xs font-semibold text-fg" },
-                  React.createElement(Icon, { name: "coins", size: 14 }),
-                  String(bankroll) + " Gold"
-              );
     const executionContent = React.createElement(
         "p",
         { className: "mt-1 text-xs font-medium text-fg" },
@@ -1384,7 +1087,6 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
         spectatorTelemetryCard("Executed Action", actionContent),
         spectatorTelemetryCard("Decision Policy", policyContent),
         spectatorTelemetryCard("Game Phase", phaseContent),
-        bankrollContent === null ? null : spectatorTelemetryCard("Purse / Bankroll", bankrollContent),
         spectatorTelemetryCard("Execution Duration", executionContent)
     );
 }
@@ -1406,20 +1108,19 @@ function spectatorStageHeader({
 }: SpectatorStageHeaderProperties): React.JSX.Element {
     const identityIcon = React.createElement(Icon, { name: "flag", size: 24, className: "text-accent" });
     const title = React.createElement("h3", { className: "text-base font-semibold text-fg" }, "Game Spectator Cockpit");
-    const episodeSummary = React.createElement("p", { className: MUTED_BODY_CLASS }, episode.identity.scenarioId ?? "Visual Exploration");
+    const episodeSummary = React.createElement("p", { className: MUTED_BODY_CLASS }, "Visual exploration");
     const identityText = React.createElement("div", null, title, episodeSummary);
     const identity = React.createElement("div", { className: "flex items-center gap-3" }, identityIcon, identityText);
 
     const modeIcon = React.createElement(Icon, {
-        name: episode.executionProvenance.mode === "adapter-accelerated" ? "bolt" : "globe",
+        name: "globe",
         size: 14
     });
-    const modeLabel = episode.executionProvenance.mode === "adapter-accelerated" ? "Fast Engine Simulation" : "Autonomous Visual AI Player";
     const modeBadge = React.createElement(
         "span",
         { className: "inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent" },
         modeIcon,
-        modeLabel
+        "Autonomous Visual AI Player"
     );
     const liveWatch = React.createElement(PlaytestingSessionLiveWatch, { isLive: isNonTerminal });
     const liveControl = isFollowingLive
@@ -1731,25 +1432,19 @@ function reviewEvidenceLinks(
     references: readonly ReviewEvidenceReference[],
     scope: PlaytestingScope,
     episodeId: string,
-    evidenceKind: "analyst" | "discovery" | null
+    isClaimEvidence: boolean
 ): React.JSX.Element | null {
     if (references.length === 0) return null;
     const links = references.map((reference, index) => {
         const step = typeof reference.step === "number" ? reference.step : null;
         const href = playtestingEpisodeHref(scope, episodeId, step);
         const label = reference.kind + (step === null ? " · " + reference.id : " · step " + String(step));
-        const dataAttributes =
-            evidenceKind === null
-                ? undefined
-                : evidenceKind === "analyst"
-                  ? {
-                        "data-analyst-evidence": reference.kind,
-                        "data-analyst-evidence-id": reference.id
-                    }
-                  : {
-                        "data-discovery-evidence": reference.kind,
-                        "data-discovery-evidence-id": reference.id
-                    };
+        const dataAttributes = isClaimEvidence
+            ? {
+                  "data-discovery-evidence": reference.kind,
+                  "data-discovery-evidence-id": reference.id
+              }
+            : undefined;
         return React.createElement(
             NavigationLink,
             {
@@ -1764,28 +1459,6 @@ function reviewEvidenceLinks(
     return React.createElement("div", { className: "flex flex-wrap gap-x-3 gap-y-1" }, ...links);
 }
 
-function persistedHypothesisCard(
-    kind: string,
-    claim: PlaytestReviewClaim,
-    index: number,
-    scope: PlaytestingScope,
-    episodeId: string
-): React.JSX.Element {
-    const kindLabel = React.createElement("p", { className: META_LABEL_CLASS }, kind);
-    const claimText = React.createElement("p", { className: "text-sm text-fg" }, claim.text);
-    const evidence = reviewEvidenceLinks(claim.evidenceRefs, scope, episodeId, "analyst");
-    return React.createElement(
-        "article",
-        {
-            key: kind + ":" + String(index),
-            className: "rounded-lg border border-border bg-surface p-3 space-y-2"
-        },
-        kindLabel,
-        claimText,
-        evidence
-    );
-}
-
 function discoveryClaimCard(
     section: string,
     claim: PlaytestDiscoverySessionReview["observations"][number],
@@ -1795,7 +1468,7 @@ function discoveryClaimCard(
 ): React.JSX.Element {
     const label = React.createElement("p", { className: META_LABEL_CLASS }, section + " · " + claim.status);
     const claimText = React.createElement("p", { className: "text-sm text-fg" }, claim.text);
-    const evidence = reviewEvidenceLinks(claim.evidenceRefs, scope, episodeId, "discovery");
+    const evidence = reviewEvidenceLinks(claim.evidenceRefs, scope, episodeId, true);
     return React.createElement(
         "article",
         {
@@ -1808,14 +1481,6 @@ function discoveryClaimCard(
     );
 }
 
-function persistedExperimentRow(experiment: PlaytestSessionReview["experiments"][number], index: number): React.JSX.Element {
-    return React.createElement(
-        "li",
-        { key: "experiment:" + String(index), className: "text-xs text-fg-secondary" },
-        experiment.hypothesis + " · Falsifier: " + experiment.falsifier
-    );
-}
-
 function discoveryExperimentRow(
     experiment: PlaytestDiscoverySessionReview["experiments"][number],
     index: number,
@@ -1823,69 +1488,19 @@ function discoveryExperimentRow(
     episodeId: string
 ): React.JSX.Element {
     const summary = React.createElement("p", null, experiment.hypothesis + " · Falsifier: " + experiment.falsifier);
-    const evidence = reviewEvidenceLinks(experiment.evidenceRefs, scope, episodeId, null);
+    const evidence = reviewEvidenceLinks(experiment.evidenceRefs, scope, episodeId, false);
     return React.createElement("li", { key: "experiment:" + String(index), className: "space-y-1" }, summary, evidence);
 }
 
-function aiGameplayCriticScorecard(
-    episode: PlaytestEpisode,
-    review: PlaytestSessionReview | null,
-    scope: PlaytestingScope
-): React.JSX.Element | null {
-    if (review === null && episode.executionProvenance.mode === "autonomous-visual") {
-        return null;
+function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, scope: PlaytestingScope): React.JSX.Element {
+    if (review === null) {
+        return React.createElement(
+            "section",
+            { className: LIST_PANEL_CLASS, "aria-labelledby": "episode-review-heading" },
+            heading("episode-review-heading", "Analyst review"),
+            React.createElement(EmptyState, { message: "No analyst review is recorded. This is not a negative review." })
+        );
     }
-    const claims = review
-        ? [
-              ...review.observations.map((claim) => ({ kind: "Observation", claim })),
-              ...review.interpretations.map((claim) => ({ kind: "Interpretation", claim }))
-          ]
-        : [];
-    const titleIcon = React.createElement(Icon, { name: "brain", size: 20 });
-    const title = React.createElement("h3", { className: "text-sm font-semibold text-fg" }, "Persisted Analyst Hypotheses");
-    const titleGroup = React.createElement("div", { className: "flex items-center gap-2.5" }, titleIcon, title);
-    const status = React.createElement(
-        "span",
-        { className: "rounded bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-muted" },
-        review ? "Status: " + review.status : "No persisted review"
-    );
-    const header = React.createElement(
-        "div",
-        { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3" },
-        titleGroup,
-        status
-    );
-    const cards = claims.map(({ kind, claim }, index) => persistedHypothesisCard(kind, claim, index, scope, episode.episodeId));
-    const claimList =
-        cards.length > 0
-            ? React.createElement("div", { className: "grid gap-3", "data-testid": "analyst-hypotheses-list" }, ...cards)
-            : React.createElement(
-                  "div",
-                  { className: "rounded-lg border border-border bg-surface/50 p-4 text-xs text-fg-muted" },
-                  "No persisted analyst hypotheses recorded for this session."
-              );
-    const experiments = review?.experiments ?? [];
-    const experimentRows = experiments.map(persistedExperimentRow);
-    const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Follow-up experiments");
-    const followUpList = React.createElement("ul", { className: "mt-2 space-y-2" }, ...experimentRows);
-    const followUps =
-        experiments.length === 0
-            ? null
-            : React.createElement("details", { className: "rounded-lg border border-border p-3" }, followUpSummary, followUpList);
-    return React.createElement(
-        "section",
-        {
-            className: "rounded-xl border border-border bg-surface-raised p-5 shadow-sm space-y-4",
-            "aria-label": "Persisted Analyst Hypotheses"
-        },
-        header,
-        claimList,
-        followUps
-    );
-}
-
-function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, scope: PlaytestingScope): React.JSX.Element | null {
-    if (review === null) return null;
     const claims = [
         ...review.observations.map((claim) => ({ section: "Observation", claim })),
         ...review.interpretations.map((claim) => ({ section: "Interpretation", claim })),
@@ -2093,11 +1708,9 @@ function playerDebriefPanel(
     visualAssignment: ControlApiPlaytestingEpisodeDetailResponse["visualAssignment"],
     workspaceId: string,
     scope: PlaytestingScope
-): React.JSX.Element | null {
+): React.JSX.Element {
     const report = episode.playerDebrief;
-    const isVisual = episode.executionProvenance.mode === "autonomous-visual";
-    if (!isVisual && report.status !== "not-applicable" && report.status !== "absent") return null;
-    const contextFacts = isVisual ? visualSessionContextFacts(episode, visualAssignment) : [];
+    const contextFacts = visualSessionContextFacts(episode, visualAssignment);
     const authorFact =
         report.status === "complete" || report.status === "partial" ? visualDebriefFact("Report author", report.source.authorRole) : null;
     const title = heading("player-debrief-heading", "Player debrief");
@@ -2121,7 +1734,7 @@ function playerDebriefPanel(
         {
             className: LIST_PANEL_CLASS,
             "aria-labelledby": "player-debrief-heading",
-            "data-testid": isVisual ? "visual-player-debrief" : "player-debrief"
+            "data-testid": "visual-player-debrief"
         },
         title,
         description,
@@ -2157,9 +1770,7 @@ function playtestingSessionNavigation(episode: PlaytestEpisode, scope: Playtesti
 
 function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope, decoded: DecodedTraceWindow | null): React.JSX.Element {
     const title = React.createElement("h2", { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId }, episode.episodeId);
-    const executionSummary =
-        `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}` +
-        (episode.executionProvenance.mode === "adapter-accelerated" ? ` · engine ${episode.identity.gameBuild ?? "Build unknown"}` : "");
+    const executionSummary = `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}`;
     const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, executionSummary);
     const outcomeBadge = gameOutcomeBadge(episode.outcome);
     const executionBadge = executionStatusBadge(episode.status, episode.termination.reason);
@@ -2225,12 +1836,6 @@ function playtestingSessionMeasurements(episode: PlaytestEpisode): React.JSX.Ele
         compactStat("Policy inference", inferenceDuration),
         compactStat("Native duration", nativeDuration)
     );
-}
-
-function episodeMetricsPanel(episode: PlaytestEpisode): React.JSX.Element {
-    const title = heading("episode-metrics-heading", "Deterministic metrics");
-    const table = metricTable(episode);
-    return React.createElement("section", null, title, table);
 }
 
 function recordedTraceWindowPanel(
@@ -2352,18 +1957,12 @@ function recordedFramesPanel(episode: PlaytestEpisode, workspaceId: string): Rea
     const title = heading("episode-media-heading", "Recorded frames");
     const empty = React.createElement(EmptyState, {
         variant: "inline",
-        message: "No frame was recorded. This headless trace is structured data, not video."
+        message: "No frame was recorded. The recorded trace is structured data, not video."
     });
     const cards = episode.frames.map((frame, index) => recordedFrameCard(episode, workspaceId, frame, index));
     const list = React.createElement("ul", { className: "grid gap-4 sm:grid-cols-2", "aria-label": "Recorded game frames" }, ...cards);
     const content = episode.frames.length === 0 ? empty : list;
     return React.createElement("section", { className: LIST_PANEL_CLASS, "aria-labelledby": "episode-media-heading" }, title, content);
-}
-
-function analystReviewPanel(detail: ControlApiPlaytestingEpisodeDetailResponse, scope: PlaytestingScope): React.JSX.Element {
-    const title = heading("episode-review-heading", "Analyst review");
-    const review = reviewPanel(detail, scope);
-    return React.createElement("section", { className: LIST_PANEL_CLASS }, title, review);
 }
 
 export function PlaytestingSessionView({ detail, scope, window, windowUnavailable }: PlaytestingSessionViewProperties): React.JSX.Element {
@@ -2384,11 +1983,8 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const measurements = playtestingSessionMeasurements(episode);
     const debrief = playerDebriefPanel(episode, detail.visualAssignment, detail.workspaceId, traceScope);
     const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);
-    const scorecard = aiGameplayCriticScorecard(episode, detail.latestReview, scope);
     const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
-    const metrics = episodeMetricsPanel(episode);
     const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);
-    const review = analystReviewPanel(detail, scope);
     const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);
     const frames = recordedFramesPanel(episode, detail.workspaceId);
     return React.createElement(
@@ -2399,11 +1995,8 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
         measurements,
         debrief,
         spectator,
-        scorecard,
         discoveryReview,
-        metrics,
         trace,
-        review,
         highlights,
         frames
     );

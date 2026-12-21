@@ -265,3 +265,71 @@ test("visual target form refuses cross-origin mutation before calling Runtime", 
         fetchMock4.mock.restore();
     }
 });
+
+/**
+Answer a target mutation with one Runtime refusal and every target read with
+the current approvals, counting how often the route re-read them.
+*/
+async function submitRefusedTarget(status: number, code: string, submit: () => Promise<Response>) {
+    const prior = { token: process.env.AUTODEV_CONTROL_API_TOKEN, baseUrl: process.env.AUTODEV_CONTROL_API_BASE_URL };
+    process.env.AUTODEV_CONTROL_API_TOKEN = "visual-target-refusal-test-token";
+    process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4191";
+    let reads = 0;
+    const fetchMock = mock.method(globalThis, "fetch", (async (input, init) => {
+        const upstream = input instanceof Request ? input : new Request(input, init);
+        if (upstream.method === "GET") {
+            reads += 1;
+            return operationResponse(targetResponse(), "list-workspace-visual-playtest-targets");
+        }
+        return Response.json({ ok: false, error: { code, message: "Refused." } }, { status });
+    }) as typeof fetch);
+    try {
+        const response = await submit();
+        return { status: response.status, body: (await response.json()) as Record<string, unknown>, reads };
+    } finally {
+        fetchMock.mock.restore();
+        if (prior.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = prior.token;
+        if (prior.baseUrl === undefined) delete process.env.AUTODEV_CONTROL_API_BASE_URL;
+        else process.env.AUTODEV_CONTROL_API_BASE_URL = prior.baseUrl;
+    }
+}
+
+for (const refused of [
+    { name: "a stale revision", status: 409, code: "autodev_workspace_visual_target_revision_conflict", refusal: "conflicted" },
+    { name: "a non-operator credential", status: 403, code: "autodev_workspace_visual_target_forbidden", refusal: "forbidden" },
+    { name: "a disabled workspace", status: 403, code: "autodev_workspace_visual_target_disabled", refusal: "forbidden" }
+] as const) {
+    test(`${refused.name} is refused as ${refused.refusal} beside the freshly read targets`, async () => {
+        const approve = await submitRefusedTarget(refused.status, refused.code, () =>
+            POST(formRequest(), { params: Promise.resolve({ owner: "SimulatorLife", repository: "FixtureGame" }) })
+        );
+        const revoke = await submitRefusedTarget(refused.status, refused.code, () =>
+            REVOKE_POST(revocationRequest(revocationForm()), {
+                params: Promise.resolve({ owner: "SimulatorLife", repository: "FixtureGame", targetId: "racinggame-local" })
+            })
+        );
+        for (const result of [approve, revoke]) {
+            assert.equal(result.status, refused.status);
+            assert.deepEqual(result.body, { kind: "refused", refusal: refused.refusal, currentTargets: targetResponse() });
+            assert.equal(result.reads, 1);
+        }
+    });
+}
+
+test("a visual target revocation without a reason is refused before the request", async () => {
+    let isCalled = false;
+    const fetchMock = mock.method(globalThis, "fetch", (async () => {
+        isCalled = true;
+        return operationResponse(targetResponse(), "revoke-workspace-visual-playtest-target");
+    }) as typeof fetch);
+    try {
+        const response = await REVOKE_POST(revocationRequest(revocationForm({ reason: " " })), {
+            params: Promise.resolve({ owner: "SimulatorLife", repository: "FixtureGame", targetId: "racinggame-local" })
+        });
+        assert.equal(response.status, 400);
+        assert.equal(isCalled, false);
+    } finally {
+        fetchMock.mock.restore();
+    }
+});

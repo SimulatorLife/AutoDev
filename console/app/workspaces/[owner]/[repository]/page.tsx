@@ -10,12 +10,7 @@ import { WorkspaceDetailView } from "../../../../src/features/workspaces/Workspa
 import { isControlFailure, readControlRefusal } from "../../../../src/lib/control-failure.ts";
 import { isWorkspaceId } from "../../../../src/lib/routes.ts";
 import { editorBaseRevisionFromQuery } from "../../../../src/lib/server/canonical-source.ts";
-import {
-    controlApiFailureCode,
-    fetchWorkspacePlaytestApproval,
-    fetchWorkspaces,
-    fetchWorkspaceVisualPlaytestTargets
-} from "../../../../src/lib/server/control-api.ts";
+import { controlApiFailureCode, fetchWorkspaces, fetchWorkspaceVisualPlaytestTargets } from "../../../../src/lib/server/control-api.ts";
 import { readRuntimeLiveProjection } from "../../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
 
@@ -56,9 +51,8 @@ export default async function WorkspaceDetailPage({
     // aggregation that answers a question about one cell rather than about the
     // page, and it is the most expensive read the Console makes; the browser
     // reads it and the cell fills in when it answers.
-    const [workspacesResult, approvalResult, visualTargetsResult, liveProjectionResult] = await Promise.all([
+    const [workspacesResult, visualTargetsResult, liveProjectionResult] = await Promise.all([
         fetchWorkspaces(config),
-        fetchWorkspacePlaytestApproval(id, config),
         fetchWorkspaceVisualPlaytestTargets(id, config),
         readRuntimeLiveProjection(config)
     ]);
@@ -95,14 +89,6 @@ export default async function WorkspaceDetailPage({
     const saveOutcome = workspaceSaveOutcomeFromQuery(query.save);
     const detailView = React.createElement(WorkspaceDetailView, {
         workspace,
-        approval: approvalResult.kind === "ok" ? approvalResult.data.approval : null,
-        approvalUnavailable:
-            approvalResult.kind === "ok"
-                ? undefined
-                : {
-                      code: controlApiFailureCode(approvalResult),
-                      message: approvalResult.message
-                  },
         visualTargets: visualTargetsResult.kind === "ok" ? visualTargetsResult.data.targets : null,
         visualTargetsUnavailable:
             visualTargetsResult.kind === "ok"

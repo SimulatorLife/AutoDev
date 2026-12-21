@@ -19,15 +19,13 @@ Every operator-facing string is derived here, from the code, once.
 
 import {
     type ControlApiPlaytestingReview,
-    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     type PlaytestEpisode,
     type PlaytestExecutionProvenance,
     type PlaytestGameOutcomeKind,
-    type PlaytestMissingReason,
-    type PlaytestReviewSectionStatus
+    type PlaytestMissingReason
 } from "@simulatorlife/autodev-core";
 
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 
 /**
 The badge tones the Console's status component understands.
@@ -326,55 +324,6 @@ export function gameOutcomeBadgeLabel(value: PlaytestGameOutcomeKind): string {
 }
 
 /**
-The operator-facing word for every status a review section can carry.
-
-A `Record` over the contract's own union, so the table is exhaustive: a
-status added to the contract without a word of its own is a typecheck
-failure here rather than a code on a page. A switch with a `default` branch
-would not have caught it -- the new status would have fallen through to the
-fallback and the page would have said "Not observed" about a section that
-was there.
-*/
-const REVIEW_SECTION_STATUS_LABEL: Record<PlaytestReviewSectionStatus, string> = {
-    available: "Available",
-    unavailable: "Unavailable",
-    provided: "Provided",
-    "none-identified": "None identified",
-    proposed: "Proposed",
-    "none-recommended": "None recommended",
-    none: "None",
-    [PLAYTEST_REVIEW_SECTION_NOT_RECORDED]: "Not recorded"
-};
-
-export function reviewSectionStatusLabel(status: PlaytestReviewSectionStatus): string {
-    return REVIEW_SECTION_STATUS_LABEL[status] ?? UNRECOGNISED_LABEL;
-}
-
-/**
-The tone every status a review section can carry is shown with.
-
-A section that could not be assembled is a known gap in what was observed,
-so it is the warning tone; a section the review did not record at all is
-missing evidence, so it is never painted as anything else. The sections that
-carry content -- and the sections that legitimately found none -- take the
-accent tone, which claims neither a success nor a failure.
-*/
-const REVIEW_SECTION_STATUS_TONE: Record<PlaytestReviewSectionStatus, StatusBadgeVariant> = {
-    available: "configured",
-    unavailable: "unavailable",
-    provided: "configured",
-    "none-identified": "configured",
-    proposed: "configured",
-    "none-recommended": "configured",
-    none: "configured",
-    [PLAYTEST_REVIEW_SECTION_NOT_RECORDED]: NOT_OBSERVED_STATUS
-};
-
-export function reviewSectionStatusTone(status: PlaytestReviewSectionStatus): StatusBadgeVariant {
-    return REVIEW_SECTION_STATUS_TONE[status] ?? NOT_OBSERVED_STATUS;
-}
-
-/**
 The operator-facing label for a player debrief's status.
 
 The debrief panel printed the status as the contract stores it, so a
@@ -414,38 +363,8 @@ export function missingReasonLabel(reason: PlaytestMissingReason): string {
         case "missing-ENJ": {
             return "No event journal recorded";
         }
-        case "missing-before-action-probe": {
-            return "No probe before the action";
-        }
-        case "missing-feedback": {
-            return "No feedback recorded";
-        }
-        case "missing-action-or-revision-events": {
-            return "No action or revision events";
-        }
-        case "stochastic-outcome-without-probability-target": {
-            return "Stochastic outcome without a probability target";
-        }
-        case "fork-unsupported": {
-            return "Fork not supported";
-        }
-        case "partial-alternatives": {
-            return "Only some alternatives were run";
-        }
-        case "reward-or-continuation-contract-mismatch": {
-            return "Reward or continuation contract mismatch";
-        }
-        case "unsupported-evaluator": {
-            return "Evaluator not supported";
-        }
         case "unsupported-modality": {
             return "Modality not supported";
-        }
-        case "wrong-instrument": {
-            return "Wrong instrument";
-        }
-        case "outside-window": {
-            return "Outside the measurement window";
         }
         case "unobserved": {
             return "Not observed";
@@ -490,49 +409,18 @@ The backend is the thing that chose the actions, so it is named the way
 an operator would name it rather than by its internal id.
 */
 export function policyLabel(policyId: string): string {
-    switch (policyId) {
-        case "smart-direct": {
-            return "Smart-directed";
-        }
-        case "onejev-local": {
-            return "OneJev (local)";
-        }
-        case "random": {
-            return "Random legal action";
-        }
-        case "first-legal": {
-            return "First legal action";
-        }
-        case "scored": {
-            return "Scored policy";
-        }
-        default: {
-            return policyId;
-        }
-    }
+    return policyId === "smart-direct" ? "Smart-directed" : policyId;
 }
+
+const EXECUTION_MODE_LABELS: Readonly<Record<PlaytestExecutionProvenance["mode"], string>> = {
+    "autonomous-visual": "Autonomous visual"
+};
 
 /**
 The operator-facing label for an execution mode.
 */
 export function executionModeLabel(mode: PlaytestExecutionProvenance["mode"]): string {
-    switch (mode) {
-        case "autonomous-visual": {
-            return "Autonomous visual";
-        }
-        case "adapter-accelerated": {
-            return "Adapter-accelerated";
-        }
-        case "scripted-regression": {
-            return "Scripted regression";
-        }
-        case "legacy-unknown": {
-            return "Legacy mode unknown";
-        }
-        default: {
-            return "Mode not observed";
-        }
-    }
+    return EXECUTION_MODE_LABELS[mode];
 }
 
 /**
@@ -567,42 +455,6 @@ export function batchStateLabel(status: string): string {
             return status;
         }
     }
-}
-
-/**
-A cohort's label.
-
-A session with no cohort says so. Rendering "null" or leaving the field
-out would let a reader infer a persona was assigned and validated,
-which is exactly the claim an unassigned cohort cannot support.
-*/
-export function cohortLabel(cohort: string | null): string {
-    if (cohort === null || cohort.trim().length === 0) {
-        return "No cohort assigned";
-    }
-    return cohort;
-}
-
-/**
-What kind of analyst review the operator asked for.
-
-A findings review files the defects the frozen evidence supports; a
-hypothesis review states what the packet shows and files none. The two are
-different jobs, and a run that filed no findings reads differently when the
-operator knows which one was requested.
-
-A run recorded before the request was recorded at all says so. Naming a
-kind it cannot support would make an old run look like a deliberate
-hypothesis review.
-*/
-export function analystRequestKindLabel(requireFindings: boolean | undefined): string {
-    if (requireFindings === true) {
-        return "Asked to file findings";
-    }
-    if (requireFindings === false) {
-        return "Hypothesis review; no findings requested";
-    }
-    return "Not recorded";
 }
 
 /**

@@ -55,30 +55,18 @@ function formatElapsed(durationMs: number): string {
         : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope, wallTimeMs: number | null): React.JSX.Element {
+function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope): React.JSX.Element {
     const outcomes = assignmentOutcomes(run.record);
     const counts = assignmentCounts(run.record);
     const sessionScope = isTerminal(run.record) ? scope : { ...scope, liveBatchId: run.batchId };
     const createdAtMs = Date.parse(run.createdAt);
     const elapsedMs = Number.isFinite(createdAtMs) ? Math.max(0, Date.now() - createdAtMs) : null;
-    const budgetRemainingMs = elapsedMs === null || wallTimeMs === null ? null : Math.max(0, wallTimeMs - elapsedMs);
     const elapsedValue = React.createElement(
         "dd",
         { className: "mt-1 font-mono text-sm" },
         elapsedMs === null ? NOT_OBSERVED_VALUE : formatElapsed(elapsedMs)
     );
-    const budgetValue = React.createElement(
-        "dd",
-        { className: "mt-1 font-mono text-sm" },
-        budgetRemainingMs === null ? NOT_OBSERVED_VALUE : formatElapsed(budgetRemainingMs)
-    );
     const elapsedTerm = React.createElement("div", null, React.createElement("dt", { className: MUTED_META_CLASS }, "Elapsed"), elapsedValue);
-    const budgetTerm = React.createElement(
-        "div",
-        null,
-        React.createElement("dt", { className: MUTED_META_CLASS }, "Approved time budget remaining"),
-        budgetValue
-    );
     const countsDetails = counts
         ? React.createElement(
               "details",
@@ -146,7 +134,7 @@ function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope, wallTim
                 ? `${String(outcomes.length)} of ${String(run.assignmentCount)} assignments have a terminal result.`
                 : `Runtime accepted ${String(run.assignmentCount)} ${run.assignmentCount === 1 ? "assignment" : "assignments"}. Individual results are recorded when execution finishes.`
         ),
-        React.createElement("dl", { className: "grid gap-2 sm:grid-cols-2" }, elapsedTerm, budgetTerm),
+        React.createElement("dl", { className: "grid gap-2" }, elapsedTerm),
         countsDetails,
         outcomesDetails
     );
@@ -157,7 +145,6 @@ function runRow(
     scope: PlaytestingScope,
     freshness: PlaytestingActiveRunsFreshness,
     focusedBatchId: string | null,
-    wallTimeMs: number | null,
     onFocusBatch: (batchId: string | null) => void,
     onCancel: ((batchId: string) => void) | null,
     cancelUnavailableReason: string | null,
@@ -236,7 +223,7 @@ function runRow(
             ? React.createElement("p", { className: MUTED_META_CLASS, role: "status" }, `Cancellation unavailable: ${cancelUnavailableReason}`)
             : null,
         run.record.error ? React.createElement("p", { className: MUTED_BODY_CLASS }, `Runtime reported: ${run.record.error.message}`) : null,
-        isFocused ? React.createElement("div", { className: "mt-3" }, runProgress(run, scope, wallTimeMs)) : null
+        isFocused ? React.createElement("div", { className: "mt-3" }, runProgress(run, scope)) : null
     );
 }
 
@@ -251,7 +238,6 @@ interface PlaytestingActiveRunsPanelProperties {
   Focused batch, shared through the URL so refresh and Back survive.
   */
     readonly focusedBatchId: string | null;
-    readonly wallTimeMs?: number | null | undefined;
     readonly showEmptyState?: boolean | undefined;
     readonly onFocusBatch: (batchId: string | null) => void;
     readonly onCancel: ((batchId: string) => void) | null;
@@ -267,7 +253,6 @@ export function PlaytestingActiveRunsPanel({
     watching,
     onRefresh,
     focusedBatchId,
-    wallTimeMs = null,
     showEmptyState = true,
     onFocusBatch,
     onCancel,
@@ -287,7 +272,7 @@ export function PlaytestingActiveRunsPanel({
                     "ul",
                     { className: "flex flex-col gap-3" },
                     ...[...nonterminal, ...terminal].map((run) =>
-                        runRow(run, scope, freshness, focusedBatchId, wallTimeMs, onFocusBatch, onCancel, cancelUnavailableReason, busyBatchId)
+                        runRow(run, scope, freshness, focusedBatchId, onFocusBatch, onCancel, cancelUnavailableReason, busyBatchId)
                     )
                 );
     if (freshness !== "unavailable" && !showEmptyState && runs.length === 0) {

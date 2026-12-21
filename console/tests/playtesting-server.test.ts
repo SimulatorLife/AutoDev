@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_MAX_BATCH_ASSIGNMENTS
-} from "@simulatorlife/autodev-core";
+import { PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE, PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA } from "@simulatorlife/autodev-core";
 
+import { visualLaunchRequest } from "../../runtime/tests/support/playtesting-launch.ts";
+import { visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import {
     fetchPlaytestingEpisode,
     fetchPlaytestingEpisodesPage,
@@ -42,12 +37,8 @@ test("run client forwards typed input through the generated operation and leaves
         requestedMethod = upstream.method;
         const body = await upstream.json();
         bodies.push(body);
-        const launch = (
-            body as {
-                readonly launchRequest: { readonly capabilityRevision: string; readonly operation: { readonly assignments: readonly unknown[] } };
-            }
-        ).launchRequest;
-        if (launch.operation.assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS || launch.capabilityRevision === "stale") {
+        const { capabilityRevision } = (body as { readonly launchRequest: { readonly capabilityRevision: string } }).launchRequest;
+        if (capabilityRevision === "stale") {
             return Response.json(
                 { error: { code: "autodev_control_api_validation_error", message: "The launch request is invalid." } },
                 { status: 400 }
@@ -56,151 +47,41 @@ test("run client forwards typed input through the generated operation and leaves
         return response({
             ok: true,
             data: {
-                batchId: "batch-1000",
-                assignmentCount: PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
-                assignmentIds: Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => `a-${String(index + 1).padStart(4, "0")}`),
-                sessions: Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => {
-                    const assignmentId = `a-${String(index + 1).padStart(4, "0")}`;
-                    return { assignmentId, episodeId: `batch-1000.${assignmentId}` };
-                }),
+                batchId: "batch-1",
+                assignmentCount: 1,
+                assignmentIds: ["a-0001"],
+                sessions: [{ assignmentId: "a-0001", episodeId: "ep-1-a-0001" }],
                 createdAt: "2026-10-16T12:00:00.000Z",
                 status: "running"
             },
             meta: { command: "playtesting.run", duration: "0ms" }
         });
     };
-    const assignments = Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => ({
-        scenario: "tutorial",
-        policy: "random",
-        seed: "seed-" + String(index + 1),
-        maxSteps: 20
-    }));
-    const launch = (batch: typeof assignments, capabilityRevision = "f".repeat(64)) => ({
-        schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-        mode: "adapter-accelerated" as const,
-        workspaceId,
-        requestId: "console-server-request-1",
-        capabilityRevision,
-        operation: { kind: "batch" as const, assignments: batch }
-    });
-    const started = await startPlaytestingRun({ launchRequest: launch(assignments) } as Parameters<typeof startPlaytestingRun>[0], config, {
-        fetchImpl
-    });
+    const launchRequest = visualLaunchRequest({ workspaceId });
+    const started = await startPlaytestingRun({ launchRequest }, config, { fetchImpl });
     assert.equal(started.kind, "ok");
     assert.equal(new URL(requestedUrl).pathname, "/control/operations/playtesting/run");
     assert.equal(requestedMethod, "POST");
-    assert.deepEqual(bodies[0], { launchRequest: launch(assignments) });
-    if (started.kind === "ok") assert.equal(started.data.batchId, "batch-1000");
+    assert.deepEqual(bodies[0], { launchRequest });
+    if (started.kind === "ok") assert.equal(started.data.batchId, "batch-1");
 
-    const oversized = await startPlaytestingRun(
-        { launchRequest: launch([...assignments, { ...assignments[0]!, seed: "extra" }]) } as Parameters<typeof startPlaytestingRun>[0],
-        config,
-        { fetchImpl }
-    );
-    assert.equal(oversized.kind, "http-error");
-
-    const invalidRevision = await startPlaytestingRun(
-        { launchRequest: launch(assignments.slice(0, 1), "stale") } as Parameters<typeof startPlaytestingRun>[0],
-        config,
-        { fetchImpl }
-    );
+    const invalidRevision = await startPlaytestingRun({ launchRequest: { ...launchRequest, capabilityRevision: "stale" } }, config, { fetchImpl });
     assert.equal(invalidRevision.kind, "http-error");
-    assert.equal(calls, 3);
+    assert.equal(calls, 2);
 });
 
 function response(payload: unknown): Response {
     return Response.json(payload, { status: 200 });
 }
 
-function adapterEpisodeRecord() {
-    return {
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        episodeId: "episode-1",
-        revision: 1,
-        batchId: "batch-1",
-        assignmentId: null,
-        branchLineage: null,
-        executionProvenance: {
-            mode: "adapter-accelerated",
-            source: {
-                kind: "repo-checkout",
-                repository: workspaceId,
-                revision: "a".repeat(40),
-                revisionConfidence: "verified",
-                checkoutState: "clean",
-                artifactFingerprint: null,
-                targetId: null,
-                targetOrigin: null,
-                runtimeTarget: "adapter-1"
-            },
-            observationSource: "engine-adapter",
-            actionSource: "engine-policy",
-            derivedFrom: null,
-            provenanceRevision: 2
-        },
-        playerDebrief: {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: "not-applicable",
-            reason: "non-reflective-policy"
-        },
-        identity: {
-            workspaceId,
-            repository: workspaceId,
-            buildSha: "a".repeat(40),
-            gameBuild: "build-1",
-            scenarioId: "tutorial",
-            configHash: "b".repeat(64),
-            seed: "seed-1",
-            rngInitialStateHash: null,
-            rngAlgorithm: null,
-            rngVersion: null,
-            policyId: "test-policy",
-            policyVersion: "1",
-            modelId: null,
-            modelRevision: null,
-            observationSchemaHash: "c".repeat(64),
-            actionSchemaHash: "d".repeat(64),
-            eventSchemaHash: "e".repeat(64),
-            protocolVersion: 1,
-            runtimeVersion: "runtime-1",
-            environmentHash: "f".repeat(64),
-            runtimePlatform: "fixture"
-        },
-        scenarioFamily: "tutorial",
-        policyCohort: "novice",
-        strategy: "test",
-        status: "completed",
-        termination: { reason: "unknown", step: null },
-        outcome: "unknown",
-        outcomeMetrics: {},
-        completionCounts: {
-            assigned: 1,
-            started: 1,
-            completed: 1,
-            crashed: 0,
-            infrastructureFailed: 0,
-            cancelled: 0,
-            budgetTruncated: 0,
-            reviewed: 0,
-            eligible: 0
-        },
-        replayStatus: "unavailable",
-        trace: null,
-        frames: [],
-        stepCount: 0,
-        metrics: [],
-        findingIds: [],
-        assignedAt: "2026-10-17T12:00:00.000Z",
-        startedAt: "2026-10-17T12:00:01.000Z",
-        completedAt: "2026-10-17T12:00:02.000Z",
-        simulationWallMs: null,
-        logicalTicks: null,
-        policyInferenceMs: null,
-        nativeDurationMs: null,
-        completeness: "unknown",
-        missingReasons: ["unobserved"]
-    };
-}
+const EPISODE_RECORD = visualEpisodeRecord({ workspaceId, batchId: "batch-1", assignmentId: "a-0001", overrides: { episodeId: "episode-1" } });
+const VISUAL_ASSIGNMENT = {
+    targetId: "fixture-target",
+    targetApprovalId: "fixture-approval",
+    targetRevision: 1,
+    targetOrigin: "http://127.0.0.1:5173",
+    areasOfFocus: null
+} as const;
 
 test("Playtesting readiness validates workspace and reports schema startup without waiting for Data", async () => {
     let requested = "";
@@ -347,7 +228,7 @@ test("Playtesting episode page fetch uses the generated operation path and valid
             workspaceId,
             limit: 25,
             cursor: "next-keyset",
-            filters: { buildSha: "a".repeat(40), cohort: "novice" }
+            filters: { buildSha: "a".repeat(40), policy: "smart-direct" }
         },
         config,
         {
@@ -378,7 +259,7 @@ test("Playtesting episode page fetch uses the generated operation path and valid
     assert.equal(url.pathname, "/control/operations/playtesting/listEpisodes");
     assert.equal(url.searchParams.get("workspaceId"), workspaceId);
     assert.equal(url.searchParams.get("buildSha"), "a".repeat(40));
-    assert.equal(url.searchParams.get("cohort"), "novice");
+    assert.equal(url.searchParams.get("policy"), "smart-direct");
     assert.equal(url.searchParams.get("cursor"), "next-keyset");
     assert.equal(authorization, `Bearer ${config.serviceToken}`);
     assert.equal(actor, "autodev-local");
@@ -447,16 +328,9 @@ test("Playtesting pages use generated Incur paths and preserve their typed filte
         { resource: "batches", operation: "listBatches", filters: { buildSha: "a".repeat(40), status: "completed" } },
         { resource: "findings", operation: "findings", filters: { severity: "major", evidenceStatus: "verified" }, findingId },
         {
-            resource: "comparisons",
-            operation: "listComparisons",
-            filters: { benchmarkId: "benchmark-1", experimentId: "experiment-1", decision: "hold-not-comparable" }
-        },
-        { resource: "benchmarks", operation: "listBenchmarks", filters: { referenceBuildSha: "c".repeat(40), measurementVersion: "v1" } },
-        { resource: "experiments", operation: "listExperiments", filters: { benchmarkId: "benchmark-1", state: "completed" } },
-        {
             resource: "human-studies",
             operation: "listHumanStudies",
-            filters: { benchmarkId: "benchmark-1", instrument: "miniPXI", approved: "true" }
+            filters: { instrument: "miniPXI", approved: "true" }
         }
     ] as const;
 
@@ -507,7 +381,7 @@ test("Playtesting pages use generated Incur paths and preserve their typed filte
         requests.map((url) => url.pathname),
         pages.map((page) => "/control/operations/playtesting/" + page.operation)
     );
-    assert.deepEqual(methods, ["GET", "POST", "GET", "GET", "GET", "GET"]);
+    assert.deepEqual(methods, ["GET", "POST", "GET"]);
     for (const [index, url] of requests.entries()) {
         if (index === 1) continue;
         assert.equal(url.searchParams.get("workspaceId"), workspaceId);
@@ -521,12 +395,8 @@ test("Playtesting pages use generated Incur paths and preserve their typed filte
         evidenceStatus: "verified",
         findingId
     });
-    assert.equal(requests[2]?.searchParams.get("decision"), "hold-not-comparable");
-    assert.equal(requests[3]?.searchParams.get("referenceBuildSha"), "c".repeat(40));
-    assert.equal(requests[4]?.searchParams.get("state"), "completed");
-    assert.equal(requests[5]?.searchParams.get("benchmarkId"), "benchmark-1");
-    assert.equal(requests[5]?.searchParams.get("instrument"), "miniPXI");
-    assert.equal(requests[5]?.searchParams.get("approved"), "true");
+    assert.equal(requests[2]?.searchParams.get("instrument"), "miniPXI");
+    assert.equal(requests[2]?.searchParams.get("approved"), "true");
 });
 
 test("Playtesting persisted reviews use the generated Incur operation and Core response schema", async () => {
@@ -610,7 +480,7 @@ test("Playtesting episode detail uses the generated operation and preserves the 
     let requested = "";
     let authorization = "";
     let actor = "";
-    const episode = adapterEpisodeRecord();
+    const episode = EPISODE_RECORD;
     const discoveryReview = {
         schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
         analysisKind: "discovery",
@@ -649,14 +519,13 @@ test("Playtesting episode detail uses the generated operation and preserves the 
         status: "hypothesis"
     };
     const detail = {
-        schema: "autodev-control-playtesting-detail-v4",
+        schema: "autodev-control-playtesting-detail-v5",
         workspaceId,
         resource: "episode",
         readOnly: true,
         record: episode,
-        latestReview: null,
         latestDiscoveryReview: discoveryReview,
-        visualAssignment: null
+        visualAssignment: VISUAL_ASSIGNMENT
     };
     const result = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async (input) => {
@@ -671,9 +540,8 @@ test("Playtesting episode detail uses the generated operation and preserves the 
     if (result.kind === "ok") {
         assert.deepEqual(result.data, detail);
         assert.deepEqual(result.data.record, episode);
-        assert.equal(result.data.latestReview, null);
         assert.deepEqual(result.data.latestDiscoveryReview, discoveryReview);
-        assert.equal(result.data.visualAssignment, null);
+        assert.deepEqual(result.data.visualAssignment, VISUAL_ASSIGNMENT);
     }
     const url = new URL(requested);
     assert.equal(url.pathname, "/control/operations/playtesting/readEpisode");
@@ -703,40 +571,32 @@ test("Playtesting episode detail validates workspace and rejects incompatible Co
                     workspaceId,
                     resource: "episode",
                     readOnly: true,
-                    record: adapterEpisodeRecord(),
-                    latestReview: null,
+                    record: EPISODE_RECORD,
                     latestDiscoveryReview: null
                 }
             })) as typeof fetch
     });
     assert.equal(stale.kind, "invalid-response");
     if (stale.kind === "invalid-response") {
-        assert.match(stale.message, /detail-v4/u);
+        assert.match(stale.message, /detail-v5/u);
     }
 
-    const adapterWithVisualAssignment = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
+    const withoutAssignment = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async () =>
             response({
                 ok: true,
                 data: {
-                    schema: "autodev-control-playtesting-detail-v4",
+                    schema: "autodev-control-playtesting-detail-v5",
                     workspaceId,
                     resource: "episode",
                     readOnly: true,
-                    record: adapterEpisodeRecord(),
-                    latestReview: null,
+                    record: EPISODE_RECORD,
                     latestDiscoveryReview: null,
-                    visualAssignment: {
-                        targetId: "racing-game-local",
-                        targetApprovalId: "approval-1",
-                        targetRevision: 1,
-                        targetOrigin: "http://127.0.0.1:5173",
-                        areasOfFocus: null
-                    }
+                    visualAssignment: null
                 }
             })) as typeof fetch
     });
-    assert.equal(adapterWithVisualAssignment.kind, "invalid-response");
+    assert.equal(withoutAssignment.kind, "invalid-response");
 });
 
 test("Playtesting episode detail preserves generated operation failures", async () => {
@@ -829,7 +689,6 @@ test("human validation read accepts only scoped suppression-aware aggregates", a
                     preference: null,
                     summary: {
                         revision: 2,
-                        benchmarkId: "benchmark-1",
                         instrument: "miniPXI",
                         measurementVersion: "playtesting-measurement-v2",
                         suppressionState: "suppressed",
@@ -870,7 +729,6 @@ test("human validation read accepts only scoped suppression-aware aggregates", a
                     preference: null,
                     summary: {
                         revision: 1,
-                        benchmarkId: null,
                         instrument: "miniPXI",
                         measurementVersion: "measurement-v1",
                         suppressionState: "unsuppressed",

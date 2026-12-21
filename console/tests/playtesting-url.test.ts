@@ -21,7 +21,7 @@ test("Playtesting view navigation preserves workspace and destination-compatible
         view: "sessions",
         workspaceId: "owner/game",
         buildSha,
-        scenario: "hard",
+        policy: "smart-direct",
         cursor: "opaque-page-2"
     });
     const href = playtestingViewHref(scope, "findings");
@@ -94,16 +94,16 @@ test("Playtesting filters reset the keyset cursor while preserving the selected 
         view: "sessions",
         workspaceId: "owner/game",
         cursor: "page-9",
-        cohort: "expert"
+        policy: "smart-direct"
     });
     const href = playtestingFilterHref(scope, {
-        scenario: "tutorial",
-        cohort: null
+        status: "completed",
+        policy: null
     });
     const url = new URL(href, "http://console.test");
     assert.equal(url.searchParams.get("view"), "sessions");
-    assert.equal(url.searchParams.get("scenario"), "tutorial");
-    assert.equal(url.searchParams.has("cohort"), false);
+    assert.equal(url.searchParams.get("status"), "completed");
+    assert.equal(url.searchParams.has("policy"), false);
     assert.equal(url.searchParams.has("cursor"), false);
 });
 
@@ -164,27 +164,20 @@ test("the analysis selection is explicit, bounded and shareable", () => {
     const scope = parsePlaytestingScope({
         workspaceId: WORKSPACE,
         view: "sessions",
-        sessions: "episode-1,episode-2,episode-3"
+        sessions: "episode-1"
     });
-    assert.deepEqual(scope.selectedEpisodeIds, ["episode-1", "episode-2", "episode-3"]);
+    assert.deepEqual(scope.selectedEpisodeIds, ["episode-1"]);
     assert.equal(scope.invalidQuery, false);
     assert.equal(scope.invalidSelection, false);
     // A shared link reproduces exactly the operator's selection.
-    assert.match(playtestingListHref(scope), /sessions=episode-1%2Cepisode-2%2Cepisode-3/u);
+    assert.match(playtestingListHref(scope), /sessions=episode-1/u);
 
     // Duplicates name one session, so the selection is not silently doubled.
     assert.deepEqual(parsePlaytestingScope({ sessions: "episode-1,episode-1" }).selectedEpisodeIds, ["episode-1"]);
 
-    const forty = Array.from({ length: 40 }, (_, index) => `episode-${index}`).join(",");
-    const atLimit = parsePlaytestingScope({ sessions: forty });
-    assert.equal(atLimit.selectedEpisodeIds.length, 40);
-    assert.equal(atLimit.invalidSelection, false);
-    assert.match(playtestingListHref(atLimit), /sessions=/u);
-
-    // Beyond the batch review ceiling, a malformed id, an empty entry and a
-    // repeated key are refused rather than trimmed to something valid.
-    const fortyOne = Array.from({ length: 41 }, (_, index) => `episode-${index}`).join(",");
-    for (const value of [fortyOne, "episode-1,", "episode 1", "a".repeat(257), "", "episode-1/../other"]) {
+    // A second session, a malformed id, an empty entry and a repeated key are
+    // refused rather than trimmed to something valid.
+    for (const value of ["episode-1,episode-2", "episode-1,", "episode 1", "a".repeat(257), "", "episode-1/../other"]) {
         const parsed = parsePlaytestingScope({ sessions: value });
         assert.deepEqual(parsed.selectedEpisodeIds, [], value);
         assert.equal(parsed.invalidSelection, true, value);

@@ -1,7 +1,7 @@
 import { Cli } from "incur";
 
 import { registerHostAdminCliPolicy } from "../policy-metadata.ts";
-import { createGatewayCli, createPlaytestCli, createQualifyCli } from "./diagnostics.ts";
+import { createGatewayCli, createQualifyCli } from "./diagnostics.ts";
 import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "./lifecycle.ts";
 import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "./setup.ts";
 
@@ -27,7 +27,6 @@ export function createHostAdminOperationsCli({ mcpVisible = false }: HostAdminOp
         .command(createInstallCli(undefined, mcpVisible))
         .command(createLeaseCli(undefined, mcpVisible))
         .command(createGatewayCli(undefined, mcpVisible))
-        .command(createPlaytestCli(undefined, mcpVisible))
         .command(createQualifyCli(undefined, mcpVisible))
         .command(createXacpxRecoveryCli(undefined, mcpVisible));
 

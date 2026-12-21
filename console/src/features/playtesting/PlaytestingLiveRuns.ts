@@ -73,7 +73,6 @@ export interface PlaytestingLiveRunsProperties {
   Focused batch, read from the URL so refresh and Back restore it.
   */
     readonly initialFocusedBatchId: string | null;
-    readonly wallTimeMs: number | null;
     readonly showEmptyState: boolean;
     readonly allowCancel: boolean;
     readonly cancelUnavailableReason: string | null;
@@ -87,7 +86,6 @@ export function PlaytestingLiveRuns({
     workspaceId,
     scope,
     initialFocusedBatchId,
-    wallTimeMs,
     showEmptyState,
     allowCancel,
     cancelUnavailableReason,
@@ -185,7 +183,6 @@ export function PlaytestingLiveRuns({
             watching,
             onRefresh: refresh,
             focusedBatchId,
-            wallTimeMs,
             showEmptyState,
             onFocusBatch: focusBatch,
             onCancel: allowCancel ? cancel : null,

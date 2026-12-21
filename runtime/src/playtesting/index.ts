@@ -33,8 +33,7 @@ export {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
     PlaytestMcpUnavailableError,
-    PlaytestMcpValidationError,
-    resolvePolicy
+    PlaytestMcpValidationError
 } from "./run-control.ts";
 export * from "./run-control-service.ts";
 export * from "./smart-direct-policy.ts";

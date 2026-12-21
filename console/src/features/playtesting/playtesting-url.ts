@@ -5,30 +5,22 @@ import { type ControlApiPlaytestingResource, hasControlCharacters, PLAYTESTS_MAX
 
 import { type RawQueryValue, singleQueryValue } from "../../lib/routes.ts";
 
-const PLAYTESTING_VIEWS = ["overview", "sessions", "findings", "compare"] as const;
+const PLAYTESTING_VIEWS = ["overview", "sessions", "findings"] as const;
 export type PlaytestingView = (typeof PLAYTESTING_VIEWS)[number];
 export type PlaytestingLayout = "list" | "grid";
 
 const PLAYTESTING_FILTER_KEYS = [
     "buildSha",
-    "scenario",
     "policy",
-    "cohort",
     "status",
     "gameOutcome",
     "severity",
-    "decision",
     "batchId",
     "reviewStatus",
     "startedAtFrom",
     "startedAtTo",
     "verificationStage",
     "evidenceStatus",
-    "benchmarkId",
-    "experimentId",
-    "referenceBuildSha",
-    "measurementVersion",
-    "state",
     "instrument",
     "approved",
     "q"
@@ -39,9 +31,7 @@ const FILTERS_BY_VIEW: Readonly<Record<PlaytestingView, ReadonlySet<PlaytestingF
     sessions: new Set<PlaytestingFilterKey>([
         "q",
         "buildSha",
-        "scenario",
         "policy",
-        "cohort",
         "status",
         "gameOutcome",
         "batchId",
@@ -49,8 +39,7 @@ const FILTERS_BY_VIEW: Readonly<Record<PlaytestingView, ReadonlySet<PlaytestingF
         "startedAtFrom",
         "startedAtTo"
     ]),
-    findings: new Set<PlaytestingFilterKey>(["severity", "status", "verificationStage", "evidenceStatus"]),
-    compare: new Set<PlaytestingFilterKey>(["benchmarkId", "experimentId", "decision"])
+    findings: new Set<PlaytestingFilterKey>(["severity", "status", "verificationStage", "evidenceStatus"])
 };
 export type PlaytestingFilterKey = (typeof PLAYTESTING_FILTER_KEYS)[number];
 
@@ -69,12 +58,9 @@ Query keys accepted by each server-filtered Data resource.
 */
 export const PLAYTESTING_FILTERS_BY_RESOURCE = {
     batches: ["buildSha", "status"],
-    episodes: ["q", "batchId", "buildSha", "scenario", "policy", "cohort", "status", "gameOutcome", "reviewStatus", "startedAtFrom", "startedAtTo"],
+    episodes: ["q", "batchId", "buildSha", "policy", "status", "gameOutcome", "reviewStatus", "startedAtFrom", "startedAtTo"],
     findings: ["severity", "status", "verificationStage", "evidenceStatus"],
-    comparisons: ["benchmarkId", "experimentId", "decision"],
-    benchmarks: ["referenceBuildSha", "measurementVersion"],
-    experiments: ["benchmarkId", "state"],
-    "human-studies": ["benchmarkId", "instrument", "approved"]
+    "human-studies": ["instrument", "approved"]
 } as const satisfies Record<ControlApiPlaytestingResource, readonly PlaytestingFilterKey[]>;
 
 export interface PlaytestingScope {
@@ -189,7 +175,7 @@ function normalizedFilters(
             isInvalid = true;
             continue;
         }
-        if ((key === "buildSha" || key === "referenceBuildSha") && !HASH_PATTERN.test(value)) {
+        if (key === "buildSha" && !HASH_PATTERN.test(value)) {
             isInvalid = true;
             continue;
         }

@@ -25,16 +25,13 @@ import {
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     playtestAssignmentManifestHashInput,
     type PlaytestBatch,
+    PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
     playtestVisualEpisodeRecordId,
-    recordPlaytestOwnerDecision,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT,
     USAGE_OPERATION_RANGES
@@ -66,6 +63,7 @@ import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
+import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -79,12 +77,7 @@ const OBSERVATION_TIME_OPERATIONS = new Set<string>([
     CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME
 ]);
 const NULL_REJECTING_PROPERTY_TYPES = new Set(["boolean", "array", "object"]);
-const PLAYTEST_ANALYST_OPERATIONS = new Set([
-    "playtest.prepareReview",
-    "playtest.submitDiscoveryReview",
-    "playtest.submitReview",
-    "playtest.submitCrossSessionSynthesis"
-]);
+const PLAYTEST_ANALYST_OPERATIONS = new Set(["playtest.prepareReview", "playtest.submitDiscoveryReview"]);
 
 type McpToolSummary = {
     readonly name: string;
@@ -2140,26 +2133,7 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
                 workspaceId: "owner/game",
                 workspaceEnabled: true,
                 workspaceCatalog: "valid" as const,
-                approved: false,
-                approvalRevision: null,
-                buildSha: null,
-                gameBuild: null,
-                allowedScenarios: [],
-                approvedPolicies: [],
-                supportedPolicies: [],
-                runnablePolicies: [],
-                unsupportedApprovedPolicies: [],
-                configurationStatus: "not-checked" as const,
-                maxBatchAssignments: 0,
-                runnableAssignments: [],
-                admissibleSeeds: null,
-                policyProfiles: [],
-                limits: null,
-                issueReporting: "disabled" as const,
-                humanStudyAllowed: false,
-                revokedAt: null,
-                runPreflight: "required-at-start" as const,
-                configuredIssueReporting: "disabled" as const
+                runPreflight: "required-at-start" as const
             }),
             listActiveRuns: async () => []
         } as unknown as PlaytestRunControl,
@@ -2173,11 +2147,6 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
                 rows: [],
                 total: 0,
                 nextCursor: null
-            }),
-            getEpisode: async (_workspaceId: string, episodeId: string) => ({
-                episodeId,
-                outcome: "win",
-                metrics: []
             })
         } as unknown as PlaytestingRepositoryOps
     };
@@ -2216,30 +2185,16 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
             operationInputSchemas(mapping.command, mapping.mcpName, globalSchema).every((schema) => schema.safeParse({}).success)
     );
     assert.ok(executableReadOperations.length > 0, "the canonical registry has defaultable read-only operations");
-    const readOperationInputs: Readonly<Record<string, Record<string, unknown>>> = {
-        "playtest.metrics": { episodeId: "episode-operation-parity" }
-    };
-    assert.deepEqual(
-        Object.keys(readOperationInputs).sort(TOOL_NAME_COLLATOR.compare),
-        [...EXECUTION_PARITY_FIXTURE_GROUPS["playtesting focused reads"]!].filter((name) => name === "playtest.metrics"),
-        "the required-input Playtesting read fixture matches its inventory group"
-    );
-
     await withOperationParityGatewayAuthorization(async () => {
         for (const mapping of executableReadOperations) {
-            const input = readOperationInputs[mapping.mcpName] ?? {};
-            const mcpResult = await mcpToolCall(client, mapping.mcpName, input);
+            const mcpResult = await mcpToolCall(client, mapping.mcpName, {});
             assert.notEqual(mcpResult?.isError, true, mapping.mcpName + " MCP handler execution succeeds: " + JSON.stringify(mcpResult));
             assert.ok(isOperationZodType(mapping.command.output), mapping.mcpName + " declares its canonical output contract");
             const expected = normalizeOperationObservationTimes(
                 comparableOperationResult(mapping.mcpName, canonicalMcpOutput(mcpResult, mapping.command.output))
             );
 
-            const cliArguments = Object.entries(input).flatMap(([name, value]) => [
-                "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
-                typeof value === "string" ? value : JSON.stringify(value)
-            ]);
-            const cliOutput = await runIncurCli(cli, [...mapping.cliPath, ...cliArguments, "--json"]);
+            const cliOutput = await runIncurCli(cli, [...mapping.cliPath, "--json"]);
             const cliEnvelope = JSON.parse(cliOutput) as {
                 readonly data?: unknown;
             };
@@ -2256,15 +2211,7 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
             const method = methods[0]!;
             assert.ok(["get", "post"].includes(method), mapping.mcpName + " uses a generated read-only HTTP method");
             const requestPath = CONTROL_API_OPERATIONS_PATH + mapping.httpPath;
-            const isQueryMethod = method === "get" || method === "delete";
-            const query = new URLSearchParams(
-                Object.fromEntries(Object.entries(input).map(([name, value]) => [name, typeof value === "string" ? value : JSON.stringify(value)]))
-            ).toString();
-            const gatewayRequest = makeRequest(
-                method.toUpperCase(),
-                requestPath + (isQueryMethod && query.length > 0 ? "?" + query : ""),
-                isQueryMethod ? undefined : input
-            );
+            const gatewayRequest = makeRequest(method.toUpperCase(), requestPath, method === "get" ? undefined : {});
             Object.assign(gatewayRequest.headers, {
                 authorization: "Bearer operation-parity-test-token",
                 "x-autodev-actor": "operation-parity-operator"
@@ -2304,7 +2251,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
     });
 
     const visualManifestDraft = {
-        schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+        schema: PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
         mode: "autonomous-visual" as const,
         batchId,
         workspaceId,
@@ -2340,10 +2287,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
         policyIds: ["smart-direct"],
         cohortIds: [],
-        scenarioIds: [],
-        unobservedAssignments: null,
-        reviewPackets: [],
-        reviewReceipts: [],
+        unobservedAssignments: [],
         status: "truncated",
         cancellationReason: null,
         failureReason: null,
@@ -2377,23 +2321,10 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         evaluationIds: [],
         spanIds: [],
         executionMode: "autonomous-visual",
-        repository: null,
         buildSha: null,
-        gameBuild: null,
-        configHash: null,
-        rubricHash: null,
-        actionSchemaHash: null,
-        observationSchemaHash: null,
-        eventSchemaHash: null,
-        protocolVersion: null,
         assignmentInventory: {
             status: "frozen-visual",
             manifest: visualManifest
-        },
-        coverageManifest: null,
-        reviewSelection: {
-            status: "unavailable",
-            reason: "visual-discovery-session-level"
         }
     } as unknown as PlaytestBatch;
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr0sAAAAASUVORK5CYII=", "base64");
@@ -2473,7 +2404,6 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         revision: 5,
         batchId,
         assignmentId,
-        branchLineage: null,
         executionProvenance: {
             mode: "autonomous-visual",
             source: {
@@ -2487,8 +2417,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
                 targetOrigin: "http://127.0.0.1:5173"
             },
             observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
+            actionSource: "browser-input"
         },
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
@@ -2500,10 +2429,6 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             repository: null,
             buildSha: null,
             gameBuild: null,
-            scenarioId: null,
-            configHash: null,
-            seed: null,
-            protocolVersion: null,
             policyId: "smart-direct",
             policyVersion: "1",
             modelId: "autodev/smart",
@@ -2512,18 +2437,12 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             actionSchemaHash: "b".repeat(64),
             eventSchemaHash: "c".repeat(64),
             runtimeVersion: "runtime-operation-parity",
-            environmentHash: "d".repeat(64),
-            rngAlgorithm: null,
-            rngVersion: null,
-            rngInitialStateHash: null
+            environmentHash: "d".repeat(64)
         },
-        scenarioFamily: null,
-        policyCohort: null,
         strategy: "smart-direct-visual",
         status: "budget-truncated",
         termination: { reason: "step-limit", step: 1 },
         outcome: "unknown",
-        outcomeMetrics: {},
         completionCounts: {
             assigned: 1,
             started: 1,
@@ -2546,7 +2465,6 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             }
         ],
         stepCount: 1,
-        metrics: [],
         findingIds: [],
         assignedAt: fixedTime,
         startedAt: fixedTime,
@@ -2559,72 +2477,21 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         missingReasons: ["budget-truncated"]
     } as never;
 
-    const comparison = {
-        schema: PLAYTESTS_COMPARISON_SCHEMA,
-        comparisonId: "comparison-operation-parity",
-        version: 1,
-        benchmarkId: "benchmark-operation-parity",
-        experimentId: "experiment-operation-parity",
-        baseline: { id: "benchmark-operation-parity", version: 1 },
-        candidate: { id: "experiment-operation-parity", version: 1 },
-        freezeStatus: "frozen",
-        pairing: {
-            mode: "distribution-matched",
-            pairMap: {},
-            allocationPlanHash: null,
-            rngAlgorithm: null,
-            rngStreamVersion: null,
-            couplingDiagnostics: [],
-            exclusions: []
-        },
-        sourceFindingIds: [],
-        episodeRefs: [],
-        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-        metrics: [],
-        decision: "hold-inconclusive",
-        ownerDecisionAt: null,
-        ownerDecisionReason: null,
-        ownerDecisionBy: null,
-        ownerDisposition: null,
-        humanPreference: { answer: "not-collected", interval: null },
-        provenance: {
-            workspaceId,
-            measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-            generatedAt: fixedTime
-        },
-        notes: ""
-    } as never;
-
     let activeOperation = "";
     let latestDiscoveryReview: unknown = null;
     const repository = {
         getEpisode: async () => episode,
-        getBatch: async (_workspaceId: string, requestedBatchId: string) => {
-            if (requestedBatchId === "reference-mix" || requestedBatchId === "candidate-mix") {
-                return { ...visualBatch, batchId: requestedBatchId };
-            }
-            return visualBatch;
-        },
-        getLatestReviewForEpisode: async () => null,
+        getBatch: async () => visualBatch,
         getLatestDiscoveryReviewForEpisode: async () => latestDiscoveryReview,
         insertDiscoveryReview: async (review: unknown) => {
             latestDiscoveryReview = review;
         },
-        insertReview: async () => {},
-        getLatestComparison: async () => comparison,
-        listComparisons: async () => ({
-            rows: [comparison],
-            total: 1,
-            nextCursor: null
-        }),
         listEpisodes: async () => ({
             rows: [episode],
             total: 1,
             nextCursor: null
         }),
-        listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
-        getCrossSessionSynthesisForAnalysis: async () => null,
-        insertCrossSessionSynthesis: async () => {}
+        listFindings: async () => ({ rows: [], total: 0, nextCursor: null })
     } as unknown as PlaytestingRepositoryOps;
 
     const runReceipt = {
@@ -2654,19 +2521,10 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
                 taskId: "task-operation-parity",
                 runId: "run-operation-parity",
                 repositoryRoot: REPOSITORY_ROOT,
-                ...(activeRole === "playtest-analyst" && activeOperation === "playtest.submitCrossSessionSynthesis"
-                    ? {
-                          analysisId: "analysis-operation-parity",
-                          selectedEpisodeIds: [episodeId, "episode-operation-parity-second"],
-                          analysisKind: "discovery" as const
-                      }
-                    : activeRole === "playtest-analyst"
-                      ? {
-                            analysisId: "analysis-operation-parity",
-                            selectedEpisodeIds: [episodeId],
-                            analysisKind: "discovery" as const
-                        }
-                      : {})
+                ...(activeRole === "playtest-analyst" && {
+                    analysisId: "analysis-operation-parity",
+                    selectedEpisodeIds: [episodeId]
+                })
             };
         }
     };
@@ -2698,32 +2556,6 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         cancelRun: async (_session: unknown, _workspaceId: string, requestedBatchId: string) => ({
             batchId: requestedBatchId,
             cancellationRequested: true
-        }),
-        recordComparisonDecision: async (
-            session: PlaytestMcpSession,
-            _workspaceId: string,
-            _comparisonId: string,
-            expectedVersion: number,
-            disposition: "promote" | "hold",
-            reason: string
-        ) => {
-            assert.equal(expectedVersion, 1);
-            return recordPlaytestOwnerDecision(comparison as never, {
-                disposition,
-                decidedAt: fixedTime,
-                decidedBy: session.actor,
-                reason
-            });
-        },
-        prepareCrossSessionReview: async (_session: unknown, _workspaceId: string, episodeIds: readonly string[]) => ({
-            packets: [],
-            receipts: episodeIds.map((selectedEpisodeId) => ({
-                episodeId: selectedEpisodeId,
-                batchId,
-                reason: "packet-unavailable",
-                detail: "The parity fixture has no separately approved cross-session packet."
-            })),
-            budget: []
         })
     } as unknown as PlaytestRunControl;
 
@@ -2819,87 +2651,9 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         alternativeExplanations: [],
         experiments: []
     };
-    const reviewSubmission = {
-        episodeId,
-        packetId: preparedPacket.packetId,
-        packetArtifactId: preparedArtifact.artifactId,
-        packetSha256: preparedArtifact.sha256,
-        chronologicalSummary: "This visual session has evidence.",
-        status: "hypothesis",
-        evidenceRefs: frameEvidence,
-        observations: [
-            {
-                text: "The race setup displayed a selectable Stage 1 button.",
-                evidenceRefs: frameEvidence
-            }
-        ],
-        interpretations: [
-            {
-                text: "The selected stage did not visibly advance to the race.",
-                evidenceRefs: frameEvidence
-            }
-        ],
-        dimensionEvidence: [],
-        alternativeExplanations: [],
-        reportCompleteness: {
-            crossSessionContext: {
-                status: "unavailable",
-                reason: "No sibling session was supplied."
-            },
-            alternatives: {
-                status: "none-identified",
-                reason: "No alternative was found in this single-frame packet."
-            },
-            experiments: {
-                status: "none-recommended",
-                reason: "No confirmatory metric was authorized."
-            },
-            followUp: {
-                status: "none",
-                reason: "No further action is needed."
-            }
-        },
-        experiments: [],
-        findings: [],
-        rubricHash: "fabricated"
-    };
     const operationInputs: Readonly<Record<string, Record<string, unknown>>> = {
         "playtest.run": {
-            launchRequest: {
-                schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-                mode: "adapter-accelerated",
-                workspaceId,
-                requestId: "operation-parity-run",
-                capabilityRevision: "d".repeat(64),
-                operation: {
-                    kind: "batch",
-                    assignments: [
-                        {
-                            scenario: "tutorial",
-                            policy: "random",
-                            seed: "seed-operation-parity",
-                            maxSteps: 1
-                        }
-                    ]
-                }
-            }
-        },
-        "playtest.branch": {
-            launchRequest: {
-                schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-                mode: "adapter-accelerated",
-                workspaceId,
-                requestId: "operation-parity-branch",
-                capabilityRevision: "d".repeat(64),
-                operation: {
-                    kind: "branch",
-                    parentEpisodeId: episodeId,
-                    branchStep: 0,
-                    alternativeActionId: "btn-stage",
-                    policy: "random",
-                    maxSteps: 1
-                }
-            }
+            launchRequest: visualLaunchRequest({ workspaceId, requestId: "operation-parity-run", capabilityRevision: "d".repeat(64) })
         },
         "playtest.lookupRequest": { requestId: "operation-parity-request" },
         "playtest.wait": { batchId: runReceipt.batchId, waitMs: 0 },
@@ -2911,74 +2665,15 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             fromStep: 0,
             toStep: 0
         },
-        "playtest.compare": {
-            benchmarkId: "benchmark-operation-parity",
-            experimentId: "experiment-operation-parity"
-        },
-        "playtest.decideComparison": {
-            comparisonId: "comparison-operation-parity",
-            expectedVersion: 1,
-            disposition: "hold",
-            reason: "Hold until the independent confirmation cohort is reviewed."
-        },
         "playtest.prepareReview": { episodeId },
-        "playtest.prepareCrossSessionReview": { episodeIds: [episodeId] },
-        "playtest.submitDiscoveryReview": discoverySubmission,
-        "playtest.submitReview": reviewSubmission,
-        "playtest.submitCrossSessionSynthesis": {
-            summary: "The same warning precedes stopped progress in both packets.",
-            claims: [
-                {
-                    kind: "pattern",
-                    text: "The warning precedes a no-progress action in both packets.",
-                    evidenceRefs: [
-                        {
-                            episodeId,
-                            packetId: "packet-operation-parity-one",
-                            locator: {
-                                kind: "event",
-                                id: "event-operation-parity-one",
-                                step: 0
-                            }
-                        },
-                        {
-                            episodeId: "episode-operation-parity-second",
-                            packetId: "packet-operation-parity-two",
-                            locator: {
-                                kind: "event",
-                                id: "event-operation-parity-two",
-                                step: 0
-                            }
-                        }
-                    ]
-                }
-            ],
-            experiments: []
-        },
-        "playtest.policyValidity": { batchId },
-        "playtest.cohortMixShift": {
-            referenceBatchId: "reference-mix",
-            candidateBatchId: "candidate-mix",
-            metricId: "legal-action-rejection"
-        }
+        "playtest.submitDiscoveryReview": discoverySubmission
     };
     assert.deepEqual(
         Object.keys(operationInputs).sort(TOOL_NAME_COLLATOR.compare),
         [...EXECUTION_PARITY_FIXTURE_GROUPS["playtesting lifecycle"]!].sort(TOOL_NAME_COLLATOR.compare),
         "Playtesting lifecycle fixtures match their inventory group"
     );
-    const expectedExecutionFailures: Readonly<Record<string, string>> = {
-        "playtest.submitReview": "playtest_invalid_request",
-        "playtest.submitCrossSessionSynthesis": "playtest_forbidden",
-        "playtest.cohortMixShift": "playtest_invalid_request"
-    };
-    const structuredInputOperations = new Set([
-        "playtest.run",
-        "playtest.branch",
-        "playtest.submitDiscoveryReview",
-        "playtest.submitReview",
-        "playtest.submitCrossSessionSynthesis"
-    ]);
+    const structuredInputOperations = new Set(["playtest.run", "playtest.submitDiscoveryReview"]);
     const cliConfigPath = path.join(codexHome, "playtesting-operation-parity-config.json");
     const cliArgumentsFor = (input: Record<string, unknown>): string[] =>
         Object.entries(input).flatMap(([name, value]) => {
@@ -2996,10 +2691,6 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         }
         writeFileSync(cliConfigPath, JSON.stringify(config), "utf8");
         return ["--config", cliConfigPath];
-    };
-    const errorCodeFrom = (value: unknown): string | null => {
-        const serialized = typeof value === "string" ? value : JSON.stringify(value);
-        return /"(?:code|errorCode)"\s*:\s*"(playtest_[a-z_]+)"/u.exec(serialized)?.[1] ?? /(playtest_[a-z_]+)/u.exec(serialized)?.[1] ?? null;
     };
     const callAuthenticatedHttp = async (mapping: CanonicalOperationMapping, input: Record<string, unknown>) => {
         const pathItem = specification.paths?.[mapping.httpPath];
@@ -3050,56 +2741,33 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
 
             activeSurface = "MCP";
             const mcpResult = await mcpToolCall(client, mapping.mcpName, input);
-            const expectedFailureCode = expectedExecutionFailures[mapping.mcpName];
-            if (expectedFailureCode) {
-                assert.equal(mcpResult?.isError, true, mapping.mcpName + " reaches its documented domain/authorization refusal");
-                assert.equal(errorCodeFrom(mcpResult), expectedFailureCode, mapping.mcpName + " MCP reports the expected execution error");
-            } else {
-                assert.notEqual(mcpResult?.isError, true, mapping.mcpName + " MCP handler execution succeeds: " + JSON.stringify(mcpResult));
-            }
-            const expected = expectedFailureCode
-                ? null
-                : normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, objectResult(mcpResult)));
+            assert.notEqual(mcpResult?.isError, true, mapping.mcpName + " MCP handler execution succeeds: " + JSON.stringify(mcpResult));
+            const expected = normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, objectResult(mcpResult)));
 
             activeSurface = "CLI";
             const cliResult = await runIncurCliWithExit(cli, [...mapping.cliPath, ...cliArgumentsForOperation(mapping, input), "--json"]);
-            if (expectedFailureCode) {
-                assert.notEqual(cliResult.exitCode, null, mapping.mcpName + " CLI reports its canonical handler refusal");
-                assert.equal(errorCodeFrom(cliResult.output), expectedFailureCode, mapping.mcpName + " CLI reports the same execution error code");
-                assert.equal(executionSurfaces.get(mapping.mcpName)?.has("CLI"), true, mapping.mcpName + " CLI reaches the canonical handler");
-            } else {
-                const cliEnvelope = JSON.parse(cliResult.output) as {
-                    readonly data?: unknown;
-                };
-                assert.deepEqual(
-                    normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, cliEnvelope.data ?? cliEnvelope)),
-                    expected,
-                    mapping.mcpName + " CLI returns the same canonical handler result"
-                );
-            }
+            const cliEnvelope = JSON.parse(cliResult.output) as {
+                readonly data?: unknown;
+            };
+            assert.deepEqual(
+                normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, cliEnvelope.data ?? cliEnvelope)),
+                expected,
+                mapping.mcpName + " CLI returns the same canonical handler result"
+            );
 
             activeSurface = "HTTP";
             const httpResult = await callAuthenticatedHttp(mapping, input);
-            if (expectedFailureCode) {
-                assert.ok(httpResult.status >= 400, mapping.mcpName + " authenticated HTTP surfaces its canonical handler refusal");
-                assert.equal(
-                    errorCodeFrom(httpResult.body),
-                    expectedFailureCode,
-                    mapping.mcpName + " authenticated HTTP reports the same execution error code"
-                );
-            } else {
-                assert.equal(
-                    httpResult.status,
-                    200,
-                    mapping.mcpName + " authenticated HTTP handler execution succeeds: " + JSON.stringify(httpResult.body)
-                );
-                assert.ok(isRecord(httpResult.body), mapping.mcpName + " gateway returns its JSON result");
-                assert.deepEqual(
-                    normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, httpResult.body.data)),
-                    expected,
-                    mapping.mcpName + " authenticated HTTP returns the same canonical handler result"
-                );
-            }
+            assert.equal(
+                httpResult.status,
+                200,
+                mapping.mcpName + " authenticated HTTP handler execution succeeds: " + JSON.stringify(httpResult.body)
+            );
+            assert.ok(isRecord(httpResult.body), mapping.mcpName + " gateway returns its JSON result");
+            assert.deepEqual(
+                normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, httpResult.body.data)),
+                expected,
+                mapping.mcpName + " authenticated HTTP returns the same canonical handler result"
+            );
             assert.deepEqual(
                 [...(executionSurfaces.get(mapping.mcpName) ?? [])].toSorted(TOOL_NAME_COLLATOR.compare),
                 ["CLI", "HTTP", "MCP"],

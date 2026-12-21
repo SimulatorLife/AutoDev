@@ -8,11 +8,11 @@ import { redirectTo } from "./mutation-rejection.ts";
 
 /**
 The refusal an operator is told about, given what the Runtime's workspace
-playtesting-approval route answered.
+visual-target routes answered.
 
 Mapped onto the Console's shared refusal vocabulary rather than a new one:
 `conflicted` already says "this changed since you read it; reload and
-decide again", which is exactly the revision-conflict case the checkout
+decide again", which is exactly the revision-conflict case the target
 approval boundary depends on, and `forbidden` already says "you are not
 permitted to do this", which covers both a non-operator credential and a
 disabled workspace refusing to accept a new approval -- the workspace is
@@ -22,12 +22,9 @@ function workspacePlaytestingRefusalFor(result: Exclude<ControlApiResult<unknown
     if (result.kind === "unreachable") return "unavailable";
     const code = "code" in result ? result.code : "";
     switch (code) {
-        case "autodev_workspace_playtesting_conflict":
         case "autodev_workspace_visual_target_revision_conflict": {
             return "conflicted";
         }
-        case "autodev_workspace_playtesting_forbidden":
-        case "autodev_workspace_playtesting_disabled":
         case "autodev_workspace_visual_target_forbidden":
         case "autodev_workspace_visual_target_disabled": {
             return "forbidden";
@@ -40,13 +37,6 @@ function workspacePlaytestingRefusalFor(result: Exclude<ControlApiResult<unknown
         case "autodev_workspace_visual_target_invalid_revision": {
             return "request_invalid";
         }
-        case "autodev_workspace_playtesting_invalid_body":
-        case "autodev_workspace_playtesting_invalid_approval":
-        case "autodev_workspace_playtesting_invalid_revocation":
-        case "autodev_workspace_playtesting_invalid_query": {
-            return "request_invalid";
-        }
-        case "autodev_workspace_playtesting_store_unavailable":
         case "autodev_workspace_visual_target_store_unavailable":
         case "autodev_workspace_catalog_unavailable": {
             return "unavailable";
@@ -72,18 +62,17 @@ export function workspacePlaytestFailureResponse(
 }
 
 /**
-Deliver the response for a workspace playtesting approval or visual-target mutation,
+Deliver the response for a workspace visual-target mutation,
 re-reading the current server snapshot on conflict or forbidden JSON submissions.
 */
 export async function respondToWorkspacePlaytestMutation<ResultData, CurrentData>(options: {
     readonly request: Pick<NextRequest, "headers">;
     readonly returnTo: string;
     readonly result: ControlApiResult<ResultData>;
-    readonly currentKey: "currentApproval" | "currentTargets";
     readonly fetchCurrent: () => Promise<ControlApiResult<CurrentData>>;
     readonly redirectMode?: "failure" | "refusal";
 }): Promise<NextResponse> {
-    const { request, returnTo, result, currentKey, fetchCurrent, redirectMode = "refusal" } = options;
+    const { request, returnTo, result, fetchCurrent, redirectMode = "refusal" } = options;
     if (result.kind === "ok") {
         return doesAcceptJson(request) ? sendNoStoreJson({ kind: "ok", data: result.data }) : redirectTo(returnTo);
     }
@@ -100,7 +89,7 @@ export async function respondToWorkspacePlaytestMutation<ResultData, CurrentData
         {
             kind: "refused",
             refusal,
-            ...(currentValue !== undefined && { [currentKey]: currentValue })
+            ...(currentValue !== undefined && { currentTargets: currentValue })
         },
         controlApiFailureStatus(result)
     );

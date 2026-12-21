@@ -6,25 +6,20 @@ import { fileURLToPath } from "node:url";
 
 import { OpenLITUsageClient } from "@simulatorlife/autodev-data/usage";
 
+import { visualLaunchRequest } from "../../runtime/tests/support/playtesting-launch.ts";
 import { readActiveRuns } from "../src/features/playtesting/active-runs/state.ts";
-import {
-    isPlaytestingComparisonDecision,
-    isPlaytestingRunRequestLookup,
-    isPlaytestingRunStarted
-} from "../src/features/playtesting/playtesting-client-guards.ts";
+import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "../src/features/playtesting/playtesting-client-guards.ts";
 import {
     cancelPlaytestingRun,
-    decidePlaytestingComparison,
     dispatchPlaytestingAnalysis,
     fetchGithubWorkflows,
     fetchMcps,
     fetchPlaytestingActiveRuns,
     fetchPlaytestingAnalystRuns,
-    fetchWorkspacePlaytestApproval,
     fetchWorkspaces,
+    fetchWorkspaceVisualPlaytestTargets,
     lookupPlaytestingRequest,
     patchMcpServer,
-    postWorkspacePlaytestApproval,
     startPlaytestingRun,
     updateWorkspaceCatalogEntry,
     waitForPlaytestingRun
@@ -93,9 +88,9 @@ test("the browser acceptance fixture serves the actual Console operation client"
     assert.equal(github.kind, "ok", JSON.stringify(github));
     assert.equal(github.data.runtimeFactsAvailable, false);
 
-    const approval = await fetchWorkspacePlaytestApproval(WORKSPACE_ID, config);
-    assert.equal(approval.kind, "ok", JSON.stringify(approval));
-    assert.equal(approval.data.approval, null);
+    const unapproved = await fetchWorkspaceVisualPlaytestTargets(WORKSPACE_ID, config);
+    assert.equal(unapproved.kind, "ok", JSON.stringify(unapproved));
+    assert.deepEqual(unapproved.data.targets, []);
 
     const analysis = await dispatchPlaytestingAnalysis({ workspaceId: WORKSPACE_ID, episodeIds: ["episode-17"] }, config);
     assert.equal(analysis.kind, "ok", JSON.stringify(analysis));
@@ -104,45 +99,22 @@ test("the browser acceptance fixture serves the actual Console operation client"
     assert.equal(runs.kind, "ok", JSON.stringify(runs));
     assert.equal(runs.data.runs.length, 1);
 
-    const approved = await postWorkspacePlaytestApproval(
-        WORKSPACE_ID,
-        {
-            expectedRevision: null,
-            checkoutRoot: "/tmp/synthetic-game",
-            adapterImageDigest: "sha256:" + "a".repeat(64),
-            workingDirectory: "server",
-            adapterCommand: ["node", "adapter.mjs"],
-            allowedScenarios: ["tutorial"],
-            allowedPolicies: ["random"],
-            limits: {
-                cpuCores: 1,
-                memoryBytes: 134_217_728,
-                processCount: 2,
-                wallTimeMs: 60_000,
-                artifactBytes: 1_048_576,
-                workerCount: 1,
-                episodeCount: 10,
-                maxStepsPerEpisode: 20,
-                critiqueCount: 0
-            },
-            retentionDays: 30,
-            issueReporting: "disabled",
-            humanStudyAllowed: false
-        },
-        config
-    );
-    assert.equal(approved.kind, "ok", JSON.stringify(approved));
+    const ready = await fetch(`${baseUrl}/fixture/visual-readiness?mode=run`);
+    assert.equal(ready.status, 200);
+    const targets = await fetchWorkspaceVisualPlaytestTargets(WORKSPACE_ID, config);
+    assert.equal(targets.kind, "ok", JSON.stringify(targets));
+    const target = targets.data.targets[0];
+    assert.ok(target);
     const requestId = "contract-run-1";
     const launch = await startPlaytestingRun(
         {
-            launchRequest: {
-                schema: "autodev-playtest-launch-v1",
-                mode: "adapter-accelerated",
+            launchRequest: visualLaunchRequest({
                 workspaceId: WORKSPACE_ID,
                 requestId,
                 capabilityRevision: "e".repeat(64),
-                operation: { kind: "batch", assignments: [{ scenario: "tutorial", policy: "random", seed: "hold-1", maxSteps: 20 }] }
-            }
+                targetId: target.targetId,
+                limits: { ...target.limits, episodeCount: 1 }
+            })
         },
         config
     );
@@ -165,21 +137,6 @@ test("the browser acceptance fixture serves the actual Console operation client"
     assert.equal(waiting.data.status, "running");
     const cancelled = await cancelPlaytestingRun({ workspaceId: WORKSPACE_ID, batchId }, config);
     assert.equal(cancelled.kind, "ok", JSON.stringify(cancelled));
-    const decision = await decidePlaytestingComparison(
-        {
-            workspaceId: WORKSPACE_ID,
-            comparisonId: "comparison-1",
-            expectedVersion: 1,
-            disposition: "hold",
-            reason: "Wait for a fresh confirmation cohort."
-        },
-        config
-    );
-    assert.equal(decision.kind, "ok", JSON.stringify(decision));
-    const expectedDecision = { workspaceId: WORKSPACE_ID, comparisonId: "comparison-1", expectedVersion: 1, disposition: "hold" } as const;
-    assert.ok(isPlaytestingComparisonDecision(decision.data, expectedDecision));
-    assert.equal(isPlaytestingComparisonDecision(decision.data, { ...expectedDecision, workspaceId: "fixture/other" }), false);
-    assert.equal(isPlaytestingComparisonDecision(decision.data, { ...expectedDecision, expectedVersion: 2 }), false);
 });
 
 test("Usage acceptance telemetry proves the complete MCP zero-call interval", { timeout: 30_000 }, async (t) => {
