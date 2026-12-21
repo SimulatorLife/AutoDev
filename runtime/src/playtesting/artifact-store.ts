@@ -841,7 +841,7 @@ export class PlaytestArtifactStore {
         this.maxWindowLineBytes = options.maxWindowLineBytes ?? PLAYTESTS_ARTIFACT_MAX_LINE_BYTES;
         this.maxWindowBytes = options.maxWindowBytes ?? PLAYTESTS_ARTIFACT_MAX_WINDOW_BYTES;
         this.maxWindowSteps = options.maxWindowSteps ?? PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS;
-        if (!Number.isSafeInteger(this.maxBytes) || this.maxBytes < 1 || this.maxBytes > Number.MAX_SAFE_INTEGER) {
+        if (!Number.isSafeInteger(this.maxBytes) || this.maxBytes < 1) {
             throw new PlaytestArtifactConfigError("maxBytes is outside the supported range.");
         }
         if (

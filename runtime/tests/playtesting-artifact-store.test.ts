@@ -108,6 +108,40 @@ test("PlaytestArtifactStore constructor validates workspace, root, and owner per
     }
 });
 
+test("maxBytes accepts the largest safe integer and rejects unsafe values", () => {
+    const { root, cleanup } = createTemporaryDirectory("artifact-store-max-bytes-");
+    try {
+        assert.doesNotThrow(
+            () =>
+                new PlaytestArtifactStore({
+                    rootDirectory: root,
+                    workspaceId: "limits/max-safe",
+                    maxBytes: Number.MAX_SAFE_INTEGER
+                })
+        );
+        assert.throws(
+            () =>
+                new PlaytestArtifactStore({
+                    rootDirectory: root,
+                    workspaceId: "limits/unsafe",
+                    maxBytes: Number.MAX_SAFE_INTEGER + 1
+                }),
+            PlaytestArtifactConfigError
+        );
+        assert.throws(
+            () =>
+                new PlaytestArtifactStore({
+                    rootDirectory: root,
+                    workspaceId: "limits/zero",
+                    maxBytes: 0
+                }),
+            PlaytestArtifactConfigError
+        );
+    } finally {
+        cleanup();
+    }
+});
+
 test("PlaytestArtifactStore rejects symlink rootDirectory", () => {
     const { root, cleanup } = createTemporaryDirectory("artifact-store-symlink-root-");
     try {
