@@ -1257,6 +1257,32 @@ test("OpenLITUsageClient treats malformed or over-limit trace detail as unavaila
                 }
             ],
             partial: false
+        },
+        {
+            schema: "autodev-openlit-trace-detail-v1",
+            traceId: "0123456789abcdef0123456789abcdef",
+            selectedSpanId: "0123456789abcdef",
+            spans: [
+                {
+                    spanId: "0123456789abcdef",
+                    parentSpanId: null,
+                    spanName: "span-a",
+                    serviceName: "svc",
+                    timestamp: "2026-10-05T12:00:00.000Z",
+                    durationNs: 1,
+                    statusCode: "OK"
+                },
+                {
+                    spanId: "0123456789abcdef",
+                    parentSpanId: null,
+                    spanName: "span-b",
+                    serviceName: "svc",
+                    timestamp: "2026-10-05T12:00:01.000Z",
+                    durationNs: 2,
+                    statusCode: "OK"
+                }
+            ],
+            partial: false
         }
     ];
     const overLimit = {
@@ -1280,6 +1306,9 @@ test("OpenLITUsageClient treats malformed or over-limit trace detail as unavaila
         fetchImpl: async () => response(invalidDetails.shift() ?? overLimit)
     });
 
+    assert.deepEqual(await client.queryTrace("0123456789abcdef"), {
+        kind: "unreachable"
+    });
     assert.deepEqual(await client.queryTrace("0123456789abcdef"), {
         kind: "unreachable"
     });

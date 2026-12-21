@@ -9,6 +9,7 @@ import {
     safeAutoDevelopmentSessionId,
     unobservedObservationSignals,
     USAGE_GIT_COMMIT_TIME_BUCKET_COUNT,
+    USAGE_TRACE_DETAIL_MAX_SPANS,
     USAGE_VARIABLE_IDS,
     type UsageAgentLaunchMetrics,
     type UsageAgentLaunchPreSelectionFilter,
@@ -37,8 +38,8 @@ import {
     type UsageTimeBucketCount,
     type UsageTraceAttempt,
     type UsageTraceDetail,
+    usageTraceDetailSchema,
     type UsageTraceList,
-    type UsageTraceSpan,
     type UsageTraceStatus,
     type UsageUnobservedSignal,
     type UsageVariableId,
@@ -84,7 +85,6 @@ service's ceiling leaves room for the API's own fan-out and for the
 answer to travel back.
 */
 export const REQUEST_TIMEOUT_MS = OPENLIT_QUERY_TIMEOUT_MS + OPENLIT_QUERY_TIMEOUT_MS / 2;
-const MAX_TRACE_SPANS = 200;
 const MAX_USAGE_TRACE_ATTEMPTS = 25;
 const TRACE_STATUS_CODES = new Set<UsageTraceStatus>(["OK", "ERROR", "UNSET", "UNKNOWN"]);
 /**
@@ -851,65 +851,32 @@ function parseOpenLITGoalUsage(value: unknown): ParsedGoalUsage | null {
 }
 
 function parseOpenLITTraceDetail(value: unknown): UsageTraceDetail | null {
-    if (
-        !isRecord(value) ||
-        value.schema !== "autodev-openlit-trace-detail-v1" ||
-        typeof value.traceId !== "string" ||
-        !isOpenTelemetryTraceId(value.traceId) ||
-        typeof value.selectedSpanId !== "string" ||
-        !isOpenTelemetrySpanId(value.selectedSpanId) ||
-        typeof value.partial !== "boolean" ||
-        !Array.isArray(value.spans) ||
-        value.spans.length === 0 ||
-        value.spans.length > MAX_TRACE_SPANS
-    ) {
+    if (!isRecord(value) || !Array.isArray(value.spans) || value.spans.length === 0 || value.spans.length > USAGE_TRACE_DETAIL_MAX_SPANS) {
         return null;
     }
 
-    const spans: UsageTraceSpan[] = [];
-    const spanIds = new Set<string>();
+    const projectedSpans: unknown[] = [];
     for (const candidate of value.spans) {
-        if (
-            !isRecord(candidate) ||
-            typeof candidate.spanId !== "string" ||
-            !isOpenTelemetrySpanId(candidate.spanId) ||
-            spanIds.has(candidate.spanId) ||
-            (candidate.parentSpanId !== null && (typeof candidate.parentSpanId !== "string" || !isOpenTelemetrySpanId(candidate.parentSpanId))) ||
-            typeof candidate.spanName !== "string" ||
-            candidate.spanName.length > 256 ||
-            typeof candidate.serviceName !== "string" ||
-            candidate.serviceName.length > 256 ||
-            typeof candidate.timestamp !== "string" ||
-            !Number.isFinite(Date.parse(candidate.timestamp)) ||
-            typeof candidate.durationNs !== "number" ||
-            !Number.isSafeInteger(candidate.durationNs) ||
-            candidate.durationNs < 0 ||
-            typeof candidate.statusCode !== "string" ||
-            !TRACE_STATUS_CODES.has(candidate.statusCode as UsageTraceStatus)
-        ) {
-            return null;
-        }
-
-        spanIds.add(candidate.spanId);
-        spans.push({
+        if (!isRecord(candidate)) return null;
+        projectedSpans.push({
             spanId: candidate.spanId,
-            parentSpanId: candidate.parentSpanId as string | null,
+            parentSpanId: candidate.parentSpanId,
             spanName: candidate.spanName,
             serviceName: candidate.serviceName,
             timestamp: candidate.timestamp,
             durationNs: candidate.durationNs,
-            statusCode: candidate.statusCode as UsageTraceStatus
+            statusCode: candidate.statusCode
         });
     }
 
-    if (!spanIds.has(value.selectedSpanId)) return null;
-    return {
-        schema: "autodev-openlit-trace-detail-v1",
+    const parsed = usageTraceDetailSchema.safeParse({
+        schema: value.schema,
         traceId: value.traceId,
         selectedSpanId: value.selectedSpanId,
-        spans,
+        spans: projectedSpans,
         partial: value.partial
-    };
+    });
+    return parsed.success ? parsed.data : null;
 }
 
 function parseOpenLITUsageResponse(value: unknown): OpenLITUsageResponse | null {

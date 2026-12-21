@@ -500,6 +500,8 @@ const usageGoalResultSchema = z.union([
     z.strictObject({ kind: z.literal("http-error"), status: z.number().int().min(100).max(599) }),
     z.strictObject({ kind: z.literal("ok"), data: usageGoalEvidenceSchema })
 ]);
+export const USAGE_TRACE_DETAIL_MAX_SPANS = 200;
+
 const usageTraceDetailSpanSchema: z.ZodType<UsageTraceSpan> = z.strictObject({
     spanId: usageOperationSpanIdSchema,
     parentSpanId: usageOperationSpanIdSchema.nullable(),
@@ -509,12 +511,12 @@ const usageTraceDetailSpanSchema: z.ZodType<UsageTraceSpan> = z.strictObject({
     durationNs: z.number().int().nonnegative(),
     statusCode: usageOperationTraceStatusSchema
 });
-const usageTraceDetailSchema: z.ZodType<UsageTraceDetail> = z
+export const usageTraceDetailSchema: z.ZodType<UsageTraceDetail> = z
     .strictObject({
         schema: z.literal("autodev-openlit-trace-detail-v1"),
         traceId: usageOperationTraceIdSchema,
         selectedSpanId: usageOperationSpanIdSchema,
-        spans: z.array(usageTraceDetailSpanSchema).min(1).max(200).readonly(),
+        spans: z.array(usageTraceDetailSpanSchema).min(1).max(USAGE_TRACE_DETAIL_MAX_SPANS).readonly(),
         partial: z.boolean()
     })
     .superRefine((detail, context) => {
