@@ -462,7 +462,7 @@ export function McpDetailView({
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Source validation"),
                 React.createElement(StatusBadge, {
                     status: sourceValidity === null ? NOT_OBSERVED_STATUS : sourceValidity ? "valid" : "invalid",
-                    label: sourceValidity === null ? "Source not observed" : sourceValidity ? "RuleSync source valid" : "RuleSync source invalid"
+                    label: sourceValidity === null ? "Source not observed" : sourceValidity ? "Source valid" : "Source invalid"
                 })
             )
         ),

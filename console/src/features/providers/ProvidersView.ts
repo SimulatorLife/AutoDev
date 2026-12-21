@@ -92,7 +92,7 @@ function RoutingPriorityPanel({ providers }: { readonly providers: ControlApiPro
             React.createElement(
                 "p",
                 { className: `mt-1 ${MUTED_META_CLASS}` },
-                "Ordered fallback groups per functional scope from persisted operator preferences (or neutral equal-priority allocation when unset). Providers in one group share load; later groups serve only when earlier ones cannot."
+                "Each scope tries groups in order; providers within a group share load."
             )
         ),
         React.createElement(

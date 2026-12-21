@@ -97,7 +97,6 @@ function appliedSummary(applied: ControlApiHooksAppliedResponse): React.JSX.Elem
     return React.createElement(
         "div",
         { className: "flex flex-col gap-2" },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Applied hooks"),
         React.createElement("p", { className: MUTED_META_CLASS }, hookAppliedSummaryText(applied)),
         applied.available && applied.events.length > 0
             ? React.createElement(

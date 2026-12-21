@@ -65,8 +65,10 @@ export function AgentsView({
         {
             id: "role",
             header: "Role / Agent",
-            cell: ({ row: { original: agent } }) =>
-                React.createElement(
+            cell: ({ row: { original: agent } }) => {
+                const hasDistinctKind = agent.kind !== agent.role;
+                const accessibleName = hasDistinctKind ? `${agent.role} (${agent.kind})` : agent.role;
+                return React.createElement(
                     "div",
                     {
                         className: "flex flex-col items-start gap-1"
@@ -82,11 +84,11 @@ export function AgentsView({
                             // rather than depend on that coincidence.
                             href: agentDetailHref(agent.role),
                             className: `block min-h-6 font-semibold text-fg ${ENTITY_LINK_CLASS}`,
-                            "aria-label": `Open agent ${agent.role} (${agent.kind})`,
-                            title: `${agent.role} (${agent.kind})`
+                            "aria-label": `Open agent ${accessibleName}`,
+                            title: accessibleName
                         },
                         React.createElement("span", null, agent.role),
-                        React.createElement("span", { className: `ml-2 capitalize ${MUTED_META_CLASS}` }, `(${agent.kind})`)
+                        hasDistinctKind ? React.createElement("span", { className: `ml-2 capitalize ${MUTED_META_CLASS}` }, `(${agent.kind})`) : null
                     ),
                     React.createElement(
                         "span",
@@ -107,11 +109,13 @@ export function AgentsView({
                         convergence: agent.convergence,
                         returnTo: AGENTS_PATH
                     })
-                ),
+                );
+            },
             meta: {
-                // The widest cell on the page: `orchestrator (orchestrator)` measures
-                // 179px, which is 211 with the cell's own 32px of padding, and this is
-                // the only column here that names a row rather than a property of one.
+                // The widest cell on the page: longer role names with a distinct kind
+                // suffix (plus the live count and enablement control) need room alongside
+                // the cell's own 32px of padding, and this is the only column here that
+                // names a row rather than a property of one.
                 //
                 // Every weight on this table is sized to the larger of that content
                 // budget and the column's own header, and the seven of them now add up

@@ -147,7 +147,7 @@ export function WorkspacesView({
     const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [
         {
             id: "id",
-            header: "Repository / Workspace",
+            header: "Workspace",
             // Wraps between `owner` and `name` instead of cutting cleanly at `/`
             // when narrow column widths require multi-line repository paths.
             cell: ({ row: { original: ws } }) =>
@@ -232,7 +232,7 @@ export function WorkspacesView({
                 // adds 32px of shared inset, so 144px is the floor. At 132 the badge
                 // was cut to "Not obse…", which is the one thing a status badge must not
                 // be: a state the operator cannot read is a state the page has not told
-                // them. The 14px came from the Repository / Workspace column, which had
+                // them. The 14px came from the Workspace column, which had
                 // 123px more than its header and its wrapped path need.
                 weight: 146
             }

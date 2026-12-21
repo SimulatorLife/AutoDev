@@ -47,7 +47,7 @@ test("Workspaces keeps its aggregate usage column readable at narrow and desktop
     // control, so the three read-only columns it used to be spread across --
     // Base Branch, Enablement and Role Scope -- are one Configuration column.
     // The rest of the columns are still the columns they were.
-    const expectedColumns = ["Repository / Workspace", "Configuration", "Playtesting Approval", "Availability", "Requests"];
+    const expectedColumns = ["Workspace", "Configuration", "Playtesting Approval", "Availability", "Requests"];
     const checkWidth = async (width: number): Promise<void> => {
         await page.setViewportSize({ width, height: 844 });
         await expect(table).toBeVisible();

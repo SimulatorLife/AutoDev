@@ -1768,7 +1768,7 @@ test("StatusBadge gives back a status word it has to cut", () => {
 test("AgentsView keeps readiness and convergence unknown without observations", () => {
     const markup = renderToStaticMarkup(
         React.createElement(AgentsView, {
-            agents: [CONFIGURED_AGENT],
+            agents: [CONFIGURED_AGENT, { ...CONFIGURED_AGENT, id: "worker", role: "worker", kind: "leaf" }],
             executionContractObserved: true
         })
     );
@@ -1778,6 +1778,12 @@ test("AgentsView keeps readiness and convergence unknown without observations", 
     assert.match(markup, /data-status="not-observed"/);
     assert.equal(markup.includes(">Not observed<"), true);
     assert.match(markup, /href="\/agents\/orchestrator"/);
+    assert.match(markup, /aria-label="Open agent orchestrator"/);
+    assert.match(markup, /title="orchestrator"/);
+    assert.equal(markup.includes("(orchestrator)"), false);
+    assert.match(markup, /aria-label="Open agent worker \(leaf\)"/);
+    assert.match(markup, /title="worker \(leaf\)"/);
+    assert.match(markup, />\(leaf\)</);
 });
 
 test("AgentsView links each assigned skill and MCP chip to its canonical resource", () => {
@@ -2778,7 +2784,7 @@ test("no column is narrower than its own header", () => {
         Configuration: 144,
         Transport: 114,
         Credential: 117,
-        "Repository / Workspace": 117,
+        Workspace: 117,
         "Configured roles": 120,
         Connection: 122,
         Enablement: 122,
@@ -4523,7 +4529,8 @@ test("McpsView never reports 'Connected' or '100%' without runtime evidence", ()
     assert.equal(markup.includes("100%"), false);
     assert.equal(markup.includes("All servers available"), false);
     assert.match(markup, /data-mcp-connection-observed="false"/);
-    assert.match(markup, /RuleSync source valid/);
+    assert.match(markup, /Source valid/);
+    assert.equal(markup.includes("RuleSync source valid"), false);
     assert.match(markup, /codexcli: disabled/);
     assert.match(markup, />Disabled</);
     assert.match(markup, /data-status="configured"/);
@@ -5694,7 +5701,8 @@ test("McpsView distinguishes invalid canonical configuration from an empty list"
         })
     );
     assert.match(markup, /data-mcp-source-validity="false"/);
-    assert.match(markup, /RuleSync source invalid/);
+    assert.match(markup, /Source invalid/);
+    assert.equal(markup.includes("RuleSync source invalid"), false);
     assert.match(markup, /Configured MCPs/);
     assert.match(markup, />Invalid</);
     assert.match(markup, /no MCP configuration was projected/);
@@ -10922,6 +10930,8 @@ test("HooksView names the applied state in the Console's word", () => {
     );
     assert.match(markup, />Pending</, "the applied state reads in the Console's word");
     assert.doesNotMatch(markup, />pending</, "the wire's own key is not the Console's word for a state");
+    assert.match(markup, /<h2[^>]*>Applied Hook Configuration<\/h2>/);
+    assert.doesNotMatch(markup, /<h3[^>]*>Applied hooks<\/h3>/);
 });
 test("HooksView has no editor when the declaration could not be read", () => {
     const markup = renderToStaticMarkup(
@@ -12425,6 +12435,7 @@ test("ProvidersView renders configuration columns and live provider counts", () 
     assert.match(markup, /action="\/api\/providers\/claude"[\s\S]*?data-provider-disabled="claude"/);
 
     assert.match(markup, /data-section="routing-priority"/);
+    assert.match(markup, /Each scope tries groups in order; providers within a group share load\./);
     assert.match(markup, /orchestrator \(root\)/);
     assert.equal(markup.includes('data-enablement-form="model"'), false);
 });
