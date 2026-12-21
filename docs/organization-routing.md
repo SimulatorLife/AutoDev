@@ -38,14 +38,7 @@ Use the target's actual default branch. Choose a validation profile from `.githu
 
 The variable replaces the full catalog for hosted workflow operations; it is not merged with the checked-in catalog. Shared `.github/workflows/weights.json` continues to own agent, prompt, and managed-job policy. No consumer repository IDs need to be committed to the AutoDev distribution.
 
-For an existing two-variable setup, copy the old scheduled-repository array into `scheduledRepositories` in `AUTODEV_WORKSPACES_JSON`. Keep `AUTODEV_SCHEDULED_REPOSITORIES_JSON` until the updated workflows are deployed; then delete it.
-
-## Adding a repository
-
-1. Add its workspace record to the policy host's `AUTODEV_WORKSPACES_JSON` variable. Add a matching `scheduledRepositories` record with a positive relative weight only if it should receive scheduled work.
-2. Grant the `GH_USER_TOKEN` secret access to that repository.
-3. Confirm the target's actual default branch and choose a matching validation profile.
-4. Manually dispatch one small workflow for the target before increasing its relative weight.
+For an existing two-variable setup, move the scheduled-repository array into `scheduledRepositories` in `AUTODEV_WORKSPACES_JSON`. After saving the combined variable and deploying the updated workflow, delete `AUTODEV_SCHEDULED_REPOSITORIES_JSON` from the policy host's Actions variables; the current workflow no longer reads it.
 
 ## Scheduler behavior
 

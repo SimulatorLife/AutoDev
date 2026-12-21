@@ -261,26 +261,24 @@ export function ensureModelRouter(environment: NodeJS.ProcessEnv, callerPid: num
     return runRouterEnsure(createDefaultRouterEnsureDependencies(options), options);
 }
 
-function isRouterReadyWithBackoff(
-    dependencies: RouterEnsureDependencies,
-    options: RouterEnsureOptions,
-    deadline: number,
-    backoff: number
-): Promise<boolean> {
-    // The probes are sequential and each one depends on the previous backoff,
-    // so the wait is a recursion rather than a loop over concurrent probes.
-    const isReadyWithinDeadline = async (currentBackoff: number): Promise<boolean> => {
+/**
+Wait for the Router to answer its health probe.
+
+The probes are sequential and each one waits for the previous backoff, so the
+Router is polled one attempt at a time until it answers or the deadline
+passes.
+*/
+async function isProbeReady(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<boolean> {
+    const deadline = dependencies.now() + options.readyTimeoutMs;
+    let backoff = options.initialBackoffMs;
+    while (true) {
+        // eslint-disable-next-line no-await-in-loop -- probe one attempt at a time; the next attempt depends on this answer.
         if (await dependencies.probe()) return true;
         if (dependencies.now() >= deadline) return false;
-        await dependencies.sleep(currentBackoff);
-        return isReadyWithinDeadline(Math.min(currentBackoff * 2, options.maxBackoffMs));
-    };
-    return isReadyWithinDeadline(backoff);
-}
-
-function isProbeReady(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<boolean> {
-    const deadline = dependencies.now() + options.readyTimeoutMs;
-    return isRouterReadyWithBackoff(dependencies, options, deadline, options.initialBackoffMs);
+        // eslint-disable-next-line no-await-in-loop -- wait out the backoff before the next probe.
+        await dependencies.sleep(backoff);
+        backoff = Math.min(backoff * 2, options.maxBackoffMs);
+    }
 }
 
 /**

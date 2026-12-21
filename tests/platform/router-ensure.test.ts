@@ -183,20 +183,8 @@ interface MakeDependenciesOptions {
     fake: FakeLaunchd;
     fs: FakeFs;
     probeResult?: boolean | (() => boolean);
-    pidExists?: (pid: number) => boolean;
-    pidCommandLine?: (pid: number) => string | null;
-    listenerPid?: (port: number) => number | null;
-    startLauncher?: RouterEnsureDependencies["startLauncher"];
-    nextLauncherPid?: () => number;
-    nextLauncherPids?: number[];
-    launcherAppends?: string[];
-}
-
-interface MakeDependenciesOptions {
-    home: string;
-    fake: FakeLaunchd;
-    fs: FakeFs;
-    probeResult?: boolean | (() => boolean);
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
     pidExists?: (pid: number) => boolean;
     pidCommandLine?: (pid: number) => string | null;
     listenerPid?: (port: number) => number | null;
@@ -237,12 +225,14 @@ function makeDependencies(options: MakeDependenciesOptions): RouterEnsureDepende
             options.fs.calls.push({ name: `signal-${signal}`, args: [pid] });
             return true;
         },
-        sleep: async () => {
-            /*
+        sleep:
+            options.sleep ??
+            (async () => {
+                /*
       no-op
       */
-        },
-        now: () => Date.now(),
+            }),
+        now: options.now ?? (() => Date.now()),
         mkdir: (path, o) => options.fs.mkdir(path, o),
         chmod: (path, mode) => options.fs.chmod(path, mode),
         lstat: (path) => options.fs.lstat(path),
@@ -888,4 +878,80 @@ test("lockDirCleanup removes the pid marker and the lock directory when owned", 
     assert.equal(existsSync(lockDirectory), false);
     __testing.lockDirCleanup(lockDirectory, false);
     rmSync(lockDirectory, { recursive: true, force: true });
+});
+
+interface ProbeWaitHarness {
+    readonly dependencies: RouterEnsureDependencies;
+    readonly sleeps: number[];
+    readonly probeCount: () => number;
+}
+
+/**
+A probe wait driven by a fake clock: sleeping advances the clock instead of
+waiting, so the backoff schedule is observed without real timers.
+*/
+function probeWaitHarness(home: string, isHealthy: () => boolean): ProbeWaitHarness {
+    const sleeps: number[] = [];
+    let clock = 0;
+    let probes = 0;
+    const dependencies = makeDependencies({
+        home,
+        fake: { calls: [], loaded: false, printOutput: "" },
+        fs: new FakeFs(),
+        probeResult: () => {
+            probes += 1;
+            return isHealthy();
+        },
+        sleep: async (ms) => {
+            sleeps.push(ms);
+            clock += ms;
+        },
+        now: () => clock
+    });
+    return { dependencies, sleeps, probeCount: () => probes };
+}
+
+const PROBE_WAIT_TEST_HOME = "/tmp/router-ensure-probe-test";
+
+test("probe wait follows capped backoff until the deadline", async () => {
+    const harness = probeWaitHarness(PROBE_WAIT_TEST_HOME, () => false);
+    const options = defaultOptions(PROBE_WAIT_TEST_HOME, {
+        readyTimeoutMs: 100,
+        initialBackoffMs: 10,
+        maxBackoffMs: 25
+    });
+    const ready = await __testing.waitForProbe(harness.dependencies, options);
+    assert.equal(ready, false);
+    assert.deepEqual(harness.sleeps, [10, 20, 25, 25, 25]);
+    assert.equal(harness.probeCount(), 6);
+});
+
+test("probe wait checks once and does not sleep when the deadline has passed", async () => {
+    const harness = probeWaitHarness(PROBE_WAIT_TEST_HOME, () => false);
+    const options = defaultOptions(PROBE_WAIT_TEST_HOME, {
+        readyTimeoutMs: 0,
+        initialBackoffMs: 10,
+        maxBackoffMs: 25
+    });
+    const ready = await __testing.waitForProbe(harness.dependencies, options);
+    assert.equal(ready, false);
+    assert.equal(harness.probeCount(), 1);
+    assert.deepEqual(harness.sleeps, []);
+});
+
+test("probe wait stops after the first healthy response", async () => {
+    let answers = 0;
+    const harness = probeWaitHarness(PROBE_WAIT_TEST_HOME, () => {
+        answers += 1;
+        return answers >= 3;
+    });
+    const options = defaultOptions(PROBE_WAIT_TEST_HOME, {
+        readyTimeoutMs: 100,
+        initialBackoffMs: 10,
+        maxBackoffMs: 25
+    });
+    const ready = await __testing.waitForProbe(harness.dependencies, options);
+    assert.equal(ready, true);
+    assert.equal(harness.probeCount(), 3);
+    assert.deepEqual(harness.sleeps, [10, 20]);
 });
