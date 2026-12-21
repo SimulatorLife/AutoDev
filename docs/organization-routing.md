@@ -40,6 +40,13 @@ The variable replaces the full catalog for hosted workflow operations; it is not
 
 For an existing two-variable setup, move the scheduled-repository array into `scheduledRepositories` in `AUTODEV_WORKSPACES_JSON`. After saving the combined variable and deploying the updated workflow, delete `AUTODEV_SCHEDULED_REPOSITORIES_JSON` from the policy host's Actions variables; the current workflow no longer reads it.
 
+## Adding a repository
+
+1. Add its workspace record to the policy host's `AUTODEV_WORKSPACES_JSON` variable. Add a matching `scheduledRepositories` record with a positive relative weight only if it should receive scheduled work.
+2. Grant the `GH_USER_TOKEN` secret access to that repository.
+3. Confirm the target's actual default branch and choose a matching validation profile.
+4. Manually dispatch one small workflow for the target before increasing its relative weight.
+
 ## Scheduler behavior
 
 A scheduled candidate has effective weight:
@@ -59,13 +66,6 @@ Target auto-merge scans only positive-weight scheduled workspaces and agent PRs.
 The workflow repository is the policy/control plane, not the code being changed. Every target-aware workflow receives `target_repository`, validates that `GH_USER_TOKEN` can push there, and checks out that repository with the PAT. The scheduler dispatches workflow runs in AutoDev and passes the selected target explicitly.
 
 Provider workflows are also dispatchable from AutoDev. A provider request includes the target repository and PR number, so the agent invocation does not depend on workflows being installed in the target repository.
-
-## Adding a repository
-
-1. Add the workspace record to the policy host's `AUTODEV_WORKSPACES_JSON` Actions variable and add its positive schedule weight to `AUTODEV_SCHEDULED_REPOSITORIES_JSON` if it should receive scheduled work.
-2. Grant the AutoDev `GH_USER_TOKEN` write access to that repository.
-3. Confirm the target's actual default branch and choose a matching validation profile.
-4. Manually dispatch one small workflow for the target before increasing its relative weight.
 
 ## AutoDev toolchain
 
