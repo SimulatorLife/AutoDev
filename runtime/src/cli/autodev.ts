@@ -11,10 +11,11 @@ export async function runMain(argv: string[] = process.argv.slice(2)): Promise<n
     // several hundred modules, and compiling them again in every process is
     // the larger part of a start.
     enableRuntimeCompileCache();
-    const { createAutoDevelopmentRootCli } = await import("./root.ts");
     // pnpm may forward its argument separator; it is not a root command.
     const commandArguments = argv[0] === "--" ? argv.slice(1) : argv;
-    await createAutoDevelopmentRootCli().serve(commandArguments);
+    const { createAutoDevelopmentRootCli } = await import("./root.ts");
+    const cli = await createAutoDevelopmentRootCli(process.env, process.cwd(), commandArguments[0]);
+    await cli.serve(commandArguments);
     return Number(process.exitCode ?? 0);
 }
 

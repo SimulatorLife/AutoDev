@@ -376,7 +376,7 @@ async function controlRequest(actor: string, method: string, url: string, body?:
 }
 
 async function runRootOperation(argv: readonly string[]): Promise<unknown> {
-    const cli = createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT);
+    const cli = await createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT, argv[0]);
     let exitCode = 0;
     let output = "";
     await cli.serve([...argv, "--json"], {
@@ -403,21 +403,16 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
     assert.ok(hostCommands);
     const hostEntries = commandEntries(hostCommands);
     assert.ok(hostEntries.length > 0);
-    const playtestEntries = hostEntries.filter(({ path }) => path.startsWith("playtest "));
-    assert.equal(playtestEntries.length, 3, "each host Playtest operation shares the canonical checkout parameter");
-    for (const { path, entry } of playtestEntries) {
-        const inputContract = canonicalInputContract(entry);
-        const properties = inputContract.properties as Record<string, unknown>;
-        const checkoutRoot = properties.checkoutRoot as Record<string, unknown> | undefined;
-        assert.equal(checkoutRoot?.default, ".", `host operation ${path} has a portable current-directory default`);
-    }
+    const serviceEntries = commandEntries(rootCommands(createAutoDevelopmentCli({ environment: process.env })));
+    assert.ok(
+        serviceEntries.some(({ path }) => path === "playtesting run"),
+        "the service CLI exposes the canonical Playtesting launch operation"
+    );
     const hostCliPaths = hostEntries.map(({ path }) => path).sort(compareStrings);
-    const rootCliPaths = commandEntries(rootCommands(createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT)))
+    const rootCliPaths = commandEntries(rootCommands(await createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT)))
         .map(({ path }) => path)
         .sort(compareStrings);
-    const serviceCliPaths = commandEntries(rootCommands(createAutoDevelopmentCli({ environment: process.env })))
-        .map(({ path }) => `operations ${path}`)
-        .sort(compareStrings);
+    const serviceCliPaths = serviceEntries.map(({ path }) => `operations ${path}`).sort(compareStrings);
     assert.deepEqual(
         rootCliPaths,
         [...hostCliPaths, ...serviceCliPaths].sort(compareStrings),

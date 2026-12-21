@@ -92,7 +92,8 @@ async function serve(argv: readonly string[]): Promise<CliResult> {
     let exitCode = 0;
     const output: string[] = [];
     try {
-        await createAutoDevelopmentRootCli().serve([...argv], {
+        const cli = await createAutoDevelopmentRootCli();
+        await cli.serve([...argv], {
             stdout: (chunk: string) => {
                 output.push(chunk);
             },
