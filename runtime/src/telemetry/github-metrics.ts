@@ -143,8 +143,13 @@ export function normalizeAgent(value: unknown): string {
 }
 
 export function agentFromPull(pull: PullLike): string {
-    const label = (pull.labels ?? []).map((item) => normalizeAgent(item.name)).find(Boolean);
-    if (label) return label;
+    const labels = pull.labels;
+    if (labels) {
+        for (const item of labels) {
+            const label = normalizeAgent(item.name);
+            if (label) return label;
+        }
+    }
     const branchMatch = AGENT_BRANCH.exec(String(pull.head?.ref ?? ""));
     if (branchMatch?.[1]) return normalizeAgent(branchMatch[1]);
     if (AGENT_TITLE_PREFIX_PATTERN.test(pull.title ?? "")) return "unknown";

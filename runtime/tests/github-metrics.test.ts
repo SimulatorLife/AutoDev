@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { collectMetrics, type CollectMetricsOptions, type PullSummary } from "../src/telemetry/github-metrics.ts";
+import { agentFromPull, collectMetrics, type CollectMetricsOptions, type PullSummary } from "../src/telemetry/github-metrics.ts";
 
 test("GitHub metrics bound independent reads and preserve aggregation order", async () => {
     const repositories = ["owner/repo-a", "owner/repo-b", "owner/repo-c"];
@@ -120,4 +120,38 @@ test("GitHub metric collection drains independent reads before propagating an er
     );
 
     assert.equal(completedRepositoryReads, 3);
+});
+
+test("agentFromPull picks the first recognized normalized label and falls back to branch, title, or empty", () => {
+    assert.equal(
+        agentFromPull({
+            labels: [{ name: "triage" }, { name: "  Claude  " }, { name: "codex" }],
+            head: { ref: "gemini/feature" },
+            title: "Agent: ignored when label matches"
+        }),
+        "claude"
+    );
+    assert.equal(
+        agentFromPull({
+            labels: [{ name: "enhancement" }],
+            head: { ref: "Mini-Max/fix-issue" },
+            title: "Agent: ignored when branch matches"
+        }),
+        "mini-max"
+    );
+    assert.equal(
+        agentFromPull({
+            labels: [{ name: "bug" }],
+            head: { ref: "feature/non-agent" },
+            title: "Agent: fallback title"
+        }),
+        "unknown"
+    );
+    assert.equal(
+        agentFromPull({
+            head: { ref: "feature/non-agent" },
+            title: "Regular pull request"
+        }),
+        ""
+    );
 });
