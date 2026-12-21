@@ -12,14 +12,15 @@ interface IsolatedState {
     readonly codexHome: string | undefined;
     readonly routerStateFile: string | undefined;
     readonly codexHomeExisted: boolean;
+    readonly sessionId: string | undefined;
+    readonly agentRole: string | undefined;
 }
 
 /**
-Run a process that loads the isolation preload and reports the state it was
-given, without any state of its own to inherit.
+Run a process with the isolation preload and report selected resulting state.
 */
-function runIsolatedProcess(): Promise<IsolatedState> {
-    const environment = { ...process.env };
+function runIsolatedProcess(overrides: NodeJS.ProcessEnv = {}): Promise<IsolatedState> {
+    const environment = { ...process.env, ...overrides };
     delete environment.CODEX_HOME;
     delete environment.CODEX_ROUTER_STATE_FILE;
     delete environment.AUTODEV_TEST_PRESERVE_STATE;
@@ -30,7 +31,7 @@ function runIsolatedProcess(): Promise<IsolatedState> {
                 "--import",
                 PRELOAD,
                 "--eval",
-                'const { existsSync } = require("node:fs");process.stdout.write(JSON.stringify({ codexHome: process.env.CODEX_HOME, routerStateFile: process.env.CODEX_ROUTER_STATE_FILE, codexHomeExisted: existsSync(process.env.CODEX_HOME) }));'
+                'const { existsSync } = require("node:fs");process.stdout.write(JSON.stringify({ codexHome: process.env.CODEX_HOME, routerStateFile: process.env.CODEX_ROUTER_STATE_FILE, codexHomeExisted: existsSync(process.env.CODEX_HOME), sessionId: process.env.AUTODEV_SESSION_ID, agentRole: process.env.AUTODEV_AGENT_ROLE }));'
             ],
             { env: environment, encoding: "utf8" },
             (error, stdout) => {
@@ -55,6 +56,16 @@ test("the isolation preload removes the state it created when the process ends",
     // The state belongs to the process that created it, so it is gone now.
     assert.equal(existsSync(state.codexHome ?? ""), false);
     assert.equal(existsSync(path.dirname(state.routerStateFile ?? "")), false);
+});
+
+test("the isolation preload strips inherited AutoDev session identity", async () => {
+    const state = await runIsolatedProcess({
+        AUTODEV_SESSION_ID: "ambient-session-fixture",
+        AUTODEV_AGENT_ROLE: "explorer"
+    });
+
+    assert.equal(state.sessionId, undefined);
+    assert.equal(state.agentRole, undefined);
 });
 
 test("the isolation preload removes read-only generation directories without modifying symlink targets", async () => {

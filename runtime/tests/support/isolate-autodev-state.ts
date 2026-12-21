@@ -152,11 +152,13 @@ if (
     process.env.CODEX_ROUTER_STATE_FILE = join(routerStateDirectory, "codex-router-state.json");
 }
 
-// Strip inherited live Runtime listener, socket, control-plane, and telemetry
-// variables so running tests inside an operator or agent session never binds
-// live sockets, alters live journals, or exports fixture spans to OpenLIT.
+// Strip inherited live Runtime identity, listener, socket, control-plane, and
+// telemetry variables so tests never run as the invoking agent, bind live
+// sockets, alter live journals, or export fixture spans to OpenLIT.
 if (!isPreserveLiveEnvironment) {
     const inheritedLiveVariables = [
+        "AUTODEV_SESSION_ID",
+        "AUTODEV_AGENT_ROLE",
         "AUTODEV_XACPX_ORCHESTRATION_SOCKET",
         "AUTODEV_WORKER_XACPX_SOCKET",
         "AUTODEV_ROUTER_CONTROL_SOCKET",
