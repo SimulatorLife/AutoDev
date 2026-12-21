@@ -8,12 +8,7 @@ observation.
 */
 
 import { readLiveProjectionEndpoint, scopeLiveProjectionFailureCode } from "../live-poll/live-poll-client.ts";
-import {
-    MCP_LIVE_PROJECTION_ENDPOINT,
-    type McpLiveProjectionResponse,
-    mcpLiveUnavailableResponse,
-    parseMcpLiveProjectionResponse
-} from "./mcp-live-projection.ts";
+import { MCP_LIVE_PROJECTION_CONTRACT, MCP_LIVE_PROJECTION_ENDPOINT, type McpLiveProjectionResponse } from "./mcp-live-projection.ts";
 
 export interface McpLiveReadOptions {
     readonly fetchImpl?: typeof fetch;
@@ -27,8 +22,9 @@ Read the gateway's published observation from the Console's own endpoint.
 export function readMcpLiveProjectionFromEndpoint(options: McpLiveReadOptions = {}): Promise<McpLiveProjectionResponse> {
     return readLiveProjectionEndpoint({
         endpoint: MCP_LIVE_PROJECTION_ENDPOINT,
-        parse: parseMcpLiveProjectionResponse,
-        failure: (code, message) => mcpLiveUnavailableResponse(scopeLiveProjectionFailureCode(code, "mcp"), message),
+        parse: MCP_LIVE_PROJECTION_CONTRACT.parseResponse,
+        failure: (code, message) =>
+            MCP_LIVE_PROJECTION_CONTRACT.unavailableResponse("unavailable", scopeLiveProjectionFailureCode(code, "mcp"), message),
         ...options
     });
 }

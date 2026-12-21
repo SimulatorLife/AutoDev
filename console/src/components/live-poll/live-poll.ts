@@ -35,6 +35,8 @@ gone, and a value for a surface that no longer exists is not a value
 anywhere.
 */
 
+import { isRecord } from "@simulatorlife/autodev-core";
+
 import { browserVisibilitySource, type VisibilitySource } from "../navigation/visibility.ts";
 
 /**
@@ -65,6 +67,66 @@ export type LiveProjectionResponse<Schema extends string, Projection> =
     | { readonly schema: Schema; readonly status: "ok"; readonly projection: Projection }
     | { readonly schema: Schema; readonly status: "not-configured"; readonly code: string; readonly message: string }
     | { readonly schema: Schema; readonly status: "unavailable"; readonly code: string; readonly message: string };
+
+export type LiveProjectionFailureStatus = "not-configured" | "unavailable";
+
+/**
+A live projection's response and failure lifecycle.
+
+Sources provide their schema id and payload validator; this owner supplies the
+same envelope construction, validation and stale-reading behavior for every
+live projection.
+*/
+export interface LiveProjectionContract<Schema extends string, Projection> {
+    readonly schema: Schema;
+    observedResponse(projection: Projection): LiveProjectionResponse<Schema, Projection>;
+    unavailableResponse(status: LiveProjectionFailureStatus, code: string, message: string): LiveProjectionResponse<Schema, Projection>;
+    parseResponse(raw: unknown): LiveProjectionResponse<Schema, Projection> | null;
+    unavailableReading(error: unknown, previous: LiveProjectionResponse<Schema, Projection> | undefined): LivePollReading<Projection>;
+}
+
+export function createLiveProjectionContract<const Schema extends string, Projection>(options: {
+    readonly schema: Schema;
+    readonly isProjection: (value: unknown) => value is Projection;
+    readonly readFailureCode: string;
+    readonly readFailureMessage: string;
+}): LiveProjectionContract<Schema, Projection> {
+    const unavailableResponse = (status: LiveProjectionFailureStatus, code: string, message: string): LiveProjectionResponse<Schema, Projection> => ({
+        schema: options.schema,
+        status,
+        code,
+        message
+    });
+
+    return {
+        schema: options.schema,
+        observedResponse: (projection) => ({ schema: options.schema, status: "ok", projection }),
+        unavailableResponse,
+        parseResponse(raw) {
+            if (!isRecord(raw) || raw.schema !== options.schema) return null;
+            if (raw.status === "ok") {
+                return options.isProjection(raw.projection) ? { schema: options.schema, status: "ok", projection: raw.projection } : null;
+            }
+            if (
+                (raw.status !== "not-configured" && raw.status !== "unavailable") ||
+                typeof raw.code !== "string" ||
+                typeof raw.message !== "string"
+            ) {
+                return null;
+            }
+            return {
+                schema: options.schema,
+                status: raw.status,
+                code: raw.code,
+                message: raw.message
+            };
+        },
+        unavailableReading(error, previous) {
+            const message = error instanceof Error ? error.message : options.readFailureMessage;
+            return liveProjectionReading(unavailableResponse("unavailable", options.readFailureCode, message), previous);
+        }
+    };
+}
 
 /**
 Convert a projection response to what the browser should show.

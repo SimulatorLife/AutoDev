@@ -10,12 +10,7 @@ narrow read instead of a whole route re-render.
 */
 
 import { readLiveProjectionEndpoint, scopeLiveProjectionFailureCode } from "../live-poll/live-poll-client.ts";
-import {
-    parseRuntimeLiveProjectionResponse,
-    RUNTIME_LIVE_PROJECTION_ENDPOINT,
-    type RuntimeLiveProjectionResponse,
-    runtimeLiveUnavailableResponse
-} from "./runtime-live-projection.ts";
+import { RUNTIME_LIVE_PROJECTION_CONTRACT, RUNTIME_LIVE_PROJECTION_ENDPOINT, type RuntimeLiveProjectionResponse } from "./runtime-live-projection.ts";
 
 export interface RuntimeLiveReadOptions {
     readonly fetchImpl?: typeof fetch;
@@ -34,8 +29,9 @@ credential, the other reads the Console's endpoint from the browser.
 export function readRuntimeLiveProjectionFromEndpoint(options: RuntimeLiveReadOptions = {}): Promise<RuntimeLiveProjectionResponse> {
     return readLiveProjectionEndpoint({
         endpoint: RUNTIME_LIVE_PROJECTION_ENDPOINT,
-        parse: parseRuntimeLiveProjectionResponse,
-        failure: (code, message) => runtimeLiveUnavailableResponse(scopeLiveProjectionFailureCode(code, "runtime"), message),
+        parse: RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse,
+        failure: (code, message) =>
+            RUNTIME_LIVE_PROJECTION_CONTRACT.unavailableResponse("unavailable", scopeLiveProjectionFailureCode(code, "runtime"), message),
         ...options
     });
 }

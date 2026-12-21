@@ -14,7 +14,11 @@ past.
 
 import { NextResponse } from "next/server.js";
 
-import { MCP_LIVE_PROJECTION_SCHEMA_ID, type McpLiveProjectionResponse } from "../../../../src/components/mcp-live/mcp-live-projection.ts";
+import {
+    MCP_LIVE_PROJECTION_CONTRACT,
+    mcpLiveProjectionFromRead,
+    type McpLiveProjectionResponse
+} from "../../../../src/components/mcp-live/mcp-live-projection.ts";
 import { readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
 import { readMcpLiveProjection } from "../../../../src/lib/server/mcp-live-projection.ts";
 
@@ -37,12 +41,11 @@ export async function GET(request: Request): Promise<NextResponse<McpLiveProject
     const config = readControlApiConfig();
     if (config === null) {
         return response(
-            {
-                schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
-                status: NOT_CONFIGURED,
-                code: "autodev_control_api_disabled",
-                message: "The AutoDev Control API service credential is not configured."
-            },
+            MCP_LIVE_PROJECTION_CONTRACT.unavailableResponse(
+                NOT_CONFIGURED,
+                "autodev_control_api_disabled",
+                "The AutoDev Control API service credential is not configured."
+            ),
             503
         );
     }
@@ -52,26 +55,14 @@ export async function GET(request: Request): Promise<NextResponse<McpLiveProject
     // that is gone.
     const result = await readMcpLiveProjection(config, request.signal);
     if (result.kind === "ok") {
-        return response(
-            {
-                schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
-                status: "ok",
-                projection: {
-                    schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
-                    observedAt: result.read.observedAt,
-                    runtime: result.read.runtime
-                }
-            },
-            200
-        );
+        return response(MCP_LIVE_PROJECTION_CONTRACT.observedResponse(mcpLiveProjectionFromRead(result.read)), 200);
     }
     return response(
-        {
-            schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
-            status: result.kind === NOT_CONFIGURED ? NOT_CONFIGURED : "unavailable",
-            code: result.code,
-            message: result.message
-        },
+        MCP_LIVE_PROJECTION_CONTRACT.unavailableResponse(
+            result.kind === NOT_CONFIGURED ? NOT_CONFIGURED : "unavailable",
+            result.code,
+            result.message
+        ),
         result.kind === NOT_CONFIGURED ? 503 : 502
     );
 }

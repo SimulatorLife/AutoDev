@@ -6,11 +6,10 @@ import React from "react";
 import { liveProjectionReading, startLivePoll } from "../live-poll/live-poll.ts";
 import { readMcpLiveProjectionFromEndpoint } from "./mcp-live-client.ts";
 import {
-    MCP_LIVE_PROJECTION_SCHEMA_ID,
+    MCP_LIVE_PROJECTION_CONTRACT,
     type McpLiveProjection,
     type McpLiveProjectionReading,
-    type McpLiveProjectionResponse,
-    mcpLiveUnavailableReading
+    type McpLiveProjectionResponse
 } from "./mcp-live-projection.ts";
 
 /**
@@ -67,9 +66,9 @@ export function McpLiveProjectionProvider({ initial, children }: McpLiveProjecti
         () =>
             startLivePoll<McpLiveProjectionResponse, McpLiveProjectionReading>({
                 read: (signal) => readMcpLiveProjectionFromEndpoint({ signal }),
-                initial: initial === undefined ? undefined : { schema: MCP_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: initial },
+                initial: initial === undefined ? undefined : MCP_LIVE_PROJECTION_CONTRACT.observedResponse(initial),
                 reading: liveProjectionReading,
-                failure: mcpLiveUnavailableReading,
+                failure: MCP_LIVE_PROJECTION_CONTRACT.unavailableReading,
                 onReading: setReading
             }),
         []

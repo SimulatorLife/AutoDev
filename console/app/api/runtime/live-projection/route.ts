@@ -21,7 +21,7 @@ count the operator is looking at that the Runtime has already moved past.
 import { NextResponse } from "next/server.js";
 
 import {
-    RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
+    RUNTIME_LIVE_PROJECTION_CONTRACT,
     runtimeLiveProjectionFromRead,
     type RuntimeLiveProjectionResponse
 } from "../../../../src/components/runtime-live/runtime-live-projection.ts";
@@ -47,12 +47,11 @@ export async function GET(request: Request): Promise<NextResponse<RuntimeLivePro
     const config = readControlApiConfig();
     if (config === null) {
         return response(
-            {
-                schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
-                status: NOT_CONFIGURED,
-                code: "autodev_control_api_disabled",
-                message: "The AutoDev Control API service credential is not configured."
-            },
+            RUNTIME_LIVE_PROJECTION_CONTRACT.unavailableResponse(
+                NOT_CONFIGURED,
+                "autodev_control_api_disabled",
+                "The AutoDev Control API service credential is not configured."
+            ),
             503
         );
     }
@@ -62,15 +61,14 @@ export async function GET(request: Request): Promise<NextResponse<RuntimeLivePro
     // that is gone.
     const result = await readRuntimeLiveProjection(config, request.signal);
     if (result.kind === "ok") {
-        return response({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: runtimeLiveProjectionFromRead(result.read) }, 200);
+        return response(RUNTIME_LIVE_PROJECTION_CONTRACT.observedResponse(runtimeLiveProjectionFromRead(result.read)), 200);
     }
     return response(
-        {
-            schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
-            status: result.kind === NOT_CONFIGURED ? NOT_CONFIGURED : "unavailable",
-            code: result.code,
-            message: result.message
-        },
+        RUNTIME_LIVE_PROJECTION_CONTRACT.unavailableResponse(
+            result.kind === NOT_CONFIGURED ? NOT_CONFIGURED : "unavailable",
+            result.code,
+            result.message
+        ),
         result.kind === NOT_CONFIGURED ? 503 : 502
     );
 }

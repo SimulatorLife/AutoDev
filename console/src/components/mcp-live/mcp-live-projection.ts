@@ -14,9 +14,9 @@ the Runtime's live projection, because it is the same question: one
 source, one narrow read, one reading.
 */
 
-import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
+import { type ControlApiMcpRuntimeResponse, isRecord } from "@simulatorlife/autodev-core";
 
-import { type LivePollReading, liveProjectionReading, type LiveProjectionResponse } from "../live-poll/live-poll.ts";
+import { createLiveProjectionContract, type LivePollReading, type LiveProjectionResponse } from "../live-poll/live-poll.ts";
 
 /**
 The schema the Console's own MCP live projection publishes.
@@ -63,13 +63,6 @@ What the browser knows about the observation.
 export type McpLiveProjectionReading = LivePollReading<McpLiveProjection>;
 
 /**
-The answer a failed read produces.
-*/
-export function mcpLiveUnavailableResponse(code: string, message: string): McpLiveProjectionResponse {
-    return { schema: MCP_LIVE_PROJECTION_SCHEMA_ID, status: "unavailable", code, message };
-}
-
-/**
 Whether the gateway's published ledger is live.
 
 No observation is not an observed empty ledger, and a stale gateway verdict
@@ -78,25 +71,6 @@ is not a live one. All surfaces use this predicate so they share that meaning.
 export function isMcpGatewayLedgerLive(runtime: ControlApiMcpRuntimeResponse | null): boolean {
     if (runtime === null || runtime.observedServers === null) return false;
     return runtime.servers.every((server) => server.health !== "stale");
-}
-
-/**
-The reading a thrown read produces.
-*/
-export function mcpLiveUnavailableReading(error: unknown, previous: McpLiveProjectionResponse | undefined): McpLiveProjectionReading {
-    return liveProjectionReading(
-        {
-            schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
-            status: "unavailable",
-            code: "autodev_mcp_live_projection_read_failed",
-            message: error instanceof Error ? error.message : "The MCP gateway observation could not be read."
-        },
-        previous
-    );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null;
 }
 
 /**
@@ -114,23 +88,12 @@ function isMcpLiveProjection(value: unknown): value is McpLiveProjection {
     return isRecord(value.runtime);
 }
 
-/**
-Read the endpoint's body as an answer, or `null` when it is not one.
-*/
-export function parseMcpLiveProjectionResponse(raw: unknown): McpLiveProjectionResponse | null {
-    if (!isRecord(raw) || raw.schema !== MCP_LIVE_PROJECTION_SCHEMA_ID) return null;
-    if (raw.status === "ok") {
-        return isMcpLiveProjection(raw.projection) ? { schema: MCP_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: raw.projection } : null;
-    }
-    if (raw.status !== "not-configured" && raw.status !== "unavailable") return null;
-    if (typeof raw.code !== "string" || typeof raw.message !== "string") return null;
-    return {
-        schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
-        status: raw.status,
-        code: raw.code,
-        message: raw.message
-    };
-}
+export const MCP_LIVE_PROJECTION_CONTRACT = createLiveProjectionContract({
+    schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
+    isProjection: isMcpLiveProjection,
+    readFailureCode: "autodev_mcp_live_projection_read_failed",
+    readFailureMessage: "The MCP gateway observation could not be read."
+});
 
 /**
 The projection a server read of the gateway becomes.

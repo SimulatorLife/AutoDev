@@ -18,18 +18,24 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import * as liveProjectionRoute from "../app/api/runtime/live-projection/route.ts";
-import { LIVE_POLL_INTERVAL_MS, liveProjectionReading, requestLiveRevalidation, startLivePoll } from "../src/components/live-poll/live-poll.ts";
+import {
+    createLiveProjectionContract,
+    LIVE_POLL_INTERVAL_MS,
+    liveProjectionReading,
+    requestLiveRevalidation,
+    startLivePoll
+} from "../src/components/live-poll/live-poll.ts";
+import { MCP_LIVE_PROJECTION_CONTRACT, MCP_LIVE_PROJECTION_SCHEMA_ID } from "../src/components/mcp-live/mcp-live-projection.ts";
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
 import { readRuntimeLiveProjectionFromEndpoint } from "../src/components/runtime-live/runtime-live-client.ts";
 import {
-    parseRuntimeLiveProjectionResponse,
+    RUNTIME_LIVE_PROJECTION_CONTRACT,
     RUNTIME_LIVE_PROJECTION_ENDPOINT,
     RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
     runtimeLiveCountState,
     type RuntimeLiveProjection,
     type RuntimeLiveProjectionReading,
-    type RuntimeLiveProjectionResponse,
-    runtimeLiveUnavailableReading
+    type RuntimeLiveProjectionResponse
 } from "../src/components/runtime-live/runtime-live-projection.ts";
 import { RuntimeLiveProjectionContext } from "../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { LiveAgentCount } from "../src/features/runtime-live/LiveAgentCount.ts";
@@ -83,7 +89,7 @@ function okResponse(): RuntimeLiveProjectionResponse {
 }
 
 function unavailableResponse(message = "The Runtime could not be read."): RuntimeLiveProjectionResponse {
-    return { schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "unavailable", code: "autodev_control_api_unreachable", message };
+    return RUNTIME_LIVE_PROJECTION_CONTRACT.unavailableResponse("unavailable", "autodev_control_api_unreachable", message);
 }
 
 /**
@@ -159,7 +165,7 @@ function startRuntimeLivePoll(options: {
     return startLivePoll<RuntimeLiveProjectionResponse, RuntimeLiveProjectionReading>({
         ...options,
         reading: liveProjectionReading,
-        failure: runtimeLiveUnavailableReading
+        failure: RUNTIME_LIVE_PROJECTION_CONTRACT.unavailableReading
     });
 }
 
@@ -408,28 +414,89 @@ test("body-read timeout and cancellation keep their failure classification", asy
 });
 
 test("the endpoint's answer is read, and an answer the Console does not recognise is not one", () => {
-    assert.equal(parseRuntimeLiveProjectionResponse(okResponse())?.status, "ok");
-    assert.equal(parseRuntimeLiveProjectionResponse(unavailableResponse())?.status, "unavailable");
-    assert.equal(parseRuntimeLiveProjectionResponse(null), null);
+    assert.equal(RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse(okResponse())?.status, "ok");
+    assert.equal(RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse(unavailableResponse())?.status, "unavailable");
+    assert.equal(RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse(null), null);
     assert.equal(
-        parseRuntimeLiveProjectionResponse({ schema: "some-other-schema", status: "ok" }),
+        RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: "some-other-schema", status: "ok" }),
         null,
         "another contract's answer is not this one's"
     );
-    assert.equal(parseRuntimeLiveProjectionResponse({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "something-else" }), null);
+    assert.equal(RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "something-else" }), null);
     assert.equal(
-        parseRuntimeLiveProjectionResponse({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok" }),
+        RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok" }),
         null,
         "an answer with no projection is not an observation"
     );
     assert.equal(
-        parseRuntimeLiveProjectionResponse({
+        RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({
             schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
             status: "ok",
             projection: { ...projectionFixture(), runtime: {} }
         }),
         null,
         "a projection the Console cannot read is not an observation"
+    );
+});
+
+test("Runtime and MCP projections share envelope handling and retain source-specific validation", () => {
+    const contract = createLiveProjectionContract({
+        schema: "autodev-console-test-live-v1",
+        isProjection: (value): value is { readonly count: number } => {
+            if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+            return "count" in value && typeof value.count === "number";
+        },
+        readFailureCode: "autodev_test_live_read_failed",
+        readFailureMessage: "The live projection could not be read."
+    });
+    const projection = { count: 3 };
+    const observed = contract.observedResponse(projection);
+    assert.deepEqual(contract.parseResponse(observed), observed);
+
+    const notConfigured = contract.unavailableResponse("not-configured", "missing_credentials", "Configure the credential.");
+    assert.deepEqual(contract.parseResponse(notConfigured), notConfigured);
+    assert.equal(
+        contract.parseResponse({
+            schema: "autodev-console-test-live-v1",
+            status: "ok",
+            projection: { count: "three" }
+        }),
+        null
+    );
+    assert.equal(
+        contract.parseResponse({
+            schema: "autodev-console-test-live-v1",
+            status: "unavailable",
+            code: "missing_message"
+        }),
+        null
+    );
+
+    assert.deepEqual(contract.unavailableReading(new Error("The source is offline."), observed), {
+        status: "stale",
+        projection,
+        code: "autodev_test_live_read_failed",
+        message: "The source is offline."
+    });
+    assert.deepEqual(contract.unavailableReading("unknown error", undefined), {
+        status: "unavailable",
+        code: "autodev_test_live_read_failed",
+        message: "The live projection could not be read."
+    });
+
+    const mcpProjection = { schema: MCP_LIVE_PROJECTION_SCHEMA_ID, observedAt: "2026-12-21T00:00:00.000Z", runtime: {} } as const;
+    assert.equal(
+        MCP_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: MCP_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: mcpProjection })?.status,
+        "ok"
+    );
+    assert.equal(
+        MCP_LIVE_PROJECTION_CONTRACT.parseResponse({
+            schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
+            status: "ok",
+            projection: { ...mcpProjection, runtime: null }
+        }),
+        null,
+        "the shared envelope still applies the MCP-specific payload validator"
     );
 });
 

@@ -23,9 +23,9 @@ rule the Usage scope uses so that one live session is never counted two
 ways.
 */
 
-import type { ControlApiLiveAgentCounts, ControlApiRuntimeResponse, UsageActiveSessions } from "@simulatorlife/autodev-core";
+import { type ControlApiLiveAgentCounts, type ControlApiRuntimeResponse, isRecord, type UsageActiveSessions } from "@simulatorlife/autodev-core";
 
-import { type LivePollReading, liveProjectionReading, type LiveProjectionResponse } from "../live-poll/live-poll.ts";
+import { createLiveProjectionContract, type LivePollReading, type LiveProjectionResponse } from "../live-poll/live-poll.ts";
 
 /**
 The schema the Console's own live projection publishes.
@@ -87,32 +87,6 @@ blanking it -- but it must never be presented as current.
 */
 export type RuntimeLiveProjectionReading = LivePollReading<RuntimeLiveProjection>;
 
-/**
-The answer a failed read produces.
-*/
-export function runtimeLiveUnavailableResponse(code: string, message: string): RuntimeLiveProjectionResponse {
-    return { schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "unavailable", code, message };
-}
-
-/**
-The reading a thrown read produces.
-*/
-export function runtimeLiveUnavailableReading(error: unknown, previous: RuntimeLiveProjectionResponse | undefined): RuntimeLiveProjectionReading {
-    return liveProjectionReading(
-        {
-            schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
-            status: "unavailable",
-            code: "autodev_runtime_live_projection_read_failed",
-            message: error instanceof Error ? error.message : "The live projection could not be read."
-        },
-        previous
-    );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null;
-}
-
 function isLiveAgentCounts(value: unknown): value is ControlApiLiveAgentCounts {
     if (!isRecord(value) || typeof value.count !== "number" || !Number.isFinite(value.count)) return false;
     return ["byRole", "byProvider", "byModel", "byWorkspace"].every((dimension) => {
@@ -167,25 +141,12 @@ function isRuntimeLiveProjection(value: unknown): value is RuntimeLiveProjection
     return isActiveSessions(value.activeSessions);
 }
 
-/**
-Read the endpoint's body as an answer, or `null` when it is not one.
-*/
-export function parseRuntimeLiveProjectionResponse(raw: unknown): RuntimeLiveProjectionResponse | null {
-    if (!isRecord(raw) || raw.schema !== RUNTIME_LIVE_PROJECTION_SCHEMA_ID) return null;
-    if (raw.status === "ok") {
-        return isRuntimeLiveProjection(raw.projection)
-            ? { schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: raw.projection }
-            : null;
-    }
-    if (raw.status !== "not-configured" && raw.status !== "unavailable") return null;
-    if (typeof raw.code !== "string" || typeof raw.message !== "string") return null;
-    return {
-        schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
-        status: raw.status,
-        code: raw.code,
-        message: raw.message
-    };
-}
+export const RUNTIME_LIVE_PROJECTION_CONTRACT = createLiveProjectionContract({
+    schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
+    isProjection: isRuntimeLiveProjection,
+    readFailureCode: "autodev_runtime_live_projection_read_failed",
+    readFailureMessage: "The live projection could not be read."
+});
 
 /**
 The live counts a reading carries, or `undefined` when the reading has
