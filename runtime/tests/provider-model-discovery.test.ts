@@ -16,6 +16,7 @@ import {
     minimaxModelAdapter,
     modelApiModelAdapter,
     opencliModelSource,
+    parseAnthropicModelList,
     parseAntigravityModelList,
     parseCodexModelList,
     parseMcodeAdvertisedModels,
@@ -575,6 +576,34 @@ test("MiniMax exhaustive discovery excludes models omitted by mcode acp before t
         didRestoreProviderModelDiscoveryPersistence(previousPersistence);
         ROUTING_POLICY.setDiscoveredProviderModels("minimax", previousDiscovered);
     }
+});
+
+test("Claude and Codex account model parsers share bounded entry validation", () => {
+    assert.deepEqual(
+        parseAnthropicModelList({
+            data: [{ id: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5" }, { id: "claude-haiku-4-5" }]
+        }),
+        [
+            { id: "claude-sonnet-4-5", displayName: "Claude Sonnet 4.5" },
+            { id: "claude-haiku-4-5", displayName: null }
+        ]
+    );
+
+    const duplicateModels = [
+        { id: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5" },
+        { id: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5" }
+    ];
+    assert.throws(() => parseAnthropicModelList({ data: duplicateModels }), /invalid or duplicate model ID/u);
+    assert.throws(
+        () =>
+            parseCodexModelList({
+                models: [
+                    { slug: "gpt-6-luna", visibility: "list", supported_in_api: true },
+                    { slug: "gpt-6-luna", visibility: "list", supported_in_api: true }
+                ]
+            }),
+        /invalid or duplicate model ID/u
+    );
 });
 
 test("Codex discovery queries the authenticated account model endpoint", async () => {

@@ -840,16 +840,24 @@ the models this account can run rather than the models Anthropic sells. The
 Runtime needs that distinction: a model the account cannot run is not a
 choice an operator may assign to a role.
 */
-export function parseAnthropicModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
-    if (!isRecord(payload) || !Array.isArray(payload.data) || payload.data.length > MAX_DISCOVERED_MODELS) {
-        throw new Error("Claude model-list response did not contain a bounded models array.");
+function parseProviderAccountModelList(
+    payload: unknown,
+    provider: "Claude" | "Codex",
+    modelListField: "data" | "models",
+    modelIdField: "id" | "slug",
+    shouldIncludeModel?: (entry: Record<string, unknown>) => boolean
+): readonly ProviderModelDiscoveryItem[] {
+    const entries = isRecord(payload) ? payload[modelListField] : undefined;
+    if (!Array.isArray(entries) || entries.length > MAX_DISCOVERED_MODELS) {
+        throw new Error(`${provider} model-list response did not contain a bounded models array.`);
     }
+
     const seen = new Set<string>();
-    return payload.data.map((entry) => {
+    return entries.flatMap((entry) => {
         if (!isRecord(entry)) {
-            throw new Error("Claude model-list response contained an invalid entry.");
+            throw new Error(`${provider} model-list response contained an invalid entry.`);
         }
-        const id = entry.id;
+        const id = entry[modelIdField];
         const displayName = entry.display_name;
         if (
             typeof id !== "string" ||
@@ -857,14 +865,19 @@ export function parseAnthropicModelList(payload: unknown): readonly ProviderMode
             seen.has(id) ||
             (displayName !== undefined && (typeof displayName !== "string" || displayName.length > DISPLAY_NAME_LIMIT))
         ) {
-            throw new Error("Claude model-list response contained an invalid or duplicate model ID.");
+            throw new Error(`${provider} model-list response contained an invalid or duplicate model ID.`);
         }
         seen.add(id);
+        if (shouldIncludeModel && !shouldIncludeModel(entry)) return [];
         return {
             id,
             displayName: typeof displayName === "string" ? displayName : null
         };
     });
+}
+
+export function parseAnthropicModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
+    return parseProviderAccountModelList(payload, "Claude", "data", "id");
 }
 
 export async function discoverClaudeModels(
@@ -910,35 +923,13 @@ function claudeModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchI
 }
 
 export function parseCodexModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
-    if (!isRecord(payload) || !Array.isArray(payload.models) || payload.models.length > MAX_DISCOVERED_MODELS) {
-        throw new Error("Codex model-list response did not contain a bounded models array.");
-    }
-    const seen = new Set<string>();
-    return payload.models.flatMap((entry) => {
-        if (!isRecord(entry)) {
-            throw new Error("Codex model-list response contained an invalid entry.");
-        }
-        const id = entry.slug;
-        const displayName = entry.display_name;
-        if (
-            typeof id !== "string" ||
-            !MODEL_ID_PATTERN.test(id) ||
-            seen.has(id) ||
-            (displayName !== undefined && (typeof displayName !== "string" || displayName.length > DISPLAY_NAME_LIMIT))
-        ) {
-            throw new Error("Codex model-list response contained an invalid or duplicate model ID.");
-        }
-        seen.add(id);
+    return parseProviderAccountModelList(payload, "Codex", "models", "slug", (entry) => {
         // The account marks the models it keeps out of a model picker
         // (`visibility: "hide"`) and the ones it does not serve through the
         // API. Those are platform-internal models -- a reserved capacity pool,
         // the automatic reviewer -- and offering them as role assignments would
         // be offering a choice the provider itself does not offer.
-        if (entry.visibility !== "list" || entry.supported_in_api === false) return [];
-        return {
-            id,
-            displayName: typeof displayName === "string" ? displayName : null
-        };
+        return entry.visibility === "list" && entry.supported_in_api !== false;
     });
 }
 
