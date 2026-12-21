@@ -206,7 +206,7 @@ jobs:
             echo "::group::$name"
             if ! bash -lc "$command"; then failed=1; fi
             echo "::endgroup::"
-          done < <(jq -c '.optionalCommands // []' "$RUNNER_TEMP/profile.json")
+          done < <(jq -c '.optionalCommands // [] | .[]' "$RUNNER_TEMP/profile.json")
           exit "$failed"
 
       - name: Publish target validation status
