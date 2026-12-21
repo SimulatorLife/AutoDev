@@ -41,14 +41,25 @@ async function readOperationRequest(
     };
 }
 
-function launchRequest(assignments: readonly unknown[]): Record<string, unknown> {
+function launchRequest(episodeCount = 1): Record<string, unknown> {
     return {
         schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-        mode: "adapter-accelerated",
+        mode: "autonomous-visual",
         workspaceId: WORKSPACE_ID,
         requestId: "console-run-request-1",
         capabilityRevision: "a".repeat(64),
-        operation: { kind: "batch", assignments }
+        targetId: "game-local",
+        policyId: "smart-direct",
+        areasOfFocus: null,
+        limits: {
+            episodeCount,
+            maxStepsPerEpisode: 20,
+            wallTimeMs: 60_000,
+            smartRequestsPerEpisode: 20,
+            smartTokensPerEpisode: 1000,
+            screenshotCountPerEpisode: 20,
+            artifactBytesPerEpisode: 1_048_576
+        }
     };
 }
 
@@ -96,8 +107,7 @@ function restoreToken(): () => void {
 test("same-origin run form calls the canonical operation with the original launch request", async (t) => {
     const restore = restoreToken();
     t.after(restore);
-    const assignment = { scenario: "tutorial", policy: "random", seed: "seed-1", maxSteps: 20 };
-    const launch = launchRequest([assignment]);
+    const launch = launchRequest();
     const captured: Awaited<ReturnType<typeof readOperationRequest>>[] = [];
     t.mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
         captured.push(await readOperationRequest(input, init));
@@ -139,27 +149,18 @@ test("same-origin run form calls the canonical operation with the original launc
 test("run assignment limits are validated by the canonical operation", async (t) => {
     const restore = restoreToken();
     t.after(restore);
-    const assignments = Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS + 1 }, (_, index) => ({
-        scenario: "tutorial",
-        policy: "random",
-        seed: `seed-${index + 1}`,
-        maxSteps: 20
-    }));
+    const launch = launchRequest(PLAYTESTS_MAX_BATCH_ASSIGNMENTS + 1);
     const captured: Awaited<ReturnType<typeof readOperationRequest>>[] = [];
     t.mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
         captured.push(await readOperationRequest(input, init));
         return operationFailure(400, "autodev_control_api_validation_error", "The batch exceeds its assignment limit.");
     }) as typeof fetch);
 
-    const response = await POST_RUN(postRunRequest(launchRequest(assignments)));
+    const response = await POST_RUN(postRunRequest(launch));
     assert.equal(response.status, 400);
     const operation = captured[0]!;
     assert.equal(operation.url.pathname, "/control/operations/playtesting/run");
-    assert.equal(
-        (operation.body as { readonly launchRequest: { readonly operation: { readonly assignments: readonly unknown[] } } }).launchRequest.operation
-            .assignments.length,
-        PLAYTESTS_MAX_BATCH_ASSIGNMENTS + 1
-    );
+    assert.deepEqual(operation.body, { launchRequest: launch });
 });
 
 test("cross-origin run mutations stop at the Console boundary", async (t) => {
@@ -168,7 +169,7 @@ test("cross-origin run mutations stop at the Console boundary", async (t) => {
         calls += 1;
         return operationResponse({});
     }) as typeof fetch);
-    const request = postRunRequest(launchRequest([]));
+    const request = postRunRequest(launchRequest());
     request.headers.set("origin", "http://attacker.test");
 
     const response = await POST_RUN(request);

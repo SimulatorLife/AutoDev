@@ -27,12 +27,10 @@ const providerModelsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_AP
 const playtestingCapabilitiesOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`;
 const playtestingReadinessOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/readDataReadiness`;
 const playtestingCapabilitiesData = {
-    schema: "autodev-control-playtesting-capabilities-v3",
+    schema: "autodev-control-playtesting-capabilities-v4",
     workspaceId: "autodev-dev-probe/not-configured",
     modeReadiness: {
-        "adapter-accelerated": { status: "unavailable", reasons: [] },
-        "autonomous-visual": { status: "unavailable", reasons: [], targetStore: "available", targets: [] },
-        "scripted-regression": { status: "unavailable", reasons: [] }
+        "autonomous-visual": { status: "unavailable", reasons: [], targetStore: "available", targets: [], policies: [] }
     }
 };
 

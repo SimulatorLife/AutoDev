@@ -169,7 +169,7 @@ Upper bound on a single artifact payload. Anything larger is rejected.
 export const PLAYTESTS_ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
 
 /**
-Hard v1 JSONL line ceiling, matching the v1 adapter transport cap.
+Hard v1 JSONL line ceiling.
 */
 export const PLAYTESTS_ARTIFACT_MAX_LINE_BYTES = 1_048_576;
 
@@ -321,7 +321,7 @@ export interface PlaytestArtifactStoreOptions {
   */
     readonly maxBytes?: number;
     /**
-  Hard ceiling on one JSONL line. Defaults to the v1 transport cap.
+  Hard ceiling on one JSONL line. Defaults to the v1 cap.
   */
     readonly maxWindowLineBytes?: number;
     /**

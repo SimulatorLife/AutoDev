@@ -458,10 +458,6 @@ export interface PlaytestEvidencePacketLocatorView {
             readonly frameRefs: readonly PlaytestEvidenceLocator[];
         }[];
     }[];
-    readonly crossSessionContext?: {
-        readonly status: "included" | "unavailable";
-        readonly sessions?: readonly { readonly episodeId: string }[];
-    };
 }
 
 interface EvidencePacketLocatorIndex {
@@ -503,24 +499,8 @@ function assertEpisodeLocatorWithinPacket(
     packet: PlaytestEvidencePacketLocatorView,
     selectedSteps: ReadonlySet<number>
 ): void {
-    if (locator.id === packet.episodeId) {
-        if (locator.step !== undefined && !selectedSteps.has(locator.step)) {
-            throw new TypeError("Review episode locator points outside the selected evidence packet.");
-        }
-        return;
-    }
-    const siblingEpisodes =
-        packet.crossSessionContext !== undefined && packet.crossSessionContext.status === "included"
-            ? (packet.crossSessionContext.sessions ?? [])
-            : [];
-    if (
-        siblingEpisodes.every((episode) => episode.episodeId !== locator.id) ||
-        locator.step !== undefined ||
-        locator.revision !== undefined ||
-        locator.frameIndex !== undefined ||
-        locator.phaseId !== undefined
-    ) {
-        throw new TypeError("Review episode locator points outside the selected evidence packet or cites a sibling at unsupported granularity.");
+    if (locator.id !== packet.episodeId || (locator.step !== undefined && !selectedSteps.has(locator.step))) {
+        throw new TypeError("Review episode locator points outside the selected evidence packet.");
     }
 }
 

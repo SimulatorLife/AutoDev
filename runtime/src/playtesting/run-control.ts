@@ -415,7 +415,7 @@ export type PlaytestVisualPolicyFactory = (input: {
 }) => PlaytestVisualPolicy;
 
 /**
-Explicit supported policy baselines. No generic scored/heuristic fallback.
+Roles that may start and cancel a run.
 */
 const RUNNER_ROLES = new Set(["playtester", "root", "orchestrator"]);
 export const REVIEWER_ROLE = "playtest-analyst" as const;
@@ -1510,8 +1510,8 @@ function visualCompletionCounts(status: PlaytestEpisodeState, isStarted: boolean
         reviewed: 0,
         // Visual URL-only exploration never asserts a verified game-terminal
         // outcome (Core's visual identity contract forbids claiming an
-        // unobserved scenario/outcome), so no visual episode is ever eligible
-        // for the adapter-only cross-session review path.
+        // unobserved outcome), so no visual episode counts as eligible for a
+        // confirmed result.
         eligible: 0
     };
 }

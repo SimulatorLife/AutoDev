@@ -43,11 +43,7 @@ function VisualReadinessReason({ reason }: { readonly reason: VisualModeReadines
 }
 
 function unavailableVisualReadinessReason(): React.JSX.Element {
-    return React.createElement(
-        "li",
-        null,
-        "Runtime could not read visual mode readiness. This mode will not silently fall back to a headless policy."
-    );
+    return React.createElement("li", null, "Runtime could not read visual mode readiness. No run can start until it is readable.");
 }
 
 function VisualReadinessTarget({ targetReadiness }: { readonly targetReadiness: VisualModeReadiness["targets"][number] }): React.JSX.Element {

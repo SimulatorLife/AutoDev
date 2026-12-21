@@ -194,12 +194,9 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: pnpm run test:host
 
-    sandbox:
-        # The playtesting sandbox runs an approved container, and a container needs
-        # a daemon. A macOS runner has no Docker daemon, so the sandbox contract
-        # cannot be measured there: the suite fails on the missing socket rather
-        # than on the sandbox. It is measured here, where a daemon exists, rather
-        # than skipped where one does not.
+    linux-portability:
+        # The portable Runtime, CLI and Commands suites run on Linux here; the
+        # macOS job above owns the full test run.
         runs-on: ubuntu-latest
         timeout-minutes: 30
         steps:
@@ -249,7 +246,6 @@ jobs:
                   tests/control-api-mcp-gateway.test.ts
                   tests/control-api-mcp-applied.test.ts
                   tests/control-api-hook-mutation.test.ts
-                  tests/control-api-commands-approval.test.ts
                   tests/control-api-provider-versions.test.ts
                   tests/control-api-run-control-owner-resolution.test.ts
                   tests/control-api-runtime-live-counts.test.ts
@@ -264,7 +260,6 @@ jobs:
                   tests/workspace-goal-interface-parity.test.ts
                   tests/chatgpt-conversation-aliases.test.ts
                   tests/mcp-tool-inventory.test.ts
-                  tests/workspace-playtest-approval-operations.test.ts
                   tests/workspace-visual-playtest-target-operations.test.ts
                   tests/config-import.test.ts
                   tests/incur-mcp-visibility-patch.test.ts
@@ -315,13 +310,6 @@ jobs:
                   tests/command-workspace-lease.test.ts
                   tests/command-scheduler-admission.test.ts
                   tests/commands-mcp.test.ts
-
-            - name: Test the container sandbox
-              working-directory: runtime
-              run: >-
-                  node --test
-                  tests/playtesting-docker-sandbox.test.ts
-                  tests/playtesting-generic-adapter-episode.test.ts
 
     operations-latest-node:
         # Run the transport surface on current hosted images for each supported
@@ -387,7 +375,6 @@ jobs:
                   tests/control-api-mcp-gateway.test.ts
                   tests/control-api-mcp-applied.test.ts
                   tests/control-api-hook-mutation.test.ts
-                  tests/control-api-commands-approval.test.ts
                   tests/control-api-provider-versions.test.ts
                   tests/control-api-run-control-owner-resolution.test.ts
                   tests/control-api-runtime-live-counts.test.ts
@@ -402,7 +389,6 @@ jobs:
                   tests/workspace-goal-interface-parity.test.ts
                   tests/chatgpt-conversation-aliases.test.ts
                   tests/mcp-tool-inventory.test.ts
-                  tests/workspace-playtest-approval-operations.test.ts
                   tests/workspace-visual-playtest-target-operations.test.ts
                   tests/config-import.test.ts
                   tests/incur-mcp-visibility-patch.test.ts
@@ -506,7 +492,6 @@ jobs:
                   tests/workspace-goal-interface-parity.test.ts
                   tests/chatgpt-conversation-aliases.test.ts
                   tests/mcp-tool-inventory.test.ts
-                  tests/workspace-playtest-approval-operations.test.ts
                   tests/workspace-visual-playtest-target-operations.test.ts
                   tests/config-import.test.ts
                   tests/incur-mcp-visibility-patch.test.ts

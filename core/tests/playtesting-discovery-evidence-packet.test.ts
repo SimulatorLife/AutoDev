@@ -435,8 +435,6 @@ test("visual discovery packet is content-addressed, hypothesis-only, and contain
     assert.equal(packet.stepEvidence.length, 2);
     assert.equal(packet.frames.length, 2);
     assert.equal(packet.visibleEvidenceOnly, true);
-    assert.equal("rubricHash" in packet, false);
-    assert.equal("coverageManifest" in packet, false);
     assert.equal("metrics" in packet, false);
 });
 
@@ -761,7 +759,7 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
         () =>
             assertPlaytestDiscoverySessionReview({
                 ...review,
-                rubricHash: "invented-rubric"
+                score: 3
             }),
         /unknown or missing fields/u
     );
@@ -803,7 +801,7 @@ test("discovery packet propagates operator-requested focus from the frozen manif
     const packet = buildPacket();
     assert.equal(packet.areasOfFocus, "Explore the race setup screen.", "Discovery packet must copy areasOfFocus verbatim from the frozen manifest.");
     assert.equal(packet.areasOfFocus !== null, true, "areasOfFocus must remain a non-null operator prompt when the manifest declares one.");
-    assert.equal("rubricHash" in packet, false, "areasOfFocus must not be reinterpreted as scored/confirmatory evidence.");
+    assert.doesNotMatch(JSON.stringify(packet.stepEvidence), /Explore the race setup screen/u, "areasOfFocus must not appear as recorded evidence.");
 });
 
 test("discovery packet keeps areasOfFocus as null when the frozen manifest declares null", () => {

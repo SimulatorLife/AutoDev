@@ -22,8 +22,6 @@ import {
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
-    PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
     SHA256_PATTERN
 } from "@simulatorlife/autodev-core";
 
@@ -37,7 +35,10 @@ import {
     PLAYTEST_HUMAN_STUDIES_TABLE,
     PLAYTEST_HUMAN_SUMMARIES_TABLE,
     PLAYTEST_LAUNCH_INTENTS_TABLE,
-    PLAYTEST_REVIEWS_TABLE
+    PLAYTEST_PROMOTABLE_BATCH_SCHEMAS,
+    PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS,
+    PLAYTEST_REVIEWS_TABLE,
+    storedSchemaIn
 } from "./clickhouse-schema.ts";
 import { decodePlaytestCursor, encodePlaytestCursor } from "./cursor.ts";
 import { PlaytestSourceUnavailableError } from "./errors.ts";
@@ -116,8 +117,10 @@ interface LatestVersionWhere {
 
 interface StoredRowPromotion {
     readonly table: string;
+    /**
+  Matches only the retired shape being promoted, never a current or later row.
+  */
     readonly stalePredicate: string;
-    readonly params: Readonly<Record<string, ClickHouseParameterValue>>;
     readonly orderBy: string;
     readonly promote: (row: Record<string, unknown>) => object | null;
 }
@@ -263,35 +266,54 @@ export class PlaytestRepository {
     }
 
     /**
-  Promote the rows stored before the autonomous-visual cut-over before
-  Runtime exposes reads. Every row matching `stalePredicate` is either
-  rewritten to the current Core contract and appended, or dropped; the
-  stale rows are then deleted, so serving decoders never translate stored
-  history. Promoted rows never match the predicate, which keeps the paging
-  stable and makes a rerun a no-op.
+  Read every stored row that matches the retired shape, one page at a
+  time, as its promoted current-contract row.
+
+  A row that cannot satisfy the current contract stops the promotion, so
+  stored visual or human evidence is never dropped silently.
   */
-    private async promoteStoredRows(promotion: StoredRowPromotion): Promise<void> {
+    private async *promotedRowPages(promotion: StoredRowPromotion): AsyncGenerator<readonly object[]> {
         for (let offset = 0; ; offset += STORED_ROW_PROMOTION_PAGE_SIZE) {
             const rows = parseNdjsonLines(
-                // eslint-disable-next-line no-await-in-loop -- each page is read after the previous page's promoted rows are written.
+                // eslint-disable-next-line no-await-in-loop -- pages are read one at a time so history never has to fit in memory.
                 await this.execute(
                     `SELECT * FROM ${promotion.table} WHERE ${promotion.stalePredicate} ORDER BY ${promotion.orderBy} ` +
                         "LIMIT {limit:UInt32} OFFSET {offset:UInt64} FORMAT JSONEachRow",
-                    { ...promotion.params, limit: STORED_ROW_PROMOTION_PAGE_SIZE, offset }
+                    { limit: STORED_ROW_PROMOTION_PAGE_SIZE, offset }
                 )
             );
-            if (rows.length === 0) break;
-            const promotedRows = rows.map(promotion.promote).filter((row) => row !== null);
-            if (promotedRows.length > 0) {
-                // eslint-disable-next-line no-await-in-loop -- promoted rows are written before the next page is read.
-                await this.execute(
-                    `INSERT INTO ${promotion.table} FORMAT JSONEachRow`,
-                    {},
-                    promotedRows.map((row) => JSON.stringify(row)).join("\n") + "\n"
-                );
-            }
+            if (rows.length === 0) return;
+            yield rows.map((row) => {
+                const promoted = promotion.promote(row);
+                if (promoted === null) {
+                    const key = promotion.orderBy
+                        .split(", ")
+                        .map((column) => String(row[column]))
+                        .join("/");
+                    throw new PlaytestSourceUnavailableError(
+                        `${promotion.table} row ${key} does not satisfy the current contract; nothing was deleted`
+                    );
+                }
+                return promoted;
+            });
         }
-        await this.execute(`DELETE FROM ${promotion.table} WHERE ${promotion.stalePredicate}`, promotion.params);
+    }
+
+    /**
+  Promote the rows stored before the autonomous-visual cut-over before
+  Runtime exposes reads. The first pass checks every stale row; only then
+  are the promoted rows appended and the stale ones deleted, so a refused
+  row leaves the table unchanged. Promoted rows never match the predicate,
+  which keeps the paging stable and makes a rerun a no-op.
+  */
+    private async promoteStoredRows(promotion: StoredRowPromotion): Promise<void> {
+        let staleRows = 0;
+        for await (const page of this.promotedRowPages(promotion)) staleRows += page.length;
+        if (staleRows === 0) return;
+        for await (const page of this.promotedRowPages(promotion)) {
+            await this.execute(`INSERT INTO ${promotion.table} FORMAT JSONEachRow`, {}, page.map((row) => JSON.stringify(row)).join("\n") + "\n");
+        }
+        await this.execute(`DELETE FROM ${promotion.table} WHERE ${promotion.stalePredicate}`, {});
     }
 
     private resolveHumanValidationSummary(rawRow: Record<string, unknown> | undefined): PlaytestHumanValidationSummary | null {
@@ -392,32 +414,27 @@ export class PlaytestRepository {
     async ensureSchema(): Promise<void> {
         const { endpoint } = resolveOpenLitClickHouseConnection(this.options);
         await ensurePlaytestSchema(endpoint, this.fetchImpl);
-        const currentSchema = "JSONExtractString(payload_json, 'schema') != {currentSchema:String}";
         await this.promoteStoredRows({
             table: PLAYTEST_BATCHES_TABLE,
-            stalePredicate: currentSchema,
-            params: { currentSchema: PLAYTESTS_BATCH_SCHEMA },
+            stalePredicate: storedSchemaIn(PLAYTEST_PROMOTABLE_BATCH_SCHEMAS),
             orderBy: "workspace_id, batch_id, revision",
             promote: promoteStoredBatch
         });
         await this.promoteStoredRows({
             table: PLAYTEST_EPISODES_TABLE,
-            stalePredicate: currentSchema,
-            params: { currentSchema: PLAYTESTS_EPISODE_SCHEMA },
+            stalePredicate: storedSchemaIn(PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS),
             orderBy: "workspace_id, batch_id, episode_id, revision",
             promote: promoteStoredEpisode
         });
         await this.promoteStoredRows({
             table: PLAYTEST_HUMAN_STUDIES_TABLE,
             stalePredicate: "JSONHas(payload_json, 'benchmarkId')",
-            params: {},
             orderBy: "workspace_id, study_id, version",
             promote: promoteStoredHumanStudy
         });
         await this.promoteStoredRows({
             table: PLAYTEST_HUMAN_SUMMARIES_TABLE,
             stalePredicate: "JSONHas(payload_json, 'benchmarkId')",
-            params: {},
             orderBy: "workspace_id, study_id, revision",
             promote: promoteStoredHumanSummary
         });

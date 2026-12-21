@@ -32,10 +32,7 @@ export const PLAYTESTS_MEASUREMENT_VERSION = "playtesting-measurement-v2" as con
 Bounded, read-only analyst input artifact for autonomous-visual discovery
 sessions. Carries only player-visible observations, actual input
 receipts, pre-action predictions, missingness/quality and frame
-locators -- never rubric scores, metrics, coverage cells or
-engine-invariant claims. A discovery packet is refused by every
-scored/confirmatory review path and a confirmatory packet is refused by
-the discovery review path.
+locators -- never scores, metrics or engine-invariant claims.
 */
 export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v1" as const;
 /**
@@ -267,7 +264,7 @@ export interface PlaytestSessionReference {
 }
 
 /**
-Visual assignments carry no fabricated scenario, seed, or repository facts.
+Visual assignments carry no fabricated engine or repository facts.
 */
 export interface PlaytestVisualBatchAssignment {
     readonly assignmentId: string;
@@ -281,7 +278,7 @@ export interface PlaytestVisualBatchAssignment {
 /**
 Canonical launch inventory for autonomous visual sessions. The grant is
 bound by target approval identity/revision and origin only; the entry URL
-path, engine scenario and RNG seed are deliberately not copied into it.
+path and engine state are deliberately not copied into it.
 */
 export interface PlaytestAssignmentManifest {
     readonly schema: typeof PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA;

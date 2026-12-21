@@ -14,7 +14,6 @@ import {
     type HumanPlaytestStudy,
     isPlaytestEvidencePacketId,
     isRecord,
-    PLAYTEST_EXECUTION_MODES,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     playtestAssignmentManifestHashInput,
     type PlaytestBatch,
@@ -851,18 +850,11 @@ export function decodeHumanSummary(row: Record<string, unknown>): PlaytestHumanA
 /*
  * One-time promotion of rows stored before the autonomous-visual cut-over.
  * Each function maps one stored row onto the current Core contract and
- * returns its encoded row, or null when the row does not describe an
- * autonomous-visual record; the repository deletes every row it could not
- * promote. Serving decoders never translate stored history.
+ * returns its encoded row, or null when the row cannot satisfy it; the
+ * repository then keeps the stored history and fails closed. Serving decoders
+ * never translate stored history.
  */
 
-const PRE_CUT_OVER_VISUAL_BATCH_SCHEMA = "autodev-playtest-batch-v4";
-const PRE_CUT_OVER_VISUAL_EPISODE_SCHEMAS: ReadonlySet<unknown> = new Set([
-    "autodev-playtest-episode-v5",
-    "autodev-playtest-episode-v6",
-    "autodev-playtest-episode-v7",
-    "autodev-playtest-episode-v8"
-]);
 const RETIRED_BATCH_KEYS = [
     "scenarioIds",
     "repository",
@@ -917,7 +909,7 @@ function encodedOrNull<T>(encode: () => T): T | null {
 
 export function promoteStoredBatch(row: Record<string, unknown>): PlaytestIndexedBatchRow | null {
     const payload = storedPayload(row);
-    if (payload?.schema !== PRE_CUT_OVER_VISUAL_BATCH_SCHEMA || payload.executionMode !== PLAYTEST_EXECUTION_MODES[0]) return null;
+    if (payload === null) return null;
     const batch = withoutKeys(payload, RETIRED_BATCH_KEYS);
     const provenance = withoutKeys(payload.provenance, RETIRED_PROVENANCE_KEYS);
     if (batch === null || provenance === null) return null;
@@ -926,12 +918,7 @@ export function promoteStoredBatch(row: Record<string, unknown>): PlaytestIndexe
 
 export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestIndexedEpisodeRow | null {
     const payload = storedPayload(row);
-    if (
-        !PRE_CUT_OVER_VISUAL_EPISODE_SCHEMAS.has(payload?.schema) ||
-        !isRecord(payload?.executionProvenance) ||
-        payload.executionProvenance.mode !== PLAYTEST_EXECUTION_MODES[0]
-    )
-        return null;
+    if (payload === null) return null;
     const episode = withoutKeys(payload, RETIRED_EPISODE_KEYS);
     const executionProvenance = withoutKeys(payload.executionProvenance, ["derivedFrom"]);
     const identity = withoutKeys(payload.identity, RETIRED_EPISODE_IDENTITY_KEYS);

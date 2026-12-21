@@ -76,7 +76,7 @@ function sessionSearchBar(scope: PlaytestingScope): React.JSX.Element {
             name: "q",
             defaultValue: scope.filters.q ?? "",
             label: "Search sessions",
-            placeholder: "Session id, batch, scenario",
+            placeholder: "Session id, batch, target",
             testId: "playtesting-session-query"
         })
     });
@@ -114,8 +114,7 @@ export function PlaytestingSessionsWorkspace({
     /**
   What the analyst recorded about each session.
   
-  A session can carry more than one review -- a discovery review and a
-  confirmatory one -- so the counts add up.
+  A session can carry more than one review, so the counts add up.
   */
     const analysisByEpisode = useMemo(() => {
         const byEpisode = new Map<string, SessionAnalysis>();

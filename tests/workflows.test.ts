@@ -1143,8 +1143,8 @@ test("Gates passes the Runtime-pinned uv executable to both test lanes", async (
     const binding = "AUTODEV_UV_BIN: ${{ steps.setup-uv.outputs.uv-path }}";
     const testStart = workflow.indexOf("            - name: Test\n");
     const hostStart = workflow.indexOf("            - name: Host integration tests\n");
-    const sandboxStart = workflow.indexOf("\n    sandbox:", hostStart);
-    assert.ok(testStart !== -1 && hostStart > testStart && sandboxStart > hostStart, "Gates must define both test lanes before the sandbox job");
+    const linuxStart = workflow.indexOf("\n    linux-portability:", hostStart);
+    assert.ok(testStart !== -1 && hostStart > testStart && linuxStart > hostStart, "Gates must define both test lanes before the Linux job");
     assert.ok(workflow.slice(testStart, hostStart).includes(binding), "the root test lane must receive the installed uv path");
-    assert.ok(workflow.slice(hostStart, sandboxStart).includes(binding), "the host test lane must receive the installed uv path");
+    assert.ok(workflow.slice(hostStart, linuxStart).includes(binding), "the host test lane must receive the installed uv path");
 });

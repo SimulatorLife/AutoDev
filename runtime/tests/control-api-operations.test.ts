@@ -1205,7 +1205,7 @@ test("canonical operation input schemas carry gateway role, body-limit, and HTTP
     assert.equal(analystListPolicy?.httpErrorStatuses?.playtest_unavailable, 503);
     assert.equal(analystListPolicy?.httpErrorStatuses?.playtest_data_source_unavailable, 503);
     assert.equal(analystListPolicy?.httpErrorStatuses?.autodev_control_playtesting_workspace_not_found, 404);
-    const analystDispatchPolicy = policies.get("playtesting_dispatchCrossSessionReview");
+    const analystDispatchPolicy = policies.get("playtesting_dispatchAnalystReview");
     assert.equal(analystDispatchPolicy?.requiredRole, "operator");
     assert.equal(analystDispatchPolicy?.maxRequestBodyBytes, 65_536);
     assert.equal(analystDispatchPolicy?.httpErrorStatuses?.playtest_unavailable, 503);

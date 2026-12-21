@@ -2,7 +2,7 @@
 Idempotent ClickHouse tables for Playtesting evidence and launch receipts.
 */
 
-import { PLAYTEST_EXECUTION_MODES, PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA, PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "@simulatorlife/autodev-core";
+import { PLAYTEST_EXECUTION_MODES } from "@simulatorlife/autodev-core";
 
 import { runParameterizedClickHouseStatement } from "../clickhouse/clickhouse-client.ts";
 import { PlaytestSourceUnavailableError } from "./errors.ts";
@@ -207,24 +207,56 @@ export const PLAYTEST_LAUNCH_INTENT_SCHEMA_MIGRATIONS: readonly string[] = [
 const VISUAL_EXECUTION_MODE = PLAYTEST_EXECUTION_MODES[0];
 
 /**
-One-time, idempotent retirement of the adapter-era evidence. Only
-autonomous-visual episodes and batches, unscored discovery reviews and
-findings built under the current identity schema describe records the
-product can still read, so every other row, every scored-comparison table
-and every index column that only served the retired execution paths is
-removed. Each statement is a no-op once applied. The repository then
-promotes the surviving pre-cut-over visual payloads to the current Core
-schema (see `PlaytestRepository.ensureSchema`).
+The retired artifact schemas that autonomous-visual runs were stored under.
+The repository promotes these rows; the statements below never delete one.
+*/
+export const PLAYTEST_PROMOTABLE_BATCH_SCHEMAS = ["autodev-playtest-batch-v4"] as const;
+export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [
+    "autodev-playtest-episode-v5",
+    "autodev-playtest-episode-v6",
+    "autodev-playtest-episode-v7",
+    "autodev-playtest-episode-v8"
+] as const;
+
+function sqlStrings(values: readonly string[]): string {
+    return `(${values.map((value) => `'${value}'`).join(", ")})`;
+}
+
+/**
+Match rows whose stored artifact declares one of the given schemas.
+*/
+export function storedSchemaIn(schemas: readonly string[]): string {
+    return `JSONExtractString(payload_json, 'schema') IN ${sqlStrings(schemas)}`;
+}
+
+function schemaVersions(name: string, versions: readonly number[]): readonly string[] {
+    return versions.map((version) => `autodev-playtest-${name}-v${String(version)}`);
+}
+
+/**
+One-time, idempotent retirement of evidence no product path can read.
+
+Each deletion names the exact retired schemas it applies to, so a current
+row, a visual row awaiting promotion and a row a later release wrote are
+never matched. Batch schemas before v4 and episode schemas before v5
+predate autonomous-visual runs and hold none. Each statement is a no-op once
+applied. The repository then promotes the surviving visual rows (see
+`PlaytestRepository.ensureSchema`).
 */
 export const PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS: readonly string[] = [
     "DROP TABLE IF EXISTS playtest_cross_session_syntheses",
     "DROP TABLE IF EXISTS playtest_comparisons",
     "DROP TABLE IF EXISTS playtest_benchmarks",
     "DROP TABLE IF EXISTS playtest_experiments",
-    `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE JSONExtractString(payload_json, 'executionMode') != '${VISUAL_EXECUTION_MODE}'`,
-    `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE JSONExtractString(payload_json, 'executionProvenance', 'mode') != '${VISUAL_EXECUTION_MODE}'`,
-    `DELETE FROM ${PLAYTEST_REVIEWS_TABLE} WHERE JSONExtractString(payload_json, 'schema') != '${PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA}'`,
-    `DELETE FROM ${PLAYTEST_FINDINGS_TABLE} WHERE JSONExtractString(payload_json, 'identity', 'identitySchema') != '${PLAYTESTS_FINDING_IDENTITY_SCHEMA}'`,
+    `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE ${storedSchemaIn(schemaVersions("batch", [1, 2, 3]))}`,
+    `DELETE FROM ${PLAYTEST_BATCHES_TABLE} WHERE ${storedSchemaIn(PLAYTEST_PROMOTABLE_BATCH_SCHEMAS)} ` +
+        `AND JSONExtractString(payload_json, 'executionMode') != '${VISUAL_EXECUTION_MODE}'`,
+    `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${storedSchemaIn(schemaVersions("episode", [1, 2, 3, 4]))}`,
+    `DELETE FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${storedSchemaIn(PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS)} ` +
+        `AND JSONExtractString(payload_json, 'executionProvenance', 'mode') != '${VISUAL_EXECUTION_MODE}'`,
+    `DELETE FROM ${PLAYTEST_REVIEWS_TABLE} WHERE ${storedSchemaIn(schemaVersions("session-review", [1, 2, 3, 4, 5, 6]))}`,
+    `DELETE FROM ${PLAYTEST_FINDINGS_TABLE} WHERE JSONExtractString(payload_json, 'identity', 'identitySchema') IN ` +
+        sqlStrings(["", "autodev-playtest-finding-identity-v1"]),
     `ALTER TABLE ${PLAYTEST_EPISODES_TABLE} DROP COLUMN IF EXISTS scenario, DROP COLUMN IF EXISTS cohort, DROP COLUMN IF EXISTS seed`,
     `ALTER TABLE ${PLAYTEST_REVIEWS_TABLE} DROP COLUMN IF EXISTS rubric_hash`,
     `ALTER TABLE ${PLAYTEST_HUMAN_STUDIES_TABLE} DROP COLUMN IF EXISTS benchmark_id`,
@@ -305,7 +337,7 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
             // eslint-disable-next-line no-await-in-loop -- each retirement statement depends on the previous one having applied.
             await runParameterizedClickHouseStatement(endpoint, statement, {}, { ...(fetchImpl && { fetchImpl }) });
         } catch (error) {
-            throw new PlaytestSourceUnavailableError("failed to retire adapter-era Playtesting rows", error);
+            throw new PlaytestSourceUnavailableError("failed to retire unreadable Playtesting rows", error);
         }
     }
 }

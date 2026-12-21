@@ -1280,124 +1280,231 @@ test("a free-text session search is bound as a parameter and matches the session
 });
 
 /**
-In-memory ClickHouse that understands the schema warmup: DDL and the
-retired-execution cleanup are recorded, and the promotion pass's stale-row
-predicates are evaluated against the stored payloads.
+Evaluate the `WHERE` clause the migration sends against one stored row, so a
+predicate that matched too much would remove rows here as it would in
+ClickHouse. Any clause outside this grammar fails the test.
 */
-function makeWarmupClickHouseFetch(seed: Readonly<Record<string, readonly Record<string, unknown>[]>>) {
-    const tables = new Map(Object.entries(seed).map(([table, rows]) => [table, [...rows]]));
+function isMatchedByWhere(where: string, row: Record<string, unknown>): boolean {
+    const payload = JSON.parse(String(row.payload_json)) as Record<string, unknown>;
+    return where.split(" AND ").every((clause) => {
+        const presence = /^JSONHas\(payload_json, '(\w+)'\)$/u.exec(clause);
+        if (presence) return Object.hasOwn(payload, presence[1]!);
+        const comparison = /^JSONExtractString\(payload_json, ([^)]+)\) (IN|!=) (.+)$/u.exec(clause);
+        assert.ok(comparison, `unsupported migration predicate: ${clause}`);
+        const strings = (text: string): string[] => Array.from(text.matchAll(/'([^']*)'/gu), (match) => match[1]!);
+        const keys = strings(comparison[1]!);
+        let value: unknown = payload;
+        for (const key of keys) value = (value as Record<string, unknown> | undefined)?.[key];
+        // JSONExtractString yields an empty string for a missing key.
+        const isListed = strings(comparison[3]!).includes(typeof value === "string" ? value : "");
+        return comparison[2] === "IN" ? isListed : !isListed;
+    });
+}
+
+/**
+In-memory ClickHouse that understands the schema warmup: every statement is
+recorded and every row deletion, promotion read and insert is applied.
+*/
+function makeWarmupClickHouseFetch(seed: Readonly<Record<string, readonly object[]>>) {
+    const tables = new Map(Object.entries(seed).map(([table, rows]) => [table, rows.map((row): Record<string, unknown> => ({ ...row }))]));
     const statements: string[] = [];
-    const isStale = (query: string, url: URL, row: Record<string, unknown>): boolean => {
-        const payload = JSON.parse(String(row.payload_json)) as Record<string, unknown>;
-        if (query.includes("JSONHas(payload_json, 'benchmarkId')")) return Object.hasOwn(payload, "benchmarkId");
-        return payload.schema !== url.searchParams.get("param_currentSchema");
-    };
     const fetchImpl: typeof fetch = async (input, init) => {
         const url = new URL(String(input));
         const query = url.searchParams.get("query") ?? String(init?.body ?? "");
-        const table = query.match(/(?:INTO|FROM) (playtest_[a-z_]+)/u)?.[1] ?? "";
+        const table = /(?:INTO|FROM) (playtest_[a-z_]+)/u.exec(query)?.[1] ?? "";
+        const where = query.replace(/^.* WHERE /u, "").replace(/ ORDER BY .*$/u, "");
+        const rows = tables.get(table) ?? [];
         if (query.startsWith("INSERT INTO ")) {
-            const rows = tables.get(table) ?? [];
-            const lines = String(init?.body ?? "").split("\n");
-            for (const line of lines) {
-                if (line) rows.push(JSON.parse(line) as Record<string, unknown>);
-            }
-            tables.set(table, rows);
-            return new Response("", { status: 200 });
-        }
-        if (query.startsWith("SELECT * FROM ")) {
+            const inserted = String(init?.body ?? "")
+                .split("\n")
+                .filter(Boolean)
+                .map((line) => JSON.parse(line) as Record<string, unknown>);
+            tables.set(table, [...rows, ...inserted]);
+        } else if (query.startsWith("SELECT * FROM ")) {
             const offset = Number(url.searchParams.get("param_offset"));
             const limit = Number(url.searchParams.get("param_limit"));
-            const stale = (tables.get(table) ?? []).filter((row) => isStale(query, url, row));
-            return new Response(
-                stale
-                    .slice(offset, offset + limit)
-                    .map((row) => JSON.stringify(row))
-                    .join("\n"),
-                { status: 200 }
-            );
-        }
-        statements.push(query);
-        if (query.startsWith("DELETE FROM ") && (query.includes("{currentSchema:String}") || query.includes("JSONHas("))) {
-            tables.set(
-                table,
-                (tables.get(table) ?? []).filter((row) => !isStale(query, url, row))
-            );
+            const page = rows.filter((row) => isMatchedByWhere(where, row)).slice(offset, offset + limit);
+            return new Response(page.map((row) => JSON.stringify(row)).join("\n"), { status: 200 });
+        } else {
+            statements.push(query);
+            if (query.startsWith("DELETE FROM ")) {
+                tables.set(
+                    table,
+                    rows.filter((row) => !isMatchedByWhere(where, row))
+                );
+            }
         }
         return new Response("", { status: 200 });
     };
     return { fetchImpl, statements, tables };
 }
 
-function preCutOverRow(row: object, payload: Record<string, unknown>): Record<string, unknown> {
+function storedRow(row: object, payload: Record<string, unknown>): Record<string, unknown> {
     return { ...row, payload_json: JSON.stringify(payload) };
 }
 
-test("schema warmup retires the removed execution paths and promotes visual history to the current contracts", async () => {
-    const currentBatch = visualBatch();
-    const currentEpisode = episode(3);
-    const study = humanStudy(1);
-    const summary = humanSummary("study-00001", 6);
-    const batchRow = encodeBatch(currentBatch);
-    const episodeRow = encodeEpisode(currentEpisode);
-    const studyRow = encodeHumanStudy(study);
-    const summaryRow = encodeHumanSummary(summary);
-    const { playerDebrief: _playerDebrief, ...episodeWithoutDebrief } = currentEpisode;
-    const fake = makeWarmupClickHouseFetch({
-        playtest_batches: [
-            preCutOverRow(batchRow, {
-                ...currentBatch,
-                schema: "autodev-playtest-batch-v4",
-                configHash: null,
-                protocolVersion: null,
-                scenarioIds: [],
-                coverageManifest: null,
-                reviewPackets: [],
-                provenance: { ...currentBatch.provenance, rubricHash: null }
-            })
-        ],
-        playtest_episodes: [
-            preCutOverRow(episodeRow, {
-                ...episodeWithoutDebrief,
-                schema: "autodev-playtest-episode-v7",
-                branchLineage: null,
-                scenarioFamily: null,
-                metrics: [],
-                executionProvenance: { ...currentEpisode.executionProvenance, derivedFrom: null },
-                identity: { ...currentEpisode.identity, seed: null, configHash: null, protocolVersion: null }
-            }),
-            preCutOverRow(episodeRow, { ...currentEpisode, episodeId: "episode-unknown", schema: "autodev-playtest-episode-v1" })
-        ],
-        playtest_human_studies: [preCutOverRow(studyRow, { ...study, benchmarkId: "benchmark-1" })],
-        playtest_human_summaries: [preCutOverRow(summaryRow, { ...summary, benchmarkId: "benchmark-1" })]
+/**
+A visual batch exactly as the release before the cut-over stored it.
+*/
+function storedVisualBatch(): Record<string, unknown> {
+    const batch = visualBatch();
+    return storedRow(encodeBatch(batch), {
+        ...batch,
+        schema: "autodev-playtest-batch-v4",
+        scenarioIds: [],
+        repository: null,
+        gameBuild: null,
+        configHash: null,
+        rubricHash: null,
+        actionSchemaHash: null,
+        observationSchemaHash: null,
+        eventSchemaHash: null,
+        protocolVersion: null,
+        coverageManifest: null,
+        reviewSelection: { status: "unavailable", reason: "visual-discovery-session-level" },
+        reviewPackets: [],
+        reviewReceipts: [],
+        provenance: { ...batch.provenance, rubricHash: null }
     });
+}
+
+/**
+A visual episode exactly as an earlier release stored it.
+*/
+function storedVisualEpisode(schema: string, episodeIndex = 3): Record<string, unknown> {
+    const current = episode(episodeIndex);
+    const { playerDebrief, ...withoutDebrief } = current;
+    return storedRow(encodeEpisode(current), {
+        ...withoutDebrief,
+        ...(schema === "autodev-playtest-episode-v8" && { playerDebrief }),
+        schema,
+        branchLineage: null,
+        scenarioFamily: null,
+        policyCohort: null,
+        metrics: [],
+        executionProvenance: { ...current.executionProvenance, derivedFrom: null },
+        identity: {
+            ...current.identity,
+            scenarioId: null,
+            configHash: null,
+            seed: null,
+            rngInitialStateHash: null,
+            rngAlgorithm: null,
+            rngVersion: null,
+            protocolVersion: null
+        }
+    });
+}
+
+async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
+    const fake = makeWarmupClickHouseFetch(seed);
     const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
-
     await repository.ensureSchema();
-
     for (const statement of PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS) {
         assert.ok(fake.statements.includes(statement), `missing cleanup statement: ${statement}`);
     }
-    const [promotedBatch, ...otherBatches] = fake.tables.get("playtest_batches") ?? [];
-    assert.equal(otherBatches.length, 0);
-    assert.deepEqual(decodeBatch(promotedBatch!), currentBatch);
-    const episodes = fake.tables.get("playtest_episodes") ?? [];
-    assert.equal(episodes.length, 1, "an unpromotable row is deleted, not served");
-    assert.deepEqual(decodeEpisode(episodes[0]!), {
-        ...currentEpisode,
-        playerDebrief: { schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA, status: "absent", reason: "legacy-no-report" }
-    });
-    const storedStudyRow = fake.tables.get("playtest_human_studies")?.[0];
-    assert.ok(storedStudyRow);
-    const storedStudy = JSON.parse(String(storedStudyRow.payload_json)) as Record<string, unknown>;
-    assert.deepEqual(storedStudy, study);
-    const storedSummaryRow = fake.tables.get("playtest_human_summaries")?.[0];
-    assert.ok(storedSummaryRow);
-    const storedSummary = JSON.parse(String(storedSummaryRow.payload_json)) as Record<string, unknown>;
-    assert.equal(storedSummary.benchmarkId, undefined);
-
-    const statementCount = fake.statements.length;
+    const afterFirstWarmup = new Map(Array.from(fake.tables, ([table, rows]) => [table, [...rows]]));
     await repository.ensureSchema();
-    assert.deepEqual(fake.tables.get("playtest_batches"), [promotedBatch]);
-    assert.equal(fake.statements.length - statementCount, statementCount, "a rerun issues the same idempotent statements and promotes nothing");
+    assert.deepEqual(fake.tables, afterFirstWarmup, "a rerun changes nothing");
+    return (table: string): readonly Record<string, unknown>[] => fake.tables.get(table) ?? [];
+}
+
+test("schema warmup keeps every visual batch and removes the retired ones", async () => {
+    const current = encodeBatch(visualBatch());
+    const later = storedRow(current, { ...visualBatch(), schema: "autodev-playtest-batch-v6" });
+    const retired = [
+        ...[1, 2, 3].map((version) => ({ schema: `autodev-playtest-batch-v${String(version)}` })),
+        { schema: "autodev-playtest-batch-v4", executionMode: "engine-run" }
+    ].map((payload) => storedRow(current, payload));
+
+    const rows = await warmedTables({ playtest_batches: [current, later, storedVisualBatch(), ...retired] });
+
+    assert.deepEqual(rows("playtest_batches"), [current, later, encodeBatch(visualBatch())]);
+});
+
+test("schema warmup keeps every visual episode and removes the retired ones", async () => {
+    const current = encodeEpisode(episode(1));
+    const later = storedRow(current, { ...episode(1), schema: "autodev-playtest-episode-v10" });
+    const visualVersions = [5, 6, 7, 8];
+    const retired = [
+        ...[1, 2, 3, 4].map((version) => ({ schema: `autodev-playtest-episode-v${String(version)}` })),
+        ...visualVersions.map((version) => ({
+            schema: `autodev-playtest-episode-v${String(version)}`,
+            executionProvenance: { mode: "engine-run" }
+        }))
+    ].map((payload) => storedRow(current, payload));
+
+    const rows = await warmedTables({
+        playtest_episodes: [
+            current,
+            later,
+            ...visualVersions.map((version) => storedVisualEpisode(`autodev-playtest-episode-v${String(version)}`, version)),
+            ...retired
+        ]
+    });
+
+    const [keptCurrent, keptLater, ...promoted] = rows("playtest_episodes");
+    assert.deepEqual([keptCurrent, keptLater], [current, later]);
+    assert.deepEqual(
+        promoted.map((row) => decodeEpisode(row)),
+        visualVersions.map((version) =>
+            version === 8
+                ? episode(version)
+                : { ...episode(version), playerDebrief: { schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA, status: "absent", reason: "legacy-no-report" } }
+        )
+    );
+});
+
+test("schema warmup keeps discovery reviews and current findings and removes the retired ones", async () => {
+    const review = encodeDiscoveryReview("workspace-a/game", discoveryReview());
+    const laterReview = storedRow(review, { schema: "autodev-playtest-discovery-session-review-v2" });
+    const retiredReviews = [1, 2, 3, 4, 5, 6].map((version) => storedRow(review, { schema: `autodev-playtest-session-review-v${String(version)}` }));
+    const currentFinding = encodeFinding("workspace-a/game", finding());
+    const laterFinding = storedRow(currentFinding, { identity: { identitySchema: "autodev-playtest-finding-identity-v3" } });
+    const retiredFindings = [{}, { identity: { identitySchema: "autodev-playtest-finding-identity-v1" } }].map((payload) =>
+        storedRow(currentFinding, payload)
+    );
+
+    const rows = await warmedTables({
+        playtest_reviews: [review, laterReview, ...retiredReviews],
+        playtest_findings: [currentFinding, laterFinding, ...retiredFindings]
+    });
+
+    assert.deepEqual(rows("playtest_reviews"), [review, laterReview]);
+    assert.deepEqual(rows("playtest_findings"), [currentFinding, laterFinding]);
+});
+
+test("schema warmup keeps every human study, aggregate and withdrawal", async () => {
+    const studies = [humanStudy(1), humanStudy(2)];
+    const summaries = [humanSummary("study-00001", 6), humanSummary("study-00002", 0, 2, true)];
+
+    const rows = await warmedTables({
+        playtest_human_studies: [
+            encodeHumanStudy(studies[0]!),
+            storedRow(encodeHumanStudy(studies[1]!), { ...studies[1]!, benchmarkId: "benchmark-1" })
+        ],
+        playtest_human_summaries: [
+            encodeHumanSummary(summaries[0]!),
+            storedRow(encodeHumanSummary(summaries[1]!), { ...summaries[1]!, benchmarkId: "benchmark-1" })
+        ]
+    });
+
+    assert.deepEqual(rows("playtest_human_studies"), studies.map(encodeHumanStudy));
+    assert.deepEqual(rows("playtest_human_summaries"), summaries.map(encodeHumanSummary));
+});
+
+test("schema warmup fails closed and keeps a stored visual row it cannot promote", async () => {
+    const unreadable = storedRow(encodeEpisode(episode(1)), {
+        schema: "autodev-playtest-episode-v8",
+        executionProvenance: { mode: "autonomous-visual" }
+    });
+    const stored = [storedVisualEpisode("autodev-playtest-episode-v8"), unreadable];
+    const fake = makeWarmupClickHouseFetch({ playtest_episodes: stored });
+
+    await assert.rejects(new PlaytestRepository({ fetchImpl: fake.fetchImpl }).ensureSchema(), (error: unknown) => {
+        assert.ok(error instanceof PlaytestSourceUnavailableError);
+        assert.match(error.message, /playtest_episodes row .* does not satisfy the current contract; nothing was deleted/u);
+        return true;
+    });
+    assert.deepEqual(fake.tables.get("playtest_episodes"), stored);
 });

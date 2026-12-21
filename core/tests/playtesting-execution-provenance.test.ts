@@ -25,8 +25,8 @@ test("visual provenance requires its approved browser target and browser sources
         () => assertPlaytestExecutionProvenance({ ...visualProvenance, source: { ...visualProvenance.source, targetId: null } }),
         /invalid|approved browser target/u
     );
-    assert.throws(() => assertPlaytestExecutionProvenance({ ...visualProvenance, observationSource: "engine-adapter" }), /unsupported value/u);
-    assert.throws(() => assertPlaytestExecutionProvenance({ ...visualProvenance, mode: "adapter-accelerated" }), /unsupported value/u);
+    assert.throws(() => assertPlaytestExecutionProvenance({ ...visualProvenance, observationSource: "other-source" }), /unsupported value/u);
+    assert.throws(() => assertPlaytestExecutionProvenance({ ...visualProvenance, mode: "other-mode" }), /unsupported value/u);
 });
 
 test("visual episode mode facts validate the player debrief against the episode", () => {

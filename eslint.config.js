@@ -145,7 +145,6 @@ const architectureElements = [
     element("runtime-acp", "runtime/src/acp/**"),
     element("runtime-xacpx", "runtime/src/xacpx/**"),
     element("runtime-playtesting", "runtime/src/playtesting/**"),
-    element("runtime-vendor", "runtime/vendor/**"),
     element("runtime-control-api", "runtime/src/control-api/**"),
     element("runtime-mcp", "runtime/src/mcp/**"),
     element("runtime-agents", "runtime/src/agents/**"),
@@ -184,7 +183,6 @@ const allSourceElements = [
     "runtime-acp",
     "runtime-xacpx",
     "runtime-playtesting",
-    "runtime-vendor",
     "runtime-mcp",
     "runtime-agents",
     "runtime-providers",
@@ -268,7 +266,7 @@ const architecturePolicies = [
     ]),
     // The Control API applies named RuleSync mutations through the existing
     // platform materializer; it does not shell out to caller-selected commands.
-    allowOnly("runtime-playtesting", ["core", "data", "runtime-control-api", "runtime-router", "runtime-shared", "runtime-vendor"]),
+    allowOnly("runtime-playtesting", ["core", "data", "runtime-control-api", "runtime-router", "runtime-shared"]),
     allowOnly("runtime-control-api", [
         "core",
         "data",

@@ -548,7 +548,7 @@ export function runtimeSourceTree(
 /**
 Install the Runtime-owned files.
 
-Everything outside `runtime/src` -- prompts and the vendored playtest core
+Everything outside `runtime/src` -- prompts, scripts and configuration
 -- is written file by file before the source tree changes, so the new tree
 finds them in place. The source tree itself is published as one generation
 and swapped in atomically: see `runtime-source-generation.ts`.
