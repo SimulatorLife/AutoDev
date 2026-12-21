@@ -137,6 +137,17 @@ interface SyncBroadcastMessage {
     snapshot: SharedRouterStateSnapshot;
 }
 
+/**
+The inbound side of one client connection: the unparsed remainder of the
+socket stream, whether the ingress has been negotiated with, and the sync
+broadcast that arrived before that negotiation finished.
+*/
+interface InboundSyncState {
+    unparsed: string;
+    isNegotiated: boolean;
+    pendingSync: SharedRouterStateSnapshot | null;
+}
+
 const ROUTING_POLICY_KEYS = [
     "roleAssignments",
     "disabledProviders",
@@ -1072,22 +1083,14 @@ export class SharedRouterStateClient {
         return pendingSync;
     }
 
-    get disconnectSignal(): AbortSignal {
-        return this.disconnected.signal;
-    }
+    /**
+    Open the Unix socket to the ingress and wait until it is connected.
 
-    get currentSnapshot(): SharedRouterStateSnapshot | null {
-        return this.latestSnapshot;
-    }
-
-    async connectAndSync(): Promise<SharedRouterStateSnapshot> {
-        if (this.socket && !this.socket.destroyed && this.latestSnapshot) {
-            return this.latestSnapshot;
-        }
+    The socket keeps the worker alive only while a call awaits its reply
+    (see `call`), so an idle connection never holds a worker open.
+    */
+    private async openSocket(): Promise<Socket> {
         const socket = connectUnixSocket(this.socketPath);
-        let buffer = "";
-        let isNegotiated = false;
-        let pendingSync: SharedRouterStateSnapshot | null = null;
         await new Promise<void>((resolve, reject) => {
             socket.once("connect", () => {
                 socket.off("error", reject);
@@ -1095,20 +1098,26 @@ export class SharedRouterStateClient {
             });
             socket.once("error", reject);
         });
-        // The socket keeps the worker alive only while a call awaits its reply
-        // (see `call`), so an idle connection never holds a worker open.
         socket.unref();
         socket.on("error", () => undefined);
-        this.socket = socket;
+        return socket;
+    }
+
+    /**
+    Read the ingress stream line by line and settle the connection when it
+    closes. A sync broadcast that arrives before the hello reply has been
+    checked is held on the connection state instead of published.
+    */
+    private attachSocketListeners(socket: Socket, inbound: InboundSyncState): void {
         socket.on("data", (chunk: Buffer) => {
-            buffer += chunk.toString("utf8");
+            inbound.unparsed += chunk.toString("utf8");
             while (true) {
-                const newlineIndex = buffer.indexOf("\n");
+                const newlineIndex = inbound.unparsed.indexOf("\n");
                 if (newlineIndex === -1) break;
-                const line = buffer.slice(0, newlineIndex).trim();
-                buffer = buffer.slice(newlineIndex + 1);
+                const line = inbound.unparsed.slice(0, newlineIndex).trim();
+                inbound.unparsed = inbound.unparsed.slice(newlineIndex + 1);
                 if (!line) continue;
-                pendingSync = this.applyIncomingMessage(line, isNegotiated, pendingSync);
+                inbound.pendingSync = this.applyIncomingMessage(line, inbound.isNegotiated, inbound.pendingSync);
             }
         });
         socket.once("close", () => {
@@ -1119,40 +1128,88 @@ export class SharedRouterStateClient {
             this.pending.clear();
             this.socket = null;
         });
+    }
+
+    /**
+    Announce this worker to the ingress and ask for the contract it requires.
+    */
+    private requestHello(): Promise<unknown> {
+        return this.call("hello", {
+            generationId: this.generationId,
+            ...(this.clientKind && { clientKind: this.clientKind }),
+            minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+            requiredCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
+        });
+    }
+
+    /**
+    Refuse an ingress whose contract version or advertised capabilities cannot
+    serve this worker.
+    */
+    private assertCompatibleHello(reply: unknown): void {
+        if (
+            !isRecord(reply) ||
+            typeof reply.sharedStateContractVersion !== "number" ||
+            !Number.isSafeInteger(reply.sharedStateContractVersion) ||
+            reply.sharedStateContractVersion < SHARED_ROUTER_STATE_CONTRACT_VERSION
+        ) {
+            throw new Error(
+                `Incompatible Router shared-state contract: worker requires ${SHARED_ROUTER_STATE_CONTRACT_VERSION}, ingress provides ${isRecord(reply) ? String(reply.sharedStateContractVersion ?? "legacy (unversioned)") : "invalid response"}. Restart the ingress with a compatible Runtime.`
+            );
+        }
+        const advertisedCapabilities = Array.isArray(reply.sharedStateCapabilities) ? new Set(reply.sharedStateCapabilities) : null;
+        const missingCapabilities = SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => !advertisedCapabilities?.has(action));
+        if (missingCapabilities.length > 0) {
+            throw new Error(
+                `Incompatible Router shared-state capabilities: ingress lacks ${missingCapabilities.join(", ")}. Restart the ingress with a compatible Runtime.`
+            );
+        }
+    }
+
+    /**
+    Publish the newest state this worker has seen.
+
+    A compatible server may broadcast a newer revision in the same read as
+    hello. Apply only the newest known state after negotiation.
+    */
+    private publishInitialSnapshot(reply: unknown, inbound: InboundSyncState): SharedRouterStateSnapshot {
+        const initial = reply as unknown as SharedRouterStateSnapshot;
+        const buffered = inbound.pendingSync;
+        const snapshot = buffered && buffered.version > initial.version ? buffered : initial;
+        inbound.isNegotiated = true;
+        this.latestSnapshot = snapshot;
+        this.onSync(snapshot);
+        return snapshot;
+    }
+
+    get disconnectSignal(): AbortSignal {
+        return this.disconnected.signal;
+    }
+
+    get currentSnapshot(): SharedRouterStateSnapshot | null {
+        return this.latestSnapshot;
+    }
+
+    /**
+    Bring the worker onto the ingress and publish the state it starts from.
+
+    A connected worker that already holds a snapshot keeps using it. A fresh
+    connection negotiates the contract with the ingress first and only then
+    publishes the newest snapshot either side has seen.
+    */
+    async connectAndSync(): Promise<SharedRouterStateSnapshot> {
+        if (this.socket && !this.socket.destroyed && this.latestSnapshot) {
+            return this.latestSnapshot;
+        }
+        const socket = await this.openSocket();
+        this.socket = socket;
+        const inbound: InboundSyncState = { unparsed: "", isNegotiated: false, pendingSync: null };
+        this.attachSocketListeners(socket, inbound);
 
         try {
-            const reply = await this.call("hello", {
-                generationId: this.generationId,
-                ...(this.clientKind && { clientKind: this.clientKind }),
-                minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
-                requiredCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
-            });
-            if (
-                !isRecord(reply) ||
-                typeof reply.sharedStateContractVersion !== "number" ||
-                !Number.isSafeInteger(reply.sharedStateContractVersion) ||
-                reply.sharedStateContractVersion < SHARED_ROUTER_STATE_CONTRACT_VERSION
-            ) {
-                throw new Error(
-                    `Incompatible Router shared-state contract: worker requires ${SHARED_ROUTER_STATE_CONTRACT_VERSION}, ingress provides ${isRecord(reply) ? String(reply.sharedStateContractVersion ?? "legacy (unversioned)") : "invalid response"}. Restart the ingress with a compatible Runtime.`
-                );
-            }
-            const advertisedCapabilities = Array.isArray(reply.sharedStateCapabilities) ? new Set(reply.sharedStateCapabilities) : null;
-            const missingCapabilities = SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => !advertisedCapabilities?.has(action));
-            if (missingCapabilities.length > 0) {
-                throw new Error(
-                    `Incompatible Router shared-state capabilities: ingress lacks ${missingCapabilities.join(", ")}. Restart the ingress with a compatible Runtime.`
-                );
-            }
-            const initial = reply as unknown as SharedRouterStateSnapshot;
-            // A compatible server may broadcast a newer revision in the same
-            // read as hello. Apply only the newest known state after negotiation.
-            const buffered = pendingSync as SharedRouterStateSnapshot | null;
-            const snapshot = buffered && buffered.version > initial.version ? buffered : initial;
-            isNegotiated = true;
-            this.latestSnapshot = snapshot;
-            this.onSync(snapshot);
-            return snapshot;
+            const reply = await this.requestHello();
+            this.assertCompatibleHello(reply);
+            return this.publishInitialSnapshot(reply, inbound);
         } catch (error) {
             this.close();
             throw error;
