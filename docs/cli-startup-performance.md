@@ -1,6 +1,6 @@
 # CLI startup performance
 
-The Runtime CLI startup benchmark runs a separate Node process for each sample and measures a root command's generated help. It needs no running AutoDev services.
+The Runtime CLI startup benchmark runs a separate Node process for each sample and measures a root command's generated help. The shared Data subprocess runner discards command output and enforces a 30-second deadline per sample. The benchmark needs no running AutoDev services.
 
 Run it with:
 

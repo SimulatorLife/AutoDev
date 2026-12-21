@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
+
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 interface BenchmarkOptions {
     readonly command: string;
@@ -58,14 +59,15 @@ function main(): void {
 
     for (let iteration = 0; iteration < iterations; iteration += 1) {
         const started = performance.now();
-        const result = spawnSync(process.execPath, [cliEntry, command, "--help"], {
-            cwd: repositoryRoot,
-            stdio: "ignore",
-            timeout: 30_000
-        });
-        if (result.error || result.status !== 0) {
-            const reason = result.error?.message ?? `exit code ${result.status ?? "unavailable"}`;
-            throw new Error(`CLI startup sample ${iteration + 1} failed: ${reason}`);
+        try {
+            runCheckedCommandSync(process.execPath, [cliEntry, command, "--help"], {
+                cwd: repositoryRoot,
+                stdio: "ignore",
+                timeoutMs: 30_000
+            });
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : "command failed";
+            throw new Error(`CLI startup sample ${iteration + 1} failed: ${reason}`, { cause: error });
         }
         samples.push(performance.now() - started);
     }
