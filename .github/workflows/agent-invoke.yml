@@ -226,12 +226,14 @@ jobs:
         with:
           repository: ${{ inputs.target_repository }}
           token: ${{ secrets.GH_USER_TOKEN }}
+          path: .target
           fetch-depth: 0
           ref: ${{ steps.validate_pr.outputs.head_sha }}
           submodules: recursive
           persist-credentials: false
 
       - name: Create local branch & verify
+        working-directory: .target
         shell: bash
         env:
           WORKING_BRANCH: ${{ steps.validate_pr.outputs.head_ref }}
@@ -247,6 +249,7 @@ jobs:
           echo "WORKING_BRANCH=${branch}" >> "$GITHUB_ENV"
 
       - name: Configure git identity
+        working-directory: .target
         shell: bash
         env:
           GH_USER_NAME: ${{ vars.GH_USER_NAME }}
@@ -290,6 +293,7 @@ jobs:
           echo "PATH=$shim_dir:$PATH" >> "$GITHUB_ENV"
 
       - name: Authenticate git without a credential in the remote URL
+        working-directory: .target
         shell: bash
         run: |
           set -euo pipefail
@@ -308,6 +312,7 @@ jobs:
           git config --local --add credential.https://github.com.helper '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=${GH_TOKEN:?GH_TOKEN is required for git authentication}"; }; f'
 
       - name: Detect target repository toolchain
+        working-directory: .target
         id: toolchain
         shell: bash
         run: |
@@ -349,6 +354,7 @@ jobs:
           node-version-file: ../../_temp/autodev.node-version
 
       - name: Install dependencies
+        working-directory: .target
         if: ${{ steps.toolchain.outputs.package_manager != 'none' }}
         shell: bash
         env:
@@ -370,6 +376,7 @@ jobs:
           fi
 
       - name: Build target TypeScript (best effort)
+        working-directory: .target
         if: ${{ steps.toolchain.outputs.package_manager != 'none' }}
         shell: bash
         env:
@@ -459,6 +466,7 @@ jobs:
           done
 
       - name: Run agent setup command
+        working-directory: .target
         if: ${{ inputs.agent_setup_command != '' || inputs.agent_setup_command_file != '' }}
         shell: bash
         env:
@@ -470,7 +478,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          cd "${GITHUB_WORKSPACE}"
+          cd "${GITHUB_WORKSPACE}/.target"
 
           echo "Running one-time agent setup command"
           echo "[agent] Setup working directory: $(pwd)"
@@ -486,7 +494,7 @@ jobs:
                 ;;
             esac
 
-            source_setup_script="${GITHUB_WORKSPACE}/${AGENT_SETUP_COMMAND_FILE}"
+            source_setup_script="${GITHUB_WORKSPACE}/.target/${AGENT_SETUP_COMMAND_FILE}"
 
             if [ ! -f "${source_setup_script}" ]; then
               echo "❌ agent_setup_command_file does not exist: ${AGENT_SETUP_COMMAND_FILE}"
@@ -508,6 +516,7 @@ jobs:
           stdbuf -oL -eL bash "$setup_script" 2>&1 | tee "$RUNNER_TEMP/agent-setup.log"
 
       - name: Run canonical AutoDev CI provider command with retries
+        working-directory: .target
         if: ${{ inputs.agent != '' }}
         shell: bash
         id: run_agent
@@ -528,7 +537,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          cd "${GITHUB_WORKSPACE}"
+          cd "${GITHUB_WORKSPACE}/.target"
 
           echo "Running canonical AutoDev provider command with retry support"
           echo "[agent] Workflow working directory: $(pwd)"
@@ -619,7 +628,7 @@ jobs:
           reset_branch_to_retry_baseline() {
             local target_ref="${WORKING_BRANCH}"
 
-            cd "${GITHUB_WORKSPACE}"
+            cd "${GITHUB_WORKSPACE}/.target"
 
             echo "[agent] Resetting retry worktree to origin/${target_ref}."
 
@@ -667,7 +676,7 @@ jobs:
             local attempt="$1"
             local attempt_log="$RUNNER_TEMP/agent-live-attempt-${attempt}.log"
 
-            cd "${GITHUB_WORKSPACE}"
+            cd "${GITHUB_WORKSPACE}/.target"
 
             echo "[agent] Starting agent attempt ${attempt}/${total_attempts}."
             echo "[agent] Attempt working directory before agent command: $(pwd)"
@@ -688,7 +697,7 @@ jobs:
           }
 
           push_current_branch_if_needed() {
-            cd "${GITHUB_WORKSPACE}"
+            cd "${GITHUB_WORKSPACE}/.target"
 
             echo "[agent] Checking repository changes in: $(pwd)"
             echo "[agent] Change-check git root: $(git rev-parse --show-toplevel)"

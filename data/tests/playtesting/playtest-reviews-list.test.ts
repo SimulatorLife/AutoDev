@@ -4,10 +4,7 @@ import test from "node:test";
 import {
     type PlaytestDiscoverySessionReview,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_SESSION_REVIEW_SCHEMA,
-    type PlaytestSessionReview
+    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA
 } from "@simulatorlife/autodev-core";
 
 import { type PlaytestListOptions, PlaytestRepository, type PlaytestReviewSummary } from "../../src/playtesting/index.ts";
@@ -26,7 +23,6 @@ interface StoredReviewRow {
     readonly review_id: string;
     readonly version: number;
     readonly author_role: string;
-    readonly rubric_hash: string;
     readonly measurement_version: string;
     readonly created_at: string;
     readonly payload_json: string;
@@ -46,7 +42,6 @@ function storedRow(options: {
         review_id: options.reviewId,
         version: options.version ?? 1,
         author_role: "playtest-analyst",
-        rubric_hash: "",
         measurement_version: "measurement-v1",
         created_at: options.createdAt,
         payload_json: JSON.stringify(options.payload)
@@ -66,39 +61,6 @@ interface PayloadOptions {
     readonly evidenceRefs?: readonly unknown[];
 }
 
-/**
-A confirmatory review payload. Keys left undefined are absent from the
-payload, so a test can ask for a review that never carried them.
-*/
-function confirmatoryPayload(options: PayloadOptions): Record<string, unknown> {
-    const payload: Record<string, unknown> = {
-        schema: PLAYTESTS_SESSION_REVIEW_SCHEMA,
-        reviewId: options.reviewId,
-        version: options.version ?? 1,
-        episodeId: options.episodeId,
-        provenance: {
-            workspaceId: options.workspaceId ?? WORKSPACE_A,
-            measurementVersion: "measurement-v1",
-            generatedAt: "2026-10-01T00:00:00.000Z"
-        },
-        createdAt: "2026-10-01T00:00:00.000Z"
-    };
-    if (options.chronologicalSummary !== undefined) {
-        payload.chronologicalSummary = options.chronologicalSummary;
-    }
-    if (options.observations !== undefined) payload.observations = options.observations;
-    if (options.interpretations !== undefined) {
-        payload.interpretations = options.interpretations;
-    }
-    if (options.findings !== undefined) payload.findings = options.findings;
-    if (options.status !== undefined) payload.status = options.status;
-    if (options.evidenceRefs !== undefined) payload.evidenceRefs = options.evidenceRefs;
-    return payload;
-}
-
-/**
-A discovery review payload; its workspace lives at the top level.
-*/
 function discoveryPayload(options: PayloadOptions): Record<string, unknown> {
     const payload: Record<string, unknown> = {
         schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -121,10 +83,6 @@ function discoveryPayload(options: PayloadOptions): Record<string, unknown> {
     if (options.status !== undefined) payload.status = options.status;
     if (options.evidenceRefs !== undefined) payload.evidenceRefs = options.evidenceRefs;
     return payload;
-}
-
-function payloadSchema(row: StoredReviewRow): unknown {
-    return (JSON.parse(row.payload_json) as { readonly schema?: unknown }).schema;
 }
 
 function compareRows(a: StoredReviewRow, b: StoredReviewRow): number {
@@ -160,15 +118,9 @@ function makeReviewClickHouseFetch(seed: readonly StoredReviewRow[] = []) {
 
         const workspaceId = url.searchParams.get("param_workspaceId") ?? "";
         const episodeId = url.searchParams.get("param_episodeId");
-        const discoverySchema = url.searchParams.get("param_discoverySchema");
         let filtered = table.filter((row) => row.workspace_id === workspaceId);
         if (episodeId !== null) {
             filtered = filtered.filter((row) => row.episode_id === episodeId);
-        }
-        if (query.includes("JSONExtractString(payload_json, 'schema') != {discoverySchema:String}")) {
-            filtered = filtered.filter((row) => payloadSchema(row) !== discoverySchema);
-        } else if (query.includes("JSONExtractString(payload_json, 'schema') = {discoverySchema:String}")) {
-            filtered = filtered.filter((row) => payloadSchema(row) === discoverySchema);
         }
 
         const latest = new Map<string, StoredReviewRow>();
@@ -226,7 +178,7 @@ test("the review list is workspace scoped and never returns another workspace's 
             episodeId: EPISODE_A,
             reviewId: "review-a",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-a",
                 episodeId: EPISODE_A,
                 interpretations: [workspaceInterpretation]
@@ -236,7 +188,7 @@ test("the review list is workspace scoped and never returns another workspace's 
             episodeId: EPISODE_B,
             reviewId: "review-b",
             createdAt: "2026-10-02 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-b",
                 episodeId: EPISODE_B,
                 interpretations: [secondReviewInterpretation]
@@ -247,7 +199,7 @@ test("the review list is workspace scoped and never returns another workspace's 
             episodeId: EPISODE_A,
             reviewId: "review-foreign",
             createdAt: "2026-10-03 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-foreign",
                 episodeId: EPISODE_A,
                 workspaceId: WORKSPACE_B,
@@ -279,7 +231,7 @@ test("the review list keeps only the latest version of each review", async () =>
             reviewId: "review-versioned",
             version: 1,
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-versioned",
                 episodeId: EPISODE_A,
                 version: 1,
@@ -291,7 +243,7 @@ test("the review list keeps only the latest version of each review", async () =>
             reviewId: "review-versioned",
             version: 2,
             createdAt: "2026-10-02 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-versioned",
                 episodeId: EPISODE_A,
                 version: 2,
@@ -306,65 +258,6 @@ test("the review list keeps only the latest version of each review", async () =>
     assert.equal(page.total, 1);
     assert.equal(page.rows.length, 1);
     assert.equal(page.rows[0]!.headline, "Second interpretation");
-});
-
-test("the review list tells discovery and confirmatory reviews apart", async () => {
-    const confirmatoryInterpretation = claim("Confirmatory interpretation");
-    const fake = makeReviewClickHouseFetch([
-        storedRow({
-            episodeId: EPISODE_A,
-            reviewId: "discovery-review-1",
-            createdAt: "2026-10-02 00:00:00.000",
-            payload: discoveryPayload({
-                reviewId: "discovery-review-1",
-                episodeId: EPISODE_A,
-                interpretations: [
-                    {
-                        hypothesisId: "interpretation-1",
-                        status: "not-observed",
-                        text: "Discovery interpretation",
-                        evidenceRefs: [{ kind: "episode", id: EPISODE_A }]
-                    }
-                ]
-            })
-        }),
-        storedRow({
-            episodeId: EPISODE_A,
-            reviewId: "review-1",
-            createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
-                reviewId: "review-1",
-                episodeId: EPISODE_A,
-                interpretations: [confirmatoryInterpretation]
-            })
-        })
-    ]);
-    const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
-
-    const all = await repository.listReviews({ workspaceId: WORKSPACE_A });
-    assert.deepEqual(
-        all.rows.map((row) => [row.reviewId, row.kind]),
-        [
-            ["discovery-review-1", "discovery"],
-            ["review-1", "confirmatory"]
-        ]
-    );
-
-    const discovery = await repository.listReviews({
-        workspaceId: WORKSPACE_A,
-        kind: "discovery"
-    });
-    assert.equal(discovery.total, 1);
-    assert.equal(discovery.rows[0]!.kind, "discovery");
-    assert.equal(discovery.rows[0]!.headline, "Discovery interpretation");
-
-    const confirmatory = await repository.listReviews({
-        workspaceId: WORKSPACE_A,
-        kind: "confirmatory"
-    });
-    assert.equal(confirmatory.total, 1);
-    assert.equal(confirmatory.rows[0]!.kind, "confirmatory");
-    assert.equal(confirmatory.rows[0]!.headline, "Confirmatory interpretation");
 });
 
 test("a review summary counts the observations, interpretations and findings of a review", async () => {
@@ -392,7 +285,7 @@ test("a review summary counts the observations, interpretations and findings of 
             episodeId: EPISODE_A,
             reviewId: "review-counted",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-counted",
                 episodeId: EPISODE_A,
                 chronologicalSummary: "The analyst concluded the race was lost.",
@@ -432,7 +325,7 @@ test("a review headline falls back from interpretations to observations to the s
             episodeId: EPISODE_A,
             reviewId: "review-observation-headline",
             createdAt: "2026-10-03 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-observation-headline",
                 episodeId: EPISODE_A,
                 chronologicalSummary: "The chronological summary of the review.",
@@ -443,7 +336,7 @@ test("a review headline falls back from interpretations to observations to the s
             episodeId: EPISODE_A,
             reviewId: "review-summary-headline",
             createdAt: "2026-10-02 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-summary-headline",
                 episodeId: EPISODE_A,
                 chronologicalSummary: "The chronological summary of the review."
@@ -453,7 +346,7 @@ test("a review headline falls back from interpretations to observations to the s
             episodeId: EPISODE_A,
             reviewId: "review-empty-headline",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-empty-headline",
                 episodeId: EPISODE_A
             })
@@ -475,7 +368,7 @@ test("a review payload without the optional keys degrades instead of failing", a
             episodeId: EPISODE_A,
             reviewId: "review-sparse",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-sparse",
                 episodeId: EPISODE_A
             })
@@ -502,7 +395,7 @@ test("review paging resumes at the cursor and stops on the last page", async () 
                 episodeId: EPISODE_A,
                 reviewId: `review-${index}`,
                 createdAt: `2026-10-0${index} 00:00:00.000`,
-                payload: confirmatoryPayload({
+                payload: discoveryPayload({
                     reviewId: `review-${index}`,
                     episodeId: EPISODE_A,
                     interpretations: [claim(`Interpretation ${index}`)]
@@ -547,7 +440,7 @@ test("countReviews agrees with the listed review population", async () => {
             episodeId: EPISODE_A,
             reviewId: "review-a",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-a",
                 episodeId: EPISODE_A
             })
@@ -556,7 +449,7 @@ test("countReviews agrees with the listed review population", async () => {
             episodeId: EPISODE_A,
             reviewId: "review-b",
             createdAt: "2026-10-02 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-b",
                 episodeId: EPISODE_A
             })
@@ -565,7 +458,7 @@ test("countReviews agrees with the listed review population", async () => {
             episodeId: EPISODE_B,
             reviewId: "review-c",
             createdAt: "2026-10-03 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-c",
                 episodeId: EPISODE_B
             })
@@ -575,7 +468,7 @@ test("countReviews agrees with the listed review population", async () => {
             episodeId: EPISODE_A,
             reviewId: "review-foreign",
             createdAt: "2026-10-04 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-foreign",
                 episodeId: EPISODE_A,
                 workspaceId: WORKSPACE_B
@@ -606,66 +499,10 @@ test("countReviews agrees with the listed review population", async () => {
     assert.equal(page.rows.length, page.total);
 });
 
-test("a persisted confirmatory and discovery review are listed from their canonical payloads", async () => {
+test("a persisted discovery review is listed from its canonical payload", async () => {
     const fake = makeReviewClickHouseFetch();
     const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
     const episodeEvidence = { kind: "episode", id: EPISODE_A } as const;
-
-    const confirmatory: PlaytestSessionReview = {
-        schema: PLAYTESTS_SESSION_REVIEW_SCHEMA,
-        reviewId: "review-canonical",
-        version: 1,
-        episodeId: EPISODE_A,
-        supersedes: null,
-        evidencePacket: {
-            packetId: "packet-review-1",
-            artifact: {
-                artifactId: "artifact-review-1",
-                sha256: "1".repeat(64),
-                bytes: 256,
-                mediaType: PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE
-            }
-        },
-        authorRole: "playtest-analyst",
-        authorId: "analyst-1",
-        rubricHash: "rubric-v1",
-        measurementVersion: "measurement-v1",
-        provenance: {
-            workspaceId: WORKSPACE_A,
-            measurementVersion: "measurement-v1",
-            generatedAt: "2026-10-01T00:00:00.000Z"
-        },
-        chronologicalSummary: "The synthetic episode lost three races.",
-        authoritativeMetrics: [],
-        observations: [{ text: "Synthetic observation", evidenceRefs: [episodeEvidence] }],
-        interpretations: [{ text: "Synthetic interpretation", evidenceRefs: [episodeEvidence] }],
-        anchors: [],
-        alternativeExplanations: [],
-        reportCompleteness: {
-            crossSessionContext: {
-                status: "unavailable",
-                reason: "The review packet contains only this session."
-            },
-            alternatives: {
-                status: "none-identified",
-                reason: "No alternative is included in this fixture."
-            },
-            experiments: {
-                status: "none-recommended",
-                reason: "No experiment is included in this fixture."
-            },
-            followUp: {
-                status: "none",
-                reason: "No follow-up is included in this fixture."
-            }
-        },
-        experiments: [],
-        status: "hypothesis",
-        findings: [],
-        evidenceRefs: [episodeEvidence],
-        createdAt: "2026-10-01T00:00:00.000Z",
-        notes: "Synthetic note"
-    };
 
     const discovery: PlaytestDiscoverySessionReview = {
         schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -712,35 +549,19 @@ test("a persisted confirmatory and discovery review are listed from their canoni
         status: "hypothesis"
     };
 
-    await repository.insertReview(confirmatory);
     await repository.insertDiscoveryReview(discovery);
 
     const page = await repository.listReviews({ workspaceId: WORKSPACE_A });
     const summaries: readonly PlaytestReviewSummary[] = page.rows;
 
-    assert.equal(page.total, 2);
+    assert.equal(page.total, 1);
     assert.deepEqual(
         summaries.map((row) => [row.reviewId, row.kind, row.headline]),
-        [
-            ["discovery-review-canonical", "discovery", "The selected stage's effect was not observed."],
-            ["review-canonical", "confirmatory", "Synthetic interpretation"]
-        ]
+        [["discovery-review-canonical", "discovery", "The selected stage's effect was not observed."]]
     );
     assert.deepEqual(
-        summaries.map((row) => row.observationCount),
-        [1, 1]
-    );
-    assert.deepEqual(
-        summaries.map((row) => row.interpretationCount),
-        [1, 1]
-    );
-    assert.deepEqual(
-        summaries.map((row) => row.findingCount),
-        [0, 0]
-    );
-    assert.deepEqual(
-        summaries.map((row) => row.createdAt),
-        ["2026-10-02T00:00:00.000Z", "2026-10-01T00:00:00.000Z"]
+        summaries.map((row) => [row.observationCount, row.interpretationCount, row.findingCount, row.createdAt]),
+        [[1, 1, 0, "2026-10-02T00:00:00.000Z"]]
     );
     assert.deepEqual(summaries[0]!.evidenceRefs, [episodeEvidence]);
 });
@@ -751,7 +572,7 @@ test("the headline leads with a claim the analyst asserted, not one they could n
             episodeId: EPISODE_A,
             reviewId: "review-mixed-claims",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-mixed-claims",
                 episodeId: EPISODE_A,
                 interpretations: [
@@ -784,7 +605,7 @@ test("the review carries the analyst's claims with the status each one holds", a
             episodeId: EPISODE_A,
             reviewId: "review-with-claims",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-with-claims",
                 episodeId: EPISODE_A,
                 interpretations: [
@@ -829,7 +650,7 @@ test("a finding's evidence status is read from the payload, not assumed", async 
             episodeId: EPISODE_A,
             reviewId: "review-with-findings",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-with-findings",
                 episodeId: EPISODE_A,
                 interpretations: [interpretation],
@@ -875,7 +696,7 @@ test("bounded review text is cut on a word boundary, not mid-word", async () => 
             episodeId: EPISODE_A,
             reviewId: "review-long-text",
             createdAt: "2026-10-01 00:00:00.000",
-            payload: confirmatoryPayload({
+            payload: discoveryPayload({
                 reviewId: "review-long-text",
                 episodeId: EPISODE_A,
                 interpretations: [interpretation],

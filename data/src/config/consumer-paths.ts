@@ -68,16 +68,39 @@ export function writableSchedulerPolicyFilePath(
     return path.join(resolveAutodevConfigDirectory(environment, home), "weights.json");
 }
 
+/**
+A configuration file the consumer owns: the environment override that points at it,
+the name it carries inside the consumer's config directory, and the repository copy
+that serves as the fallback when the consumer has not created its own.
+*/
+interface ConsumerOwnedConfigFile {
+    overrideVariable: "AUTODEV_WEIGHTS_FILE" | "AUTODEV_VALIDATION_PROFILES_FILE";
+    consumerFileName: string;
+    repositoryFallback: readonly string[];
+}
+
+/**
+Resolve a configuration file the consumer owns: an explicit environment override
+wins, then the consumer's own file when it exists, then the repository's copy.
+*/
+function resolveConsumerOwnedConfigFile(repositoryRoot: string, environment: NodeJS.ProcessEnv, home: string, file: ConsumerOwnedConfigFile): string {
+    const explicit = environment[file.overrideVariable]?.trim();
+    if (explicit) return path.resolve(explicit);
+    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), file.consumerFileName);
+    if (existsSync(consumerPath)) return consumerPath;
+    return path.join(repositoryRoot, ...file.repositoryFallback);
+}
+
 export function resolveSchedulerPolicyFilePath(
     repositoryRoot: string,
     environment: NodeJS.ProcessEnv = process.env,
     home: string = environment.HOME?.trim() || homedir()
 ): string {
-    const explicit = environment.AUTODEV_WEIGHTS_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
-    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), "weights.json");
-    if (existsSync(consumerPath)) return consumerPath;
-    return path.join(repositoryRoot, ".github", "workflows", "weights.json");
+    return resolveConsumerOwnedConfigFile(repositoryRoot, environment, home, {
+        overrideVariable: "AUTODEV_WEIGHTS_FILE",
+        consumerFileName: "weights.json",
+        repositoryFallback: [".github", "workflows", "weights.json"]
+    });
 }
 
 export function writableValidationProfilesFilePath(
@@ -94,9 +117,9 @@ export function resolveValidationProfilesFilePath(
     environment: NodeJS.ProcessEnv = process.env,
     home: string = environment.HOME?.trim() || homedir()
 ): string {
-    const explicit = environment.AUTODEV_VALIDATION_PROFILES_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
-    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), "validation-profiles.json");
-    if (existsSync(consumerPath)) return consumerPath;
-    return path.join(repositoryRoot, ".github", "ci", "validation-profiles.json");
+    return resolveConsumerOwnedConfigFile(repositoryRoot, environment, home, {
+        overrideVariable: "AUTODEV_VALIDATION_PROFILES_FILE",
+        consumerFileName: "validation-profiles.json",
+        repositoryFallback: [".github", "ci", "validation-profiles.json"]
+    });
 }

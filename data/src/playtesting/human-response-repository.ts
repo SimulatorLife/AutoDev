@@ -187,7 +187,6 @@ export interface RestrictedHumanValidationSummary {
     readonly workspaceId: string;
     readonly studyId: string;
     readonly revision: number;
-    readonly benchmarkId: string | null;
     readonly buildSha: string;
     readonly instrument: string;
     readonly measurementVersion: string;
@@ -282,8 +281,6 @@ function validateStudy(study: HumanPlaytestStudy): void {
         typeof study.workspaceId !== "string" ||
         !study.workspaceId.trim() ||
         study.workspaceId.length > 256 ||
-        typeof study.benchmarkId !== "string" ||
-        !study.benchmarkId.trim() ||
         !Array.isArray(study.allowedBuilds) ||
         study.allowedBuilds.length === 0 ||
         study.allowedBuilds.length > 16 ||
@@ -303,7 +300,6 @@ function validateStudy(study: HumanPlaytestStudy): void {
         (study.instrument === "PXI"
             ? !SHA256_TOKEN_PATTERN.test(study.pxiItemConstructMappingHash ?? "")
             : study.pxiItemConstructMappingHash !== null) ||
-        study.benchmarkId.length > 256 ||
         typeof study.approvedBy !== "string" ||
         !study.approvedBy.trim() ||
         typeof study.instrumentVersion !== "string" ||
@@ -1385,7 +1381,6 @@ export class RestrictedHumanResponseRepository {
                 workspaceId: state.study.workspaceId,
                 studyId,
                 revision: state.revision,
-                benchmarkId: state.study.benchmarkId,
                 buildSha,
                 instrument: state.study.instrument,
                 measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
@@ -1413,7 +1408,6 @@ export class RestrictedHumanResponseRepository {
             workspaceId: state.study.workspaceId,
             studyId,
             revision: state.revision,
-            benchmarkId: state.study.benchmarkId,
             buildSha,
             instrument: state.study.instrument,
             measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,

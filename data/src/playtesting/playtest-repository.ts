@@ -3,9 +3,8 @@ Playtesting-owned typed ClickHouse repository.
 
 Reuses resolveOpenLitClickHouseConnection and Data's existing
 runParameterizedClickHouseStatement transport. Persists workspace-scoped
-launch intents, batches, episode summary/version rows, findings, reviews,
-cross-session syntheses and comparisons
-per docs/playtesting-target-state.md Section 9. Large JSONL/frames never
+launch intents, batches, episode summary/version rows, findings, discovery
+reviews and human-study summaries. Large JSONL/frames never
 land here; episode rows retain only bounded content-hash manifests/opaque
 refs into Runtime-owned artifact storage.
 
@@ -19,18 +18,12 @@ a zero count.
 import {
     type HumanPlaytestStudy,
     isRecord,
-    type PlaytestArtifactReference,
     type PlaytestBatch,
-    type PlaytestBenchmark,
-    type PlaytestComparison,
-    type PlaytestCrossSessionSynthesis,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
-    type PlaytestExperiment,
     type PlaytestFinding,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
-    type PlaytestSessionReview,
     SHA256_PATTERN
 } from "@simulatorlife/autodev-core";
 
@@ -39,11 +32,7 @@ import { type OpenLitClickHouseOptions, resolveOpenLitClickHouseConnection } fro
 import {
     ensurePlaytestSchema,
     PLAYTEST_BATCHES_TABLE,
-    PLAYTEST_BENCHMARKS_TABLE,
-    PLAYTEST_COMPARISONS_TABLE,
-    PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE,
     PLAYTEST_EPISODES_TABLE,
-    PLAYTEST_EXPERIMENTS_TABLE,
     PLAYTEST_FINDINGS_TABLE,
     PLAYTEST_HUMAN_STUDIES_TABLE,
     PLAYTEST_HUMAN_SUMMARIES_TABLE,
@@ -56,10 +45,7 @@ import {
     appendCursorClause,
     type BoundWhereClause,
     buildBatchWhereClause,
-    buildBenchmarkWhereClause,
-    buildComparisonWhereClause,
     buildEpisodeWhereClause,
-    buildExperimentWhereClause,
     buildFindingWhereClause,
     buildHumanStudyWhereClause,
     joinWhereClauses
@@ -67,38 +53,27 @@ import {
 import {
     clickHouseDateTimeAsIso,
     decodeBatch,
-    decodeBenchmark,
-    decodeComparison,
-    decodeCrossSessionSynthesis,
     decodeDiscoveryReview,
     decodeEpisode,
-    decodeExperiment,
     decodeFinding,
     decodeHumanStudy,
     decodeHumanSummary,
-    decodeReview,
     decodeReviewSummary,
     encodeBatch,
-    encodeBenchmark,
-    encodeComparison,
-    encodeCrossSessionSynthesis,
     encodeDiscoveryReview,
     encodeEpisode,
-    encodeExperiment,
     encodeFinding,
     encodeHumanStudy,
     encodeHumanSummary,
-    encodeReview,
-    migrateLegacyEpisodeForStorage,
+    promoteStoredBatch,
+    promoteStoredEpisode,
+    promoteStoredHumanStudy,
+    promoteStoredHumanSummary,
     toClickHouseDateTime
 } from "./row-codec.ts";
 import type {
-    PlaytestBatchArtifactState,
     PlaytestBatchFilter,
-    PlaytestBenchmarkFilter,
-    PlaytestComparisonFilter,
     PlaytestEpisodeFilter,
-    PlaytestExperimentFilter,
     PlaytestFindingFilter,
     PlaytestHumanAggregateRecord,
     PlaytestHumanStudyFilter,
@@ -114,9 +89,7 @@ The most rows one list read will return, whatever the caller asks for.
 */
 const MAX_PLAYTEST_PAGE_SIZE = 500;
 const DEFAULT_PLAYTEST_PAGE_SIZE = 50;
-const MAX_BATCH_ARTIFACT_HISTORY_ROWS = 128;
-const EPISODE_SCHEMA_MIGRATION_BATCH_SIZE = 100;
-const CURRENT_EPISODE_SCHEMA_PRIORITY = `(JSONExtractString(payload_json, 'schema') = '${PLAYTESTS_EPISODE_SCHEMA}') DESC`;
+const STORED_ROW_PROMOTION_PAGE_SIZE = 100;
 const LINE_BREAK_PATTERN = /\r?\n/u;
 const COUNT_PATTERN = /^\d+$/u;
 const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
@@ -139,6 +112,14 @@ interface LatestVersionWhere {
     readonly innerWhere: string;
     readonly outerClauses: readonly string[];
     readonly params: Record<string, ClickHouseParameterValue>;
+}
+
+interface StoredRowPromotion {
+    readonly table: string;
+    readonly stalePredicate: string;
+    readonly params: Readonly<Record<string, ClickHouseParameterValue>>;
+    readonly orderBy: string;
+    readonly promote: (row: Record<string, unknown>) => object | null;
 }
 
 interface LatestVersionPageOptions<T> {
@@ -241,12 +222,9 @@ function decodeLaunchIntent(row: Readonly<Record<string, unknown>>): PlaytestLau
 }
 
 /**
-Fixed-fragment WHERE clauses for the persisted-review list.
-
-Discovery and confirmatory reviews share one table, so the kind filter is
-a payload-schema predicate. It is applied inside the version fold so that
-"latest version" is resolved within one kind; the episode filter is
-applied after the fold, exactly like every other Playtesting list.
+Fixed-fragment WHERE clauses for the persisted-review list. The workspace
+scope is applied inside the version fold; the episode filter is applied
+after the fold, exactly like every other Playtesting list.
 */
 interface ReviewWhereClause {
     readonly innerClauses: readonly string[];
@@ -267,20 +245,12 @@ function buildReviewWhereClause(filter: PlaytestReviewListFilter): ReviewWhereCl
         outerClauses.push("episode_id = {episodeId:String}");
         parameters.episodeId = filter.episodeId;
     }
-    if (filter.kind !== undefined) {
-        innerClauses.push(
-            filter.kind === "discovery"
-                ? "JSONExtractString(payload_json, 'schema') = {discoverySchema:String}"
-                : "JSONExtractString(payload_json, 'schema') != {discoverySchema:String}"
-        );
-        parameters.discoverySchema = PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA;
-    }
     return { innerClauses, outerClauses, params: parameters };
 }
 
 /**
 Typed ClickHouse repository for Playtesting launch receipts, batches,
-episodes, findings, reviews and comparisons. One owner of the Playtesting schema and every
+episodes, findings, discovery reviews and human-study summaries. One owner of the Playtesting schema and every
 query/pagination/count path against it.
 */
 export class PlaytestRepository {
@@ -293,36 +263,35 @@ export class PlaytestRepository {
     }
 
     /**
-  Promote historical episode rows before Runtime exposes reads. This appends
-  a verified current-schema revision; serving decoders never infer mode or
-  translate a legacy artifact on demand.
+  Promote the rows stored before the autonomous-visual cut-over before
+  Runtime exposes reads. Every row matching `stalePredicate` is either
+  rewritten to the current Core contract and appended, or dropped; the
+  stale rows are then deleted, so serving decoders never translate stored
+  history. Promoted rows never match the predicate, which keeps the paging
+  stable and makes a rerun a no-op.
   */
-    private async migrateLegacyEpisodeSchemas(): Promise<void> {
-        for (;;) {
+    private async promoteStoredRows(promotion: StoredRowPromotion): Promise<void> {
+        for (let offset = 0; ; offset += STORED_ROW_PROMOTION_PAGE_SIZE) {
             const rows = parseNdjsonLines(
-                // eslint-disable-next-line no-await-in-loop -- the legacy rows are read before they are rewritten; the next read must observe the rows this migration writes.
+                // eslint-disable-next-line no-await-in-loop -- each page is read after the previous page's promoted rows are written.
                 await this.execute(
-                    `SELECT * FROM (
-            SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, ${CURRENT_EPISODE_SCHEMA_PRIORITY}, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-            FROM ${PLAYTEST_EPISODES_TABLE}
-          ) WHERE rn = 1 AND JSONExtractString(payload_json, 'schema') != {currentSchema:String}
-          ORDER BY workspace_id, episode_id
-          LIMIT {limit:UInt32} FORMAT JSONEachRow`,
-                    {
-                        currentSchema: PLAYTESTS_EPISODE_SCHEMA,
-                        limit: EPISODE_SCHEMA_MIGRATION_BATCH_SIZE
-                    }
+                    `SELECT * FROM ${promotion.table} WHERE ${promotion.stalePredicate} ORDER BY ${promotion.orderBy} ` +
+                        "LIMIT {limit:UInt32} OFFSET {offset:UInt64} FORMAT JSONEachRow",
+                    { ...promotion.params, limit: STORED_ROW_PROMOTION_PAGE_SIZE, offset }
                 )
             );
-            if (rows.length === 0) return;
-            const migratedRows = rows.map((row) => encodeEpisode(migrateLegacyEpisodeForStorage(row)));
-            // eslint-disable-next-line no-await-in-loop -- the rewritten rows are written before the next read, so a concurrent read cannot re-select the same legacy rows.
-            await this.execute(
-                `INSERT INTO ${PLAYTEST_EPISODES_TABLE} FORMAT JSONEachRow`,
-                {},
-                migratedRows.map((row) => JSON.stringify(row)).join("\n") + "\n"
-            );
+            if (rows.length === 0) break;
+            const promotedRows = rows.map(promotion.promote).filter((row) => row !== null);
+            if (promotedRows.length > 0) {
+                // eslint-disable-next-line no-await-in-loop -- promoted rows are written before the next page is read.
+                await this.execute(
+                    `INSERT INTO ${promotion.table} FORMAT JSONEachRow`,
+                    {},
+                    promotedRows.map((row) => JSON.stringify(row)).join("\n") + "\n"
+                );
+            }
         }
+        await this.execute(`DELETE FROM ${promotion.table} WHERE ${promotion.stalePredicate}`, promotion.params);
     }
 
     private resolveHumanValidationSummary(rawRow: Record<string, unknown> | undefined): PlaytestHumanValidationSummary | null {
@@ -337,7 +306,6 @@ export class PlaytestRepository {
                 workspaceId: payload.workspaceId,
                 studyId: payload.studyId,
                 revision: payload.revision,
-                benchmarkId: payload.benchmarkId ?? null,
                 buildSha: payload.buildSha ?? null,
                 instrument: payload.instrument,
                 measurementVersion: payload.measurementVersion,
@@ -351,7 +319,6 @@ export class PlaytestRepository {
             workspaceId: payload.workspaceId,
             studyId: payload.studyId,
             revision: payload.revision,
-            benchmarkId: payload.benchmarkId ?? null,
             buildSha: payload.buildSha ?? null,
             instrument: payload.instrument,
             measurementVersion: payload.measurementVersion,
@@ -425,7 +392,35 @@ export class PlaytestRepository {
     async ensureSchema(): Promise<void> {
         const { endpoint } = resolveOpenLitClickHouseConnection(this.options);
         await ensurePlaytestSchema(endpoint, this.fetchImpl);
-        await this.migrateLegacyEpisodeSchemas();
+        const currentSchema = "JSONExtractString(payload_json, 'schema') != {currentSchema:String}";
+        await this.promoteStoredRows({
+            table: PLAYTEST_BATCHES_TABLE,
+            stalePredicate: currentSchema,
+            params: { currentSchema: PLAYTESTS_BATCH_SCHEMA },
+            orderBy: "workspace_id, batch_id, revision",
+            promote: promoteStoredBatch
+        });
+        await this.promoteStoredRows({
+            table: PLAYTEST_EPISODES_TABLE,
+            stalePredicate: currentSchema,
+            params: { currentSchema: PLAYTESTS_EPISODE_SCHEMA },
+            orderBy: "workspace_id, batch_id, episode_id, revision",
+            promote: promoteStoredEpisode
+        });
+        await this.promoteStoredRows({
+            table: PLAYTEST_HUMAN_STUDIES_TABLE,
+            stalePredicate: "JSONHas(payload_json, 'benchmarkId')",
+            params: {},
+            orderBy: "workspace_id, study_id, version",
+            promote: promoteStoredHumanStudy
+        });
+        await this.promoteStoredRows({
+            table: PLAYTEST_HUMAN_SUMMARIES_TABLE,
+            stalePredicate: "JSONHas(payload_json, 'benchmarkId')",
+            params: {},
+            orderBy: "workspace_id, study_id, revision",
+            promote: promoteStoredHumanSummary
+        });
     }
 
     // ---- Batches -----------------------------------------------------------
@@ -493,60 +488,6 @@ export class PlaytestRepository {
             throw new PlaytestSourceUnavailableError("ClickHouse contains conflicting launch-intent records for one request identity.");
         }
         return first;
-    }
-
-    /**
-  Read all bounded revisions for one batch so Runtime can safely decide
-  whether a local pending packet reference was ever durably published.
-  Historical references count: an uncertain insert acknowledgement must not
-  make an earlier committed packet look like an orphan.
-  */
-    async getBatchArtifactState(workspaceId: string, batchId: string): Promise<PlaytestBatchArtifactState> {
-        if (workspaceId.trim().length === 0 || batchId.trim().length === 0) {
-            throw new TypeError("workspaceId and batchId are required.");
-        }
-        const rows = parseNdjsonLines(
-            await this.execute(
-                `SELECT * FROM ${PLAYTEST_BATCHES_TABLE} ` +
-                    `WHERE workspace_id = {workspaceId:String} AND batch_id = {batchId:String} ` +
-                    `ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC ` +
-                    `LIMIT {limit:UInt32} FORMAT JSONEachRow`,
-                {
-                    workspaceId,
-                    batchId,
-                    limit: MAX_BATCH_ARTIFACT_HISTORY_ROWS + 1
-                }
-            )
-        );
-        if (rows.length > MAX_BATCH_ARTIFACT_HISTORY_ROWS) {
-            throw new PlaytestSourceUnavailableError("ClickHouse batch history exceeds the bounded packet-reconciliation limit.");
-        }
-        const batches = rows.map(decodeBatch);
-        if (batches.some((batch) => batch.workspaceId !== workspaceId || batch.batchId !== batchId)) {
-            throw new PlaytestSourceUnavailableError("ClickHouse batch history contains a mismatched workspace or batch identity.");
-        }
-        const packetArtifacts = new Map<string, PlaytestArtifactReference>();
-        for (const batch of batches) {
-            for (const receipt of batch.reviewPackets) {
-                if (receipt.status !== "prepared" || receipt.artifact === null) {
-                    continue;
-                }
-                const prior = packetArtifacts.get(receipt.artifact.artifactId);
-                if (
-                    prior &&
-                    (prior.sha256 !== receipt.artifact.sha256 ||
-                        prior.bytes !== receipt.artifact.bytes ||
-                        prior.mediaType !== receipt.artifact.mediaType)
-                ) {
-                    throw new PlaytestSourceUnavailableError("ClickHouse batch history contains conflicting packet artifact identities.");
-                }
-                packetArtifacts.set(receipt.artifact.artifactId, receipt.artifact);
-            }
-        }
-        return {
-            latestStatus: batches[0]?.status ?? null,
-            packetArtifacts: packetArtifacts.values().toArray()
-        };
     }
 
     async listBatches(filter: PlaytestBatchFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestBatch>> {
@@ -619,7 +560,7 @@ export class PlaytestRepository {
     async getEpisode(workspaceId: string, episodeId: string): Promise<PlaytestEpisode | null> {
         const text = await this.execute(
             `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, ${CURRENT_EPISODE_SCHEMA_PRIORITY}, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
         FROM ${PLAYTEST_EPISODES_TABLE}
         WHERE workspace_id = {workspaceId:String} AND episode_id = {episodeId:String}
       ) WHERE rn = 1
@@ -647,7 +588,7 @@ export class PlaytestRepository {
         });
         const text = await this.execute(
             `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, ${CURRENT_EPISODE_SCHEMA_PRIORITY}, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
         FROM ${PLAYTEST_EPISODES_TABLE}
         WHERE workspace_id = {workspaceId:String} AND episode_id IN (${placeholders.join(",")})
       ) WHERE rn = 1
@@ -675,15 +616,15 @@ export class PlaytestRepository {
         );
 
         const selectQuery =
-            `SELECT workspace_id, batch_id, episode_id, revision, scenario, seed, build_sha, policy, assignment_id, cohort, status, game_outcome, assigned_at, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, ${CURRENT_EPISODE_SCHEMA_PRIORITY}, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
+            `SELECT workspace_id, batch_id, episode_id, revision, build_sha, policy, assignment_id, status, game_outcome, assigned_at, created_at, payload_json FROM (` +
+            `SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
             `FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${innerWhere}) ` +
             `WHERE ${joinWhereClauses(outerWhere)} ORDER BY assigned_at DESC, episode_id DESC ` +
             `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
 
         const countQuery =
             `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, ${CURRENT_EPISODE_SCHEMA_PRIORITY}, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
+            `SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
             `FROM ${PLAYTEST_EPISODES_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
             `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
             `FORMAT JSONEachRow`;
@@ -713,7 +654,7 @@ export class PlaytestRepository {
     async countEpisodes(filter: PlaytestEpisodeFilter): Promise<number> {
         const where = buildEpisodeWhereClause(filter);
         const countQuery = `SELECT count() AS total FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, ${CURRENT_EPISODE_SCHEMA_PRIORITY}, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
         FROM ${PLAYTEST_EPISODES_TABLE}
         WHERE workspace_id = {workspaceId:String}
       ) WHERE rn = 1 AND ${where.clauses.slice(1).join(" AND ") || "1 = 1"}
@@ -799,57 +740,9 @@ export class PlaytestRepository {
 
     // ---- Reviews ---------------------------------------------------------------
 
-    async insertReview(record: PlaytestSessionReview): Promise<void> {
-        const row = encodeReview(record.provenance.workspaceId, record);
-        await this.execute(`INSERT INTO ${PLAYTEST_REVIEWS_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
     async insertDiscoveryReview(record: PlaytestDiscoverySessionReview): Promise<void> {
         const row = encodeDiscoveryReview(record.workspaceId, record);
         await this.execute(`INSERT INTO ${PLAYTEST_REVIEWS_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
-    async getLatestReview(workspaceId: string, episodeId: string, reviewId: string): Promise<PlaytestSessionReview | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_REVIEWS_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND episode_id = {episodeId:String} AND review_id = {reviewId:String}
-          AND JSONExtractString(payload_json, 'schema') != {discoverySchema:String}
-      ) WHERE rn = 1
-      FORMAT JSONEachRow`,
-            {
-                workspaceId,
-                episodeId,
-                reviewId,
-                discoverySchema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA
-            }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeReview(rows[0]!) : null;
-    }
-
-    /**
-  Latest immutable confirmatory review for one episode, if one exists.
-  */
-
-    async getLatestReviewForEpisode(workspaceId: string, episodeId: string): Promise<PlaytestSessionReview | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_REVIEWS_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND episode_id = {episodeId:String}
-          AND JSONExtractString(payload_json, 'schema') != {discoverySchema:String}
-      ) WHERE rn = 1 ORDER BY created_at DESC, review_id DESC LIMIT 1
-      FORMAT JSONEachRow`,
-            {
-                workspaceId,
-                episodeId,
-                discoverySchema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA
-            }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeReview(rows[0]!) : null;
     }
 
     /**
@@ -861,13 +754,11 @@ export class PlaytestRepository {
         SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
         FROM ${PLAYTEST_REVIEWS_TABLE}
         WHERE workspace_id = {workspaceId:String} AND episode_id = {episodeId:String}
-          AND JSONExtractString(payload_json, 'schema') = {discoverySchema:String}
       ) WHERE rn = 1 ORDER BY created_at DESC, review_id DESC LIMIT 1
       FORMAT JSONEachRow`,
             {
                 workspaceId,
-                episodeId,
-                discoverySchema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA
+                episodeId
             }
         );
         const rows = parseNdjsonLines(text);
@@ -917,190 +808,6 @@ export class PlaytestRepository {
         return parseTotalCount(await this.execute(countQuery, where.params));
     }
 
-    // ---- Cross-session synthesis --------------------------------------------
-
-    async insertCrossSessionSynthesis(record: PlaytestCrossSessionSynthesis): Promise<void> {
-        const row = encodeCrossSessionSynthesis(record.workspaceId, record);
-        await this.execute(`INSERT INTO ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
-    async getCrossSessionSynthesisForAnalysis(workspaceId: string, analysisId: string): Promise<PlaytestCrossSessionSynthesis | null> {
-        const text = await this.execute(
-            `SELECT * FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} ` +
-                `WHERE workspace_id = {workspaceId:String} AND analysis_id = {analysisId:String} ` +
-                `ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC ` +
-                `LIMIT 1 FORMAT JSONEachRow`,
-            { workspaceId, analysisId }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeCrossSessionSynthesis(rows[0]!) : null;
-    }
-
-    async listCrossSessionSyntheses(
-        workspaceId: string,
-        listOptions: PlaytestListOptions = {}
-    ): Promise<PlaytestPage<PlaytestCrossSessionSynthesis>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const where = appendCursorClause({ clauses: [WORKSPACE_ID_PREDICATE], params: { workspaceId } }, cursor, "created_at", "synthesis_id");
-        const selectQuery =
-            `SELECT workspace_id, synthesis_id, analysis_id, version, created_at, payload_json ` +
-            `FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${joinWhereClauses(where)} ` +
-            `ORDER BY created_at DESC, synthesis_id DESC LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-        const countQuery = `SELECT count() AS total FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${WORKSPACE_ID_PREDICATE} FORMAT JSONEachRow`;
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...where.params, limit }),
-            this.execute(countQuery, { workspaceId })
-        ]);
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeCrossSessionSynthesis);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.synthesisId
-                  })
-                : null;
-        return { rows, total, nextCursor };
-    }
-
-    // ---- Comparisons ---------------------------------------------------------
-
-    async insertComparison(record: PlaytestComparison): Promise<void> {
-        const row = encodeComparison(record);
-        await this.execute(`INSERT INTO ${PLAYTEST_COMPARISONS_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
-    async getLatestComparison(workspaceId: string, comparisonId: string): Promise<PlaytestComparison | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, comparison_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_COMPARISONS_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND comparison_id = {comparisonId:String}
-      ) WHERE rn = 1
-      FORMAT JSONEachRow`,
-            { workspaceId, comparisonId }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeComparison(rows[0]!) : null;
-    }
-
-    listComparisons(filter: PlaytestComparisonFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestComparison>> {
-        return this.listLatestVersionPage<PlaytestComparison>({
-            listOptions,
-            table: PLAYTEST_COMPARISONS_TABLE,
-            selectColumns:
-                "workspace_id, comparison_id, version, benchmark_id, experiment_id, baseline_id, baseline_version, candidate_id, candidate_version, measurement_version, decision, created_at, payload_json",
-            partitionBy: "workspace_id, comparison_id",
-            idColumn: "comparison_id",
-            cursorId: (comparison) => comparison.comparisonId,
-            getWhere: () => latestVersionWhere(buildComparisonWhereClause(filter)),
-            decode: decodeComparison
-        });
-    }
-
-    async countComparisons(filter: PlaytestComparisonFilter): Promise<number> {
-        const where = buildComparisonWhereClause(filter);
-        const countQuery = `SELECT count() AS total FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, comparison_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_COMPARISONS_TABLE}
-        WHERE workspace_id = {workspaceId:String}
-      ) WHERE rn = 1 AND ${where.clauses.slice(1).join(" AND ") || "1 = 1"}
-      FORMAT JSONEachRow`;
-        return parseTotalCount(await this.execute(countQuery, where.params));
-    }
-
-    // ---- Benchmarks ----------------------------------------------------------
-
-    async insertBenchmark(record: PlaytestBenchmark): Promise<void> {
-        const row = encodeBenchmark(record);
-        await this.execute(`INSERT INTO ${PLAYTEST_BENCHMARKS_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
-    async getLatestBenchmark(workspaceId: string, benchmarkId: string): Promise<PlaytestBenchmark | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, benchmark_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_BENCHMARKS_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND benchmark_id = {benchmarkId:String}
-      ) WHERE rn = 1
-      FORMAT JSONEachRow`,
-            { workspaceId, benchmarkId }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeBenchmark(rows[0]!) : null;
-    }
-
-    listBenchmarks(filter: PlaytestBenchmarkFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestBenchmark>> {
-        return this.listLatestVersionPage<PlaytestBenchmark>({
-            listOptions,
-            table: PLAYTEST_BENCHMARKS_TABLE,
-            selectColumns: "workspace_id, benchmark_id, version, reference_build_sha, measurement_version, created_at, payload_json",
-            partitionBy: "workspace_id, benchmark_id",
-            idColumn: "benchmark_id",
-            cursorId: (benchmark) => benchmark.benchmarkId,
-            getWhere: () => latestVersionWhere(buildBenchmarkWhereClause(filter)),
-            decode: decodeBenchmark
-        });
-    }
-
-    async countBenchmarks(filter: PlaytestBenchmarkFilter): Promise<number> {
-        const where = buildBenchmarkWhereClause(filter);
-        const countQuery = `SELECT count() AS total FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, benchmark_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_BENCHMARKS_TABLE}
-        WHERE workspace_id = {workspaceId:String}
-      ) WHERE rn = 1 AND ${where.clauses.slice(1).join(" AND ") || "1 = 1"}
-      FORMAT JSONEachRow`;
-        return parseTotalCount(await this.execute(countQuery, where.params));
-    }
-
-    // ---- Experiments ---------------------------------------------------------
-
-    async insertExperiment(record: PlaytestExperiment): Promise<void> {
-        const row = encodeExperiment(record);
-        await this.execute(`INSERT INTO ${PLAYTEST_EXPERIMENTS_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
-    async getLatestExperiment(workspaceId: string, experimentId: string): Promise<PlaytestExperiment | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, experiment_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_EXPERIMENTS_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND experiment_id = {experimentId:String}
-      ) WHERE rn = 1
-      FORMAT JSONEachRow`,
-            { workspaceId, experimentId }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeExperiment(rows[0]!) : null;
-    }
-
-    listExperiments(filter: PlaytestExperimentFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestExperiment>> {
-        return this.listLatestVersionPage<PlaytestExperiment>({
-            listOptions,
-            table: PLAYTEST_EXPERIMENTS_TABLE,
-            selectColumns: "workspace_id, experiment_id, version, benchmark_id, state, created_at, payload_json",
-            partitionBy: "workspace_id, experiment_id",
-            idColumn: "experiment_id",
-            cursorId: (experiment) => experiment.experimentId,
-            getWhere: () => latestVersionWhere(buildExperimentWhereClause(filter)),
-            decode: decodeExperiment
-        });
-    }
-
-    async countExperiments(filter: PlaytestExperimentFilter): Promise<number> {
-        const where = buildExperimentWhereClause(filter);
-        const countQuery = `SELECT count() AS total FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, experiment_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_EXPERIMENTS_TABLE}
-        WHERE workspace_id = {workspaceId:String}
-      ) WHERE rn = 1 AND ${where.clauses.slice(1).join(" AND ") || "1 = 1"}
-      FORMAT JSONEachRow`;
-        return parseTotalCount(await this.execute(countQuery, where.params));
-    }
-
     // ---- Human Studies -------------------------------------------------------
 
     async insertHumanStudy(record: HumanPlaytestStudy): Promise<void> {
@@ -1122,27 +829,11 @@ export class PlaytestRepository {
         return rows.length > 0 ? decodeHumanStudy(rows[0]!) : null;
     }
 
-    async getLatestHumanStudyByBenchmark(workspaceId: string, benchmarkId: string): Promise<HumanPlaytestStudy | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, study_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_HUMAN_STUDIES_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND benchmark_id = {benchmarkId:String}
-      ) WHERE rn = 1
-      ORDER BY created_at DESC, version DESC
-      LIMIT 1
-      FORMAT JSONEachRow`,
-            { workspaceId, benchmarkId }
-        );
-        const rows = parseNdjsonLines(text);
-        return rows.length > 0 ? decodeHumanStudy(rows[0]!) : null;
-    }
-
     listHumanStudies(filter: PlaytestHumanStudyFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<HumanPlaytestStudy>> {
         return this.listLatestVersionPage<HumanPlaytestStudy>({
             listOptions,
             table: PLAYTEST_HUMAN_STUDIES_TABLE,
-            selectColumns: "workspace_id, study_id, version, benchmark_id, instrument, approved, created_at, payload_json",
+            selectColumns: "workspace_id, study_id, version, instrument, approved, created_at, payload_json",
             partitionBy: "workspace_id, study_id",
             idColumn: "study_id",
             cursorId: (study) => study.studyId,
@@ -1178,22 +869,6 @@ export class PlaytestRepository {
       ) WHERE rn = 1
       FORMAT JSONEachRow`,
             { workspaceId, studyId }
-        );
-        const rows = parseNdjsonLines(text);
-        return this.resolveHumanValidationSummary(rows[0]);
-    }
-
-    async getHumanValidationSummaryByBenchmark(workspaceId: string, benchmarkId: string): Promise<PlaytestHumanValidationSummary | null> {
-        const text = await this.execute(
-            `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, study_id ORDER BY revision DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
-        FROM ${PLAYTEST_HUMAN_SUMMARIES_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND benchmark_id = {benchmarkId:String}
-      ) WHERE rn = 1
-      ORDER BY created_at DESC, revision DESC
-      LIMIT 1
-      FORMAT JSONEachRow`,
-            { workspaceId, benchmarkId }
         );
         const rows = parseNdjsonLines(text);
         return this.resolveHumanValidationSummary(rows[0]);

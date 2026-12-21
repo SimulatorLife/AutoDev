@@ -14,10 +14,7 @@ import type { ClickHouseParameterValue } from "../clickhouse/clickhouse-client.t
 import type { PlaytestKeysetCursor } from "./cursor.ts";
 import type {
     PlaytestBatchFilter,
-    PlaytestBenchmarkFilter,
-    PlaytestComparisonFilter,
     PlaytestEpisodeFilter,
-    PlaytestExperimentFilter,
     PlaytestFindingFilter,
     PlaytestHumanStudyFilter
 } from "./types.ts";
@@ -60,9 +57,7 @@ export function buildEpisodeWhereClause(filter: PlaytestEpisodeFilter): BoundWhe
         clauses.push(
             "(positionCaseInsensitive(episode_id, {query:String}) > 0 OR " +
                 "positionCaseInsensitive(batch_id, {query:String}) > 0 OR " +
-                "positionCaseInsensitive(scenario, {query:String}) > 0 OR " +
-                "positionCaseInsensitive(policy, {query:String}) > 0 OR " +
-                "positionCaseInsensitive(cohort, {query:String}) > 0)"
+                "positionCaseInsensitive(policy, {query:String}) > 0)"
         );
         parameters.query = filter.query;
     }
@@ -74,17 +69,9 @@ export function buildEpisodeWhereClause(filter: PlaytestEpisodeFilter): BoundWhe
         clauses.push("build_sha = {buildSha:String}");
         parameters.buildSha = filter.buildSha;
     }
-    if (filter.scenario !== undefined) {
-        clauses.push("scenario = {scenario:String}");
-        parameters.scenario = filter.scenario;
-    }
     if (filter.policy !== undefined) {
         clauses.push("policy = {policy:String}");
         parameters.policy = filter.policy;
-    }
-    if (filter.cohort !== undefined) {
-        clauses.push("cohort = {cohort:String}");
-        parameters.cohort = filter.cohort;
     }
     if (filter.status !== undefined) {
         clauses.push("status = {status:String}");
@@ -170,64 +157,6 @@ export function buildBatchWhereClause(filter: PlaytestBatchFilter): BoundWhereCl
     return { clauses, params: parameters };
 }
 
-export function buildComparisonWhereClause(filter: PlaytestComparisonFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
-
-    if (filter.benchmarkId !== undefined) {
-        clauses.push("benchmark_id = {benchmarkId:String}");
-        parameters.benchmarkId = filter.benchmarkId;
-    }
-    if (filter.experimentId !== undefined) {
-        clauses.push("experiment_id = {experimentId:String}");
-        parameters.experimentId = filter.experimentId;
-    }
-    if (filter.decision !== undefined) {
-        clauses.push("decision = {decision:String}");
-        parameters.decision = filter.decision;
-    }
-    return { clauses, params: parameters };
-}
-
-export function buildBenchmarkWhereClause(filter: PlaytestBenchmarkFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
-
-    if (filter.referenceBuildSha !== undefined) {
-        clauses.push("reference_build_sha = {referenceBuildSha:String}");
-        parameters.referenceBuildSha = filter.referenceBuildSha;
-    }
-    if (filter.measurementVersion !== undefined) {
-        clauses.push("measurement_version = {measurementVersion:String}");
-        parameters.measurementVersion = filter.measurementVersion;
-    }
-    return { clauses, params: parameters };
-}
-
-export function buildExperimentWhereClause(filter: PlaytestExperimentFilter): BoundWhereClause {
-    const base = requireWorkspace(filter.workspaceId);
-    const clauses = [...base.clauses];
-    const parameters: Record<string, ClickHouseParameterValue> = {
-        ...base.params
-    };
-
-    if (filter.benchmarkId !== undefined) {
-        clauses.push("benchmark_id = {benchmarkId:String}");
-        parameters.benchmarkId = filter.benchmarkId;
-    }
-    if (filter.state !== undefined) {
-        clauses.push("state = {state:String}");
-        parameters.state = filter.state;
-    }
-    return { clauses, params: parameters };
-}
-
 export function buildHumanStudyWhereClause(filter: PlaytestHumanStudyFilter): BoundWhereClause {
     const base = requireWorkspace(filter.workspaceId);
     const clauses = [...base.clauses];
@@ -235,10 +164,6 @@ export function buildHumanStudyWhereClause(filter: PlaytestHumanStudyFilter): Bo
         ...base.params
     };
 
-    if (filter.benchmarkId !== undefined) {
-        clauses.push("benchmark_id = {benchmarkId:String}");
-        parameters.benchmarkId = filter.benchmarkId;
-    }
     if (filter.instrument !== undefined) {
         clauses.push("instrument = {instrument:String}");
         parameters.instrument = filter.instrument;

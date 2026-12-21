@@ -244,6 +244,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: ${{ inputs.target_repository || github.event.inputs.target_repository || github.repository }}
+          path: .target
           token: ${{ secrets.GH_USER_TOKEN }}
 
       - name: Comment to request conflict resolution (as your user)

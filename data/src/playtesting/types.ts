@@ -4,16 +4,11 @@ Query filters and pagination envelopes owned by Data; domain artifacts are Core-
 
 import type {
     HumanPlaytestStudy,
-    PlaytestArtifactReference,
     PlaytestBatch,
     PlaytestBatchState,
-    PlaytestBenchmark,
-    PlaytestComparison,
     PlaytestEpisode,
     PlaytestEpisodeState,
     PlaytestEvidenceLocator,
-    PlaytestExperiment,
-    PlaytestExperimentState,
     PlaytestFinding
 } from "@simulatorlife/autodev-core";
 
@@ -24,17 +19,6 @@ export interface PlaytestBatchFilter {
     readonly workspaceId: string;
     readonly buildSha?: string;
     readonly status?: PlaytestBatchState;
-}
-
-/**
-Durable batch-history facts needed to reconcile local packet artifacts.
-*/
-export interface PlaytestBatchArtifactState {
-    readonly latestStatus: PlaytestBatchState | null;
-    /**
-  Packet references appearing in any persisted batch revision.
-  */
-    readonly packetArtifacts: readonly PlaytestArtifactReference[];
 }
 
 /**
@@ -59,16 +43,13 @@ export interface PlaytestEpisodeFilter {
     /**
   Free-text search over the session's own identity.
   
-  The session id, the batch it belongs to, its scenario, its policy and
-  its cohort: the facts a reader already has when they are looking for
-  one particular session.
+  The session id, the batch it belongs to and its policy: the facts a
+  reader already has when they are looking for one particular session.
   */
     readonly query?: string;
     readonly batchId?: string;
     readonly buildSha?: string;
-    readonly scenario?: string;
     readonly policy?: string;
-    readonly cohort?: string;
     readonly status?: PlaytestEpisodeState;
     readonly gameOutcome?: PlaytestEpisode["outcome"];
     readonly reviewStatus?: "reviewed" | "unreviewed";
@@ -95,8 +76,7 @@ export interface PlaytestFindingFilter {
 
 /**
 Filters accepted by the persisted-review list. Workspace scope is
-mandatory; discovery and confirmatory reviews share one table and are
-told apart by the schema their payload carries.
+mandatory.
 */
 export interface PlaytestReviewListFilter {
     readonly workspaceId: string;
@@ -104,10 +84,6 @@ export interface PlaytestReviewListFilter {
   Restrict to one episode.
   */
     readonly episodeId?: string;
-    /**
-  Restrict to one review kind.
-  */
-    readonly kind?: "discovery" | "confirmatory";
 }
 
 /**
@@ -149,7 +125,7 @@ export interface PlaytestReviewSummary {
     readonly reviewId: string;
     readonly episodeId: string;
     readonly workspaceId: string;
-    readonly kind: "discovery" | "confirmatory";
+    readonly kind: "discovery";
     /**
   ISO timestamp.
   */
@@ -186,28 +162,8 @@ export interface PlaytestReviewSummary {
     readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
 }
 
-export interface PlaytestComparisonFilter {
-    readonly workspaceId: string;
-    readonly benchmarkId?: string;
-    readonly experimentId?: string;
-    readonly decision?: PlaytestComparison["decision"];
-}
-
-export interface PlaytestBenchmarkFilter {
-    readonly workspaceId: string;
-    readonly referenceBuildSha?: string;
-    readonly measurementVersion?: string;
-}
-
-export interface PlaytestExperimentFilter {
-    readonly workspaceId: string;
-    readonly benchmarkId?: string;
-    readonly state?: PlaytestExperimentState;
-}
-
 export interface PlaytestHumanStudyFilter {
     readonly workspaceId: string;
-    readonly benchmarkId?: string;
     readonly instrument?: HumanPlaytestStudy["instrument"];
     readonly approved?: boolean;
 }
@@ -227,9 +183,6 @@ Narrow page aliases keep list methods' public return types discoverable.
 export type PlaytestBatchPage = PlaytestPage<PlaytestBatch>;
 export type PlaytestEpisodePage = PlaytestPage<PlaytestEpisode>;
 export type PlaytestFindingPage = PlaytestPage<PlaytestFinding>;
-export type PlaytestComparisonPage = PlaytestPage<PlaytestComparison>;
-export type PlaytestBenchmarkPage = PlaytestPage<PlaytestBenchmark>;
-export type PlaytestExperimentPage = PlaytestPage<PlaytestExperiment>;
 export type PlaytestHumanStudyPage = PlaytestPage<HumanPlaytestStudy>;
 
 /**
@@ -252,7 +205,6 @@ export interface PlaytestHumanAggregateRecord {
     readonly workspaceId: string;
     readonly studyId: string;
     readonly revision: number;
-    readonly benchmarkId?: string | null;
     readonly buildSha?: string | null;
     readonly instrument: string;
     readonly measurementVersion: string;
@@ -275,7 +227,6 @@ export interface PlaytestHumanSuppressedSummary {
     readonly workspaceId: string;
     readonly studyId: string;
     readonly revision: number;
-    readonly benchmarkId: string | null;
     readonly buildSha: string | null;
     readonly instrument: string;
     readonly measurementVersion: string;
@@ -291,7 +242,6 @@ export interface PlaytestHumanActiveSummary {
     readonly workspaceId: string;
     readonly studyId: string;
     readonly revision: number;
-    readonly benchmarkId: string | null;
     readonly buildSha: string | null;
     readonly instrument: string;
     readonly measurementVersion: string;

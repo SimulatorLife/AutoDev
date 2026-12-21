@@ -112,10 +112,12 @@ jobs:
         with:
           repository: ${{ inputs.target_repository }}
           ref: ${{ needs.resolve_target.outputs.target_sha }}
+          path: .target
           token: ${{ secrets.GH_USER_TOKEN }}
           fetch-depth: 0
 
       - name: Detect target package manager version
+        working-directory: .target
         id: toolchain
         if: ${{ steps.profile.outputs.package_manager == 'pnpm' }}
         shell: bash
@@ -151,6 +153,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install target dependencies
+        working-directory: .target
         id: dependencies
         if: ${{ steps.profile.outputs.package_manager != 'none' }}
         continue-on-error: true
@@ -161,6 +164,7 @@ jobs:
           if [ -n "$install_command" ]; then bash -lc "$install_command"; else echo "No install command configured."; fi
 
       - name: Run required target validation commands
+        working-directory: .target
         id: required
         continue-on-error: true
         shell: bash
@@ -188,6 +192,7 @@ jobs:
           exit "$failed"
 
       - name: Run optional target validation commands
+        working-directory: .target
         id: optional
         if: ${{ inputs.run_browser == true }}
         continue-on-error: true

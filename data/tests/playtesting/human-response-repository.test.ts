@@ -31,7 +31,6 @@ function makeStudy(overrides: Partial<HumanPlaytestStudy> = {}): HumanPlaytestSt
         studyId: "study-fixture-1",
         version: 1,
         workspaceId: "ws-1",
-        benchmarkId: "bench-1",
         allowedBuilds: [
             { id: "build-A", version: "1" },
             { id: "build-B", version: "1" }

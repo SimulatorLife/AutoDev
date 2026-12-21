@@ -192,6 +192,7 @@ jobs:
         with:
           repository: ${{ inputs.target_repository }}
           ref: ${{ steps.workspace_catalog.outputs.base_branch }}
+          path: .target
           fetch-depth: 0
           token: ${{ secrets.GH_USER_TOKEN }}
 
@@ -213,7 +214,7 @@ jobs:
           if [ "${PROMPT_REPOSITORY}" = "${DISTRIBUTION_REPOSITORY}" ]; then
             prompt_file="$RUNNER_TEMP/autodev-prompt.md"
           elif [ "${PROMPT_REPOSITORY}" = "${TARGET_REPOSITORY}" ]; then
-            prompt_file="${PROMPT_PATH}"
+            prompt_file=".target/${PROMPT_PATH}"
           else
             prompt_file="$RUNNER_TEMP/external-prompt.md"
           fi
@@ -395,6 +396,7 @@ jobs:
             finalize(selection.agent, selection.reason);
 
       - name: Create empty commit on new branch (from latest base)
+        working-directory: .target
         run: |
           # Prefer user-provided identity; otherwise leave Git defaults (will still push with your PAT)
           git config user.name "${AUTHOR_NAME:-autodev-bot}"
