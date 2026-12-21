@@ -46,11 +46,19 @@ imports its platform service from within that same physical generation. The
 LaunchAgent and its backends likewise use one physical generation, and the
 generation check loads the CLI and its policy-review dependency from the
 published tree. The Runtime inventory also carries `mcp/launcher.ts` explicitly,
-because confined backends resolve it by filesystem path. A failed Supergateway
-preflight reports its phase, sanitized error class/code, and a recognized
-source module basename and line. Inventory contract failures also report a
-stable diagnostic code; Zod failures report allowlisted issue codes and schema
-fields. It omits messages, arbitrary record keys, runtime
+because confined backends resolve it by filesystem path.
+
+The sandboxed AutoDev MCP took 19.5 seconds to cold-start in the host-qualified
+production dependency-closure check. The backend pool allows 30 seconds for a
+cold initialize and tool-catalogue discovery, while routine backend requests
+keep their existing 15-second default. The install probe gives MCP initialization
+a 35-second deadline so its client does not expire before the backend pool's
+cold-start budget.
+
+A failed Supergateway preflight reports its phase, sanitized error class/code,
+and a recognized source module basename and line. Inventory contract failures
+also report a stable diagnostic code; Zod failures report allowlisted issue
+codes and schema fields. It omits messages, arbitrary record keys, runtime
 paths, input values and credentials.
 
 The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
