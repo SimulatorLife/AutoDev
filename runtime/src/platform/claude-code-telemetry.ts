@@ -27,10 +27,13 @@ reported rather than silently reverted.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import process from "node:process";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
 import { isRecord } from "../shared/core-contract.ts";
+import { isEntryPoint } from "../shared/entry-point.ts";
+import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 
 /**
 The OpenLIT receiver's OTLP/HTTP base endpoint (see config/openlit/otlp-endpoints.md).
@@ -67,7 +70,7 @@ const FALSY_SWITCH_VALUES = new Set(["", "0", "false", "no", "off"]);
 The headers-helper command, run through the installed hook launcher.
 */
 export function claudeCodeHeadersHelperCommand(autodevHome: string): string {
-    return [path.join(autodevHome, "hooks", "run-autodev-hook.sh"), path.join(autodevHome, "src", "telemetry", "otel-headers-helper.ts")]
+    return [path.join(autodevHome, "hooks", "run-autodev-hook.sh"), path.join(autodevHome, "src", "platform", "claude-code-telemetry.ts")]
         .map((part) => `'${part.replaceAll("'", String.raw`'\''`)}'`)
         .join(" ");
 }
@@ -160,4 +163,28 @@ export function claudeCodeTelemetryDrift(
         ...(current[HEADERS_HELPER_KEY] === undefined ? [HEADERS_HELPER_KEY] : [])
     ];
     return { missing, conflicts: plan.conflicts };
+}
+
+/**
+The headers JSON for the OpenLIT receiver, or null when no key is available.
+
+Claude Code's `otelHeadersHelper` setting runs this module at export time and
+reads a JSON object of OTLP export headers from stdout. The receiver key lives
+only in the out-of-repository secret file (`$CODEX_HOME/openlit-secrets.env`)
+and is never written into `~/.claude/settings.json`, an environment block, or a
+launch argument.
+*/
+export function renderOtlpHeaders(environment: NodeJS.ProcessEnv = process.env): string | null {
+    const key = readRuntimeSecret("OPENLIT_OTLP_API_KEY", environment);
+    return key ? JSON.stringify({ Authorization: `Bearer ${key}` }) : null;
+}
+
+if (isEntryPoint(import.meta.url)) {
+    const headers = renderOtlpHeaders();
+    if (headers === null) {
+        process.stderr.write("autodev Claude Code telemetry: the OpenLIT OTLP key is not available\n");
+        process.exitCode = 1;
+    } else {
+        process.stdout.write(`${headers}\n`);
+    }
 }

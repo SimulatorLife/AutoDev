@@ -41,7 +41,7 @@ translation layer:
   `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_METRICS_EXPORTER=otlp`,
   `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
   `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, and
-  `otelHeadersHelper`, which runs `runtime/src/telemetry/otel-headers-helper.ts`
+  `otelHeadersHelper`, which runs `runtime/src/platform/claude-code-telemetry.ts`
   to print the bearer header from the private secret file at export time. The
   key is never written into the settings file. Prompt, tool-detail, tool-content
   and raw-API-body logging stay off; an operator value that differs from

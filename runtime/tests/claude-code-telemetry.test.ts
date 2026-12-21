@@ -9,14 +9,14 @@ import {
     claudeCodeTelemetryDrift,
     MANAGED_ENVIRONMENT,
     planClaudeCodeTelemetry,
-    reconcileClaudeCodeTelemetry
+    reconcileClaudeCodeTelemetry,
+    renderOtlpHeaders
 } from "../src/platform/claude-code-telemetry.ts";
-import { renderOtlpHeaders } from "../src/telemetry/otel-headers-helper.ts";
 
 const HELPER = claudeCodeHeadersHelperCommand("/Users/operator/.autodev");
 
 test("the headers helper runs the installed helper through the hook launcher", () => {
-    assert.equal(HELPER, "'/Users/operator/.autodev/hooks/run-autodev-hook.sh' '/Users/operator/.autodev/src/telemetry/otel-headers-helper.ts'");
+    assert.equal(HELPER, "'/Users/operator/.autodev/hooks/run-autodev-hook.sh' '/Users/operator/.autodev/src/platform/claude-code-telemetry.ts'");
 });
 
 test("an empty settings file gains the native exporter and nothing content-bearing", () => {

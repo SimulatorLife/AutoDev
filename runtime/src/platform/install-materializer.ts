@@ -91,7 +91,7 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/playtesting/statistics/python_script/analysis.py",
     "runtime/src/playtesting/statistics/python_script/library_versions.py",
     "runtime/src/router/ingress-main.ts",
-    "runtime/src/telemetry/otel-headers-helper.ts",
+    "runtime/src/platform/claude-code-telemetry.ts",
     "runtime/src/cli/config.ts",
     "runtime/src/cli/workspaces.ts",
     "runtime/src/cli/mcp-gateway-service.ts",
