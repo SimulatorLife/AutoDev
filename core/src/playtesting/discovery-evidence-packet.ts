@@ -61,7 +61,8 @@ import {
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_MISSING_REASONS
+    PLAYTESTS_MISSING_REASONS,
+    type PlaytestVisualBatchAssignment
 } from "./types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 
@@ -421,7 +422,10 @@ function episodeLaunch(record: {
     return { source: record.launchSource, grant: record.grant, persona: record.persona };
 }
 
-function assertDiscoveryEpisodeBinding(input: { readonly episode: PlaytestEpisode; readonly assignmentManifest: PlaytestAssignmentManifest }): void {
+function assertDiscoveryEpisodeBinding(input: {
+    readonly episode: PlaytestEpisode;
+    readonly assignmentManifest: PlaytestAssignmentManifest;
+}): PlaytestVisualBatchAssignment {
     assertPlaytestEpisodeModeFacts(input.episode);
     const { episode, assignmentManifest } = input;
     if (
@@ -431,13 +435,10 @@ function assertDiscoveryEpisodeBinding(input: { readonly episode: PlaytestEpisod
     ) {
         throw new TypeError("Discovery packet episode does not match the frozen manifest's launch.");
     }
-    if (assignmentManifest.assignments.length !== 1) {
-        throw new TypeError("Discovery packets currently bind exactly one frozen visual assignment per packet.");
-    }
-    const assignment = assignmentManifest.assignments[0];
+    const matchingAssignments = assignmentManifest.assignments.filter((candidate) => candidate.assignmentId === episode.assignmentId);
+    const assignment = matchingAssignments.length === 1 ? matchingAssignments[0] : undefined;
     if (
         !assignment ||
-        episode.assignmentId !== assignment.assignmentId ||
         episode.identity.policyId !== assignmentManifest.policyId ||
         episode.identity.policyVersion !== assignmentManifest.policyVersion
     ) {
@@ -450,6 +451,7 @@ function assertDiscoveryEpisodeBinding(input: { readonly episode: PlaytestEpisod
     ) {
         throw new TypeError("Visual discovery packets require a browser-observed, browser-input episode.");
     }
+    return assignment;
 }
 
 function assertFrameHashBinding(input: {
@@ -543,6 +545,7 @@ function discoveryPacketContentBytes(packet: object): number {
 
 function buildDiscoveryPacketValue(input: {
     readonly data: BuildPlaytestDiscoveryEvidencePacketInput;
+    readonly assignment: PlaytestVisualBatchAssignment;
     readonly packetHash: string;
     readonly windows: readonly PlaytestEvidenceWindow[];
     readonly omitted: readonly PlaytestOmittedEvidenceWindow[];
@@ -557,12 +560,8 @@ function buildDiscoveryPacketValue(input: {
     }[];
     readonly omittedArtifacts: readonly PlaytestEvidenceOmittedArtifact[];
 }): PlaytestDiscoveryEvidencePacket {
-    const { data, packetHash, windows, omitted, suppliedArtifacts } = input;
+    const { data, assignment, packetHash, windows, omitted, suppliedArtifacts } = input;
     const manifest = data.visualBatch.assignmentManifest;
-    const assignment = manifest.assignments[0];
-    if (!assignment) {
-        throw new TypeError("Discovery packets currently bind exactly one frozen visual assignment per packet.");
-    }
     assertPlaytestEpisodeModeFacts(data.episode);
     return {
         schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
@@ -672,7 +671,7 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
         workspaceId: input.visualBatch.workspaceId,
         assignmentManifest: input.visualBatch.assignmentManifest
     });
-    assertDiscoveryEpisodeBinding({
+    const assignment = assertDiscoveryEpisodeBinding({
         episode: input.episode,
         assignmentManifest: input.visualBatch.assignmentManifest
     });
@@ -769,6 +768,7 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
             });
             return buildDiscoveryPacketValue({
                 data: input,
+                assignment,
                 packetHash: "0".repeat(64),
                 windows,
                 omitted,

@@ -825,3 +825,52 @@ test("discovery packet rejects an areasOfFocus outside the bounded focus contrac
     };
     assert.throws(() => assertPlaytestDiscoveryEvidencePacket(blank), /areasOfFocus is outside its bounded focus contract/u);
 });
+
+test("discovery packet binds an episode to its matching non-first assignment in a multi-assignment manifest", () => {
+    const base = visualManifest();
+    const { contentHash: _contentHash, ...baseDraft } = base;
+    const draft = {
+        ...baseDraft,
+        limits: {
+            ...baseDraft.limits,
+            episodeCount: 3
+        },
+        assignments: [
+            { assignmentId: "vis-assign-1", ordinal: 0, maxSteps: 2 },
+            { assignmentId: "vis-assign-2", ordinal: 1, maxSteps: 2 },
+            { assignmentId: "vis-assign-3", ordinal: 2, maxSteps: 2 }
+        ]
+    };
+    const multiManifest: PlaytestAssignmentManifest = {
+        ...draft,
+        contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(draft)).digest("hex")
+    };
+    const episode: PlaytestEpisode = {
+        ...visualEpisode(multiManifest),
+        assignmentId: "vis-assign-2"
+    };
+    const packet = buildPacket({
+        episode,
+        visualBatch: {
+            batchId: multiManifest.batchId,
+            workspaceId: multiManifest.workspaceId,
+            assignmentManifest: multiManifest
+        }
+    });
+    assertPlaytestDiscoveryEvidencePacket(packet);
+    assert.equal(packet.assignmentId, episode.assignmentId);
+    assert.equal(packet.assignmentId, "vis-assign-2");
+
+    assert.throws(
+        () =>
+            buildPacket({
+                episode: { ...episode, assignmentId: "vis-assign-missing" },
+                visualBatch: {
+                    batchId: multiManifest.batchId,
+                    workspaceId: multiManifest.workspaceId,
+                    assignmentManifest: multiManifest
+                }
+            }),
+        /does not match its frozen visual assignment identity/u
+    );
+});
