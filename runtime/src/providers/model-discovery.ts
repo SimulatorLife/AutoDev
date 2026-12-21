@@ -1,8 +1,13 @@
 /**
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
-import { homedir } from "node:os";
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { Readable, Writable } from "node:stream";
 
+import { AGENT_METHODS, ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import {
     type AntigravityProvider,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
@@ -13,8 +18,10 @@ import {
 } from "@simulatorlife/autodev-core";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { reconcileMcodeModelApiModels } from "@simulatorlife/autodev-runtime/platform";
+import { findAcpExecutor, MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { parseMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
@@ -49,6 +56,7 @@ const DEFAULT_RETRY_BASE_MS = 30_000;
 // was busy, which turned a valid listing into a stale one and left the
 // Antigravity models unselectable.
 const ANTIGRAVITY_CLI_TIMEOUT_MS = 30_000;
+const MCODE_ACP_DISCOVERY_TIMEOUT_MS = 15_000;
 const PROVIDER_API_DISCOVERY_TIMEOUT_MS = 8000;
 const MAX_AGY_OUTPUT_BYTES = 64 * 1024;
 const MAX_HTTP_RESPONSE_BYTES = 256 * 1024;
@@ -58,7 +66,6 @@ const MAX_HTTP_RESPONSE_BYTES = 256 * 1024;
 // compact bound rejected every Codex refresh, which left the Runtime with a
 // stale Codex model list and no selectable Codex model.
 const MAX_CODEX_MODEL_LIST_BYTES = 2 * 1024 * 1024;
-const MINIMAX_API_BASE_URL = "https://api.minimax.io";
 const ANTHROPIC_MODEL_LIST_URL = "https://api.anthropic.com/v1/models?limit=100";
 const ANTHROPIC_API_VERSION = "2023-06-01";
 const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
@@ -420,39 +427,210 @@ function parseOpenAiModelList(payload: unknown, label: string): readonly Provide
     });
 }
 
-export async function discoverMiniMaxModels(
-    environment: NodeJS.ProcessEnv = process.env,
-    fetchImpl: typeof fetch = fetch,
-    parentSignal?: AbortSignal
-): Promise<readonly ProviderModelDiscoveryItem[]> {
-    const apiKey = resolveManagedSecret("MINIMAX_API_KEY", environment);
-    if (!apiKey) {
-        throw new Error("MINIMAX_API_KEY is not configured for model discovery.");
+const MCODE_HOST_ENVIRONMENT_KEYS = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM"] as const;
+const MCODE_AUTH_ERROR_PATTERN = /\b(?:authentication required|sign[ -]?in required|login required)\b/iu;
+const MCODE_GRACEFUL_EXIT_MS = 250;
+const MCODE_SIGTERM_GRACE_MS = 500;
+
+/**
+Extract native `provider === "minimax"` model IDs from the ACP `session/new`
+model selector advertised by `mcode acp`, deduplicating `#variant` suffixes.
+Hosted `custom_provider:*` and API-key `minimax_api/*` entries are excluded so
+only models the native MiniMax route serves are retained.
+*/
+export function parseMcodeAdvertisedModels(configOptions: readonly SessionConfigOption[] | null | undefined): readonly ProviderModelDiscoveryItem[] {
+    const modelOption = configOptions?.find((option) => option.id === "model" || option.category === "model");
+    if (modelOption?.type !== "select") {
+        throw new Error("MiniMax Code ACP session did not advertise a model selector.");
     }
-    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
-    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
-    const response = await fetchImpl(`${MINIMAX_API_BASE_URL}/v1/models`, {
-        method: "GET",
-        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-        signal
-    });
-    if (!response.ok) {
-        throw new Error(`MiniMax model-list API returned HTTP ${response.status}.`);
+    const rawValues = modelOption.options.flatMap((entry) => ("value" in entry ? [entry.value] : entry.options.map((nested) => nested.value)));
+    const seen = new Set<string>();
+    const models: ProviderModelDiscoveryItem[] = [];
+    for (const value of rawValues) {
+        const parsed = parseMcodeModelValue(value);
+        if (parsed?.provider !== "minimax") continue;
+        if (!MODEL_ID_PATTERN.test(parsed.model)) {
+            throw new Error("MiniMax Code ACP session advertised an invalid model ID.");
+        }
+        if (seen.has(parsed.model)) continue;
+        seen.add(parsed.model);
+        models.push({ id: parsed.model, displayName: null });
+        if (models.length > MAX_DISCOVERED_MODELS) {
+            throw new Error("MiniMax Code ACP model list exceeded the model-count bound.");
+        }
     }
-    let payload: unknown;
-    try {
-        payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
-    } catch (error) {
-        if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
-        throw new Error("MiniMax model-list API returned invalid JSON.", { cause: error });
-    }
-    return parseOpenAiModelList(payload, "MiniMax");
+    return models;
 }
 
-function minimaxModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+function mcodeDiscoveryEnvironment(environment: NodeJS.ProcessEnv, program: string): NodeJS.ProcessEnv {
+    const home = environment.HOME?.trim() || homedir();
+    const autodevHomeDirectory = autodevHome(environment, home);
+    const sanitized: NodeJS.ProcessEnv = {};
+    for (const key of MCODE_HOST_ENVIRONMENT_KEYS) {
+        const value = environment[key];
+        if (typeof value === "string" && value.length > 0) sanitized[key] = value;
+    }
+    const programDirectory = path.dirname(program);
+    const existingPath = environment.PATH?.trim();
+    sanitized.PATH = existingPath ? `${programDirectory}${path.delimiter}${existingPath}` : programDirectory;
+    sanitized.AUTODEV_HOME = autodevHomeDirectory;
+    sanitized.MINIMAX_DATA_DIR = mcodeManagedProfileDirectory(autodevHomeDirectory);
+    sanitized.MAVIS_REGION = MCODE_MANAGED_REGION.native;
+    const apiKey = resolveManagedSecret("MINIMAX_API_KEY", environment);
+    if (apiKey) sanitized.MINIMAX_API_KEY = apiKey;
+    return sanitized;
+}
+
+function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+    const pid = child.pid;
+    if (pid === undefined) return;
+    if (process.platform !== "win32") {
+        try {
+            process.kill(-pid, signal);
+            return;
+        } catch {
+            // Fall back to signalling the direct child if the process group already exited.
+        }
+    }
+    try {
+        child.kill(signal);
+    } catch {
+        // Process already exited.
+    }
+}
+
+async function didChildExitWithin(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return true;
+    let onExit: (() => void) | undefined;
+    const exitPromise = new Promise<boolean>((resolve) => {
+        onExit = () => resolve(true);
+        child.once("exit", onExit);
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+        timer.unref();
+    });
+    try {
+        return await Promise.race([exitPromise, timeoutPromise]);
+    } finally {
+        if (onExit !== undefined) child.off("exit", onExit);
+        if (timer !== undefined) clearTimeout(timer);
+    }
+}
+
+async function terminateProcessTree(child: ChildProcess): Promise<void> {
+    try {
+        child.stdin?.end();
+    } catch {
+        // Best-effort EOF on stdin.
+    }
+    if (await didChildExitWithin(child, MCODE_GRACEFUL_EXIT_MS)) return;
+    signalProcessTree(child, "SIGTERM");
+    if (await didChildExitWithin(child, MCODE_SIGTERM_GRACE_MS)) return;
+    signalProcessTree(child, "SIGKILL");
+    if (!(await didChildExitWithin(child, MCODE_SIGTERM_GRACE_MS))) {
+        throw new Error("MiniMax Code ACP model-discovery process did not exit after termination.");
+    }
+}
+
+/**
+Discover the authoritative native MiniMax model catalogue by running a bounded
+`mcode acp` `initialize` + `session/new` probe against the managed profile.
+Never sends a prompt and never exposes credentials.
+*/
+export async function discoverMiniMaxModels(
+    environment: NodeJS.ProcessEnv = process.env,
+    parentSignal?: AbortSignal
+): Promise<readonly ProviderModelDiscoveryItem[]> {
+    parentSignal?.throwIfAborted();
+    const executor = findAcpExecutor("mcode", environment);
+    if (!executor) {
+        throw new Error("MiniMax Code (mcode) is not installed for model discovery.");
+    }
+    const probeCwd = mkdtempSync(path.join(tmpdir(), "autodev-mcode-discovery-"));
+    const probeEnvironment = mcodeDiscoveryEnvironment(environment, executor.program);
+    const child = spawn(executor.program, [...executor.programArgs, "acp"], {
+        cwd: probeCwd,
+        env: probeEnvironment,
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: process.platform !== "win32"
+    });
+    // Drain stderr so the child cannot block on a full pipe; never surface raw stderr.
+    child.stderr?.resume();
+
+    const processAbort = new AbortController();
+    let didSpawnFail = false;
+    let didExitEarly = false;
+    child.once("error", () => {
+        didSpawnFail = true;
+        processAbort.abort(new Error("MiniMax Code (mcode) could not be started for model discovery."));
+    });
+    child.once("exit", () => {
+        didExitEarly = true;
+        processAbort.abort(new Error("MiniMax Code ACP exited before advertising its model catalog."));
+    });
+
+    const timeoutSignal = AbortSignal.timeout(MCODE_ACP_DISCOVERY_TIMEOUT_MS);
+    const signals: AbortSignal[] = [timeoutSignal, processAbort.signal];
+    if (parentSignal !== undefined) signals.push(parentSignal);
+    const probeSignal = AbortSignal.any(signals);
+    const requestOptions = {
+        cancellationSignal: probeSignal,
+        stopWaitingOnCancel: true
+    } as const;
+
+    try {
+        if (!child.stdin || !child.stdout) {
+            throw new Error("MiniMax Code ACP did not open stdio pipes.");
+        }
+        const client = new ClientApp({ name: "autodev-minimax-model-discovery" });
+        const connection = client.connect(
+            ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>)
+        );
+        await connection.agent.request(
+            AGENT_METHODS.initialize,
+            {
+                protocolVersion: PROTOCOL_VERSION,
+                clientCapabilities: {}
+            },
+            requestOptions
+        );
+        probeSignal.throwIfAborted();
+        const session = await connection.agent.request(
+            AGENT_METHODS.session_new,
+            {
+                cwd: probeCwd,
+                mcpServers: []
+            },
+            requestOptions
+        );
+        probeSignal.throwIfAborted();
+        return parseMcodeAdvertisedModels(session.configOptions);
+    } catch (error) {
+        if (parentSignal?.aborted) throw error;
+        if (didSpawnFail) throw new Error("MiniMax Code (mcode) could not be started for model discovery.", { cause: error });
+        if (timeoutSignal.aborted) throw new Error("MiniMax Code ACP model discovery timed out.", { cause: error });
+        if (error instanceof RequestError && MCODE_AUTH_ERROR_PATTERN.test(error.message)) {
+            throw new ProviderSignInRequiredError("MiniMax Code requires sign-in (run mcode login in the managed profile).");
+        }
+        if (didExitEarly) throw new Error("MiniMax Code ACP exited before advertising its model catalog.", { cause: error });
+        if (error instanceof Error && error.message.startsWith("MiniMax Code ACP")) throw error;
+        throw new Error("MiniMax Code ACP model discovery failed.", { cause: error });
+    } finally {
+        try {
+            await terminateProcessTree(child);
+        } finally {
+            rmSync(probeCwd, { recursive: true, force: true });
+        }
+    }
+}
+
+export function minimaxModelAdapter(environment: NodeJS.ProcessEnv = process.env): ProviderModelDiscoveryAdapter {
     return {
-        source: "MiniMax GET /v1/models",
-        discover: (signal) => discoverMiniMaxModels(environment, fetchImpl, signal)
+        source: "mcode acp session/new",
+        exhaustive: true,
+        discover: (signal) => discoverMiniMaxModels(environment, signal)
     };
 }
 

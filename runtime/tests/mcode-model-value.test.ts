@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isMcodeModelValueForModel, parseMcodeModelValue, selectMcodeModelValue } from "../src/acp/mcode-model-value.ts";
+import { isMcodeModelValueForModel, parseMcodeModelValue, selectMcodeModelValue } from "../src/shared/mcode-model-value.ts";
 
-test("MiniMax Code 0.8.8 advertises qualified model values with optional variants", () => {
+test("MiniMax Code advertises qualified model values with optional variants", () => {
     assert.deepEqual(parseMcodeModelValue("minimax/MiniMax-M3.1-Flash"), {
         provider: "minimax",
         model: "MiniMax-M3.1-Flash",

@@ -13,10 +13,12 @@ import {
     discoverCodexModels,
     discoverMiniMaxModels,
     discoverModelApiModels,
+    minimaxModelAdapter,
     modelApiModelAdapter,
     opencliModelSource,
     parseAntigravityModelList,
     parseCodexModelList,
+    parseMcodeAdvertisedModels,
     type ProviderModelDiscoveryAdapter,
     providerModelDiscoveryPersistenceSnapshot,
     ProviderModelDiscoveryService
@@ -153,35 +155,151 @@ test("agy model parsing rejects malformed IDs and duplicates", () => {
     assert.throws(() => parseAntigravityModelList("gemini-3.8-flash-low\tLow\ngemini-3.8-flash-low\tDuplicate"), /invalid or duplicate model ID/u);
 });
 
-test("MiniMax model discovery uses its authenticated read-only listing endpoint", async () => {
-    const requests: Array<{ url: string; authorization: string | undefined }> = [];
-    const models = await discoverMiniMaxModels({ MINIMAX_API_KEY: "model-list-fixture-token" } as NodeJS.ProcessEnv, async (input, init) => {
-        requests.push({
-            url: String(input),
-            authorization: new Headers(init?.headers).get("authorization") ?? undefined
-        });
-        return Response.json({
-            object: "list",
-            data: [
-                { id: "MiniMax-M3", object: "model", owned_by: "minimax" },
+function fakeMcode(buildScript: (directory: string) => string): {
+    readonly env: NodeJS.ProcessEnv;
+    readonly directory: string;
+    readonly cleanup: () => void;
+} {
+    const directory = mkdtempSync(join(tmpdir(), "autodev-mcode-discovery-test-"));
+    const scriptPath = join(directory, "fake-mcode.mjs");
+    const wrapperPath = join(directory, "mcode");
+    writeFileSync(scriptPath, buildScript(directory), "utf8");
+    writeFileSync(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, { mode: 0o755 });
+    return {
+        directory,
+        env: {
+            HOME: directory,
+            AUTODEV_HOME: join(directory, ".autodev"),
+            MCODE_BIN: wrapperPath,
+            PATH: process.env.PATH ?? "",
+            OPENAI_API_KEY: "secret-must-not-leak",
+            AUTODEV_CONTROL_API_TOKEN: "token-must-not-leak"
+        },
+        cleanup: () => rmSync(directory, { recursive: true, force: true })
+    };
+}
+
+test("parseMcodeAdvertisedModels retains only native minimax IDs, deduplicates variants, and rejects malformed selectors", () => {
+    const models = parseMcodeAdvertisedModels([
+        {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "minimax/MiniMax-M3#thinking",
+            options: [
                 {
-                    id: "MiniMax-M3.1-Flash-Preview",
-                    object: "model",
-                    owned_by: "minimax"
+                    group: "minimax",
+                    name: "MiniMax",
+                    options: [
+                        { value: "minimax/MiniMax-M3#none-thinking", name: "MiniMax-M3" },
+                        { value: "minimax/MiniMax-M3#thinking", name: "MiniMax-M3 (Thinking)" },
+                        { value: "minimax/MiniMax-M3.1-Flash#thinking", name: "MiniMax-M3.1-Flash" },
+                        { value: "minimax/MiniMax-M4", name: "MiniMax-M4" }
+                    ]
+                },
+                {
+                    group: "hosted",
+                    name: "Hosted",
+                    options: [
+                        { value: "custom_provider:lattice/gemma-4-12b", name: "Gemma" },
+                        { value: "minimax_api/MiniMax-M2.7", name: "API M2.7" },
+                        { value: "unqualified-entry", name: "Ignored" }
+                    ]
                 }
             ]
-        });
-    });
-    assert.deepEqual(models, [
-        { id: "MiniMax-M3", displayName: null },
-        { id: "MiniMax-M3.1-Flash-Preview", displayName: null }
-    ]);
-    assert.deepEqual(requests, [
-        {
-            url: "https://api.minimax.io/v1/models",
-            authorization: "Bearer model-list-fixture-token"
         }
     ]);
+    assert.deepEqual(models, [
+        { id: "MiniMax-M3", displayName: null },
+        { id: "MiniMax-M3.1-Flash", displayName: null },
+        { id: "MiniMax-M4", displayName: null }
+    ]);
+
+    assert.throws(() => parseMcodeAdvertisedModels([]), /did not advertise a model selector/u);
+    assert.throws(
+        () =>
+            parseMcodeAdvertisedModels([
+                {
+                    id: "model",
+                    name: "Model",
+                    type: "select",
+                    currentValue: "minimax/bad model",
+                    options: [{ value: "minimax/bad model", name: "Bad" }]
+                }
+            ]),
+        /invalid model ID/u
+    );
+});
+
+test("MiniMax model discovery probes mcode acp initialize + session/new without prompting and sanitizes environment", async () => {
+    const fixture = fakeMcode((directory) => {
+        const observedFile = JSON.stringify(join(directory, "observed.json"));
+        return String.raw`
+import { createInterface } from "node:readline";
+import { writeFileSync } from "node:fs";
+const observed = { args: process.argv.slice(2), methods: [], env: {
+    MINIMAX_DATA_DIR: process.env.MINIMAX_DATA_DIR ?? null,
+    MAVIS_REGION: process.env.MAVIS_REGION ?? null,
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY ?? null,
+    AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN ?? null
+}};
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const message = JSON.parse(line);
+    observed.methods.push(message.method);
+    if (message.method === "initialize") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\n");
+    } else if (message.method === "session/new") {
+        writeFileSync(${observedFile}, JSON.stringify(observed));
+        process.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+                sessionId: "probe-session-1",
+                configOptions: [{
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select",
+                    currentValue: "minimax/MiniMax-M3#thinking",
+                    options: [
+                        { value: "minimax/MiniMax-M3#none-thinking", name: "M3" },
+                        { value: "minimax/MiniMax-M3#thinking", name: "M3 Thinking" },
+                        { value: "minimax/MiniMax-M4#thinking", name: "M4 Thinking" },
+                        { value: "custom_provider:lattice/gemma-4-12b", name: "Lattice Gemma" }
+                    ]
+                }]
+            }
+        }) + "\n");
+    }
+});
+`;
+    });
+    try {
+        const observedFile = join(fixture.directory, "observed.json");
+        const adapter = minimaxModelAdapter(fixture.env);
+        assert.equal(adapter.exhaustive, true);
+        const models = await adapter.discover(new AbortController().signal);
+        assert.deepEqual(models, [
+            { id: "MiniMax-M3", displayName: null },
+            { id: "MiniMax-M4", displayName: null }
+        ]);
+        const observed = JSON.parse(readFileSync(observedFile, "utf8")) as {
+            args: string[];
+            methods: string[];
+            env: Record<string, string | null>;
+        };
+        assert.deepEqual(observed.args, ["acp"]);
+        assert.deepEqual(observed.methods, ["initialize", "session/new"]);
+        assert.equal(observed.env.MINIMAX_DATA_DIR, join(fixture.directory, ".autodev", "providers", "mcode"));
+        assert.equal(observed.env.MAVIS_REGION, "en");
+        assert.equal(observed.env.OPENAI_API_KEY, null);
+        assert.equal(observed.env.AUTODEV_CONTROL_API_TOKEN, null);
+    } finally {
+        fixture.cleanup();
+    }
 });
 
 function latticeRoute() {
@@ -334,32 +452,126 @@ test("each opencli provider discovers its own site's models from the shared brid
     );
 });
 
-test("MiniMax model discovery refuses a missing credential before network access", async () => {
-    let isCalled = false;
-    await assert.rejects(
-        discoverMiniMaxModels({} as NodeJS.ProcessEnv, async () => {
-            isCalled = true;
-            return Response.json({ object: "list", data: [] });
-        }),
-        /MINIMAX_API_KEY is not configured/u
+test("MiniMax model discovery fails safely on missing binary, auth refusal, and cancellation", async () => {
+    await assert.rejects(discoverMiniMaxModels({ MCODE_BIN: "/nonexistent/autodev/mcode", PATH: "" }), /MiniMax Code \(mcode\) is not installed/u);
+
+    const authFailure = fakeMcode(
+        () => String.raw`
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const message = JSON.parse(line);
+    if (message.method === "initialize") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\n");
+    } else if (message.method === "session/new") {
+        process.stderr.write("MINIMAX_API_KEY=secret-stderr-must-not-leak\n");
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "Authentication required: Run mcode login" } }) + "\n");
+    }
+});
+`
     );
-    assert.equal(isCalled, false);
+    try {
+        await assert.rejects(discoverMiniMaxModels(authFailure.env), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /MiniMax Code requires sign-in/u);
+            assert.equal(error.message.includes("secret-stderr-must-not-leak"), false);
+            return true;
+        });
+    } finally {
+        authFailure.cleanup();
+    }
+
+    const internalFailure = fakeMcode(
+        () => String.raw`
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const message = JSON.parse(line);
+    if (message.method === "initialize") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\n");
+    } else if (message.method === "session/new") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "Internal ACP startup failure" } }) + "\n");
+    }
+});
+`
+    );
+    try {
+        await assert.rejects(discoverMiniMaxModels(internalFailure.env), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /model discovery failed/u);
+            assert.doesNotMatch(error.message, /requires sign-in/u);
+            return true;
+        });
+    } finally {
+        internalFailure.cleanup();
+    }
+
+    const hanging = fakeMcode((directory) =>
+        [
+            'import { writeFileSync } from "node:fs";',
+            "writeFileSync(" + JSON.stringify(join(directory, "pid")) + ", String(process.pid));",
+            "setInterval(() => {}, 60000);"
+        ].join("\n")
+    );
+    try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(new Error("cancelled by test")), 100);
+        try {
+            await assert.rejects(discoverMiniMaxModels(hanging.env, controller.signal));
+        } finally {
+            clearTimeout(timer);
+        }
+        if (process.platform !== "win32") {
+            const pid = Number(readFileSync(join(hanging.directory, "pid"), "utf8"));
+            assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the ACP probe process is terminated after cancellation");
+        }
+    } finally {
+        hanging.cleanup();
+    }
 });
 
-test("MiniMax model discovery refuses malformed and oversized listings", async () => {
-    const environment = { MINIMAX_API_KEY: "fixture-token" } as NodeJS.ProcessEnv;
-    await assert.rejects(
-        discoverMiniMaxModels(environment, async () => Response.json({ object: "list", data: [{ id: "invalid/id" }] })),
-        /invalid or duplicate model ID/u
-    );
-    const oversized = new Response("x".repeat(256 * 1024 + 1), {
-        status: 200,
-        headers: { "content-type": "application/json" }
+test("MiniMax exhaustive discovery excludes models omitted by mcode acp before turn launch", async () => {
+    const previousPersistence = providerModelDiscoveryPersistenceSnapshot();
+    const previousDiscovered = ROUTING_POLICY.discoveredModels()
+        .filter((model) => model.provider === "minimax")
+        .map(({ id, displayName, routeability }) => ({ id, displayName, routeability }));
+    didRestoreProviderModelDiscoveryPersistence(null);
+    const service = new ProviderModelDiscoveryService({
+        providerIds: () => ["minimax"],
+        adapters: {
+            minimax: {
+                source: "mcode acp session/new",
+                exhaustive: true,
+                discover: () =>
+                    Promise.resolve([
+                        { id: "MiniMax-M3", displayName: null },
+                        { id: "MiniMax-M4", displayName: null }
+                    ])
+            }
+        }
     });
-    await assert.rejects(
-        discoverMiniMaxModels(environment, async () => oversized),
-        /size bound/u
-    );
+    try {
+        const discovery = await service.refreshProvider("minimax");
+        assert.equal(discovery?.status, "observed");
+        if (discovery?.status !== "observed") assert.fail("expected observed minimax listing");
+        const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+        for (const candidate of policy.providerIds()) {
+            policy.setProviderAssignment(candidate, "subagent", {
+                priority: candidate === "minimax" ? 1 : "disabled",
+                model: candidate === "minimax" ? "MiniMax-M2.7" : null
+            });
+        }
+        policy.setDiscoveredProviderModels("minimax", discovery.models, { exhaustive: true });
+        assert.throws(() => policy.selectSessionCandidate("smart"), /no eligible provider/iu);
+        policy.setProviderAssignment("minimax", "subagent", { priority: 1, model: "MiniMax-M3" });
+        assert.equal(policy.selectSessionCandidate("smart").model, "MiniMax-M3");
+    } finally {
+        service.stop();
+        didRestoreProviderModelDiscoveryPersistence(previousPersistence);
+        ROUTING_POLICY.setDiscoveredProviderModels("minimax", previousDiscovered);
+    }
 });
 
 test("Codex discovery queries the authenticated account model endpoint", async () => {

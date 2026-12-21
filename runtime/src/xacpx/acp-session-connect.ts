@@ -18,11 +18,11 @@ import {
     type Stream
 } from "@agentclientprotocol/sdk";
 import { isRecord } from "@simulatorlife/autodev-core";
-import { parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/acp/mcode-model-value";
 import type { AcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import type { ManagedExecutorBinding } from "@simulatorlife/autodev-runtime/router/routing";
 import { recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
+import { parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { claudeModelAlias, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
