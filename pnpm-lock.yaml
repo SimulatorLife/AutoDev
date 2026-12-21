@@ -207,6 +207,12 @@ catalogs:
     playwright-core:
       specifier: 1.66.0
       version: 1.66.0
+    react:
+      specifier: 19.3.1
+      version: 19.3.1
+    react-dom:
+      specifier: 19.3.1
+      version: 19.3.1
     smol-toml:
       specifier: ^1.9.1
       version: 1.9.1
