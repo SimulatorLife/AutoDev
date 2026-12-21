@@ -104,6 +104,52 @@
             "packageManager": "none",
             "install": "",
             "commands": []
+        },
+        "pnpm-node-unit": {
+            "packageManager": "pnpm",
+            "install": "pnpm install --frozen-lockfile && if ! command -v dwebp >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y webp; elif command -v brew >/dev/null 2>&1; then brew install webp; else echo 'Install the libwebp tools (dwebp) before RacingGame validation.' >&2; exit 1; fi; fi",
+            "commands": [
+                {
+                    "name": "Format Check",
+                    "run": "pnpm run format:check"
+                },
+                {
+                    "name": "Lint",
+                    "run": "pnpm run lint:ci"
+                },
+                {
+                    "name": "Typecheck",
+                    "run": "pnpm run typecheck"
+                },
+                {
+                    "name": "Unit Tests",
+                    "run": "pnpm run test:unit"
+                }
+            ],
+            "optionalCommands": [
+                {
+                    "name": "Browser Tests",
+                    "run": "pnpm exec playwright install --with-deps chromium && pnpm run test:e2e"
+                }
+            ]
+        },
+        "pnpm-node-js": {
+            "packageManager": "pnpm",
+            "install": "pnpm install --frozen-lockfile",
+            "commands": [
+                {
+                    "name": "Format Check",
+                    "run": "pnpm run format:check"
+                },
+                {
+                    "name": "Lint",
+                    "run": "pnpm run lint"
+                },
+                {
+                    "name": "Tests",
+                    "run": "pnpm test"
+                }
+            ]
         }
     },
     "repositories": {}
