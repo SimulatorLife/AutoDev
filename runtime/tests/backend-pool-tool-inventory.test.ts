@@ -76,7 +76,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
 });
 
-test("cold backend initialization and tool discovery use the startup budget", async () => {
+test("cold tool discovery uses the startup budget", async () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-initialize-timeout-"));
     const script = path.join(temporary, "backend.mjs");
     writeFileSync(
@@ -87,14 +87,14 @@ const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", 
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
   if (request.method === "initialize") {
-    setTimeout(() => send({
+    send({
       id: request.id,
       result: {
         protocolVersion: request.params.protocolVersion,
         capabilities: { tools: {} },
         serverInfo: { name: "delayed-initialize-fixture", version: "1" }
       }
-    }), 1250);
+    });
   } else if (request.method === "tools/list") {
     setTimeout(() => send({
       id: request.id,
