@@ -465,10 +465,7 @@ function assertVisualBatchContract(input: {
     }
 }
 
-function assertDiscoveryEpisodeBinding(input: {
-    readonly episode: PlaytestEpisode;
-    readonly assignmentManifest: PlaytestAssignmentManifest;
-}): void {
+function assertDiscoveryEpisodeBinding(input: { readonly episode: PlaytestEpisode; readonly assignmentManifest: PlaytestAssignmentManifest }): void {
     assertPlaytestEpisodeModeFacts(input.episode);
     const { episode, assignmentManifest } = input;
     if (

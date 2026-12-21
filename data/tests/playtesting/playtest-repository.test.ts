@@ -350,12 +350,7 @@ function humanStudy(index = 1, workspaceId = "workspace-a/game"): HumanPlaytestS
     };
 }
 
-function humanSummary(
-    studyId = "study-1",
-    retainedParticipants = 5,
-    revision = 1,
-    isTombstone = false
-): PlaytestHumanAggregateRecord {
+function humanSummary(studyId = "study-1", retainedParticipants = 5, revision = 1, isTombstone = false): PlaytestHumanAggregateRecord {
     return {
         workspaceId: "workspace-a/game",
         studyId,
@@ -634,7 +629,10 @@ test("Data accepts a running visual batch with explicit empty unobserved outcome
         unobservedAssignments: []
     };
     assert.doesNotThrow(() => encodeBatch(running));
-    assert.throws(() => encodeBatch({ ...running, unobservedAssignments: null } as unknown as PlaytestBatch), /Batch no-episode outcomes must be unique terminal assignments/u);
+    assert.throws(
+        () => encodeBatch({ ...running, unobservedAssignments: null } as unknown as PlaytestBatch),
+        /Batch no-episode outcomes must be unique terminal assignments/u
+    );
 });
 
 test("Data round-trips an in-flight visual episode revision with a durable frame reference", async () => {
@@ -658,7 +656,7 @@ test("Data round-trips an in-flight visual episode revision with a durable frame
                 targetOrigin: "http://localhost:5173"
             },
             observationSource: "browser-ui",
-            actionSource: "browser-input",
+            actionSource: "browser-input"
         },
         identity: {
             ...base.identity,
@@ -822,11 +820,7 @@ test("filtered episode counts reflect the full 10k population and SQL binds valu
         { limit: 7 }
     );
     const expected = (fake.tables.get("playtest_episodes") ?? []).filter(
-        (row) =>
-            row.workspace_id === "workspace-a/game" &&
-            row.policy === "smart-direct" &&
-            row.status === "completed" &&
-            row.game_outcome === "win"
+        (row) => row.workspace_id === "workspace-a/game" && row.policy === "smart-direct" && row.status === "completed" && row.game_outcome === "win"
     ).length;
     assert.equal(page.total, expected);
     const episodeSelect = fake.calls
@@ -1177,7 +1171,6 @@ test("human summary suppression enforces privacy for <5 retained participants vs
     assert.equal("distribution" in summaryResult4, false);
     assert.equal("categoryCounts" in summaryResult4, false);
     assert.equal("participantId" in summaryResult4, false);
-
 });
 
 test("withdrawals and tombstone revisions remove prior summary from active reads", async () => {

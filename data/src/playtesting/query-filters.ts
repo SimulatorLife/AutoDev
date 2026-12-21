@@ -12,12 +12,7 @@ import { SHA256_PATTERN } from "@simulatorlife/autodev-core";
 
 import type { ClickHouseParameterValue } from "../clickhouse/clickhouse-client.ts";
 import type { PlaytestKeysetCursor } from "./cursor.ts";
-import type {
-    PlaytestBatchFilter,
-    PlaytestEpisodeFilter,
-    PlaytestFindingFilter,
-    PlaytestHumanStudyFilter
-} from "./types.ts";
+import type { PlaytestBatchFilter, PlaytestEpisodeFilter, PlaytestFindingFilter, PlaytestHumanStudyFilter } from "./types.ts";
 
 /**
 A finding's public id: the `finding-` prefix and its SHA-256 fingerprint.

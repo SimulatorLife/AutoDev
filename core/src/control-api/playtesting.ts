@@ -803,12 +803,7 @@ export type ControlApiPlaytestingHumanStudyRegistrationResponse = z.infer<typeof
 /**
 Resource names exposed by the authenticated Playtesting API.
 */
-export const CONTROL_API_PLAYTESTING_RESOURCES = [
-    "batches",
-    "episodes",
-    "findings",
-    "human-studies"
-] as const;
+export const CONTROL_API_PLAYTESTING_RESOURCES = ["batches", "episodes", "findings", "human-studies"] as const;
 
 export const controlApiPlaytestingResourceSchema = z.enum(CONTROL_API_PLAYTESTING_RESOURCES);
 
@@ -1049,10 +1044,7 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
             return false;
         }
         const source = episode.executionProvenance.source;
-        return (
-            data.visualAssignment.targetId === source.targetId &&
-            data.visualAssignment.targetOrigin === source.targetOrigin
-        );
+        return data.visualAssignment.targetId === source.targetId && data.visualAssignment.targetOrigin === source.targetOrigin;
     }, "Episode detail must satisfy episode, review, and visual assignment invariants.");
 
 export type ControlApiPlaytestingEpisodeDetailResponse = z.infer<typeof controlApiPlaytestingEpisodeDetailResponseSchema>;

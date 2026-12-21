@@ -494,9 +494,7 @@ function assertBatchInventory(artifact: PlaytestBatch): void {
         artifact.budget.actualCritiques !== 0 ||
         artifact.policyIds.length !== 1 ||
         artifact.policyIds[0] !== manifest.policyId ||
-        (manifest.cohortId === null
-            ? artifact.cohortIds.length > 0
-            : artifact.cohortIds.length !== 1 || artifact.cohortIds[0] !== manifest.cohortId)
+        (manifest.cohortId === null ? artifact.cohortIds.length > 0 : artifact.cohortIds.length !== 1 || artifact.cohortIds[0] !== manifest.cohortId)
     ) {
         throw new TypeError("Batch identity does not match its frozen assignment manifest.");
     }
@@ -882,7 +880,15 @@ const RETIRED_BATCH_KEYS = [
 ] as const;
 const RETIRED_PROVENANCE_KEYS = ["evaluatorHash", "rubricHash"] as const;
 const RETIRED_EPISODE_KEYS = ["branchLineage", "scenarioFamily", "policyCohort", "outcomeMetrics", "metrics"] as const;
-const RETIRED_EPISODE_IDENTITY_KEYS = ["scenarioId", "configHash", "seed", "rngInitialStateHash", "rngAlgorithm", "rngVersion", "protocolVersion"] as const;
+const RETIRED_EPISODE_IDENTITY_KEYS = [
+    "scenarioId",
+    "configHash",
+    "seed",
+    "rngInitialStateHash",
+    "rngAlgorithm",
+    "rngVersion",
+    "protocolVersion"
+] as const;
 
 function withoutKeys(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
     if (!isRecord(value)) return null;

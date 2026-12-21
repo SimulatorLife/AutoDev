@@ -164,11 +164,7 @@ test("workspace playtesting operations define strict contracts and concrete resp
             CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
             CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME
         ],
-        [
-            "list-workspace-visual-playtest-targets",
-            "approve-workspace-visual-playtest-target",
-            "revoke-workspace-visual-playtest-target"
-        ]
+        ["list-workspace-visual-playtest-targets", "approve-workspace-visual-playtest-target", "revoke-workspace-visual-playtest-target"]
     );
 
     const visualTargetInput = {

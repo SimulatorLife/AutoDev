@@ -114,14 +114,7 @@ export const PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA = "autodev-playtest-disco
 /**
 Allowed evidence locator kinds; closed vocabulary.
 */
-export const PLAYTESTS_LOCATOR_KINDS = [
-    "episode",
-    "event",
-    "frame",
-    "replay-segment",
-    "review",
-    "finding"
-] as const;
+export const PLAYTESTS_LOCATOR_KINDS = ["episode", "event", "frame", "replay-segment", "review", "finding"] as const;
 
 export type PlaytestLocatorKind = (typeof PLAYTESTS_LOCATOR_KINDS)[number];
 

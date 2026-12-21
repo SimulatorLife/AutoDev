@@ -87,7 +87,7 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
                 targetOrigin: manifest.targetOrigin
             },
             observationSource: "browser-ui",
-            actionSource: "browser-input",
+            actionSource: "browser-input"
         },
         playerDebrief: {
             schema: "autodev-playtest-player-debrief-v1",
@@ -107,7 +107,7 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             actionSchemaHash: "b".repeat(64),
             eventSchemaHash: "c".repeat(64),
             runtimeVersion: "runtime-test",
-            environmentHash: "d".repeat(64),
+            environmentHash: "d".repeat(64)
         },
         strategy: "smart-direct-visual",
         status: "completed",

@@ -118,7 +118,10 @@ Validate source/build identity against the episode's execution provenance.
 Visual URL sessions carry null build facts unless the source revision is
 verified.
 */
-export function assertPlaytestEpisodeIdentity(identity: unknown, provenance: PlaytestExecutionProvenance): asserts identity is PlaytestEpisodeIdentity {
+export function assertPlaytestEpisodeIdentity(
+    identity: unknown,
+    provenance: PlaytestExecutionProvenance
+): asserts identity is PlaytestEpisodeIdentity {
     if (!isRecord(identity)) {
         throw new TypeError("Playtest episode identity must be an object.");
     }

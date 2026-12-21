@@ -2,11 +2,7 @@
 Idempotent ClickHouse tables for Playtesting evidence and launch receipts.
 */
 
-import {
-    PLAYTEST_EXECUTION_MODES,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_FINDING_IDENTITY_SCHEMA
-} from "@simulatorlife/autodev-core";
+import { PLAYTEST_EXECUTION_MODES, PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA, PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "@simulatorlife/autodev-core";
 
 import { runParameterizedClickHouseStatement } from "../clickhouse/clickhouse-client.ts";
 import { PlaytestSourceUnavailableError } from "./errors.ts";
