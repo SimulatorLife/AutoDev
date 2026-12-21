@@ -6,6 +6,8 @@ import { z } from "zod";
 import {
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
@@ -15,6 +17,7 @@ import {
 import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
+    controlApiWorkspaceCodeGraphStatusResponseSchema,
     controlApiWorkspacesResponseSchema,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     workspaceCatalogEntryInputSchema,
@@ -22,6 +25,7 @@ import {
     type workspaceCatalogStatusSchema,
     workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
+    workspaceCodeGraphStatusInputSchema,
     type workspaceConfigHealthSchema,
     type workspaceRuntimeAvailabilitySchema,
     workspaceVisualPlaytestTargetApproveInputSchema,
@@ -297,6 +301,43 @@ const WORKSPACE_TYPE_PARITY: [
     AreMutuallyAssignable<WorkspaceConfigHealth, z.infer<typeof workspaceConfigHealthSchema>>,
     AreMutuallyAssignable<WorkspaceRuntimeAvailability, z.infer<typeof workspaceRuntimeAvailabilitySchema>>
 ] = [true, true, true];
+
+test("workspace code-graph status schemas enforce strict input and omit workspace root", () => {
+    assert.equal(CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME, "get-workspace-code-graph-status");
+    assert.equal(workspaceCodeGraphStatusInputSchema.safeParse({ workspaceId: "owner/repo" }).success, true);
+    assert.equal(workspaceCodeGraphStatusInputSchema.safeParse({ workspaceId: "owner/repo", localPath: "/tmp/repo" }).success, false);
+
+    const ready = {
+        schema: CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
+        workspaceId: "owner/repo",
+        state: "ready",
+        files: 42,
+        analysis: {
+            mode: "semantic",
+            backend: "native",
+            parserDegradedFiles: 0,
+            nativeFilesUsed: 42,
+            nativeFilesFellBack: 0,
+            label: "native semantic analysis"
+        },
+        builtAt: "2026-12-21T00:00:00.000Z",
+        buildMs: 1250,
+        pendingChangedFiles: 0
+    };
+    assert.equal(controlApiWorkspaceCodeGraphStatusResponseSchema.safeParse(ready).success, true);
+    assert.equal(controlApiWorkspaceCodeGraphStatusResponseSchema.safeParse({ ...ready, root: "/Users/example/repo" }).success, false);
+
+    for (const state of ["no_checkout", "unavailable", "not_built", "indexing", "refreshing", "failed", "ready"] as const) {
+        assert.equal(
+            controlApiWorkspaceCodeGraphStatusResponseSchema.safeParse({
+                schema: CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
+                workspaceId: "owner/repo",
+                state
+            }).success,
+            true
+        );
+    }
+});
 
 test("workspace domain types match their canonical Control API schemas", () => {
     assert.deepEqual(WORKSPACE_TYPE_PARITY, [true, true, true]);

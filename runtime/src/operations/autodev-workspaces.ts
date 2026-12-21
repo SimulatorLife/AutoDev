@@ -8,6 +8,7 @@ import {
     assertWorkspaceVisualPlaytestTargetApproval,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
@@ -20,6 +21,7 @@ import {
     controlApiGithubWorkflowEnablementUpdateOptionsSchema,
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
+    controlApiWorkspaceCodeGraphStatusResponseSchema,
     controlApiWorkspacePatchResponseSchema,
     controlApiWorkspacesResponseSchema,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
@@ -27,6 +29,7 @@ import {
     workspaceCatalogRemoveInputSchema,
     workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
+    workspaceCodeGraphStatusInputSchema,
     type WorkspaceVisualPlaytestTargetApproval,
     workspaceVisualPlaytestTargetApproveInputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
@@ -68,6 +71,7 @@ import {
     workspaceCatalogUpdateResponse,
     workspaceCatalogUpsertResponse
 } from "./workspace-catalog.ts";
+import { readWorkspaceCodeGraphStatus } from "./workspace-code-graph.ts";
 import {
     manageWorkspaceCommandScripts,
     WorkspaceCommandScriptsError,
@@ -102,6 +106,12 @@ const WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES = {
     autodev_workspace_visual_target_revision_conflict: 409,
     autodev_workspace_visual_target_invalid_body: 400,
     autodev_workspace_visual_target_store_unavailable: 503
+} as const;
+
+const WORKSPACE_CODE_GRAPH_OPERATION_ERROR_STATUSES = {
+    autodev_control_api_forbidden: 403,
+    autodev_workspace_catalog_unavailable: 503,
+    autodev_workspace_not_found: 404
 } as const;
 
 const WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES = {
@@ -448,6 +458,31 @@ export function registerWorkspaceAndGithubOperations(operations: Cli.Cli, contex
                         }
                     });
                     return workspaceCatalogUpdateResponse(scope.workspace, written);
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME, {
+            description:
+                "Read one configured workspace's authoritative code-graph status from the installed shared MCP gateway without exposing the absolute workspace root.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceCodeGraphStatusInputSchema, {
+                readOnly: true,
+                httpErrorStatuses: WORKSPACE_CODE_GRAPH_OPERATION_ERROR_STATUSES
+            }),
+            output: controlApiWorkspaceCodeGraphStatusResponseSchema,
+            mcp: {
+                title: "Get workspace code-graph status",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
+            run: ({ options, error, request, mcp }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    return readWorkspaceCodeGraphStatus({
+                        workspaceId: options.workspaceId,
+                        localPath: workspace.localPath,
+                        agentRoles: workspace.agentRoles,
+                        environment,
+                        signal: mcp?.signal ?? request?.signal
+                    });
                 })
         })
         .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, {

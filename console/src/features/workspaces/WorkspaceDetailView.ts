@@ -25,6 +25,7 @@ import {
 
 export interface WorkspaceDetailViewProperties {
     readonly workspace: ControlApiWorkspaceRecord;
+    readonly codeGraphSection?: React.ReactNode;
     readonly visualTargets?: readonly ConsoleWorkspaceVisualPlaytestTargetApproval[] | null | undefined;
     readonly visualTargetsUnavailable?: WorkspaceVisualTargetUnavailable | undefined;
     /**
@@ -100,6 +101,7 @@ function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRec
 
 export function WorkspaceDetailView({
     workspace,
+    codeGraphSection,
     visualTargets,
     visualTargetsUnavailable,
     controlFailed,
@@ -158,6 +160,7 @@ export function WorkspaceDetailView({
                   }),
             workspaceConfigBody
         ),
+        codeGraphSection ?? null,
         React.createElement(WorkspaceVisualPlaytestTargetManager, {
             workspaceId: workspace.id,
             workspaceEnabled: workspace.enabled,

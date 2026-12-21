@@ -13,3 +13,5 @@ export const CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID = "autodev-control-w
 export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME = "list-workspace-visual-playtest-targets" as const;
 export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME = "approve-workspace-visual-playtest-target" as const;
 export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME = "revoke-workspace-visual-playtest-target" as const;
+export const CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID = "autodev-control-workspace-code-graph-status-v1" as const;
+export const CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME = "get-workspace-code-graph-status" as const;

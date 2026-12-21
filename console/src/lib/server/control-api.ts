@@ -69,6 +69,7 @@ import {
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
@@ -158,6 +159,8 @@ import {
     controlApiSkillsResponseSchema,
     type ControlApiToolsResponse,
     controlApiToolsResponseSchema,
+    type ControlApiWorkspaceCodeGraphStatusResponse,
+    controlApiWorkspaceCodeGraphStatusResponseSchema,
     controlApiWorkspacesResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
@@ -1909,6 +1912,7 @@ export function updateWorkspaceCatalogEntry(
     );
 }
 
+const WORKSPACE_CODE_GRAPH_STATUS_TIMEOUT_MS = 12_000;
 const WORKSPACE_VISUAL_TARGETS_INVALID_CODE = "autodev_control_api_invalid_workspace_visual_targets";
 const WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE = "AutoDev Control API returned an incompatible Workspace visual targets response.";
 
@@ -1947,6 +1951,28 @@ export function fetchWorkspaceVisualPlaytestTargets(
         config,
         { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
     );
+}
+
+/**
+One workspace's authoritative `code-graph` status from the installed shared MCP
+gateway via the canonical read-only Control API operation.
+*/
+export async function fetchWorkspaceCodeGraphStatus(
+    workspaceId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiWorkspaceCodeGraphStatusResponse>> {
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET("/get-workspace-code-graph-status", { params: { query: { workspaceId } }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? WORKSPACE_CODE_GRAPH_STATUS_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiWorkspaceCodeGraphStatusResponseSchema.safeParse(result.data);
+    if (!parsed.success || parsed.data.workspaceId !== workspaceId) {
+        return invalidResponse("Workspace code-graph status", CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID);
+    }
+    return { kind: "ok", data: parsed.data };
 }
 
 export function postWorkspaceVisualPlaytestTarget(

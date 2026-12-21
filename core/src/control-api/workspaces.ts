@@ -15,6 +15,7 @@ import { controlApiRevisionSchema, reconciliationDiffSchema, reconciliationViewS
 import {
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
     CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID
@@ -212,6 +213,66 @@ export const workspaceVisualPlaytestTargetsListInputSchema = z.strictObject({
     workspaceId: workspaceOperationIdSchema
 });
 
+export const workspaceCodeGraphStatusInputSchema = z.strictObject({
+    workspaceId: workspaceOperationIdSchema
+});
+
+export const workspaceCodeGraphStateSchema = z.enum(["no_checkout", "unavailable", "not_built", "indexing", "ready", "refreshing", "failed"]);
+
+export const workspaceCodeGraphUnavailableReasonSchema = z.enum([
+    "no_local_checkout",
+    "role_policy_denied",
+    "gateway_not_installed",
+    "surface_unavailable",
+    "workspace_not_admitted",
+    "gateway_unreachable",
+    "invalid_status"
+]);
+
+export const workspaceCodeGraphAnalysisSchema = z
+    .strictObject({
+        mode: z.string().min(1),
+        backend: z.enum(["native", "unknown"]),
+        parserDegradedFiles: z.number().int().min(0),
+        nativeFilesUsed: z.number().int().min(0),
+        nativeFilesFellBack: z.number().int().min(0),
+        label: z.string()
+    })
+    .readonly();
+
+export const workspaceCodeGraphProgressSchema = z
+    .strictObject({
+        current: z.number().int().min(0),
+        total: z.number().int().min(0),
+        activity: z.string().optional()
+    })
+    .readonly();
+
+export const workspaceCodeGraphFailureSchema = z
+    .strictObject({
+        message: z.string(),
+        at: z.string()
+    })
+    .readonly();
+
+export const controlApiWorkspaceCodeGraphStatusResponseSchema = z
+    .strictObject({
+        schema: z.literal(CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID),
+        workspaceId: workspaceOperationIdSchema,
+        state: workspaceCodeGraphStateSchema,
+        reason: workspaceCodeGraphUnavailableReasonSchema.optional(),
+        message: z.string().optional(),
+        files: z.number().int().min(0).optional(),
+        analysis: workspaceCodeGraphAnalysisSchema.optional(),
+        builtAt: z.string().optional(),
+        buildMs: z.number().min(0).optional(),
+        buildElapsedMs: z.number().min(0).optional(),
+        progress: workspaceCodeGraphProgressSchema.optional(),
+        pendingChangedFiles: z.number().int().min(0).optional(),
+        failure: workspaceCodeGraphFailureSchema.optional()
+    })
+    .readonly();
+
 export const workspaceVisualPlaytestTargetApproveInputSchema = z
     .strictObject({
         workspaceId: workspaceOperationIdSchema,
@@ -365,6 +426,13 @@ export const controlApiWorkspaceVisualPlaytestTargetsResponseSchema = z
     .readonly()
     .refine((value) => value.targets.every((target) => target.workspaceId === value.workspaceId));
 
+export type WorkspaceCodeGraphStatusInput = z.input<typeof workspaceCodeGraphStatusInputSchema>;
+export type WorkspaceCodeGraphState = z.infer<typeof workspaceCodeGraphStateSchema>;
+export type WorkspaceCodeGraphUnavailableReason = z.infer<typeof workspaceCodeGraphUnavailableReasonSchema>;
+export type WorkspaceCodeGraphAnalysis = z.infer<typeof workspaceCodeGraphAnalysisSchema>;
+export type WorkspaceCodeGraphProgress = z.infer<typeof workspaceCodeGraphProgressSchema>;
+export type WorkspaceCodeGraphFailure = z.infer<typeof workspaceCodeGraphFailureSchema>;
+export type ControlApiWorkspaceCodeGraphStatusResponse = z.infer<typeof controlApiWorkspaceCodeGraphStatusResponseSchema>;
 export type WorkspaceVisualPlaytestTargetsListInput = z.input<typeof workspaceVisualPlaytestTargetsListInputSchema>;
 export type WorkspaceVisualPlaytestTargetApproveInput = z.input<typeof workspaceVisualPlaytestTargetApproveInputSchema>;
 export type WorkspaceVisualPlaytestTargetRevokeInput = z.input<typeof workspaceVisualPlaytestTargetRevokeInputSchema>;

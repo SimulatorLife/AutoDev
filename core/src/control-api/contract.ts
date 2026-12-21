@@ -163,12 +163,15 @@ gateway. The Console uses generated operation types behind its same-origin
 v67: Unified free-form `search` operation resolves goals, sessions, tasks,
 workspaces, providers, models, roles, MCPs, skills, tools, prompts, and hooks
 from free-form input without caller-selected entity-type options.
+v68: Read-only `get-workspace-code-graph-status` operation exposes each
+workspace's authoritative `code-graph` `graph_status` from the installed shared
+MCP gateway without exposing the absolute workspace root.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 67
+    version: 68
 } as const;
 
 export const controlApiContractResponseSchema = z

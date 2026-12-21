@@ -954,6 +954,25 @@ export interface paths {
         patch: operations["patchUpdateWorkspaceCatalogEntry"];
         trace?: never;
     };
+    "/get-workspace-code-graph-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read one configured workspace's authoritative code-graph status from the installed shared MCP gateway without exposing the absolute workspace root.
+        */
+        get: operations["getGetWorkspaceCodeGraphStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/list-workspace-visual-playtest-targets": {
         parameters: {
             query?: never;
@@ -6594,7 +6613,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 67;
+                            version: 68;
                         };
                         meta: {
                             command: string;
@@ -11822,6 +11841,139 @@ export interface operations {
                             readonly diff: {
                                 summary: string;
                                 identifier: string;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetWorkspaceCodeGraphStatus: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-code-graph-status-v1";
+                            workspaceId: string;
+                            /**
+                            @enum {string}
+                            */
+                            state: "no_checkout" | "unavailable" | "not_built" | "indexing" | "ready" | "refreshing" | "failed";
+                            /**
+                            @enum {string}
+                            */
+                            reason?:
+                                | "no_local_checkout"
+                                | "role_policy_denied"
+                                | "gateway_not_installed"
+                                | "surface_unavailable"
+                                | "workspace_not_admitted"
+                                | "gateway_unreachable"
+                                | "invalid_status";
+                            message?: string;
+                            files?: number;
+                            readonly analysis?: {
+                                mode: string;
+                                /**
+                                @enum {string}
+                                */
+                                backend: "native" | "unknown";
+                                parserDegradedFiles: number;
+                                nativeFilesUsed: number;
+                                nativeFilesFellBack: number;
+                                label: string;
+                            };
+                            builtAt?: string;
+                            buildMs?: number;
+                            buildElapsedMs?: number;
+                            readonly progress?: {
+                                current: number;
+                                total: number;
+                                activity?: string;
+                            };
+                            pendingChangedFiles?: number;
+                            readonly failure?: {
+                                message: string;
+                                at: string;
                             };
                         };
                         meta: {

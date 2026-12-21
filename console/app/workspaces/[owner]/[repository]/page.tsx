@@ -6,13 +6,20 @@ import { runtimeLiveProjectionFromRead } from "../../../../src/components/runtim
 import { RuntimeLiveProjectionProvider } from "../../../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/config.ts";
+import { WorkspaceCodeGraphLoading } from "../../../../src/features/workspaces/WorkspaceCodeGraphSection.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
 import { isControlFailure, readControlRefusal } from "../../../../src/lib/control-failure.ts";
 import { isWorkspaceId } from "../../../../src/lib/routes.ts";
 import { editorBaseRevisionFromQuery } from "../../../../src/lib/server/canonical-source.ts";
-import { controlApiFailureCode, fetchWorkspaces, fetchWorkspaceVisualPlaytestTargets } from "../../../../src/lib/server/control-api.ts";
+import {
+    controlApiFailureCode,
+    fetchWorkspaceCodeGraphStatus,
+    fetchWorkspaces,
+    fetchWorkspaceVisualPlaytestTargets
+} from "../../../../src/lib/server/control-api.ts";
 import { readRuntimeLiveProjection } from "../../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
+import { WorkspaceCodeGraphStatusRead } from "./WorkspaceCodeGraphStatusRead.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +54,7 @@ export default async function WorkspaceDetailPage({
     if (!isWorkspaceId(id)) notFound();
 
     const query = (await searchParams) ?? {};
+    const codeGraphStatusPromise = fetchWorkspaceCodeGraphStatus(id, config);
     // The Usage read is not among these. It is a twenty-four hour telemetry
     // aggregation that answers a question about one cell rather than about the
     // page, and it is the most expensive read the Console makes; the browser
@@ -87,8 +95,14 @@ export default async function WorkspaceDetailPage({
     // operator's edit is not silently paired with a catalog it never saw.
     const basedOn = editorBaseRevisionFromQuery(query.based);
     const saveOutcome = workspaceSaveOutcomeFromQuery(query.save);
+    const codeGraphSection = React.createElement(
+        React.Suspense,
+        { fallback: React.createElement(WorkspaceCodeGraphLoading) },
+        React.createElement(WorkspaceCodeGraphStatusRead, { statusPromise: codeGraphStatusPromise })
+    );
     const detailView = React.createElement(WorkspaceDetailView, {
         workspace,
+        codeGraphSection,
         visualTargets: visualTargetsResult.kind === "ok" ? visualTargetsResult.data.targets : null,
         visualTargetsUnavailable:
             visualTargetsResult.kind === "ok"
