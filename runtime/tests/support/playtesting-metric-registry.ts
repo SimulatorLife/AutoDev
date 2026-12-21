@@ -1,7 +1,6 @@
 import {
     defaultPlaytestRegistryDefaults,
     expandPlaytestRegistry,
-    type GameMetricEvaluation,
     type PlaytestDimensionRubric,
     type PlaytestMetricRegistry
 } from "@simulatorlife/autodev-core";
@@ -67,21 +66,4 @@ export function fixturePlaytestMetricRegistry(
         ],
         dimensionRubrics
     });
-}
-
-export function fixtureScoreEvaluation(value: number, metricId = "fixture-score"): GameMetricEvaluation {
-    return {
-        metricId,
-        metricVersion: 1,
-        phaseId: "tutorial",
-        evaluatorRef: "fixture/score-v1",
-        evaluatorHash: FIXTURE_SCORE_EVALUATOR_HASH,
-        numerator: value,
-        denominator: 1,
-        opportunityCount: 1,
-        missing: 0,
-        independentUnits: 1,
-        unit: "proportion",
-        missingReasons: []
-    };
 }
