@@ -212,3 +212,13 @@
 - [x] **FEAT**: The default for viewing/searching session/goal/task usage in the Console/UI should be unset. **Done (2026-12-18):** a session/goal/task Usage URL with no `range` now opens on `3M`, the widest window the bounded exact-ID endpoints accept and wider than the ~30-day retention, so the whole retained usage shows; fleet views keep `24H`, and `usageSessionEntryHref` no longer pins `range=24H` (`console/src/lib/server/usage-page-state.ts`, `console/src/lib/routes.ts`). A truly unbounded read would need the OpenLIT session/goal endpoints to accept an absent range. When looking at a specific session/goal/task, the user typically wants to see all the usage for that session/goal/task, not the current default of 24 hours. We should still allow the user to select the time window/lookback they want to view if they want, though, in case they want to view a specific time window/lookback for the specific/selected ID.
 - [ ] **BUG**: The LSP MCP server's tool "server status" `{"servers": []}` seems to always be empty, but it should show the LSP server(s) available.
 - [ ] **BUG**: Not sure that sessions/chats started in an IDE (MiniMax, ChatGPT, etc.) are being properly counted/shown in the Console/UI, including the Providers page. A chat/session started and active in an app should be counted/shown in the Console/UI, including the Providers page.
+- [ ] **BUG**: CCC searches (ex. in workspace RacingGame) are failing with:
+  ```
+  {
+    "success": false,
+    "results": [],
+    "total_returned": 0,
+    "offset": 0,
+    "message": "Query failed: [Errno 1] Operation not permitted: '/Users/henrykirk/.cocoindex_code/daemon.pid'"
+  }
+  ```
