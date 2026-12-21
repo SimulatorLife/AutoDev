@@ -12,6 +12,20 @@ const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 const GRANT_URL = "http://console.test/api/workspaces/SimulatorLife/FixtureGame/playtesting-grant";
 const ROUTE_CONTEXT = { params: Promise.resolve({ owner: "SimulatorLife", repository: "FixtureGame" }) };
 
+function crossOriginRequest(url: string): NextRequest {
+    return new NextRequest(url, {
+        method: "POST",
+        headers: {
+            origin: "https://attacker.example",
+            host: "console.test",
+            "sec-fetch-site": "cross-site",
+            accept: "application/json",
+            "content-type": "application/x-www-form-urlencoded"
+        },
+        body: new URLSearchParams({ workspaceId: WORKSPACE_ID })
+    });
+}
+
 function sameOriginRequest(url: string, form: URLSearchParams): NextRequest {
     return new NextRequest(url, {
         method: "POST",
@@ -196,27 +210,17 @@ for (const [name, submit] of [
     });
 }
 
-test("the approval form refuses cross-origin mutation before calling Runtime", async () => {
+test("grant approval and revocation refuse cross-origin mutations before calling Runtime", async () => {
     let isCalled = false;
     const fetchMock4 = mock.method(globalThis, "fetch", (async () => {
         isCalled = true;
         return Response.json(grantResponse());
     }) as typeof fetch);
     try {
-        const request = approvalRequest();
-        const crossOriginRequest = new NextRequest(request.url, {
-            method: "POST",
-            headers: {
-                origin: "https://attacker.example",
-                host: "console.test",
-                "sec-fetch-site": "cross-site",
-                accept: "application/json",
-                "content-type": "application/x-www-form-urlencoded"
-            },
-            body: new URLSearchParams({ workspaceId: WORKSPACE_ID })
-        });
-        const response = await POST(crossOriginRequest, ROUTE_CONTEXT);
-        assert.equal(response.status, 403);
+        const approvalResponse = await POST(crossOriginRequest(GRANT_URL), ROUTE_CONTEXT);
+        const revocationResponse = await REVOKE_POST(crossOriginRequest(`${GRANT_URL}/revoke`), ROUTE_CONTEXT);
+        assert.equal(approvalResponse.status, 403);
+        assert.equal(revocationResponse.status, 403);
         assert.equal(isCalled, false);
     } finally {
         fetchMock4.mock.restore();

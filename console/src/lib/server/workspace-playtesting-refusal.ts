@@ -1,10 +1,13 @@
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../control-failure.ts";
-import { WORKSPACES_PATH } from "../routes.ts";
+import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../routes.ts";
 import { controlApiFailureStatus, doesAcceptJson, sendNoStoreJson } from "./api-response.ts";
 import type { ControlApiResult } from "./control-api.ts";
+import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "./form-mutation.ts";
 import { redirectTo } from "./mutation-rejection.ts";
+
+const MAX_WORKSPACE_PLAYTESTING_MUTATION_BODY_BYTES = 4096;
 
 /**
 The refusal an operator is told about, given what the Runtime's workspace
@@ -43,6 +46,35 @@ function workspacePlaytestingRefusalFor(result: Exclude<ControlApiResult<unknown
             return "runtime_refused";
         }
     }
+}
+
+/**
+Validate the shared same-origin, workspace, bounded-body and return-path
+boundary for approval and revocation. Their field-specific parsing remains
+separate because approval accepts repeated `inputKinds`, while revocation
+rejects repeated fields.
+*/
+export async function readWorkspacePlaytestingMutationRequest(
+    request: NextRequest,
+    rawParameters: Promise<{ readonly owner: string; readonly repository: string }>
+): Promise<
+    | { readonly kind: "ready"; readonly workspaceId: string; readonly form: URLSearchParams; readonly returnTo: string }
+    | { readonly kind: "refused"; readonly response: NextResponse }
+> {
+    if (!isSameOriginMutation(request)) {
+        return {
+            kind: "refused",
+            response: workspacePlaytestFailureResponse(request, WORKSPACES_PATH, "forbidden", 403)
+        };
+    }
+    const { owner, repository } = await rawParameters;
+    const workspaceId = `${owner}/${repository}`;
+    if (!isWorkspaceId(workspaceId)) return { kind: "refused", response: workspacePlaytestFailureResponse(request) };
+    const form = await readStrictUrlEncodedFormBody(request, MAX_WORKSPACE_PLAYTESTING_MUTATION_BODY_BYTES);
+    if (!form) return { kind: "refused", response: workspacePlaytestFailureResponse(request) };
+    const returnTo = form.get("returnTo");
+    if (!isWorkspacesReturnPath(returnTo)) return { kind: "refused", response: workspacePlaytestFailureResponse(request) };
+    return { kind: "ready", workspaceId, form, returnTo };
 }
 
 /**

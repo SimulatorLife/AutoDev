@@ -4,15 +4,14 @@ Server-only approval route for a workspace's one Playtesting grant.
 import { WORKSPACE_PLAYTESTING_LIMITS, workspacePlaytestingGrantApproveInputSchema } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../src/lib/routes.ts";
 import {
     fetchWorkspacePlaytestingGrant,
     postWorkspacePlaytestingGrant,
     readControlApiConfig,
     type WorkspacePlaytestingGrantApproveSubmission
 } from "../../../../../../src/lib/server/control-api.ts";
-import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import {
+    readWorkspacePlaytestingMutationRequest,
     respondToPlaytestingGrantMutation,
     workspacePlaytestFailureResponse
 } from "../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
@@ -20,7 +19,6 @@ import {
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const MAX_BODY_BYTES = 4096;
 const INTEGER_PATTERN = /^\d+$/u;
 const INPUT_KINDS_FIELD = "inputKinds";
 const FORM_KEYS: ReadonlySet<string> = new Set([
@@ -83,15 +81,9 @@ export async function POST(
         }>;
     }
 ): Promise<NextResponse> {
-    if (!isSameOriginMutation(request)) {
-        return workspacePlaytestFailureResponse(request, WORKSPACES_PATH, "forbidden", 403);
-    }
-    const { owner, repository } = await context.params;
-    const workspaceId = `${owner}/${repository}`;
-    if (!isWorkspaceId(workspaceId)) return workspacePlaytestFailureResponse(request);
-    const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
-    const returnTo = form?.get("returnTo") ?? null;
-    if (!form || !isWorkspacesReturnPath(returnTo)) return workspacePlaytestFailureResponse(request);
+    const prepared = await readWorkspacePlaytestingMutationRequest(request, context.params);
+    if (prepared.kind === "refused") return prepared.response;
+    const { workspaceId, form, returnTo } = prepared;
     const submission = parseSubmission(form, workspaceId);
     if (!submission) return workspacePlaytestFailureResponse(request, returnTo);
     const config = readControlApiConfig();
