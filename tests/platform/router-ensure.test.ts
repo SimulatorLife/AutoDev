@@ -880,6 +880,8 @@ test("lockDirCleanup removes the pid marker and the lock directory when owned", 
     rmSync(lockDirectory, { recursive: true, force: true });
 });
 
+const PROBE_WAIT_TEST_HOME = "/tmp/router-ensure-probe-test";
+
 interface ProbeWaitHarness {
     readonly dependencies: RouterEnsureDependencies;
     readonly sleeps: number[];
@@ -890,12 +892,12 @@ interface ProbeWaitHarness {
 A probe wait driven by a fake clock: sleeping advances the clock instead of
 waiting, so the backoff schedule is observed without real timers.
 */
-function probeWaitHarness(home: string, isHealthy: () => boolean): ProbeWaitHarness {
+function probeWaitHarness(isHealthy: () => boolean): ProbeWaitHarness {
     const sleeps: number[] = [];
     let clock = 0;
     let probes = 0;
     const dependencies = makeDependencies({
-        home,
+        home: PROBE_WAIT_TEST_HOME,
         fake: { calls: [], loaded: false, printOutput: "" },
         fs: new FakeFs(),
         probeResult: () => {
@@ -911,10 +913,8 @@ function probeWaitHarness(home: string, isHealthy: () => boolean): ProbeWaitHarn
     return { dependencies, sleeps, probeCount: () => probes };
 }
 
-const PROBE_WAIT_TEST_HOME = "/tmp/router-ensure-probe-test";
-
 test("probe wait follows capped backoff until the deadline", async () => {
-    const harness = probeWaitHarness(PROBE_WAIT_TEST_HOME, () => false);
+    const harness = probeWaitHarness(() => false);
     const options = defaultOptions(PROBE_WAIT_TEST_HOME, {
         readyTimeoutMs: 100,
         initialBackoffMs: 10,
@@ -927,7 +927,7 @@ test("probe wait follows capped backoff until the deadline", async () => {
 });
 
 test("probe wait checks once and does not sleep when the deadline has passed", async () => {
-    const harness = probeWaitHarness(PROBE_WAIT_TEST_HOME, () => false);
+    const harness = probeWaitHarness(() => false);
     const options = defaultOptions(PROBE_WAIT_TEST_HOME, {
         readyTimeoutMs: 0,
         initialBackoffMs: 10,
@@ -941,7 +941,7 @@ test("probe wait checks once and does not sleep when the deadline has passed", a
 
 test("probe wait stops after the first healthy response", async () => {
     let answers = 0;
-    const harness = probeWaitHarness(PROBE_WAIT_TEST_HOME, () => {
+    const harness = probeWaitHarness(() => {
         answers += 1;
         return answers >= 3;
     });
