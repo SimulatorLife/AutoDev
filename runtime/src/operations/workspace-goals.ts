@@ -46,7 +46,12 @@ import {
 } from "../mcp/chatgpt-goals.ts";
 import type { WorkspaceRevisionObservation } from "../mcp/command-input-revision.ts";
 import type { CommandInputCoverage, CommandInputObservationFailure } from "../mcp/commands-catalogue.ts";
-import type { InspectWorkspaceScopeActivity, WorkspaceControl, WorkspaceScopeActivity } from "../mcp/workspace-control.ts";
+import {
+    continuationActivityBlocker,
+    type InspectWorkspaceScopeActivity,
+    type WorkspaceControl,
+    type WorkspaceScopeActivity
+} from "../mcp/workspace-control.ts";
 import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 
@@ -170,13 +175,6 @@ function assertContinuationLookup(goal: ChatgptGoal | null | undefined, revision
     ) {
         throw new Error("This continuation no longer matches the current goal checkpoint.");
     }
-}
-
-function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefined): string | null {
-    if (!activity) return "Workspace activity could not be verified.";
-    if (activity.requiresHumanInput) return activity.summary || "Human input or approval is required before continuing.";
-    if (activity.providerWaitRole) return activity.summary || "The required delegated provider is unavailable.";
-    return activity.busy ? activity.summary || "Workspace work is still in progress." : null;
 }
 
 function isContinuationActivityInspectable(

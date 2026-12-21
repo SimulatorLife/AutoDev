@@ -107,7 +107,7 @@ export interface WorkspaceScopeActivity {
     readonly lastSettlementSummary?: string | null;
 }
 
-function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefined): string | null {
+export function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefined): string | null {
     if (!activity) return "Workspace activity could not be verified.";
     if (activity.requiresHumanInput) return activity.summary || "Human input or approval is required before continuing.";
     if (activity.providerWaitRole) return activity.summary || "The required delegated provider is unavailable.";
