@@ -324,6 +324,8 @@ AutoDev/
 | `runtime/` | Orchestration, provider/CLI bridges, routing composition, runtime state, MCP, permissions, Control API and reconciliation.   |
 | `console/` | Sole AutoDev UI and feature folders; typed API clients and read-only projections, not direct database or provider internals. |
 
+The Runtime owns Control API compatibility policy under `runtime/src/control-api/`. CLI and service lifecycle code compose that policy with platform service mechanisms through an injected readiness check; platform adapters do not own Control API response semantics.
+
 **Workspace extraction decision**
 
 | Condition                                                                                              | Decision                                                                                                                                                                                                                                                                                                              |

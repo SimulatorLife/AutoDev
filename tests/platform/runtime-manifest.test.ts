@@ -596,7 +596,8 @@ test("remaining router implementations are Runtime-owned and installed from Runt
 test("Control API implementation is Runtime-owned outside the model router", () => {
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
     assert.equal(runtimePackage.exports["./control-api"], "./src/control-api/request-handler.ts");
-    for (const name of ["request-handler.ts", "json-request-body.ts", "github.ts"]) {
+    assert.equal(runtimePackage.exports["./control-api/preflight"], "./src/control-api/preflight.ts");
+    for (const name of ["request-handler.ts", "json-request-body.ts", "github.ts", "preflight.ts"]) {
         const runtimePath = `runtime/src/control-api/${name}`;
         assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
         assert.ok((installedModules as readonly string[]).includes(runtimePath));
@@ -633,18 +634,16 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
         "provider-agent.ts",
         "repository.ts",
         "router.ts",
+        "service-restart.ts",
         "workspaces.ts"
     ];
     for (const filename of cliFiles) {
         assert.equal(existsSync(join(repositoryRoot, "runtime/src/cli", filename)), true);
         assert.equal(existsSync(join(repositoryRoot, "src/cli", filename)), false);
     }
-    const platformPreflightPath = "runtime/src/platform/control-api-preflight.ts";
-    assert.equal(existsSync(join(repositoryRoot, platformPreflightPath)), true);
-    assert.ok((installedModules as readonly string[]).includes(platformPreflightPath));
-    assert.equal(runtimePackage.exports["./platform/control-api-preflight"], "./src/platform/control-api-preflight.ts");
     assert.equal(runtimePackage.exports["./cli"], "./src/cli/index.ts");
     assert.equal(runtimePackage.exports["./cli/provider-agent"], "./src/cli/provider-agent.ts");
+    assert.equal(runtimePackage.exports["./cli/service-restart"], "./src/cli/service-restart.ts");
     assert.equal(runtimePackage.exports["./cli/autodev"], "./src/cli/autodev.ts");
     // The Router status readers are Runtime-owned behind the router subpath.
     assert.equal(existsSync(join(repositoryRoot, "runtime/src/router/status.ts")), true);

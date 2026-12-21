@@ -48,6 +48,8 @@ test("runtime targets preserve relative depth for scripts and source files", () 
     ]) {
         assert.equal(runtimeTarget(platformSource, "/runtime"), join("/runtime", platformSource.slice("runtime/".length)));
     }
+    assert.equal(runtimeTarget("runtime/src/cli/service-restart.ts", "/runtime"), "/runtime/src/cli/service-restart.ts");
+    assert.equal(runtimeTarget("runtime/src/control-api/preflight.ts", "/runtime"), "/runtime/src/control-api/preflight.ts");
     assert.equal(runtimeTarget("runtime/src/control-api/request-handler.ts", "/runtime"), "/runtime/src/control-api/request-handler.ts");
     assert.equal(runtimeTarget("runtime/src/control-api/github.ts", "/runtime"), "/runtime/src/control-api/github.ts");
     assert.equal(runtimeTarget("runtime/src/hooks/role-sandbox.ts", "/runtime"), "/runtime/src/hooks/role-sandbox.ts");

@@ -33,7 +33,7 @@ import {
     readDevelopmentOpenLITUsageConfig,
     repositoryRoot
 } from "@simulatorlife/autodev-runtime/cli/development";
-import { readControlApiConfig, verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/platform/control-api-preflight";
+import { readControlApiConfig, verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/control-api/preflight";
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 

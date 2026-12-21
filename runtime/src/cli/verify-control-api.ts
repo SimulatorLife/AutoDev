@@ -5,7 +5,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
-import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompatibility } from "../platform/control-api-preflight.ts";
+import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompatibility } from "../control-api/preflight.ts";
 
 // When launchd starts or restarts `com.codex.model-router` and
 // `com.codex.autodev-console` together, the Console preflight can run before

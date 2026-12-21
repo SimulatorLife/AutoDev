@@ -243,7 +243,7 @@ export async function activateMaterializedInstallation(paths: InstallationPaths)
     // Discovery uses an isolated coordinator, not the real Router.
     // Qualify the live admitted backend after service reconciliation and
     // before treating the installation as operational.
-    runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"), [], environment);
+    runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "cli/service-restart.ts"), [], environment);
     await requireGatewayXacpxReady(codexHome, home);
     await reportChatgptBrowserBridgeReadiness(home);
 }

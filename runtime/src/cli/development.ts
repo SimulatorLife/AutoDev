@@ -11,7 +11,7 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { readControlApiConfig, verifyControlApiCompatibility } from "../platform/control-api-preflight.ts";
+import { readControlApiConfig, verifyControlApiCompatibility } from "../control-api/preflight.ts";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 

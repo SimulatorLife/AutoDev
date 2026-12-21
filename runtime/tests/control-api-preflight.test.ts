@@ -14,7 +14,7 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { readControlApiConfig, verifyControlApiCompatibility } from "../src/platform/control-api-preflight.ts";
+import { readControlApiConfig, verifyControlApiCompatibility } from "../src/control-api/preflight.ts";
 import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 
 const config = {

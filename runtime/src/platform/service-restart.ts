@@ -3,9 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
-import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -32,7 +30,6 @@ import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL, resolveConsolePort } from "./console-ensure.ts";
-import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
 import { ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
@@ -47,7 +44,6 @@ const JOB_PID_PATTERN = /^\tpid = (\d+)$/mu;
 const JOB_LAST_EXIT_PATTERN = /^\tlast exit code = (\d+)/mu;
 const JOB_STDERR_PATTERN = /^\tstderr path = (.+)$/mu;
 const LINE_SPLIT_PATTERN = /\r?\n/u;
-const CONTROL_API_UNAVAILABLE_REASON_PATTERN = /^The configured AutoDev Control API could not be reached \((.+)\)\./u;
 /**
 `lsof -Fn` prefixes each field's value with its field name.
 */
@@ -132,7 +128,7 @@ export interface ServiceRestartDependencies {
     readonly ensureUsageStack: () => Promise<boolean>;
     /**
   Verify the authenticated Control API operations that the Console requires.
-  Temporary backend failures are retried before the Console is bootstrapped.
+  The CLI composition supplies this domain policy before the Console is bootstrapped.
   */
     readonly verifyControlApi: () => Promise<RouterControlApiReadiness>;
     /**
@@ -263,7 +259,13 @@ function readLogTail(filePath: string, lines: number, afterByte?: number): strin
     }
 }
 
-function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDependencies {
+/**
+Create platform service dependencies with the Control API readiness policy supplied by the Runtime composition.
+*/
+export function createDefaultServiceRestartDependencies(
+    options: ServiceRestartOptions,
+    verifyControlApi: ServiceRestartDependencies["verifyControlApi"]
+): ServiceRestartDependencies {
     return {
         launchd: new LaunchdClient(),
         fileExists: existsSync,
@@ -352,21 +354,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
                 return false;
             }
         },
-        verifyControlApi: async () => {
-            try {
-                await verifyControlApiCompatibility(readControlApiConfig(options.repositoryRoot), undefined, {
-                    timeoutMs: 1000,
-                    retryDelayMs: 1
-                });
-                return { kind: "ready" };
-            } catch (error) {
-                if (error instanceof ControlApiUnavailableError) {
-                    const reason = CONTROL_API_UNAVAILABLE_REASON_PATTERN.exec(error.message)?.[1] ?? error.message;
-                    return { kind: "unavailable", reason };
-                }
-                return { kind: "incompatible", reason: errorMessage(error) };
-            }
-        },
+        verifyControlApi,
         tryActivateRouterGeneration: async (restartOptions) => {
             const controlSocket = ingressControlSocketPath(restartOptions.codexHome);
             const token = readIngressControlSecret(restartOptions.codexHome);
@@ -1095,10 +1083,7 @@ function reloadLabels(
     return reloadNext(index, results, logOffsets, usageStackPromise);
 }
 
-export async function restartServices(
-    options: ServiceRestartOptions = resolveServiceRestartOptions(),
-    dependencies: ServiceRestartDependencies = defaultDependencies(options)
-): Promise<number> {
+export async function restartServices(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): Promise<number> {
     const owner = plistOwner(options, dependencies);
     const foreignOwnerResult = foreignOwnedHookResult(options, owner);
     if (foreignOwnerResult !== null) return foreignOwnerResult;
@@ -1146,21 +1131,4 @@ export async function restartServices(
     }
     writeErrorLine("Runtime services supervised by launchd (KeepAlive; survive restart/crash/sleep).");
     return verifySupervisedServices(dependencies, options, logOffsets);
-}
-
-function reportServiceRestartFailure(error: unknown): void {
-    writeErrorLine(`service-restart: ${errorMessage(error)}`);
-    process.exitCode = 1;
-}
-
-async function runEntryPoint(): Promise<void> {
-    try {
-        process.exitCode = await restartServices();
-    } catch (error) {
-        reportServiceRestartFailure(error);
-    }
-}
-
-if (isEntryPoint(import.meta.url)) {
-    await runEntryPoint();
 }

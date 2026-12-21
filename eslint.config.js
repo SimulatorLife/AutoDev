@@ -281,12 +281,13 @@ const architecturePolicies = [
         "runtime-shared",
         "runtime-telemetry"
     ]),
-    // CLI commands consume Core-owned schemas when checking or generating
-    // manifests; they do not reimplement those contracts.
+    // CLI commands compose Runtime domain APIs and consume Core-owned schemas
+    // rather than reimplementing contracts or reaching into platform internals.
     allowOnly("runtime-cli", [
         "core",
         "data",
         "runtime-config",
+        "runtime-control-api",
         "runtime-platform",
         "runtime-playtesting",
         "runtime-qualification",

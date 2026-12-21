@@ -63,6 +63,7 @@ test("Runtime consumers reach the platform through its entry", () => {
     for (const file of [
         "runtime/src/cli/development.ts",
         "runtime/src/cli/install.ts",
+        "runtime/src/cli/service-restart.ts",
         "runtime/src/cli/mcp-gateway-service.ts",
         "runtime/src/mcp/chatgpt-goal-operator.ts",
         "runtime/src/operations/autodev.ts",
