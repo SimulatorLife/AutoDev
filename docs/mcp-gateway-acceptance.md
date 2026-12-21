@@ -48,9 +48,9 @@ generation check loads the CLI and its policy-review dependency from the
 published tree. The Runtime inventory also carries `mcp/launcher.ts` explicitly,
 because confined backends resolve it by filesystem path.
 
-The sandboxed AutoDev MCP took 19.5 seconds to cold-start in the host-qualified
-production dependency-closure check. The backend pool allows 30 seconds for a
-cold initialize and tool-catalogue discovery, while routine backend requests
+The host-qualified production dependency-closure check for the sandboxed
+AutoDev MCP took 19.5 seconds end to end. The backend pool allows 30 seconds for
+a cold initialize and tool-catalogue discovery, while routine backend requests
 keep their existing 15-second default. The install probe gives MCP initialization
 a 35-second deadline so its client does not expire before the backend pool's
 cold-start budget.

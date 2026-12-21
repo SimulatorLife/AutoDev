@@ -704,7 +704,7 @@ async function probeExternalSurface(options: {
     });
     try {
         reportPhase(`external surface ${label}: initialize`);
-        const startupTimeout = CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS + 5_000;
+        const startupTimeout = CHATGPT_MCP_BACKEND_COLD_START_TIMEOUT_MS + 5000;
         await Promise.all([primary.connect(transportA, { timeout: startupTimeout }), secondary.connect(transportB, { timeout: startupTimeout })]);
         if (!transportA.sessionId || !transportB.sessionId || transportA.sessionId === transportB.sessionId) {
             throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
