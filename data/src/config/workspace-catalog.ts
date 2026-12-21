@@ -13,9 +13,11 @@ The canonical workspace catalog's schema, and the one place it is decided.
 `config/workspaces.json` is the checked-in workspace source for local
 installations. GitHub workflows can replace it at runtime with the
 repository- or organization-scoped `AUTODEV_WORKSPACES_JSON` Actions
-variable. Both sources go through this parser, so environment configuration
-uses the same identity, branch, enablement and role-scope rules without
-committing consumer repository names to AutoDev.
+variable. That variable can also contain the optional `scheduledRepositories`
+list; the GitHub scheduler parser reads it from the same document. Both catalog
+sources go through this parser, so environment configuration uses the same
+identity, branch, enablement and role-scope rules without committing consumer
+repository names to AutoDev.
 
 So the rules live here, once, and the readers call them.
 

@@ -2,19 +2,19 @@
 
 The [canonical GitHub target](autodev-console-target-state.md#github) governs this runbook. GitHub automation distinguishes the distribution repository (`AUTODEV_DISTRIBUTION_REPOSITORY`), consumer-selected workflow/policy host (`AUTODEV_POLICY_REPOSITORY` / `github.repository`), target repository (`target_repository`), execution runner (`AUTODEV_RUNNER_LABEL`, default `ubuntu-latest`), and authorized execution identity (`GH_USER_TOKEN`).
 
-Local installations read persistent `workspaces.json` and `weights.json` from `$AUTODEV_HOME/config/`, falling back to checkout paths. GitHub Actions reads user-specific target workspaces and scheduled repository weights from the policy host's repository or organization Actions variables. AutoDev's checked-in defaults contain no consumer repository identities.
+Local installations read persistent `workspaces.json` and `weights.json` from `$AUTODEV_HOME/config/`, falling back to checkout paths. GitHub Actions reads user-specific target workspaces and scheduled repository weights from one `AUTODEV_WORKSPACES_JSON` variable on the policy host. AutoDev's checked-in defaults contain no consumer repository identities.
 
-## GitHub Actions variables
+## GitHub Actions setup
 
-Set these under the policy host's **Settings → Secrets and variables → Actions → Variables**. Repository variables are simplest; organization variables also work when scoped to the policy repository. These values are configuration, not credentials, so use Variables rather than Secrets.
+Keep consumer repository names out of AutoDev's checked-in catalog and shared policy. Configure them on the repository that hosts and dispatches the workflows (the policy host).
 
-- `AUTODEV_WORKSPACES_JSON`: the complete `autodev-workspaces-v1` catalog document for this Actions installation. When set, it replaces `config/workspaces.json` for GitHub workflow operations. Each workspace names its base branch, enablement, role scope, and validation profile.
-- `AUTODEV_SCHEDULED_REPOSITORIES_JSON`: the scheduled target list and relative weights. Every ID must also occur in `AUTODEV_WORKSPACES_JSON` or the checked-in catalog. An omitted or empty value schedules no repositories; malformed or mismatched configuration fails with an actionable error.
-- `AUTODEV_TARGET_AUTOMERGE_ENABLED`: optional `true`/`false` override for the scheduled target auto-merge job. The shared default stays disabled; set this to `true` only on a policy host that wants AutoDev to merge eligible agent PRs after checks pass.
+1. In the policy host, open **Settings → Secrets and variables → Actions → Variables**.
+2. Choose **New repository variable**. Name it `AUTODEV_WORKSPACES_JSON` and paste the complete document below.
+3. If several policy hosts should share one catalog, create an organization Actions variable instead and restrict its repository access to those policy hosts.
+4. Add `GH_USER_TOKEN` separately under **Settings → Secrets and variables → Actions → Secrets**. It must be authorized for each configured target.
+5. Leave `AUTODEV_TARGET_AUTOMERGE_ENABLED` unset or set it to `false` unless the policy host should automatically merge agent PRs after successful checks.
 
-Replace the example identity with repositories authorized for your installation.
-
-Set `AUTODEV_WORKSPACES_JSON` to this complete JSON document:
+Actions variables hold configuration and are not secrets. The PAT is a secret and must never appear in the JSON value.
 
 ```json
 {
@@ -27,19 +27,25 @@ Set `AUTODEV_WORKSPACES_JSON` to this complete JSON document:
       "agentRoles": null,
       "validationProfile": "pnpm-node-unit"
     }
+  ],
+  "scheduledRepositories": [
+    { "workspaceId": "your-org/example", "weight": 1 }
   ]
 }
 ```
 
-Set `AUTODEV_SCHEDULED_REPOSITORIES_JSON` to:
+Use the target's actual default branch. Choose a validation profile from `.github/ci/validation-profiles.json`. Every `scheduledRepositories[].workspaceId` must exactly match a workspace ID. A workspace omitted from that array remains available to target-aware workflows but is excluded from scheduled work and target auto-merge scans. Set `scheduledRepositories` to an empty array when scheduling is not wanted.
 
-```json
-[
-  { "workspaceId": "your-org/example", "weight": 1 }
-]
-```
+The variable replaces the full catalog for hosted workflow operations; it is not merged with the checked-in catalog. Shared `.github/workflows/weights.json` continues to own agent, prompt, and managed-job policy. No consumer repository IDs need to be committed to the AutoDev distribution.
 
-The workspace variable uses the same schema and validation rules as `config/workspaces.json`; it is a complete catalog, not a partial patch. Keep the checked-in catalog and `.github/workflows/weights.json` organization-neutral. The weights file continues to own agent, prompt, and managed-job policy; scheduled repository weights for GitHub Actions come from the variable above.
+For an existing two-variable setup, copy the old scheduled-repository array into `scheduledRepositories` in `AUTODEV_WORKSPACES_JSON`. Keep `AUTODEV_SCHEDULED_REPOSITORIES_JSON` until the updated workflows are deployed; then delete it.
+
+## Adding a repository
+
+1. Add its workspace record to the policy host's `AUTODEV_WORKSPACES_JSON` variable. Add a matching `scheduledRepositories` record with a positive relative weight only if it should receive scheduled work.
+2. Grant the `GH_USER_TOKEN` secret access to that repository.
+3. Confirm the target's actual default branch and choose a matching validation profile.
+4. Manually dispatch one small workflow for the target before increasing its relative weight.
 
 ## Scheduler behavior
 

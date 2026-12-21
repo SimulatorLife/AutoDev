@@ -128,8 +128,7 @@ Consumer settings live outside the AutoDev git checkout under `$AUTODEV_HOME/con
 | Setting Domain                    | Authoritative Consumer File                                      | Purpose & Key Fields                                                                                                                                                                                                                                              | Shipped Default / GitHub Actions Override                                                                                                                           |
 | --------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Consumer & Automation Preferences | `$AUTODEV_HOME/config/consumer.json` (`autodev-consumer-v1`)     | `github.automationRepository`, `github.defaultOwner`, `github.tokenSecretName`, `github.commitIdentity`, `discovery.roots`, `discovery.includeDefaultDirectories`, `openlit.organisationName`/`Slug`, `commandProfile`, `lsp.servers` (operator language servers) | Built-in safe defaults (`github.automationRepository: null`, `openlit.organisationName: "AutoDev"`, no extra language servers)                                     |
-| Registered Workspaces             | `$AUTODEV_HOME/config/workspaces.json` (`autodev-workspaces-v1`) | `id` (`owner/repo` or `local/<slug>`), `baseBranch`, `enabled`, `agentRoles`, optional `kind` (`github` \| `local`), `localPath`, `commandProfile`, `validationProfile`, `visibility`                                                                             | `AUTODEV_WORKSPACES_JSON` Actions variable for hosted workflows; `config/workspaces.json` ships empty                                                               |
-| Scheduler Weights & Managed Jobs  | `$AUTODEV_HOME/config/weights.json`                              | Agent weights/cadence, repository weights, prompt weights, `jobs` enablement                                                                                                                                                                                      | `AUTODEV_SCHEDULED_REPOSITORIES_JSON` Actions variable supplies hosted target weights; `.github/workflows/weights.json` owns shared agent/prompt/job policy            |
+| Workspaces & Scheduler Targets    | `$AUTODEV_HOME/config/workspaces.json` plus `weights.json`      | Workspace identity, branch, enablement, role/profile scope; local scheduler weights and shared agent/prompt/job policy                                                                                                                                             | One `AUTODEV_WORKSPACES_JSON` Actions variable contains hosted `workspaces` plus optional `scheduledRepositories`; shipped workspace catalog is empty               |
 | CI Validation Profiles            | `$AUTODEV_HOME/config/validation-profiles.json`                  | Reusable `profiles` (`pnpm-monorepo`, `pnpm-node`, `pnpm-node-unit`, `pnpm-node-js`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`) and per-repo `repositories` overrides                                                                                                                     | `.github/ci/validation-profiles.json`                                                                                                                               |
 | Installed Commands Catalogue      | `$AUTODEV_HOME/config/commands.json`                             | Top-level universal `git_*` commands plus `profiles` overlays, installed from the checkout on every install                                                                                                                                                       | `config/commands.json`                                                                                                                                                |
 
@@ -137,7 +136,7 @@ Consumer settings live outside the AutoDev git checkout under `$AUTODEV_HOME/con
 
 1. Explicit runtime/test environment overrides (`AUTODEV_CONSUMER_CONFIG_FILE`, `AUTODEV_WORKSPACES_FILE`, `AUTODEV_WEIGHTS_FILE`, `AUTODEV_VALIDATION_PROFILES_FILE`, `AUTODEV_GITHUB_REPOSITORY`).
 2. Persistent consumer configuration in `$AUTODEV_CONFIG_DIR` or `$AUTODEV_HOME/config/` (initialized on first install, preserved on upgrade). With `AUTODEV_HOME` unset, AutoDev uses `~/.autodev/config/` even when `CODEX_HOME` is set. A missing workspace catalog in an existing consumer directory blocks Playtesting until the catalog is restored.
-3. Repository checkout fallback files (`config/workspaces.json`, `.github/workflows/weights.json`, `.github/ci/validation-profiles.json`) are used when no consumer override is present. In GitHub Actions, policy-host repository or organization variables `AUTODEV_WORKSPACES_JSON` and `AUTODEV_SCHEDULED_REPOSITORIES_JSON` override the shipped empty workspace and scheduled-target defaults for hosted workflows.
+3. Repository checkout fallback files (`config/workspaces.json`, `.github/workflows/weights.json`, `.github/ci/validation-profiles.json`) are used when no consumer override is present. In GitHub Actions, the policy host's `AUTODEV_WORKSPACES_JSON` repository or organization variable supplies both the complete workspace catalog and optional scheduled-target weights for hosted workflows.
 
 ### Managing Consumer Configuration via CLI
 
@@ -164,14 +163,47 @@ See [`config/examples/consumer-bundle.example.json`](config/examples/consumer-bu
 
 ## Optional GitHub Automation Setup
 
-GitHub Actions automation is completely optional. When enabled, AutoDev cleanly separates four identities so you do **not** need to fork or edit reusable workflows for each repository:
+GitHub Actions automation is optional. AutoDev's checked-in defaults contain no consumer repository IDs; each policy host supplies its own workspace catalog at workflow runtime.
 
-1. **Distribution repository** (`vars.AUTODEV_DISTRIBUTION_REPOSITORY`, defaults to `github.repository`): hosts AutoDev runtime scripts, `.node-version`, and built-in `.rulesync/commands/*.md` prompts.
-2. **Automation / policy repository** (`vars.AUTODEV_POLICY_REPOSITORY`, defaults to `github.repository`): hosts the scheduled workflow runs, shared agent/prompt/job policy in `.github/workflows/weights.json`, and reusable validation profiles in `.github/ci/validation-profiles.json`. Set its repository- or organization-scoped Actions variables `AUTODEV_WORKSPACES_JSON` and `AUTODEV_SCHEDULED_REPOSITORIES_JSON` for your authorized target repositories and their schedule weights; these deployment-specific IDs are not committed to AutoDev.
-3. **Target repository** (`target_repository` input or scheduler selection): any registered GitHub `owner/name` repository your execution token is authorized to access, across personal accounts and organizations.
-4. **Execution identity** (`secrets.GH_USER_TOKEN`, optional `vars.GH_USER_NAME` / `vars.GH_USER_EMAIL`): PAT used for target checkouts, commit attribution, PR comments, and status updates. Optional `vars.AUTODEV_RUNNER_LABEL` selects self-hosted or custom runner labels (default `ubuntu-latest`).
+The workflow setup distinguishes four identities:
 
-Bind the Control API and Console `/github` view to your automation repository by setting `github.automationRepository` in `$AUTODEV_HOME/config/consumer.json` (or `AUTODEV_GITHUB_REPOSITORY`) and exporting `AUTODEV_GITHUB_TOKEN`. Details live in [`docs/organization-routing.md`](docs/organization-routing.md), [`docs/github-mode.md`](docs/github-mode.md), and [`docs/private-target-validation.md`](docs/private-target-validation.md).
+1. **Distribution repository** (`vars.AUTODEV_DISTRIBUTION_REPOSITORY`, default `github.repository`): provides AutoDev runtime scripts, `.node-version`, and built-in prompts.
+2. **Automation / policy repository** (`vars.AUTODEV_POLICY_REPOSITORY`, default `github.repository`): hosts the scheduled workflows and shared agent, prompt, and job policy.
+3. **Target repositories**: the GitHub `owner/name` workspaces declared by the policy host.
+4. **Execution identity** (`secrets.GH_USER_TOKEN`): authorized to access each target. Optional `vars.GH_USER_NAME`, `vars.GH_USER_EMAIL`, and `vars.AUTODEV_RUNNER_LABEL` configure commit identity and runner selection.
+
+### Configure the policy host
+
+1. Open the repository that hosts the workflows (the policy host).
+2. Go to **Settings → Secrets and variables → Actions → Variables**, then choose **New repository variable**.
+3. Name it `AUTODEV_WORKSPACES_JSON` and paste one complete JSON document. It contains both workspace definitions and optional scheduler weights:
+
+   ```json
+   {
+     "schema": "autodev-workspaces-v1",
+     "workspaces": [
+       {
+         "id": "your-org/example",
+         "baseBranch": "main",
+         "enabled": true,
+         "agentRoles": null,
+         "validationProfile": "pnpm-node-unit"
+       }
+     ],
+     "scheduledRepositories": [
+       { "workspaceId": "your-org/example", "weight": 1 }
+     ]
+   }
+   ```
+
+4. Use each target's real default branch and an available validation profile. Every scheduled repository must appear in `workspaces`; omit a workspace from `scheduledRepositories` or set its weight to `0` to exclude it from scheduled work. Use an empty array when no repository should be scheduled.
+5. If several policy repositories share one catalog, create an **organization Actions variable** instead and restrict its repository access to those policy repositories.
+6. Add `GH_USER_TOKEN` separately under **Settings → Secrets and variables → Actions → Secrets**. The token must be authorized for each target repository the workflows will access.
+7. Keep target auto-merge disabled unless you want it: set the separate Actions variable `AUTODEV_TARGET_AUTOMERGE_ENABLED` to `true` on a policy host that should auto-merge eligible PRs after all required checks pass.
+
+Actions variables hold configuration, not credentials. Do not create a separate scheduled-repositories variable or commit consumer repository IDs to AutoDev. For an existing two-variable setup, copy the old scheduled-repository array into `scheduledRepositories`; keep the old variable until the updated workflows are deployed, then remove it. See [GitHub repository and scheduler routing](docs/organization-routing.md) for the full schema and dispatch behavior.
+
+Bind the Control API and Console `/github` view to the automation repository by setting `github.automationRepository` in `$AUTODEV_HOME/config/consumer.json` (or `AUTODEV_GITHUB_REPOSITORY`) and exporting `AUTODEV_GITHUB_TOKEN`. Details live in [`docs/github-mode.md`](docs/github-mode.md) and [`docs/private-target-validation.md`](docs/private-target-validation.md).
 
 ## Upgrades & Migration
 

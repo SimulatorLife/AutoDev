@@ -48,7 +48,6 @@ jobs:
           REQUESTED_REPOSITORY: ${{ inputs.target_repository }}
           REQUESTED_PR: ${{ inputs.pr_number }}
           AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
-          AUTODEV_SCHEDULED_REPOSITORIES_JSON: ${{ vars.AUTODEV_SCHEDULED_REPOSITORIES_JSON }}
           AUTODEV_TARGET_AUTOMERGE_ENABLED: ${{ vars.AUTODEV_TARGET_AUTOMERGE_ENABLED }}
         with:
           github-token: ${{ secrets.GH_USER_TOKEN }}
@@ -84,11 +83,11 @@ jobs:
               process.env.AUTODEV_WORKSPACES_JSON,
             );
             const schedulerWeights = parseGithubScheduledRepositoryWeights(
-              process.env.AUTODEV_SCHEDULED_REPOSITORIES_JSON,
+              process.env.AUTODEV_WORKSPACES_JSON,
               catalog,
             );
             if (schedulerWeights.size === 0) {
-              core.warning('No scheduled repositories are configured. Set AUTODEV_SCHEDULED_REPOSITORIES_JSON as a repository or organization Actions variable.');
+              core.warning('No scheduled repositories are configured. Add scheduledRepositories to the AUTODEV_WORKSPACES_JSON repository or organization Actions variable.');
             }
             const requestedInput = (process.env.REQUESTED_REPOSITORY || 'all').trim();
             const requestedRepository = requestedInput === 'all' ? '' : requestedInput;

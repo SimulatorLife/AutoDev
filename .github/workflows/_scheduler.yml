@@ -39,7 +39,6 @@ jobs:
           CFG_JSON: ${{ steps.cfg.outputs.cfg }}
           DEFAULT_DISTRIBUTION_REPOSITORY: ${{ vars.AUTODEV_DISTRIBUTION_REPOSITORY || github.repository }}
           AUTODEV_WORKSPACES_JSON: ${{ vars.AUTODEV_WORKSPACES_JSON }}
-          AUTODEV_SCHEDULED_REPOSITORIES_JSON: ${{ vars.AUTODEV_SCHEDULED_REPOSITORIES_JSON }}
         with:
           script: |
             const path = require('node:path');
@@ -135,11 +134,11 @@ jobs:
             uniqueNames(prompts, 'Prompt');
 
             const weightsByWorkspace = parseGithubScheduledRepositoryWeights(
-              process.env.AUTODEV_SCHEDULED_REPOSITORIES_JSON,
+              process.env.AUTODEV_WORKSPACES_JSON,
               catalog,
             );
             if (weightsByWorkspace.size === 0) {
-              core.warning('No scheduled repositories are configured. Set AUTODEV_WORKSPACES_JSON and AUTODEV_SCHEDULED_REPOSITORIES_JSON as repository or organization Actions variables.');
+              core.warning('No scheduled repositories are configured. Add scheduledRepositories to the AUTODEV_WORKSPACES_JSON repository or organization Actions variable.');
             }
             const repositories = Array.from(workspaces.values()).map((workspace) => ({
               ...workspace,

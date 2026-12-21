@@ -18,7 +18,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository } from "../config/config-repository.ts";
-import { WORKSPACE_ID_PATTERN, type WorkspaceCatalog } from "../config/workspace-catalog.ts";
+import { WORKSPACE_CATALOG_SCHEMA, WORKSPACE_ID_PATTERN, type WorkspaceCatalog } from "../config/workspace-catalog.ts";
 import { atomicWriteSync } from "../files/atomic-write.ts";
 
 function sha256Hex(bytes: Buffer): string {
@@ -257,13 +257,13 @@ function parseRepositoryWeights(raw: Record<string, unknown>): Map<string, numbe
 }
 
 /**
-Read the repository weights supplied by the GitHub Actions variables of the policy host.
+Read scheduled repository weights from the same GitHub Actions document as the workspace catalog.
 
 The shared AutoDev checkout ships no consumer repository IDs. A policy host may
-provide its private or organization-specific schedule through
-`AUTODEV_SCHEDULED_REPOSITORIES_JSON`; every target must also be present in the
-effective workspace catalog, and the value uses the same `workspaceId`/`weight`
-records as the local scheduler policy.
+provide its private or organization-specific workspaces and schedule through
+`AUTODEV_WORKSPACES_JSON`. The optional `scheduledRepositories` list uses the
+same `workspaceId`/`weight` records as the local scheduler policy, and every
+target must also occur in the document's `workspaces` list.
 */
 export function parseGithubScheduledRepositoryWeights(environmentJson: string | undefined, catalog: WorkspaceCatalog): ReadonlyMap<string, number> {
     const configured = environmentJson?.trim();
@@ -273,34 +273,37 @@ export function parseGithubScheduledRepositoryWeights(environmentJson: string | 
     try {
         raw = JSON.parse(configured) as unknown;
     } catch (error) {
-        throw new GithubManagedJobPolicyError(
-            `AUTODEV_SCHEDULED_REPOSITORIES_JSON is not valid JSON: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new GithubManagedJobPolicyError(`AUTODEV_WORKSPACES_JSON is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (!Array.isArray(raw)) {
-        throw new GithubManagedJobPolicyError("AUTODEV_SCHEDULED_REPOSITORIES_JSON must be a JSON array.");
+    if (!isRecord(raw) || raw.schema !== WORKSPACE_CATALOG_SCHEMA || !Array.isArray(raw.workspaces)) {
+        throw new GithubManagedJobPolicyError("AUTODEV_WORKSPACES_JSON must be an autodev-workspaces-v1 document.");
+    }
+
+    const entries = raw.scheduledRepositories;
+    if (entries === undefined) return new Map();
+    if (!Array.isArray(entries)) {
+        throw new GithubManagedJobPolicyError("AUTODEV_WORKSPACES_JSON.scheduledRepositories must be a JSON array.");
     }
 
     const repositoryWeights = new Map<string, number>();
-    for (const [index, entry] of raw.entries()) {
+    for (const [index, entry] of entries.entries()) {
+        const field = `AUTODEV_WORKSPACES_JSON.scheduledRepositories[${index}]`;
         if (!isRecord(entry)) {
-            throw new GithubManagedJobPolicyError(`AUTODEV_SCHEDULED_REPOSITORIES_JSON[${index}] must be an object.`);
+            throw new GithubManagedJobPolicyError(`${field} must be an object.`);
         }
         const workspaceId = typeof entry.workspaceId === "string" ? entry.workspaceId.trim() : "";
         if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
-            throw new GithubManagedJobPolicyError(`AUTODEV_SCHEDULED_REPOSITORIES_JSON[${index}].workspaceId must use owner/name.`);
+            throw new GithubManagedJobPolicyError(`${field}.workspaceId must use owner/name.`);
         }
         if (!catalog.workspaces.has(workspaceId)) {
-            throw new GithubManagedJobPolicyError(
-                `AUTODEV_SCHEDULED_REPOSITORIES_JSON references ${workspaceId}, which is not in AUTODEV_WORKSPACES_JSON or config/workspaces.json.`
-            );
+            throw new GithubManagedJobPolicyError(`${field} references ${workspaceId}, which is not in AUTODEV_WORKSPACES_JSON.workspaces.`);
         }
         if (repositoryWeights.has(workspaceId)) {
             throw new GithubManagedJobPolicyError(`Duplicate scheduled repository: ${workspaceId}`);
         }
-        const weight = parseFiniteNumber(entry.weight, `AUTODEV_SCHEDULED_REPOSITORIES_JSON[${index}].weight`);
+        const weight = parseFiniteNumber(entry.weight, `${field}.weight`);
         if (weight < 0) {
-            throw new GithubManagedJobPolicyError(`AUTODEV_SCHEDULED_REPOSITORIES_JSON[${index}].weight must be non-negative.`);
+            throw new GithubManagedJobPolicyError(`${field}.weight must be non-negative.`);
         }
         repositoryWeights.set(workspaceId, weight);
     }
