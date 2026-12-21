@@ -36,8 +36,13 @@ The provider workflows are also dispatchable from AutoDev. A new PR's provider r
 
 ## AutoDev toolchain
 
-AutoDev's checks and validation profile use standalone pnpm `12.21.0` with the
-committed `pnpm-lock.yaml` and a pnpm-managed Node runtime. The current generic target runner also requires pnpm for JavaScript targets. This is a portability gap, not a target requirement: approved consumer profiles must resolve their own package manager and validation tools without changing AutoDev's managed pnpm toolchain or bypassing confinement. Unsupported tooling fails explicitly.
+AutoDev's checks and validation profile use the `pnpm@12.29.0` version pinned
+in the root `package.json`, the committed `pnpm-lock.yaml`, and a pnpm-managed
+Node runtime. The current generic target runner also requires pnpm for JavaScript
+targets. This is a portability gap, not a target requirement: approved consumer
+profiles must resolve their own package manager and validation tools without
+changing AutoDev's managed pnpm toolchain or bypassing confinement. Unsupported
+tooling fails explicitly.
 
 ## CI provider tool versions
 
