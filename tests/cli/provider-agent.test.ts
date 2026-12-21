@@ -662,9 +662,7 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
         assert.ok(call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(enabledTools)}`));
         assert.ok(
             call.args.some(
-                (argument) =>
-                    argument.startsWith("mcp_servers.playtest.env_vars=") &&
-                    argument.includes("AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS")
+                (argument) => argument.startsWith("mcp_servers.playtest.env_vars=") && argument.includes("AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS")
             ),
             "the analyst MCP must receive the Runtime-bound selection allowlist"
         );

@@ -64,13 +64,9 @@ test("the playtest-analyst role is read-only and evidence-scoped", () => {
     const tools = playtestTools(analyst);
     assert.deepEqual(
         tools.sort(compareStrings),
-        [
-            "playtest.listEpisodes",
-            "playtest.prepareReview",
-            "playtest.readEpisode",
-            "playtest.readWindow",
-            "playtest.submitDiscoveryReview"
-        ].sort(compareStrings)
+        ["playtest.listEpisodes", "playtest.prepareReview", "playtest.readEpisode", "playtest.readWindow", "playtest.submitDiscoveryReview"].sort(
+            compareStrings
+        )
     );
     // Evidence/review authority only: never run gameplay or write
     // findings/issues directly.

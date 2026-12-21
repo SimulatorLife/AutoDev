@@ -225,7 +225,10 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
     assert.match(skillText, /playtest\.prepareReview/);
     assert.match(skillText, /packet is the citation boundary/i);
     assert.match(skillText, /Required inputs are.*episodeId.*packetId.*packetArtifactId.*packetSha256/s);
-    assert.match(skillText, /Each observation, interpretation, and alternative explanation is exactly `\{hypothesisId, status, text, evidenceRefs\}`/u);
+    assert.match(
+        skillText,
+        /Each observation, interpretation, and alternative explanation is exactly `\{hypothesisId, status, text, evidenceRefs\}`/u
+    );
     assert.match(skillText, /There is no score, metric, finding, or verified-bug field/u);
     assert.match(skillText, /One session cannot establish a trend/u);
 

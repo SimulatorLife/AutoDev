@@ -258,7 +258,15 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
 
 test("CI validation-profiles.json resolves reusable toolchain profiles and per-repo overrides cleanly", () => {
     const profiles = JSON.parse(readFileSync(path.join(repositoryRoot, ".github", "ci", "validation-profiles.json"), "utf8")) as {
-        profiles: Record<string, { packageManager: string; install?: string; commands: Array<{ name: string; run: string }>; optionalCommands?: Array<{ name: string; run: string }> }>;
+        profiles: Record<
+            string,
+            {
+                packageManager: string;
+                install?: string;
+                commands: Array<{ name: string; run: string }>;
+                optionalCommands?: Array<{ name: string; run: string }>;
+            }
+        >;
         repositories: Record<string, unknown>;
     };
     assert.deepEqual(profiles.repositories, {});

@@ -281,7 +281,7 @@ test("dev Control API probe rejects a Runtime without the current contract hands
                     ],
                     targetStore: "available",
                     targets: [],
-                        policies: []
+                    policies: []
                 }
             }
         });
