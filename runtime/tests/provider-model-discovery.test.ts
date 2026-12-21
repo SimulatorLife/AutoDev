@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -515,19 +515,22 @@ rl.on("line", (line) => {
             "setInterval(() => {}, 60000);"
         ].join("\n")
     );
+    const controller = new AbortController();
+    const pendingDiscovery = discoverMiniMaxModels(hanging.env, controller.signal);
+    const processIdFile = join(hanging.directory, "pid");
     try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(new Error("cancelled by test")), 100);
-        try {
-            await assert.rejects(discoverMiniMaxModels(hanging.env, controller.signal));
-        } finally {
-            clearTimeout(timer);
-        }
+        const startupDeadline = Date.now() + 5000;
+        while (!existsSync(processIdFile) && Date.now() < startupDeadline) await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.ok(existsSync(processIdFile), "the ACP probe process starts before cancellation");
+        controller.abort(new Error("cancelled by test"));
+        await assert.rejects(pendingDiscovery);
         if (process.platform !== "win32") {
-            const pid = Number(readFileSync(join(hanging.directory, "pid"), "utf8"));
+            const pid = Number(readFileSync(processIdFile, "utf8"));
             assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the ACP probe process is terminated after cancellation");
         }
     } finally {
+        controller.abort();
+        await Promise.allSettled([pendingDiscovery]);
         hanging.cleanup();
     }
 });

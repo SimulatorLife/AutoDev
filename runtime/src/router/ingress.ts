@@ -216,6 +216,10 @@ function extractSessionAffinity(request: IncomingMessage, headers: IncomingHttpH
 
 export interface RouterIngressOptions {
     readinessTimeoutMs?: number;
+    /**
+    Timeout for health probes after a worker has become active.
+    */
+    healthProbeTimeoutMs?: number;
     retirementDrainTimeoutMs?: number;
     executionDrainCeilingMs?: number;
     onEvent?: (event: RouterIngressEvent) => void;
@@ -243,7 +247,7 @@ export class RouterIngress {
 
     constructor(options: RouterIngressOptions = {}) {
         this.readinessTimeoutMs = options.readinessTimeoutMs ?? 5000;
-        this.healthProbeTimeoutMs = options.readinessTimeoutMs ?? 10_000;
+        this.healthProbeTimeoutMs = options.healthProbeTimeoutMs ?? 10_000;
         this.retirementDrainTimeoutMs = options.retirementDrainTimeoutMs ?? DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS;
         if (
             !Number.isSafeInteger(this.retirementDrainTimeoutMs) ||

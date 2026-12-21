@@ -445,7 +445,8 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
     await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
     const events: RouterIngressEvent[] = [];
     const ingress = new RouterIngress({
-        readinessTimeoutMs: 100,
+        readinessTimeoutMs: 5000,
+        healthProbeTimeoutMs: 100,
         retirementDrainTimeoutMs: 300,
         onEvent: (event) => {
             events.push(event);
