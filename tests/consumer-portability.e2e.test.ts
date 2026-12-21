@@ -258,7 +258,7 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
 
 test("CI validation-profiles.json resolves reusable toolchain profiles and per-repo overrides cleanly", () => {
     const profiles = JSON.parse(readFileSync(path.join(repositoryRoot, ".github", "ci", "validation-profiles.json"), "utf8")) as {
-        profiles: Record<string, { packageManager: string; commands: unknown[] }>;
+        profiles: Record<string, { packageManager: string; install?: string; commands: Array<{ name: string; run: string }>; optionalCommands?: Array<{ name: string; run: string }> }>;
         repositories: Record<string, unknown>;
     };
     assert.deepEqual(profiles.repositories, {});
@@ -275,4 +275,9 @@ test("CI validation-profiles.json resolves reusable toolchain profiles and per-r
     ] as const) {
         assert.equal(profiles.profiles[name]?.packageManager, expectedPm);
     }
+    const racingGame = profiles.profiles["pnpm-node-unit"];
+    assert.ok(racingGame?.install?.includes("dwebp"));
+    assert.ok(racingGame?.install?.includes("mkdir -p node_modules/.cache"));
+    assert.ok(racingGame?.commands.some((command) => command.run === "pnpm run test:unit"));
+    assert.ok(racingGame?.optionalCommands?.some((command) => command.run.includes("test:e2e")));
 });
