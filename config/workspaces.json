@@ -6,21 +6,24 @@
             "baseBranch": "main",
             "enabled": true,
             "agentRoles": null,
-            "kind": "github"
+            "kind": "github",
+            "validationProfile": "pnpm-monorepo"
         },
         {
             "id": "SimulatorLife/RacingGame",
             "baseBranch": "main",
             "enabled": true,
             "agentRoles": null,
-            "kind": "github"
+            "kind": "github",
+            "validationProfile": "pnpm-node-unit"
         },
         {
             "id": "SimulatorLife/Colourful-Life",
             "baseBranch": "master",
             "enabled": true,
             "agentRoles": null,
-            "kind": "github"
+            "kind": "github",
+            "validationProfile": "pnpm-node-js"
         }
     ]
 }
