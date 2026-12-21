@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
 import { CANONICAL_ROUTES, DETAIL_ROUTES, routeHeading } from "./acceptance-helpers.ts";
 
@@ -82,49 +82,30 @@ function resourceRows(page: Page) {
     return page.locator("main table tbody tr");
 }
 
-test("a Control API that is not there leaves every route in an explicit unavailable state", async ({ context }) => {
-    await setControlApiState("unavailable");
-    const pages = await Promise.all([...CONTROL_API_ROUTES, ...CONTROL_API_DETAIL_ROUTES].map(() => context.newPage()));
+const CONTROL_API_FAILURE_CASES = [
+    {
+        title: "a Control API that is not there leaves every route in an explicit unavailable state",
+        state: "unavailable",
+        errorCode: "autodev_unreachable"
+    },
+    {
+        title: "a Control API that refuses the reader leaves every route in an explicit unauthorized state",
+        state: "unauthorized",
+        errorCode: "autodev_control_api_unauthorized"
+    },
+    {
+        title: "a Control API that fails leaves every route in an explicit error state",
+        state: "error",
+        errorCode: "autodev_control_api_unavailable"
+    }
+] as const;
+
+/**
+Every list and detail route exposes the same failure contract for one proxy state.
+*/
+async function expectEveryControlApiRouteUnavailable(context: BrowserContext, errorCode: string): Promise<void> {
     const routes = [...CONTROL_API_ROUTES, ...CONTROL_API_DETAIL_ROUTES];
-    await Promise.all(
-        routes.map(async (route, index) => {
-            const page = pages[index]!;
-            await page.goto(route);
-
-            // The state is explicit, and it names the failure: the operator is told
-            // the Control API could not be reached rather than being shown a page
-            // that looks empty.
-            const state = unavailableState(page);
-            await expect(state).toBeVisible();
-            await expect(state).toHaveAttribute("data-error-code", "autodev_unreachable");
-
-            // And nothing is invented in its place.
-            await expect(resourceRows(page)).toHaveCount(0);
-        })
-    );
-});
-
-test("a Control API that refuses the reader leaves every route in an explicit unauthorized state", async ({ context }) => {
-    await setControlApiState("unauthorized");
-    const pages = await Promise.all([...CONTROL_API_ROUTES, ...CONTROL_API_DETAIL_ROUTES].map(() => context.newPage()));
-    const routes = [...CONTROL_API_ROUTES, ...CONTROL_API_DETAIL_ROUTES];
-    await Promise.all(
-        routes.map(async (route, index) => {
-            const page = pages[index]!;
-            await page.goto(route);
-
-            const state = unavailableState(page);
-            await expect(state).toBeVisible();
-            await expect(state).toHaveAttribute("data-error-code", "autodev_control_api_unauthorized");
-            await expect(resourceRows(page)).toHaveCount(0);
-        })
-    );
-});
-
-test("a Control API that fails leaves every route in an explicit error state", async ({ context }) => {
-    await setControlApiState("error");
-    const pages = await Promise.all([...CONTROL_API_ROUTES, ...CONTROL_API_DETAIL_ROUTES].map(() => context.newPage()));
-    const routes = [...CONTROL_API_ROUTES, ...CONTROL_API_DETAIL_ROUTES];
+    const pages = await Promise.all(routes.map(() => context.newPage()));
     await Promise.all(
         routes.map(async (route, index) => {
             const page = pages[index]!;
@@ -132,11 +113,18 @@ test("a Control API that fails leaves every route in an explicit error state", a
 
             const state = unavailableState(page);
             await expect(state).toBeVisible();
-            await expect(state).toHaveAttribute("data-error-code", "autodev_control_api_unavailable");
+            await expect(state).toHaveAttribute("data-error-code", errorCode);
             await expect(resourceRows(page)).toHaveCount(0);
         })
     );
-});
+}
+
+for (const { title, state, errorCode } of CONTROL_API_FAILURE_CASES) {
+    test(title, async ({ context }) => {
+        await setControlApiState(state);
+        await expectEveryControlApiRouteUnavailable(context, errorCode);
+    });
+}
 
 test("a route that cannot read its resource still says which resource it is", async ({ page }) => {
     await setControlApiState("unavailable");
