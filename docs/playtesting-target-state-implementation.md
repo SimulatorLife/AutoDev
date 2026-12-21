@@ -10,26 +10,33 @@ Playtesting no longer asks a game for anything. The target replaces the per-game
 
 These current owners carry over, adapted where noted:
 
-- **Core** episode, event, artifact, debrief (`player-debrief.ts`), discovery evidence packet (`discovery-evidence-packet.ts`), finding identity and triage, diagnostic corpus, human-study import and aggregation, cadence, cohort standardization and visual-control admission contracts (`visual-control.ts`, `visual-progress.ts`).
-- **Runtime** `PlaytestRunControl` run owner, artifact store, highlight GIFs, visual browser driver and page (`visual-browser-driver.ts`, `visual-browser-page.ts`), candidate re-localisation and admission (`visual-candidates.ts`), analyst dispatch (`analyst-process.ts`), discovery review, packet reconciliation, the Docker sandbox (`docker-sandbox.ts`, repurposed for the game process) and the statistics worker.
+- **Core** episode, event, artifact, debrief (`player-debrief.ts`), discovery evidence packet (`discovery-evidence-packet.ts`), finding identity and triage, diagnostic corpus, human-study import and aggregation, cadence and visual-control admission contracts (`visual-control.ts`, `visual-progress.ts`).
+- **Runtime** `PlaytestRunControl` run owner, artifact store, highlight GIFs, visual browser driver and page (`visual-browser-driver.ts`, `visual-browser-page.ts`), candidate re-localisation and admission (`visual-candidates.ts`), analyst dispatch (`analyst-process.ts`), discovery review, and the statistics worker.
 - **Data** Playtesting ClickHouse schema and workspace-scoped repository.
-- **Console** `/playtesting` resource, Sessions/Findings/Compare, Watch, session detail and analyst review flows.
+- **Console** `/playtesting` resource, Sessions/Findings, Watch, session detail and analyst review flows.
 - **RuleSync** `playtester` and `playtest-analyst` roles, `game-playtesting` and `playtest-analysis` skills (rewritten for the new procedure).
 
 ## Gap: remove
 
-| Area | Current code | Target action |
+Phase A (2026-12-20) deleted everything that only served the game-declared execution paths. Runtime, Core, Data, the Console and the RuleSync roles describe one execution mode, `autonomous-visual`, and one analyst output, the unscored discovery review.
+
+| Area | Status | What is left |
 | --- | --- | --- |
-| Workspace game config | `autodev.jsonc` `playtest` section; `core/src/playtesting/config.ts`, `adapter-binding.ts`, `registry.ts`, `coverage.ts`, `evaluators.ts`, `metric-evaluation.ts`; `runtime/src/playtesting/approved-config.ts`, `hash-chain.ts` | Delete. No workspace file is read for Playtesting. |
-| Adapter and protocol | `core/src/playtesting/protocol.ts`, `protocol-types.ts`; `runtime/src/playtesting/adapter-client.ts`, `generic-adapter.ts`, `generic-adapter-host.ts`, `generic-adapter-main.ts`, `jsonl-framer.ts`, `entry-module-boundary.ts`, `episode-runner.ts` | Delete. |
-| Game-specific command line | No game-specific Playtest command or adapter image build remains in the current Runtime CLI or root package scripts. | Keep game launch discovery and execution under the Runtime Playtesting tools. |
-| Scenarios, seeds and branching | `core/src/playtesting/branching.ts`, scenario/seed fields of `batch-run.ts`, `benchmark.ts`, `comparison.ts`, `experiment.ts`; `playtest.branch` | Delete branching; re-key benchmarks, comparisons and experiments to matched launch conditions ([measurement §4](playtesting-measurement-contract.md#4-build-comparisons)). |
-| Confirmatory scored path | `evidence-packet.ts` metric packets, `scoring.ts`, `playtest.submitReview`, `playtest.metrics` over evaluator rows | Delete the confirmatory packet and review; metrics become [observational measures](playtesting-measurement-contract.md#2-observational-measures) computed by Runtime/Core. |
-| Runtime decision policies | `runtime/src/playtesting/policies.ts` (random, first-legal), `smart-direct-policy.ts`, `codex-decision.ts`, `policy-workspace.ts`, `onejev-local-policy.ts`, `loop-guard.ts` and `runtime/vendor/jev-playtest-lab/`, `policy-validity-run.ts` | Delete; the playtester agent plays. Player validity is re-keyed to personas ([measurement §6](playtesting-measurement-contract.md#6-evidence-validation-player-validity-and-judge-drift)). |
-| Launch modes | `PLAYTEST_EXECUTION_MODES` (`autonomous-visual`, `adapter-accelerated`, `scripted-regression`) in `core/src/playtesting/launch-request.ts` and every consumer | Collapse to one launch request: workspace, launch source, persona, focus, budgets. |
-| Approvals | `get-/approve-/revoke-workspace-playtest` and `list-/approve-/revoke-workspace-visual-playtest-target` operations, `core/src/workspaces/visual-playtesting-contract.ts`, the Workspace detail target manager | Replace with one Workspaces Playtesting grant and one operation family ([target §5](playtesting-target-state.md#5-approval-and-budgets)). |
-| Fixtures | Adapter protocol fixtures have been removed from the current test tree. | Keep Playtesting fixtures as plain games without AutoDev-specific declarations. |
-| Persisted rows | Adapter-era batches, episodes, packets and reviews | One-time Data migration onto the new episode contract where they map, deletion where they do not; no read-time shim. |
+| Workspace game config | Done | Nothing. No workspace file is read for Playtesting. |
+| Game protocol and container sandbox | Done | Nothing. Z1 builds the game-session sandbox from the target, not from earlier code. |
+| Game-specific command line | Done | Nothing. Game launch discovery and execution belong to the Runtime Playtesting tools. |
+| Game-declared scenarios, seeds and branching | Done | `core/src/playtesting/cadence.ts` still keys triggers by `benchmarkId` and has no caller; Z4 re-keys it with comparisons. |
+| Scored review path | Done | Z4 adds the [observational measures](playtesting-measurement-contract.md#2-observational-measures). |
+| Comparisons, benchmarks, experiments and cross-session synthesis | Done | Z4 rebuilds comparisons on matched launch conditions ([measurement §4](playtesting-measurement-contract.md#4-build-comparisons)); see below. |
+| Runtime decision policies | Partly done | `smart-direct-policy.ts`, `codex-decision.ts` and `policy-workspace.ts` still choose the action for each step. Z3 deletes them; the playtester agent plays. |
+| Launch modes | Partly done | One mode remains. Z0 replaces the launch request with workspace, launch source, persona, focus and budgets, and removes the mode field. |
+| Approvals | Partly done | The `list-`/`approve-`/`revoke-workspace-visual-playtest-target` operations, `core/src/workspaces/visual-playtesting-contract.ts` and the Workspace detail target manager. Z0 replaces them with one Workspaces Playtesting grant ([target §5](playtesting-target-state.md#5-approval-and-budgets)). |
+| Fixtures | Done | Keep Playtesting fixtures as plain games without AutoDev-specific declarations. |
+| Persisted rows | Done in source; not yet run on a live database | `PlaytestRepository.ensureSchema` retires unreadable rows and promotes stored visual rows on the first Runtime start with this release. |
+
+**Persisted rows.** `PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS` names the exact retired schemas it deletes, so a current row, a visual row awaiting promotion and a row written by a later release are never matched. Visual batches and episodes and every human-study row are promoted to the current contract. A stored visual or human row that cannot be promoted stops the migration with its table and key in the error, and is kept.
+
+**What Z4 rebuilds for [measurement §4](playtesting-measurement-contract.md#4-build-comparisons).** Core contracts for a benchmark (frozen launch conditions, persona mix, budgets and primary measures), a comparison and an experiment; compatibility checks between two builds' launch receipts; pairing and persona-mix standardisation; the comparison run over the statistics worker, whose interval methods remain; storage, list and decision operations; packet preparation, claims and measure aggregation across sessions; finding creation from a reproduced episode; and a Console comparison view.
 
 Workspaces that still carry a `playtest` section (RacingGame's section, its manifest scripts and adapter entry module) are inert once AutoDev stops reading them; removing them is that repository owner's change, not part of AutoDev's.
 
@@ -41,10 +48,10 @@ Workspaces that still carry a `playtest` section (RacingGame's section, its mani
 | **Z1 Game-session sandbox** | Snapshot (latest commit, working tree with `dirty` digest, operator URL); package-manager detection from lockfiles; frozen-lockfile install with grant-controlled registry egress; declared-script build/serve and Runtime static server; readiness detection; bounded process logs; quotas and teardown. | Launch-discovery fixtures from [target §11](playtesting-target-state.md#11-acceptance) in the sandbox; no credential or environment leakage; egress denial test. |
 | **Z2 Game-session tools** | Episode-bound `playtest` MCP tools for discover, launch, browser and record ([target §4](playtesting-target-state.md#4-game-session-tools)) over the existing browser driver, admission and progress signal; Runtime-written event log; first-time persona loses snapshot reads after launch; `playwright` MCP not granted to the playtester. | Role-scoped discovery through the shared gateway; refusal tests for every excluded capability; recording cannot be bypassed. |
 | **Z3 Agent-driven episodes** | The run owner dispatches the `playtester` agent per assignment (as it already dispatches the analyst) instead of running a Runtime decision loop; rewritten `game-playtesting` skill and `playtester` role; debrief and checkpoint notes through `note`/`finish`. | Zero-setup first play on two independently authored fixture games (DOM-rich and canvas) with no AutoDev files. |
-| **Z4 Evidence, reproduction and Console** | Launch receipt in Watch and session detail; Play dialog without mode/scenario/policy fields; reproduction episodes replaying admitted inputs; observational measures; comparisons re-keyed to matched launch conditions. | Console E2E for Play → Watch → debrief → analyst hypotheses → reproduction → finding → issue draft. |
+| **Z4 Evidence, reproduction and Console** | Launch receipt in Watch and session detail; Play dialog without a policy field; reproduction episodes replaying admitted inputs; observational measures; comparisons rebuilt on matched launch conditions. | Console E2E for Play → Watch → debrief → analyst hypotheses → reproduction → finding → issue draft. |
 | **Z5 Live qualification** | A real workspace game playtested with nothing added to its repository, through XACPX/ACP and the shared MCP gateway. | Source-confirmed episodes, analyst review and a reproduced finding on a real game. |
 
-Remove-table rows land with the gate that replaces them (Z0 for config, approvals and modes; Z3 for adapter, protocol, CLI and policies; Z4 for the confirmatory path and branching), so no gate leaves two paths behind.
+The remaining remove-table rows land with the gate that replaces them (Z0 for approvals and the launch request; Z3 for the Runtime decision policy), so no gate leaves two paths behind.
 
 ## Acceptance ledger
 

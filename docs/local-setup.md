@@ -209,7 +209,6 @@ Commands:
   router run|ensure|rollback
   repo bootstrap
   qualify
-  playtest init|check|conformance
   install
   lease list|release
   gateway check-tasks|check-tools|check-xacpx|goal-tabs
@@ -1622,8 +1621,8 @@ crash.
 **Analyze this session** runs the analyst over the recorded frames. What it
 records are hypotheses and observations, not defects: nothing the analyst
 produces is reproduced or verified on its own, so the Findings view says so,
-and a verified finding needs the confirmatory pass that no run has produced
-yet.
+and a verified finding needs an independent reproduction, which no path
+produces yet.
 
 ### GitHub Actions runtime facts
 
