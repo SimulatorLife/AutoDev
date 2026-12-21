@@ -877,6 +877,7 @@ test("validation profile selection is derived from target_repository", async () 
     assert.doesNotMatch(source, /validation_profile:/);
     assert.match(source, /validation-profiles\.json/);
     assert.match(source, /--arg repo/);
+    assert.ok(source.includes("jq -c '.optionalCommands // [] | .[]'"), "optional profile commands must be iterated individually");
 });
 
 test("agent invocation interface omits unused compatibility inputs", async () => {
