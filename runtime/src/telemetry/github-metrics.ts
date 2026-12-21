@@ -266,9 +266,10 @@ interface CollectRepositoryPullsContext {
 }
 
 function applyPullsToTotals(context: CollectRepositoryPullsContext, sinceDate: Date, fullName: string, pulls: PullSummary[]): void {
+    const sinceTime = sinceDate.getTime();
     for (const summary of pulls) {
-        const isCreatedRecently = new Date(summary.created_at) >= sinceDate;
-        const closedRecently = summary.state === "closed" && summary.closed_at && new Date(summary.closed_at) >= sinceDate;
+        const isCreatedRecently = Date.parse(summary.created_at) >= sinceTime;
+        const closedRecently = summary.state === "closed" && summary.closed_at && Date.parse(summary.closed_at) >= sinceTime;
         if (closedRecently && (summary.labels ?? []).some((label) => label.name === "autodev-stale-closed")) {
             const repositoryEntry_ = context.perRepository[fullName];
             if (repositoryEntry_) repositoryEntry_.staleEmptyPrsClosed += 1;

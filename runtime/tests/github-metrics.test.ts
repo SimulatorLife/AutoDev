@@ -155,3 +155,58 @@ test("agentFromPull picks the first recognized normalized label and falls back t
         ""
     );
 });
+
+test("GitHub metrics apply the lookback cutoff inclusively and ignore invalid timestamps", async (t) => {
+    const now = new Date("2026-10-09T12:00:00.000Z");
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const lookbackDays = 90;
+    const cutoff = now.getTime() - lookbackDays * 24 * 60 * 60 * 1000;
+    const atCutoff = new Date(cutoff).toISOString();
+    const beforeCutoff = new Date(cutoff - 1).toISOString();
+    const pull = (number: number, overrides: Partial<PullSummary>): PullSummary => ({
+        number,
+        title: `Plain pull request ${number}`,
+        html_url: `https://github.com/owner/repo-a/pull/${number}`,
+        state: "open",
+        created_at: beforeCutoff,
+        labels: [],
+        ...overrides
+    });
+    const pulls: PullSummary[] = [
+        pull(1, { title: "Codex: raised exactly at the cutoff", created_at: atCutoff, labels: [{ name: "codex" }], head: { ref: "codex/feature" } }),
+        pull(2, { title: "Codex: raised before the cutoff", created_at: beforeCutoff, labels: [{ name: "codex" }], head: { ref: "codex/feature" } }),
+        pull(3, {
+            title: "Codex: raised with an invalid timestamp",
+            created_at: "not-a-timestamp",
+            labels: [{ name: "codex" }],
+            head: { ref: "codex/feature" }
+        }),
+        pull(4, { state: "closed", closed_at: atCutoff, labels: [{ name: "autodev-stale-closed" }] }),
+        pull(5, { state: "closed", closed_at: beforeCutoff, labels: [{ name: "autodev-stale-closed" }] }),
+        pull(6, { state: "closed", closed_at: "not-a-timestamp", labels: [{ name: "autodev-stale-closed" }] })
+    ];
+    const github: CollectMetricsOptions["github"] = {
+        paginate: async <T>() => [] as T[],
+        rest: {
+            actions: { listWorkflowRuns: {} },
+            pulls: { list: async () => ({ data: pulls }) }
+        }
+    };
+
+    const metrics = await collectMetrics({
+        github,
+        owner: "owner",
+        autoDevRepo: "AutoDev",
+        repositories: ["owner/repo-a"],
+        lookbackDays,
+        generatedAt: "2026-10-09T12:00:00.000Z"
+    });
+
+    assert.equal(metrics.totals.agentPrsRaised, 1, "a pull created exactly at the cutoff counts as raised");
+    assert.equal(metrics.totals.staleEmptyPrsClosed, 1, "a pull closed exactly at the cutoff counts as stale-closed");
+    assert.deepEqual(
+        metrics.recentPrs.map(({ number, createdAt }) => ({ number, createdAt })),
+        [{ number: 1, createdAt: atCutoff }],
+        "only the pull created at or after the cutoff is reported, invalid timestamps are not"
+    );
+});
