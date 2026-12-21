@@ -453,12 +453,13 @@ test("finding witness opens its exact replay step, then Back restores filtered l
     await expect(page).toHaveURL(VIEW_FINDINGS_PATTERN);
     await expect(page).toHaveURL(STEP_2_PATTERN);
     await expect(page).toHaveURL(RETURN_FINDING_1_PATTERN);
-    await expect(page.getByText("Execution status", { exact: true })).toBeVisible();
-    await expect(page.getByText("Game outcome", { exact: true })).toBeVisible();
+    const sessionStatus = page.getByLabel("Independent session status");
+    await expect(sessionStatus.getByText("Execution status", { exact: true })).toBeVisible();
+    await expect(sessionStatus.getByText("Game outcome", { exact: true })).toBeVisible();
     // The outcome badge reads the word, not the stored token: "Loss", not
     // "LOSS". Every other badge in the Console is sentence case, and the
     // vocabulary layer owns this one too.
-    await expect(page.getByText("Loss", { exact: true })).toBeVisible();
+    await expect(sessionStatus.getByText("Loss", { exact: true })).toBeVisible();
     await expect(page.locator('pre[aria-label="Recorded data for step 2"]')).toContainText("event-2");
     const frame = page.getByRole("img", {
         name: "Recorded game frame 1 at step 1"
@@ -470,7 +471,7 @@ test("finding witness opens its exact replay step, then Back restores filtered l
     await expect(review).toContainText("A warning event was recorded at the cited step.");
     await expect(review).toContainText(REVIEW_HYPOTHESIS_TEXT);
     await expect(review).toContainText("The policy may have missed the warning.");
-    await expect(review.locator('[data-discovery-evidence="true"]').first()).toBeVisible();
+    await expect(review.locator('[data-discovery-evidence="event"]').first()).toBeVisible();
     const backLink = page.getByRole("link", { name: "Back to findings" });
     await backLink.hover();
     await page.waitForTimeout(250);

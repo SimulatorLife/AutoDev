@@ -255,8 +255,17 @@ const counts = {
     eligible: 1
 } as const;
 
+/**
+The target every fixture record was played on: the one the fixture approves.
+*/
+const RECORDED_TARGET = {
+    targetId: SYNTHETIC_VISUAL_TARGET.targetId,
+    targetOrigin: SYNTHETIC_VISUAL_TARGET.allowedOrigins[0]!
+};
+
 const episode: PlaytestEpisode = visualEpisodeRecord({
     workspaceId: WORKSPACE_ID,
+    target: RECORDED_TARGET,
     batchId: "batch-3",
     assignmentId: "a-0017",
     overrides: {
@@ -283,6 +292,7 @@ const VISUAL_TRACE_ID = "trace-visual-debrief";
 const VISUAL_FRAME_ID = "frame-visual-debrief";
 const visualEpisode: PlaytestEpisode = visualEpisodeRecord({
     workspaceId: WORKSPACE_ID,
+    target: RECORDED_TARGET,
     batchId: "batch-visual-debrief",
     assignmentId: "vis-assign-debrief",
     overrides: {
@@ -472,6 +482,7 @@ function syntheticReviewForPacket(
 
 const batch = visualBatchRecord({
     workspaceId: WORKSPACE_ID,
+    target: RECORDED_TARGET,
     batchId: episode.batchId,
     assignmentIds: [episode.assignmentId],
     overrides: {
@@ -1611,6 +1622,7 @@ function completeSyntheticRunIfReady(batchId: string, run: SyntheticRun): void {
     for (const assignmentId of run.assignmentIds) {
         const record = visualEpisodeRecord({
             workspaceId: WORKSPACE_ID,
+            target: RECORDED_TARGET,
             batchId,
             assignmentId,
             overrides: {
@@ -1893,10 +1905,9 @@ function syntheticEpisodeDetail(episodeId: string) {
         record,
         latestDiscoveryReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
         visualAssignment: {
-            targetId: SYNTHETIC_VISUAL_TARGET.targetId,
+            ...RECORDED_TARGET,
             targetApprovalId: SYNTHETIC_VISUAL_TARGET.approvalId,
             targetRevision: SYNTHETIC_VISUAL_TARGET.revision,
-            targetOrigin: record.executionProvenance.source.targetOrigin,
             areasOfFocus: episodeId === VISUAL_EPISODE_ID ? "Explore the setup menu without starting a race." : null
         }
     });

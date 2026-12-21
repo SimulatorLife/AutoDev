@@ -4,9 +4,9 @@ import { once } from "node:events";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { PLAYTEST_LAUNCH_REQUEST_SCHEMA } from "@simulatorlife/autodev-core";
 import { OpenLITUsageClient } from "@simulatorlife/autodev-data/usage";
 
-import { visualLaunchRequest } from "../../runtime/tests/support/playtesting-launch.ts";
 import { readActiveRuns } from "../src/features/playtesting/active-runs/state.ts";
 import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "../src/features/playtesting/playtesting-client-guards.ts";
 import {
@@ -108,13 +108,17 @@ test("the browser acceptance fixture serves the actual Console operation client"
     const requestId = "contract-run-1";
     const launch = await startPlaytestingRun(
         {
-            launchRequest: visualLaunchRequest({
+            launchRequest: {
+                schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+                mode: "autonomous-visual",
                 workspaceId: WORKSPACE_ID,
                 requestId,
                 capabilityRevision: "e".repeat(64),
                 targetId: target.targetId,
+                policyId: "smart-direct",
+                areasOfFocus: null,
                 limits: { ...target.limits, episodeCount: 1 }
-            })
+            }
         },
         config
     );

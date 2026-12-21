@@ -12,8 +12,13 @@ import {
 } from "@simulatorlife/autodev-core";
 
 const RECORDED_AT = "2026-10-17T12:00:00.000Z";
-const TARGET_ID = "fixture-target";
-const TARGET_ORIGIN = "http://127.0.0.1:5173";
+
+interface FixtureTarget {
+    readonly targetId: string;
+    readonly targetOrigin: string;
+}
+
+const DEFAULT_TARGET: FixtureTarget = { targetId: "fixture-target", targetOrigin: "http://127.0.0.1:5173" };
 
 /**
 One persisted visual batch with its frozen assignment manifest. The counts
@@ -25,6 +30,7 @@ export function visualBatchRecord(input: {
     readonly batchId: string;
     readonly assignmentIds: readonly string[];
     readonly areasOfFocus?: string | null;
+    readonly target?: FixtureTarget;
     readonly overrides?: Partial<PlaytestBatch>;
 }): PlaytestBatch {
     const assigned = input.assignmentIds.length;
@@ -33,10 +39,9 @@ export function visualBatchRecord(input: {
         mode: "autonomous-visual" as const,
         batchId: input.batchId,
         workspaceId: input.workspaceId,
-        targetId: TARGET_ID,
+        ...(input.target ?? DEFAULT_TARGET),
         targetApprovalId: "fixture-approval",
         targetRevision: 1,
-        targetOrigin: TARGET_ORIGIN,
         policyId: "smart-direct" as const,
         policyVersion: "1",
         cohortId: null,
@@ -114,6 +119,7 @@ export function visualEpisodeRecord(input: {
     readonly workspaceId: string;
     readonly batchId: string;
     readonly assignmentId: string;
+    readonly target?: FixtureTarget;
     readonly overrides?: Partial<PlaytestEpisode>;
 }): PlaytestEpisode {
     return {
@@ -131,8 +137,7 @@ export function visualEpisodeRecord(input: {
                 revisionConfidence: "not-applicable",
                 checkoutState: "not-applicable",
                 artifactFingerprint: null,
-                targetId: TARGET_ID,
-                targetOrigin: TARGET_ORIGIN
+                ...(input.target ?? DEFAULT_TARGET)
             },
             observationSource: "browser-ui",
             actionSource: "browser-input"

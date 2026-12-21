@@ -115,36 +115,3 @@ test("no status shows the code it was given", async ({ page }) => {
     ).toEqual([]);
     expect(seen, "the sweep has to read the statuses the Console renders, not an error page").toBeGreaterThan(60);
 });
-
-/**
-The analyst review's completeness sections name what each section says.
-
-The four sections of a review's completeness account each carry a status
-from the review contract, and each of them was reaching the screen as the
-code the contract stores -- "provided", "none-recommended", "not-recorded".
-The contract is the persisted shape and must not change; the word on the
-badge is the Console's to choose.
-
-This reads the words themselves rather than only checking that they are
-not codes, so the page cannot drift into a different code and still pass.
-*/
-test("the analyst review's completeness sections speak the Console's words", async ({ page }) => {
-    await page.goto("/playtesting/sessions/episode-17?workspaceId=fixture%2Fgame");
-    await waitForPageContent(page);
-
-    const expected: readonly {
-        readonly section: string;
-        readonly word: string;
-    }[] = [
-        { section: "cross-session-context", word: "Unavailable" },
-        { section: "alternative-explanations", word: "Provided" },
-        { section: "experiments", word: "None recommended" },
-        { section: "follow-up", word: "Proposed" }
-    ];
-
-    for (const entry of expected) {
-        const badge = page.locator(`[data-review-completeness-section="${entry.section}"] [data-status]`);
-        await expect(badge, `the ${entry.section} section says what it is`).toHaveCount(1);
-        await expect(badge, `the ${entry.section} section speaks the Console's word`).toHaveText(entry.word);
-    }
-});

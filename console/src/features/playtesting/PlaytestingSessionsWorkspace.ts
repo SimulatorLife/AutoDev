@@ -295,7 +295,7 @@ export function PlaytestingSessionsWorkspace({
                           primaryHighlight === null
                               ? null
                               : `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(primaryHighlight.id)}?workspaceId=${encodeURIComponent(episode.identity.workspaceId)}`;
-                      const scenarioLabel = React.createElement("span", { className: "font-medium" }, "Visual exploration");
+                      const modeLabel = React.createElement("span", { className: "font-medium" }, "Visual exploration");
                       const statusBadge = executionStatusBadge(episode.status, episode.termination.reason);
                       const outcomeBadge = gameOutcomeBadge(episode.outcome);
                       const analysisLine =
@@ -343,14 +343,10 @@ export function PlaytestingSessionsWorkspace({
                                 ),
                           React.createElement(
                               "div",
-                              { className: "min-w-0 flex-1" },
-                              React.createElement(
-                                  "div",
-                                  { className: "flex flex-wrap items-center gap-2" },
-                                  scenarioLabel,
-                                  statusBadge,
-                                  outcomeBadge
-                              ),
+                              // The facts keep a readable width in the list, so on a narrow
+                              // screen the session link moves below them.
+                              { className: layout === "grid" ? "min-w-0 flex-1 break-words" : "min-w-0 flex-1 basis-48 break-words" },
+                              React.createElement("div", { className: "flex flex-wrap items-center gap-2" }, modeLabel, statusBadge, outcomeBadge),
                               // The game's outcome is the badge above. It used to be stated
                               // a second time in a line of its own, so every row said the
                               // same thing twice: "Not observed" beside "No game outcome
@@ -365,10 +361,9 @@ export function PlaytestingSessionsWorkspace({
                                   episode.episodeId
                               ),
                               // What the analyst found comes before the provenance
-                              // facts. The meta line carries the repeated absences --
-                              // "No cohort assigned", "Commit not applicable" -- and
-                              // those read as noise while they lead the row, because
-                              // every row says them and none of them says what
+                              // facts. The meta line carries facts every row repeats, such
+                              // as "Commit not applicable", and those read as noise
+                              // while they lead the row, because none of them says what
                               // happened in this session. The analysis line answers
                               // that, so it is the line the eye reaches first.
                               React.createElement(
