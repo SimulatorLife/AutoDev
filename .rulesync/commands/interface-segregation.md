@@ -1,7 +1,17 @@
 ---
 targets: ["*"]
-description: Narrow one oversized interface by splitting it into smaller, role-focused contracts.
+description: Narrow one broad contract around the capabilities its callers actually use.
 ---
-Narrow one oversized interface. Audit the repository for interface/type definitions that accumulate many members (properties or methods) and use broad, catch-all names such as "Service", "Manager", or "Controller". Identify one such definition whose size or naming suggests it violates the Interface Segregation Principle. Explain why the contract is too wide, then split it into smaller, role-focused interfaces or types. Each replacement contract should model a cohesive responsibility with only the members required by its consumers.
+- Map each caller to the members it uses. Look for distinct roles, test doubles forced to stub unrelated methods, or changes that ripple into unaffected callers.
+- Choose one contract where those dependencies cause real friction. Size and naming alone are weak evidence. If no split helps, explain why and stop.
 
-After defining the new contracts, update the existing implementations and call sites so they depend on the appropriate specialized interface. Prioritise minimal, well-scoped changes: keep renames atomic, avoid incidental refactors, and ensure tests continue to pass. If no suitable candidate is found, document the investigation in the commit message and outline what evidence you gathered.
+## Split by caller needs
+
+- Group operations used together, such as reading records versus administering access. Reuse existing contracts where possible.
+- Give each caller the narrowest cohesive contract it needs. Combine roles only for callers that need both. Avoid one interface per caller or method.
+- Keep one implementation when it serves multiple roles. Leave class hierarchies and behavior intact.
+
+## Verify independence
+
+- Update affected callers, implementations, and test doubles. Remove obsolete contracts once all uses have migrated.
+- Verify each role works with a test double providing only its required members. Preserve behavior, update affected docs, and run relevant checks.

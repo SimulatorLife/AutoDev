@@ -194,10 +194,9 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
         Response.json({
             ok: true,
             data: {
-                schema: "autodev-control-playtesting-capabilities-v3",
+                schema: "autodev-control-playtesting-capabilities-v4",
                 workspaceId: "autodev-dev-probe/not-configured",
                 modeReadiness: {
-                    "adapter-accelerated": { status: "ready", reasons: [] },
                     "autonomous-visual": {
                         status: "unavailable",
                         reasons: [
@@ -209,18 +208,8 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
                             }
                         ],
                         targetStore: "available",
-                        targets: []
-                    },
-                    "scripted-regression": {
-                        status: "unavailable",
-                        reasons: [
-                            {
-                                code: "scripted-regression-unavailable",
-                                label: "Scripted regression unavailable",
-                                message: "Runtime does not yet have the approved scripted-regression launch path.",
-                                severity: "unavailable"
-                            }
-                        ]
+                        targets: [],
+                        policies: []
                     }
                 }
             }
@@ -277,10 +266,9 @@ test("dev Control API probe rejects a Runtime without the current contract hands
             return Response.json({ ok: true, data: providersResponseBody("copilot") });
         }
         return Response.json({
-            schema: "autodev-control-playtesting-capabilities-v2",
+            schema: "autodev-control-playtesting-capabilities-v3",
             workspaceId: "autodev-dev-probe/not-configured",
             modeReadiness: {
-                "adapter-accelerated": { status: "ready", reasons: [] },
                 "autonomous-visual": {
                     status: "unavailable",
                     reasons: [
@@ -292,18 +280,8 @@ test("dev Control API probe rejects a Runtime without the current contract hands
                         }
                     ],
                     targetStore: "available",
-                    targets: []
-                },
-                "scripted-regression": {
-                    status: "unavailable",
-                    reasons: [
-                        {
-                            code: "scripted-regression-unavailable",
-                            label: "Scripted regression unavailable",
-                            message: "Runtime does not yet have the approved scripted-regression launch path.",
-                            severity: "unavailable"
-                        }
-                    ]
+                    targets: [],
+                        policies: []
                 }
             }
         });

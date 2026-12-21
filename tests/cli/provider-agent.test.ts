@@ -609,9 +609,7 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
             AUTODEV_PLAYTEST_TASK_ID: "analysis-task",
             AUTODEV_PLAYTEST_RUN_ID: "analysis-run",
             AUTODEV_PLAYTEST_ANALYSIS_ID: "analysis-123",
-            AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(["episode-1", "episode-2"]),
-            AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION: '{"status":"fixture"}',
-            AUTODEV_PLAYTEST_ANALYSIS_KIND: "discovery",
+            AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(["episode-1"]),
             AUTODEV_PLAYTEST_REPOSITORY_ROOT: repositoryRoot,
             AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "analyst-scoped-token",
             AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
@@ -666,13 +664,10 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
             call.args.some(
                 (argument) =>
                     argument.startsWith("mcp_servers.playtest.env_vars=") &&
-                    argument.includes("AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS") &&
-                    argument.includes("AUTODEV_PLAYTEST_ANALYSIS_KIND") &&
-                    argument.includes("AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION")
+                    argument.includes("AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS")
             ),
             "the analyst MCP must receive the Runtime-bound selection allowlist"
         );
-        assert.equal(call.env.AUTODEV_PLAYTEST_ANALYSIS_KIND, "discovery", "the analyst process must carry the analysis kind into the Codex child");
         assert.equal(call.env.AUTODEV_CONTROL_API_TOKEN, undefined);
         assert.equal(call.env.AUTODEV_OPENLIT_USAGE_TOKEN, undefined);
         assert.equal(call.env.OPENAI_API_KEY, undefined);
@@ -733,9 +728,7 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
             AUTODEV_PLAYTEST_TASK_ID: "analysis-task",
             AUTODEV_PLAYTEST_RUN_ID: "analysis-run",
             AUTODEV_PLAYTEST_ANALYSIS_ID: "analysis-123",
-            AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(["episode-1", "episode-2"]),
-            AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION: '{"status":"fixture"}',
-            AUTODEV_PLAYTEST_ANALYSIS_KIND: "discovery",
+            AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(["episode-1"]),
             AUTODEV_PLAYTEST_REPOSITORY_ROOT: repositoryRoot,
             AUTODEV_CONTROL_API_BASE_URL: "http://127.0.0.1:4101",
             AUTODEV_OPENLIT_USAGE_TOKEN: "runtime-usage-secret",
@@ -786,8 +779,7 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
             false,
             "the analyst must not spawn the Playtesting MCP server outside its launcher"
         );
-        assert.equal(call.environment.AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS, JSON.stringify(["episode-1", "episode-2"]));
-        assert.equal(call.environment.AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION, '{"status":"fixture"}');
+        assert.equal(call.environment.AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS, JSON.stringify(["episode-1"]));
         assert.equal(call.environment.AUTODEV_CONTROL_API_TOKEN, undefined);
         assert.equal(call.environment.AUTODEV_OPENLIT_USAGE_TOKEN, undefined);
         assert.equal(call.environment.AUTODEV_GITHUB_TOKEN, undefined);
@@ -992,7 +984,7 @@ test("playtester provider run enables only the exact read-only runner Playtestin
             "playtest.readWindow"
         ]);
         assert.ok(
-            ["playtest.submitReview", "playtest.prepareReview", "playtest.submitCrossSessionSynthesis"].every(
+            ["playtest.prepareReview", "playtest.submitDiscoveryReview"].every(
                 (analystOnlyTool) => !enabledTools.mcp_servers.playtest.enabled_tools.includes(analystOnlyTool)
             ),
             "the runner must never receive analyst-only review/write tools"

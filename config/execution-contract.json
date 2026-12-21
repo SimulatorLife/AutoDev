@@ -295,11 +295,7 @@
           "playtest.readEpisode",
           "playtest.readWindow",
           "playtest.prepareReview",
-          "playtest.metrics",
-          "playtest.compare",
-          "playtest.submitReview",
-          "playtest.submitDiscoveryReview",
-          "playtest.submitCrossSessionSynthesis"
+          "playtest.submitDiscoveryReview"
         ]
       },
       "mcpApprovalMode": {
@@ -318,10 +314,7 @@
           "AUTODEV_PLAYTEST_RUN_ID",
           "AUTODEV_PLAYTEST_ANALYSIS_ID",
           "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS",
-          "AUTODEV_PLAYTEST_ANALYSIS_KIND",
-          "AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION",
           "AUTODEV_PLAYTEST_REPOSITORY_ROOT",
-          "AUTODEV_UV_BIN",
           "AUTODEV_REPO_ROOT",
           "AUTODEV_NODE_BIN"
         ]

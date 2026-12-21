@@ -82,19 +82,8 @@ test("execution contract defines read-only playtest roles with scoped tools", ()
         "playtest.readEpisode",
         "playtest.readWindow",
         "playtest.prepareReview",
-        "playtest.metrics",
-        "playtest.compare",
-        "playtest.submitReview",
-        "playtest.submitDiscoveryReview",
-        "playtest.submitCrossSessionSynthesis"
+        "playtest.submitDiscoveryReview"
     ]);
-    // The analyst MCP server refuses to start without the analysis kind, so the
-    // allowlist has to carry it through to the child process.
-    assert.ok(
-        contract.roles["playtest-analyst"]?.mcpEnvVars?.playtest?.includes("AUTODEV_PLAYTEST_ANALYSIS_KIND"),
-        "playtest-analyst must forward AUTODEV_PLAYTEST_ANALYSIS_KIND to the playtest MCP server"
-    );
-
     // Ensure smart role does not have playtest MCP server added
     const smart = contract.roles.smart;
     assert.ok(smart, "smart must be declared");

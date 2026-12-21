@@ -50,16 +50,9 @@ test("the playtester role is read-only, leaf-only, and run/read-scoped", () => {
             "playtest.wait"
         ].sort(compareStrings)
     );
-    // Run-only/result-read authority: never evidence-review, compare, or
-    // findings/issue-write commands reserved for playtest-analyst/root.
-    for (const forbidden of [
-        "playtest.metrics",
-        "playtest.compare",
-        "playtest.prepareReview",
-        "playtest.submitReview",
-        "playtest.branch",
-        "playtest.findings"
-    ]) {
+    // Run-only/result-read authority: never evidence-review or findings
+    // commands reserved for playtest-analyst/root.
+    for (const forbidden of ["playtest.prepareReview", "playtest.submitDiscoveryReview", "playtest.findings"]) {
         assert.equal(tools.includes(forbidden), false, forbidden);
     }
     assert.deepEqual(playtester.skills, ["game-playtesting"]);
@@ -72,25 +65,21 @@ test("the playtest-analyst role is read-only and evidence-scoped", () => {
     assert.deepEqual(
         tools.sort(compareStrings),
         [
-            "playtest.compare",
             "playtest.listEpisodes",
-            "playtest.metrics",
             "playtest.prepareReview",
             "playtest.readEpisode",
             "playtest.readWindow",
-            "playtest.submitReview",
-            "playtest.submitDiscoveryReview",
-            "playtest.submitCrossSessionSynthesis"
+            "playtest.submitDiscoveryReview"
         ].sort(compareStrings)
     );
-    // Evidence/review authority only: never run/branch gameplay or write
+    // Evidence/review authority only: never run gameplay or write
     // findings/issues directly.
-    for (const forbidden of ["playtest.run", "playtest.branch", "playtest.capabilities", "playtest.findings"]) {
+    for (const forbidden of ["playtest.run", "playtest.capabilities", "playtest.findings"]) {
         assert.equal(tools.includes(forbidden), false, forbidden);
     }
 
-    // The playtest MCP server refuses to start unless the analysis kind reaches
-    // it, so the allowlist has to carry the whole analyst session context.
+    // The allowlist has to carry the whole analyst session context to the
+    // playtest MCP server.
     const environmentVariables = analyst.mcp.playtest?.envVars ?? [];
     for (const required of [
         "AUTODEV_PLAYTEST_ROLE",
@@ -100,7 +89,6 @@ test("the playtest-analyst role is read-only and evidence-scoped", () => {
         "AUTODEV_PLAYTEST_RUN_ID",
         "AUTODEV_PLAYTEST_ANALYSIS_ID",
         "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS",
-        "AUTODEV_PLAYTEST_ANALYSIS_KIND",
         "AUTODEV_PLAYTEST_REPOSITORY_ROOT"
     ]) {
         assert.ok(environmentVariables.includes(required), `playtest-analyst must forward ${required} to the playtest MCP server`);
@@ -116,13 +104,10 @@ test("the playtester prompt forbids code/issue writes and self-critique", () => 
     assert.match(prompt, /Do not critique your own gameplay/i);
 });
 
-test("the playtest-analyst prompt forbids run/branch authority and direct issue creation", () => {
+test("the playtest-analyst prompt forbids run authority and direct issue creation", () => {
     const { prompt } = role("playtest-analyst");
-    assert.match(prompt, /playtest\.submitReview/);
     assert.match(prompt, /playtest\.submitDiscoveryReview/);
-    assert.match(prompt, /Runtime-computed metric aggregation supplied with the task/u);
-    assert.match(prompt, /Do not recompute it, average episode percentages/u);
-    assert.match(prompt, /never run, branch, or extend gameplay/i);
+    assert.match(prompt, /never run or extend gameplay/i);
     assert.match(prompt, /Do not create, comment on, or close a GitHub issue/i);
     assert.match(prompt, /read-only for source code/i);
 });

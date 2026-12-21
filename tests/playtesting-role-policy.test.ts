@@ -108,17 +108,16 @@ test("playtest-analyst is granted none of smart's capabilities", () => {
     }
 });
 
-test("playtester prompt requires exact authorized workspace/build gate and explicit report format", () => {
+test("playtester prompt requires the exact authorized workspace/target gate and explicit report format", () => {
     const prompt = rolePrompt("playtester");
 
-    // Workspace and build gate:
-    assert.match(prompt, /authorized workspace and build gate/i, "playtester prompt must mention authorized workspace and build gate");
+    // Workspace and target gate:
+    assert.match(prompt, /authorized workspace and target gate/i, "playtester prompt must mention the authorized workspace and target gate");
     assert.match(
         prompt,
         /workspace enablement alone is not run approval/i,
         "playtester prompt must state workspace enablement alone is not run approval"
     );
-    assert.match(prompt, /approved (?:checkout\/)?build SHA/i, "playtester prompt must check approved build SHA");
 
     // Explicit evidence/report format:
     assert.match(prompt, /explicit evidence and report format/i, "playtester prompt must define explicit evidence/report format");
@@ -154,15 +153,14 @@ test("playtest-analyst prompt requires smart tier isolation, workspace gate, and
     assert.match(prompt, /autodev\/smart/i, "analyst prompt must mention autodev/smart model tier");
     assert.match(prompt, /without inheriting smart role permissions/i, "analyst prompt must specify not inheriting smart role permissions");
 
-    // Workspace and build gate:
-    assert.match(prompt, /authorized workspace and build gate/i, "analyst prompt must mention authorized workspace and build gate");
+    // Workspace gate:
+    assert.match(prompt, /authorized workspace gate/i, "analyst prompt must mention the authorized workspace gate");
     assert.match(prompt, /Reject cross-workspace data access/i, "analyst prompt must reject cross-workspace data");
 
     // Explicit evidence/report format (10 sections per docs/playtesting-target-state.md §6):
     assertReportSections(prompt, "playtest-analyst prompt");
 
-    assert.match(prompt, /current `submitReview` input accepts no model-authored numeric dimension score/u);
-    assert.match(prompt, /P1.5 visual discovery reviews are hypothesis-only/u);
+    assert.match(prompt, /Reviews are hypothesis-only: the submission accepts no numeric dimension score/u);
 
     // Negative trigger examples:
     assert.match(prompt, /Negative triggers/i);
@@ -171,15 +169,15 @@ test("playtest-analyst prompt requires smart tier isolation, workspace gate, and
 
     // Safety boundaries:
     assert.match(prompt, /read-only for source code and for gameplay/i);
-    assert.match(prompt, /never run, branch, or extend gameplay/i);
+    assert.match(prompt, /never run or extend gameplay/i);
     assert.match(prompt, /Do not create, comment on, or close a GitHub issue/i);
 });
 
 test("game-playtesting skill enforces workspace gate, explicit report format, and negative triggers", () => {
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
 
-    // Authorized workspace/build gate:
-    assert.match(skillText, /## Workspace and build authorization gate/i, "skill must include workspace authorization section");
+    // Authorized workspace/target gate:
+    assert.match(skillText, /## Workspace and target authorization gate/i, "skill must include workspace authorization section");
     assert.match(skillText, /workspace enablement alone is not run approval/i, "skill must state workspace enablement alone is not run approval");
 
     // Negative trigger examples:
@@ -214,8 +212,8 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
         "the skill must forbid the capabilities outside its role"
     );
 
-    // Authorized workspace/build gate:
-    assert.match(skillText, /## Workspace and build authorization gate/i, "skill must include workspace authorization section");
+    // Authorized workspace gate:
+    assert.match(skillText, /## Workspace authorization gate/i, "skill must include workspace authorization section");
     assert.match(skillText, /Reject cross-workspace data access/i, "skill must reject cross-workspace data access");
 
     // Negative trigger examples:
@@ -226,32 +224,20 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
     assert.match(skillText, /"file a GitHub issue for this bug"/);
     assert.match(skillText, /playtest\.prepareReview/);
     assert.match(skillText, /packet is the citation boundary/i);
-    assert.match(skillText, /Runtime-supplied selected-session metric aggregation/i);
-    assert.match(skillText, /not a matched-seed effect/i);
-    assert.match(skillText, /Required top-level inputs are.*episodeId.*packetId.*packetArtifactId.*packetSha256/s);
-    assert.match(skillText, /Each observation and interpretation is exactly.*text, evidenceRefs/s);
-    assert.match(skillText, /P1.5 visual discovery reviews, do not score dimensions/u);
-    assert.match(skillText, /not a model-authored numeric score/u);
-    assert.match(skillText, /reportCompleteness.*exactly.*four keys/s);
-    assert.match(skillText, /crossSessionContext.*whole-episode locators/s);
-    assert.match(skillText, /none-identified/);
-    assert.match(skillText, /none-recommended/);
-    assert.match(skillText, /findings.*identity\.mechanicKey/s);
+    assert.match(skillText, /Required inputs are.*episodeId.*packetId.*packetArtifactId.*packetSha256/s);
+    assert.match(skillText, /Each observation, interpretation, and alternative explanation is exactly `\{hypothesisId, status, text, evidenceRefs\}`/u);
+    assert.match(skillText, /There is no score, metric, finding, or verified-bug field/u);
+    assert.match(skillText, /One session cannot establish a trend/u);
 
     // References exist and are linked:
     assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/session-review.md", repositoryRoot)));
-    assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/scoring.md", repositoryRoot)));
-    assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/comparisons.md", repositoryRoot)));
     assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/human-validation.md", repositoryRoot)));
 });
 
-test("playtester prompt separates autonomous-visual and adapter-accelerated identity, preflight, and DTO", () => {
+test("playtester prompt states the visual target identity, preflight, and launch request", () => {
     const prompt = rolePrompt("playtester");
 
-    // The prompt must declare both modes by canonical name and forbid silent fallback.
-    assert.match(prompt, /`autonomous-visual`/u);
-    assert.match(prompt, /`adapter-accelerated`/u);
-    assert.match(prompt, /never (?:falls back|collapse|covert)/iu);
+    assert.match(prompt, /one execution mode, `autonomous-visual`/u);
     assert.match(prompt, /typed refusal/u);
 
     // Operator authorization gate is explicit; "this task" is not authorization.
@@ -266,11 +252,7 @@ test("playtester prompt separates autonomous-visual and adapter-accelerated iden
     assert.match(prompt, /`origin`/u);
     assert.match(prompt, /capabilityRevision/u);
     assert.match(prompt, /`smart-direct`/u);
-    assert.match(
-        prompt,
-        /typed blocker[\s\S]{0,80}`ready`|ready[\s\S]{0,200}typed blocker/is,
-        "playtester prompt must cite a typed blocker state with a readiness check"
-    );
+    assert.match(prompt, /If there is a typed blocker, the mode is not ready,[^.]*report the exact blocker and stop/u);
 
     // Visual DTO uses the versioned schema, explicit mode, and the seven limits.
     assert.match(prompt, /autodev-playtest-launch-v1/u);
@@ -293,27 +275,13 @@ test("playtester prompt separates autonomous-visual and adapter-accelerated iden
     assert.match(prompt, /Commit not applicable/u);
     assert.match(prompt, /never inherit.{0,40}(?:HEAD|checkout)/iu, "playtester prompt must forbid inheriting any checkout HEAD");
 
-    // The prompt must refuse not-ready/unsupported visual rather than fall back
-    // to adapter-accelerated or scripted-regression.
-    assert.match(prompt, /not-ready.{0,200}typed refusal/is, "playtester prompt must treat not-ready visual as a typed refusal");
+    assert.match(prompt, /not-ready.{0,200}typed refusal/is, "playtester prompt must treat a not-ready target as a typed refusal");
+    assert.match(prompt, /never look for another way to run/u);
+    assert.match(prompt, /It carries no other fields/u);
     assert.match(
         prompt,
-        /typed refusal.{0,200}adapter-accelerated.{0,200}scripted-regression/is,
-        "playtester prompt must refuse fallback to adapter/scripted"
-    );
-
-    // No-fabrication rule must cover scenario/seed/cohort/build SHA/approval/origin/budget.
-    assert.match(
-        prompt,
-        /Never fabricate[\s\S]{0,200}scenario[\s\S]{0,40}seed[\s\S]{0,40}cohort[\s\S]{0,40}build SHA[\s\S]{0,80}(?:target approval|approval)[\s\S]{0,40}origin[\s\S]{0,120}request budget/is,
-        "playtester prompt must forbid fabricating scenario/seed/cohort/build SHA/approval/origin/budget"
-    );
-
-    // Mode-specific launch fields must never cross-contaminate.
-    assert.match(
-        prompt,
-        /never cross-contaminate|never carry .{0,40}scenario/u,
-        "playtester prompt must forbid visual DTO from carrying scenario/seed/repo/build SHA"
+        /Never fabricate a build SHA, target approval, origin,[\s\S]{0,80}request budget/u,
+        "playtester prompt must forbid fabricating build SHA/approval/origin/budget"
     );
 
     // Analysis stays separate: playtester reads traces; operator triggers
@@ -321,49 +289,26 @@ test("playtester prompt separates autonomous-visual and adapter-accelerated iden
     assert.match(prompt, /Analysis is separate/u, "playtester prompt must separate execution from analysis");
     assert.match(prompt, /`playtest-analyst` independently/u);
 
-    // Same-request idempotency/recovery rules survive the mode split.
+    // Same-request idempotency/recovery rules.
     assert.match(prompt, /[Ss]ame-request idempotency/u);
     assert.match(prompt, /never mint a new ID/u);
 });
 
-test("playtester prompt never leaks an adapter build-SHA requirement into URL-only visual", () => {
+test("playtester prompt treats a URL target as having no known build", () => {
     const prompt = rolePrompt("playtester");
-
-    // The adapter-accelerated gate and the autonomous-visual gate must be
-    // articulated as two separate gates; only one of them uses a build SHA.
-    // The adapter-accelerated gate identifies the approved build SHA.
-    assert.match(prompt, /`adapter-accelerated`[\s\S]{0,400}approved committed checkout build SHA/u);
-    // The autonomous-visual gate explicitly says no build SHA.
-    assert.match(prompt, /`autonomous-visual`[\s\S]{0,400}(?:not|never)[\s\S]{0,200}build SHA/u);
-
-    // The visual DTO must never appear with adapter-only fields inside it.
-    assert.match(
-        prompt,
-        /visual DTO[\s\S]{0,400}?scenario[\s\S]{0,200}?seed[\s\S]{0,200}?build SHA/u,
-        "visual DTO must never carry scenario/seed/build SHA"
-    );
-
-    // The visual gate must include "Build unknown / Commit not applicable"
-    // verbatim and explicitly say it does not inherit this AutoDev checkout.
     assert.match(prompt, /`?Build unknown \/ Commit not applicable`?/u);
-    assert.match(prompt, /never inherit this AutoDev checkout/u, "visual gate must forbid inheriting this AutoDev checkout");
-
-    // Section 1 of the explicit evidence/report format must show both modes
-    // with mode-specific identity and explicitly mark URL-only as Build unknown.
+    assert.match(prompt, /never inherit this AutoDev checkout/u, "the target gate must forbid inheriting this AutoDev checkout");
     assert.match(
         prompt,
         /1\. Workspace & build authorization[\s\S]{0,800}Build unknown/u,
-        "report-format section 1 must include Build unknown for URL-only visual"
+        "report-format section 1 must include Build unknown for the URL target"
     );
 });
 
-test("game-playtesting skill separates autonomous-visual and adapter-accelerated identity, preflight, and DTO", () => {
+test("game-playtesting skill states the visual target identity, preflight, and launch request", () => {
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
 
-    // Header section that names both modes and forbids silent fallback.
-    assert.match(skillText, /^## Mode separation(?: |\b|$)/mu);
-    assert.match(skillText, /`autonomous-visual`[\s\S]{0,100}`adapter-accelerated`[\s\S]{0,100}`scripted-regression`/u);
-    assert.match(skillText, /never (?:falls back|collapse|covert|retried) across modes?/iu);
+    assert.match(skillText, /one execution mode, `autonomous-visual`/u);
     assert.match(skillText, /typed refusal/u, "skill must treat unavailable visual as a typed refusal");
 
     // Visual preflight: capabilityRevision + target ID/revision/approval/origin
@@ -390,14 +335,9 @@ test("game-playtesting skill separates autonomous-visual and adapter-accelerated
     }
     assert.match(skillText, /areasOfFocus/u);
 
-    // No-fabrication rule covers scenario/seed/cohort/build SHA/approval/origin/budget.
-    assert.match(
-        skillText,
-        /Never fabricate[\s\S]{0,200}scenario[\s\S]{0,40}seed[\s\S]{0,40}build SHA/u,
-        "skill must forbid fabricating scenario/seed/build SHA"
-    );
+    assert.match(skillText, /Never fabricate or relax a target approval, origin,[\s\S]{0,100}build SHA/u);
 
-    // Same-request idempotency/recovery rules survive the mode split.
+    // Same-request idempotency/recovery rules.
     assert.match(skillText, /[Ss]ame-request idempotency|[Ss]ame.{0,10}request idempotency/u);
     assert.match(skillText, /re-submit the exact stored payload/u);
 
@@ -414,7 +354,7 @@ test("game-playtesting skill separates autonomous-visual and adapter-accelerated
     assert.match(skillText, /`playtest-analyst` independently/u);
 
     // Existing required strings still appear.
-    assert.match(skillText, /## Workspace and build authorization gate/u);
+    assert.match(skillText, /## Workspace and target authorization gate/u);
     assert.match(skillText, /workspace enablement alone is not run approval/iu);
     assert.match(skillText, /### Negative trigger examples/u);
     assert.match(skillText, /"fix this code so the build passes"/u);
@@ -427,47 +367,15 @@ test("game-playtesting skill separates autonomous-visual and adapter-accelerated
     assert.match(skillText, /Observed anomalies & failures/u);
 });
 
-test("game-playtesting skill never leaks an adapter build-SHA requirement into URL-only visual", () => {
+test("game-playtesting skill treats a URL target as having no known build", () => {
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
-
-    // The Workspace and build authorization gate section must split the two
-    // modes and only use build SHA for adapter-accelerated.
-    assert.match(skillText, /Adapter-accelerated runs?:[\s\S]{0,400}build SHA/u);
-    assert.match(skillText, /Autonomous-visual runs?:[\s\S]{0,400}never[\s\S]{0,200}build SHA/u);
-
-    // URL-only must stay Build unknown / Commit not applicable and explicitly
-    // must not inherit this AutoDev checkout's HEAD.
     assert.match(skillText, /Build unknown \/ Commit not applicable/u);
     assert.match(skillText, /never inherit this AutoDev checkout's HEAD/u, "skill must forbid inheriting this AutoDev checkout's HEAD");
-
-    // The visual DTO must never carry adapter-only fields.
-    assert.match(skillText, /visual DTO never carries scenario\/seed\/repository\/build SHA/u);
-
-    // The visual-assignment/RunConfiguration section must enumerate the seven
-    // approved ceilings verbatim.
-    for (const limit of [
-        "episodeCount",
-        "maxStepsPerEpisode",
-        "wallTimeMs",
-        "smartRequestsPerEpisode",
-        "smartTokensPerEpisode",
-        "screenshotCountPerEpisode",
-        "artifactBytesPerEpisode"
-    ]) {
-        assert.match(skillText, new RegExp(limit, "u"), `skill explicit evidence section missing limit: ${limit}`);
-    }
+    assert.match(skillText, /The request carries no other fields/u);
 });
 
-test("playtester visual mode is not blocked by stale adapter-only or pre-driver wording", () => {
-    const prompt = rolePrompt("playtester");
-    const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
-
-    for (const text of [prompt, skillText]) {
+test("both playtester documents gate a run on visual readiness", () => {
+    for (const text of [rolePrompt("playtester"), readText(".rulesync/skills/game-playtesting/SKILL.md")]) {
         assert.match(text, /modeReadiness\["autonomous-visual"\]\.status\s*=\s*ready/u);
-        assert.match(text, /visual mode does not require an adapter/iu);
-        assert.match(text, /never fall back|never a fallback|never retry visual as adapter/iu);
-        assert.doesNotMatch(text, /bounded playtester role may use only mode:\s*["']adapter-accelerated["']/iu);
-        assert.doesNotMatch(text, /visual and scripted launch requests remain typed, but Runtime refuses/iu);
-        assert.doesNotMatch(text, /visual\/screenshot capture is optional and adapter-gated/iu);
     }
 });

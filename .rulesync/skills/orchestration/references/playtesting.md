@@ -5,19 +5,18 @@ Read this when a task asks to run, review, or verify a game playtest.
 Keep execution, interpretation, verification and publication separate:
 
 - Delegate an explicitly requested, operator-authorized run to `playtester`;
-  require the exact workspace/build approval and bounded budget first.
+  require the exact workspace/target approval and bounded budget first.
   Workspace enablement alone is not run approval. If there is no exact
   approval, do not run a game or substitute a fixture; report the missing gate.
 - Delegate review of completed, workspace-scoped evidence to
-  `playtest-analyst`. Give it immutable episode/window references and the
-  game-owned rubric; it is read-only and cannot run, branch, modify code, or
-  publish issues.
+  `playtest-analyst`. Give it immutable episode/window references; it is
+  read-only and cannot run gameplay, modify code, or publish issues.
 - Ask the existing `validator` to independently inspect consequential claims
   from the cited evidence before treating them as verified; do not prime it
   with the analyst's conclusion.
 - Use `browser-tester` only for an explicitly relevant rendered-UI check,
   against an authorized target and real captured interface. It does not replace
-  the game adapter or infer human outcomes.
+  a playtest or infer human outcomes.
 - The root retains workspace approval, experiment authorization, issue publication, and owner-promotion decisions. Preserve incomplete, negative,
   contradictory and unavailable evidence.
 
