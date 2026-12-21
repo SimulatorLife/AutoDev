@@ -4,11 +4,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PLAYTESTING_SERVICE_ROLES,
-    LOCAL_CONTROL_API_ACTOR,
     type ControlApiActor,
     type ControlApiAuthorization,
     type ControlApiAvailability,
-    type ControlApiConfig
+    type ControlApiConfig,
+    LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
@@ -29,7 +29,7 @@ import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER, resolvePlaytestingSessionContext } from "./playtesting-session-context.ts";
 
-export type { ControlApiActor, ControlApiAuthorization, ControlApiAvailability, ControlApiConfig };
+export type { ControlApiActor, ControlApiAuthorization, ControlApiAvailability, ControlApiConfig } from "@simulatorlife/autodev-core";
 
 const CONTROL_API_BASE = "/control";
 export const CONTROL_API_PATHS = {

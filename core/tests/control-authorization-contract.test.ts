@@ -3,13 +3,13 @@ import test from "node:test";
 
 import {
     CONTROL_API_PLAYTESTING_SERVICE_ROLES,
-    LOCAL_CONTROL_API_ACTOR,
     type ControlApiActor,
     type ControlApiAuthorization,
     type ControlApiAvailability,
     type ControlApiConfig,
     type ControlApiPlaytestingServiceRole,
-    type ControlApiRole
+    type ControlApiRole,
+    LOCAL_CONTROL_API_ACTOR
 } from "../src/control/types.ts";
 
 test("Core owns the Control API role vocabulary and the local installation identity", () => {
