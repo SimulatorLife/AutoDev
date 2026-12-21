@@ -61,6 +61,31 @@ export type LivePollReading<Projection> =
       }
     | { readonly status: "unavailable"; readonly code: string; readonly message: string };
 
+export type LiveProjectionResponse<Schema extends string, Projection> =
+    | { readonly schema: Schema; readonly status: "ok"; readonly projection: Projection }
+    | { readonly schema: Schema; readonly status: "not-configured"; readonly code: string; readonly message: string }
+    | { readonly schema: Schema; readonly status: "unavailable"; readonly code: string; readonly message: string };
+
+/**
+Convert a projection response to what the browser should show.
+
+A failed response retains the last successful projection and marks it stale.
+Without one, the reading is unavailable.
+*/
+export function liveProjectionReading<Schema extends string, Projection>(
+    response: LiveProjectionResponse<Schema, Projection>,
+    previous: LiveProjectionResponse<Schema, Projection> | undefined
+): LivePollReading<Projection> {
+    if (response.status === "ok") {
+        return { status: "observed", projection: response.projection };
+    }
+    const retained = previous?.status === "ok" ? previous.projection : undefined;
+    if (retained !== undefined) {
+        return { status: "stale", projection: retained, code: response.code, message: response.message };
+    }
+    return { status: "unavailable", code: response.code, message: response.message };
+}
+
 /**
 The event that asks every live poll on the page to read again now.
 

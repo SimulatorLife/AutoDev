@@ -18,7 +18,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import * as liveProjectionRoute from "../app/api/runtime/live-projection/route.ts";
-import { LIVE_POLL_INTERVAL_MS, requestLiveRevalidation, startLivePoll } from "../src/components/live-poll/live-poll.ts";
+import { LIVE_POLL_INTERVAL_MS, liveProjectionReading, requestLiveRevalidation, startLivePoll } from "../src/components/live-poll/live-poll.ts";
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
 import { readRuntimeLiveProjectionFromEndpoint } from "../src/components/runtime-live/runtime-live-client.ts";
 import {
@@ -29,7 +29,6 @@ import {
     type RuntimeLiveProjection,
     type RuntimeLiveProjectionReading,
     type RuntimeLiveProjectionResponse,
-    runtimeLiveReading,
     runtimeLiveUnavailableReading
 } from "../src/components/runtime-live/runtime-live-projection.ts";
 import { RuntimeLiveProjectionContext } from "../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
@@ -159,7 +158,7 @@ function startRuntimeLivePoll(options: {
 }): () => void {
     return startLivePoll<RuntimeLiveProjectionResponse, RuntimeLiveProjectionReading>({
         ...options,
-        reading: runtimeLiveReading,
+        reading: liveProjectionReading,
         failure: runtimeLiveUnavailableReading
     });
 }

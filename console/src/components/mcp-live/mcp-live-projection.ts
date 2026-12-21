@@ -16,7 +16,7 @@ source, one narrow read, one reading.
 
 import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
 
-import { type LivePollReading } from "../live-poll/live-poll.ts";
+import { type LivePollReading, liveProjectionReading, type LiveProjectionResponse } from "../live-poll/live-poll.ts";
 
 /**
 The schema the Console's own MCP live projection publishes.
@@ -55,24 +55,7 @@ The three outcomes are the three the read can have, and they are kept apart
 because they are different facts: the observation was read, the Control
 API credential is not configured, or the read could not be made.
 */
-export type McpLiveProjectionResponse =
-    | {
-          readonly schema: typeof MCP_LIVE_PROJECTION_SCHEMA_ID;
-          readonly status: "ok";
-          readonly projection: McpLiveProjection;
-      }
-    | {
-          readonly schema: typeof MCP_LIVE_PROJECTION_SCHEMA_ID;
-          readonly status: "not-configured";
-          readonly code: string;
-          readonly message: string;
-      }
-    | {
-          readonly schema: typeof MCP_LIVE_PROJECTION_SCHEMA_ID;
-          readonly status: "unavailable";
-          readonly code: string;
-          readonly message: string;
-      };
+export type McpLiveProjectionResponse = LiveProjectionResponse<typeof MCP_LIVE_PROJECTION_SCHEMA_ID, McpLiveProjection>;
 
 /**
 What the browser knows about the observation.
@@ -101,7 +84,7 @@ export function isMcpGatewayLedgerLive(runtime: ControlApiMcpRuntimeResponse | n
 The reading a thrown read produces.
 */
 export function mcpLiveUnavailableReading(error: unknown, previous: McpLiveProjectionResponse | undefined): McpLiveProjectionReading {
-    return mcpLiveReading(
+    return liveProjectionReading(
         {
             schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
             status: "unavailable",
@@ -163,23 +146,4 @@ export function mcpLiveProjectionFromRead(read: { readonly observedAt: string; r
         observedAt: read.observedAt,
         runtime: read.runtime
     };
-}
-
-/**
-The reading an answer produces, given the last answer that was good enough
-to keep.
-
-A failure keeps the last observation and marks it stale. A failure with no
-observation to keep is unavailable: there is nothing to show, and nothing
-shown as a measurement.
-*/
-export function mcpLiveReading(response: McpLiveProjectionResponse, previous: McpLiveProjectionResponse | undefined): McpLiveProjectionReading {
-    if (response.status === "ok") {
-        return { status: "observed", projection: response.projection };
-    }
-    const retained = previous?.status === "ok" ? previous.projection : undefined;
-    if (retained !== undefined) {
-        return { status: "stale", projection: retained, code: response.code, message: response.message };
-    }
-    return { status: "unavailable", code: response.code, message: response.message };
 }

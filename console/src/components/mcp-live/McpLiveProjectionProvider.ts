@@ -3,14 +3,13 @@
 import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { startLivePoll } from "../live-poll/live-poll.ts";
+import { liveProjectionReading, startLivePoll } from "../live-poll/live-poll.ts";
 import { readMcpLiveProjectionFromEndpoint } from "./mcp-live-client.ts";
 import {
     MCP_LIVE_PROJECTION_SCHEMA_ID,
     type McpLiveProjection,
     type McpLiveProjectionReading,
     type McpLiveProjectionResponse,
-    mcpLiveReading,
     mcpLiveUnavailableReading
 } from "./mcp-live-projection.ts";
 
@@ -69,7 +68,7 @@ export function McpLiveProjectionProvider({ initial, children }: McpLiveProjecti
             startLivePoll<McpLiveProjectionResponse, McpLiveProjectionReading>({
                 read: (signal) => readMcpLiveProjectionFromEndpoint({ signal }),
                 initial: initial === undefined ? undefined : { schema: MCP_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: initial },
-                reading: mcpLiveReading,
+                reading: liveProjectionReading,
                 failure: mcpLiveUnavailableReading,
                 onReading: setReading
             }),

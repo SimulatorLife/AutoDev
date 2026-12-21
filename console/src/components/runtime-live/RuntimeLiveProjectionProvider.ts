@@ -2,14 +2,13 @@
 
 import React from "react";
 
-import { startLivePoll } from "../live-poll/live-poll.ts";
+import { liveProjectionReading, startLivePoll } from "../live-poll/live-poll.ts";
 import { readRuntimeLiveProjectionFromEndpoint } from "./runtime-live-client.ts";
 import {
     RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
     type RuntimeLiveProjection,
     type RuntimeLiveProjectionReading,
     type RuntimeLiveProjectionResponse,
-    runtimeLiveReading,
     runtimeLiveUnavailableReading
 } from "./runtime-live-projection.ts";
 
@@ -74,7 +73,7 @@ export function RuntimeLiveProjectionProvider({ initial, children }: RuntimeLive
             startLivePoll<RuntimeLiveProjectionResponse, RuntimeLiveProjectionReading>({
                 read: (signal) => readRuntimeLiveProjectionFromEndpoint({ signal }),
                 initial: initial === undefined ? undefined : { schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: initial },
-                reading: runtimeLiveReading,
+                reading: liveProjectionReading,
                 failure: runtimeLiveUnavailableReading,
                 onReading: setReading
             }),
