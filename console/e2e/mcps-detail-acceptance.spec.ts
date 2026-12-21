@@ -261,7 +261,7 @@ test("the MCP detail separates the declaration it has from the connection it has
     await expect(page.getByText("A canonical declaration does not prove that a server is connected or healthy.")).toBeVisible();
 
     await expect(page.getByText("Source validation")).toBeVisible();
-    await expect(page.getByText("Source valid")).toBeVisible();
+    await expect(page.getByText("Source valid", { exact: true })).toBeVisible();
 
     // Nothing on the page claims a live connection.
     await expect(page.getByText(CONNECTED_CLAIM)).toHaveCount(0);
