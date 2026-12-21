@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    ANTIGRAVITY_PROVIDERS,
     antigravityRouteForScope,
     antigravityRouteWindows,
     authoritativeExhaustion,
     candidateQuotaExclusion,
     exhaustedQuotaByProvider,
+    isAntigravityProvider,
     isAuthoritativeQuotaScope,
     isFreshQuotaEntry,
     isQuotaAxiReport,
@@ -185,8 +187,14 @@ test("an unavailable scope never excludes a candidate", () => {
 });
 
 test("the Antigravity route each quota scope belongs to is AutoDev's own mapping", () => {
-    assert.equal(antigravityRouteForScope("gemini"), "antigravity-gemini");
-    assert.equal(antigravityRouteForScope("claude_gpt"), "antigravity-claude-gpt");
+    const mappedRoutes = [antigravityRouteForScope("gemini"), antigravityRouteForScope("claude_gpt")];
+    assert.deepEqual(mappedRoutes, [...ANTIGRAVITY_PROVIDERS]);
+    for (const route of ANTIGRAVITY_PROVIDERS) {
+        assert.equal(isAntigravityProvider(route), true);
+    }
+    for (const other of ["agy", "codex", "antigravity-other"]) {
+        assert.equal(isAntigravityProvider(other), false);
+    }
     assert.equal(antigravityRouteForScope("gemini_argon"), null);
     assert.equal(antigravityRouteForScope("all_models"), null);
 });
