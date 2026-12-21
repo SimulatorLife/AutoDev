@@ -6,7 +6,7 @@ The Runtime Commands service allocates a distinct instance per admitted
 scope and supplies the trusted grant. Reconnecting projections may share the
 service-owned scheduler and native task store. This module never derives
 authority from MCP input, from the process environment, or from the catalogue
-it is given. The effective tool set is the intersection of the operator-approved
+it is given. The effective tool set is the intersection of the installed
 catalogue and the canonical role contract, and every lifecycle operation is
 re-authorized before it acts.
 
@@ -30,7 +30,7 @@ import { commandInputObservation } from "./command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { isSameScriptDefinition, RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
+import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
@@ -46,7 +46,7 @@ import {
     requiresGoalInputObservation,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
-import { type ApprovedCommandScope, createGitHubPushGitInvocation, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
+import { type CommandExecutionScope, createGitHubPushGitInvocation, prepareCommand, runConfinedCommand } from "./commands-execution.ts";
 import {
     type GitHubRepositoryIdentity,
     hasAsciiControlCharacter,
@@ -109,7 +109,7 @@ interface ActiveCommand {
 interface GitHubPushAuthorization {
     readonly repository: GitHubRepositoryIdentity;
     /**
-    Resolve the operator-approved runtime secret inside the trusted broker.
+    Resolve the operator-configured runtime secret inside the trusted broker.
     */
     readonly readToken: () => string | null;
 }
@@ -119,7 +119,7 @@ async function runAuthorizedGitHubPush(
     definition: CommandDefinition,
     requestedArguments: readonly string[],
     role: string,
-    scope: ApprovedCommandScope,
+    scope: CommandExecutionScope,
     authorization: GitHubPushAuthorization | undefined,
     workspaceId: string | null,
     signal: AbortSignal,
@@ -186,7 +186,7 @@ async function runAuthorizedGitHubPush(
         return failure("GitHub push transport could not start.");
     }
     try {
-        return await runApprovedCommand(
+        return await runConfinedCommand(
             commandId,
             definition,
             requestedArguments,
@@ -223,7 +223,7 @@ export interface CommandsServerGrant {
     readonly commandProfile?: string | null;
     readonly catalogue: CommandCatalogue;
     readonly catalogueRevision?: string;
-    readonly scope: ApprovedCommandScope;
+    readonly scope: CommandExecutionScope;
     /**
   Broker-only authorization for the orchestrator's scoped GitHub push.
   */
@@ -255,24 +255,24 @@ export interface CommandsServerGrant {
     readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
     readonly allowGoalObservation?: (commandId: string) => boolean;
     /**
-  The definitions of the workspace's approved scripts `run_script` may run,
+  The definitions of the workspace's declared scripts `run_script` may run,
   resolved when the scope was admitted.
   */
     readonly scripts?: ReadonlyMap<string, CommandDefinition>;
     /**
-  Re-resolve the approved scripts at call time. A script whose declaration or
-  approval changed since admission is refused rather than run as granted.
+  Re-resolve the declared scripts at call time, so a call runs the script as
+  the workspace declares it now.
   */
     readonly currentScripts?: () => ReadonlyMap<string, CommandDefinition>;
     /**
-  The canonical commands the workspace's approved scoped scripts widen with
+  The canonical commands the workspace's scoped scripts widen with
   selectors, resolved when the scope was admitted.
   */
     readonly scopedCommands?: ReadonlyMap<string, CommandDefinition>;
     /**
-  Re-resolve the scoped commands at call time. A scoped call whose script's
-  declaration or approval changed since admission is refused; an unscoped
-  call still runs the profile's command.
+  Re-resolve the scoped commands at call time. A scoped call whose script is
+  no longer declared is refused; an unscoped call still runs the profile's
+  command.
   */
     readonly currentScopedCommands?: () => ReadonlyMap<string, CommandDefinition>;
     /**
@@ -351,8 +351,8 @@ function grantedProfileCommands(
 The command ids one role may run, and the definitions behind them.
 
 `run_script` is not among them: its catalogue entry is only the runner the
-workspace's approved scripts are built from ({@link effectiveScriptRunner}).
-A command an approved scoped script widens is its scoped definition.
+workspace's declared scripts are built from ({@link effectiveScriptRunner}).
+A command a scoped script widens is its scoped definition.
 */
 export function effectiveCommands(
     grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue" | "scopedCommands">
@@ -498,7 +498,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     authorize();
     const effective = effectiveCommands(grant);
     const cli = Cli.create("commands", {
-        description: "Run the commands approved for this role and workspace.",
+        description: "Run the commands granted to this role and workspace.",
         sync: false,
         update: false
     });
@@ -579,7 +579,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     };
     /**
     Register one tool. `select` picks the definition a call runs: the tool's
-    own for a catalogue command, the named approved script for `run_script`.
+    own for a catalogue command, the named script for `run_script`.
     */
     const registerCommandTool = (
         commandId: string,
@@ -691,7 +691,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                     onProgress
                                                 );
                                             }
-                                            return runApprovedCommand(
+                                            return runConfinedCommand(
                                                 commandId,
                                                 definition,
                                                 invocation.argv,
@@ -912,9 +912,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             unscoped && grant.currentScopedCommands && grant.scopedCommands?.has(commandId)
                 ? (arguments_: Record<string, unknown>) => {
                       const current = grant.currentScopedCommands?.().get(commandId);
-                      if (current && isSameScriptDefinition(current, definition)) return definition;
+                      if (current) return current;
                       if (Object.keys(definition.parameters).some((name) => arguments_[name] !== undefined) || arguments_.paths !== undefined) {
-                          throw new Error("The script that scopes this command changed since this session was admitted; it is pending approval.");
+                          throw new Error("The workspace no longer declares the script that scopes this command.");
                       }
                       return unscoped;
                   }
@@ -930,13 +930,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             scripts.values().some((definition) => definition.executionClass === "host_install"),
             (arguments_) => {
                 const name = arguments_.script;
-                const granted = typeof name === "string" ? scripts.get(name) : undefined;
-                if (typeof name !== "string" || !granted) throw new Error("The script is not an approved script of this workspace.");
-                const current = grant.currentScripts?.().get(name);
-                if (grant.currentScripts && (!current || !isSameScriptDefinition(current, granted))) {
-                    throw new Error("The script's declaration or approval changed since this session was admitted; it is pending approval.");
-                }
-                return granted;
+                const current = typeof name === "string" ? (grant.currentScripts?.() ?? scripts).get(name) : undefined;
+                if (!current) throw new Error("The workspace declares no such script.");
+                return current;
             }
         );
     }

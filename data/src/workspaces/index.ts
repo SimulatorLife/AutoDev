@@ -1,9 +1,7 @@
 /**
-Workspace identity and local approval persistence.
+Workspace identity, configuration and visual target persistence.
 */
-export * from "./command-scripts-approval-repository.ts";
 export * from "./playtesting-grant-repository.ts";
-export * from "./private-workspace-record-store.ts";
 export * from "./repository-identity.ts";
 export * from "./workspace-config-editor.ts";
 export * from "./workspace-config-reader.ts";

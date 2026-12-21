@@ -33,10 +33,10 @@ import {
     readDevelopmentOpenLITUsageConfig,
     repositoryRoot
 } from "@simulatorlife/autodev-runtime/cli/development";
+import { readControlApiConfig, verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/platform/control-api-preflight";
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
-import { readControlApiConfig, verifyControlApiCompatibility } from "../../runtime/src/shared/control-api-preflight.ts";
 import { readyPlaytestingCapabilities } from "../../runtime/tests/support/playtesting-grant.ts";
 import { createScriptedAcpManager } from "../../runtime/tests/support/xacpx-ipc.ts";
 

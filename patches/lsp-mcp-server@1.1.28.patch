@@ -1,0 +1,10 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -40,5 +40,4 @@
+   "dependencies": {
+     "@modelcontextprotocol/sdk": "^1.0.0",
+-    "vscode-languageserver-protocol": "^3.18.0",
+-    "zod": "^3.25.0"
++    "vscode-languageserver-protocol": "^3.18.0"
+   },

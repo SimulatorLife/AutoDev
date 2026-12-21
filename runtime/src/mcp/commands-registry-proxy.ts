@@ -10,7 +10,7 @@ whole internet to every script the registry's packages run.
 This proxy closes that gap without weakening the sandbox: the confined
 child may reach one loopback port and nothing else, and this trusted
 process is the only thing that speaks to the registry. It forwards package
-metadata and tarballs for the approved registry, refuses every other path,
+metadata and tarballs for the configured registry, refuses every other path,
 forwards no credentials, and rewrites the tarball URLs in the metadata so
 the child keeps resolving them through the proxy.
 

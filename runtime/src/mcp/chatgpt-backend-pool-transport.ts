@@ -359,7 +359,7 @@ export async function connectCommandsInMemoryBackend(
         (tool, toolArguments) => {
             if (tool !== RUN_SCRIPT_COMMAND_ID) return effective.get(tool)?.timeoutMs;
             if (isRecord(toolArguments) && typeof toolArguments.script === "string") {
-                return resolved.scripts.get(toolArguments.script)?.timeoutMs;
+                return resolved.currentScripts().get(toolArguments.script)?.timeoutMs;
             }
             return resolved.scripts.size > 0 ? Math.max(...Array.from(resolved.scripts.values(), (script) => script.timeoutMs)) : undefined;
         },

@@ -1,11 +1,10 @@
 /**
-`run_script`: one Commands tool that runs a workspace's own approved scripts.
+`run_script`: one Commands tool that runs a workspace's own declared scripts.
 
 The catalogue profile supplies only the *runner* -- the package manager and
 its fixed argument prefix (`pnpm run {script} --`). The scripts come from the
-workspace's tracked `autodev.jsonc` (`commands.scripts`) and are exposed only
-where the operator approved that exact entry. Each approved script becomes its
-own fully validated command definition: the runner's argv with the script's
+workspace's tracked `autodev.jsonc` (`commands.scripts`). Each declared script
+becomes its own fully validated command definition: the runner's argv with the script's
 fixed arguments appended, and the script's own execution class, timeout and,
 for `host_install`, host write roots and post-settle action. The model only
 ever picks a script by name.
@@ -19,14 +18,8 @@ profile's command unchanged. The scoped form keeps the canonical command's
 execution class, so the role that holds the command may scope it whether or
 not it holds `run_script`.
 */
-import {
-    approvedWorkspaceScripts,
-    type WorkspaceCommandScriptsApproval,
-    type WorkspaceConfig,
-    type WorkspaceScriptEntry,
-    type WorkspaceScriptScope
-} from "@simulatorlife/autodev-core";
-import { readWorkspaceConfig, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
+import type { WorkspaceConfig, WorkspaceScriptEntry, WorkspaceScriptScope } from "@simulatorlife/autodev-core";
+import { readWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
 import { type CommandDefinition, parseCommandDefinition } from "./commands-catalogue.ts";
 
@@ -44,7 +37,7 @@ function runnerScriptParameter(runner: CommandDefinition) {
 }
 
 /**
-The command definition one approved script runs as.
+The command definition one declared script runs as.
 */
 export function workspaceScriptDefinition(runner: CommandDefinition, name: string, entry: WorkspaceScriptEntry): CommandDefinition {
     const parameter = runnerScriptParameter(runner);
@@ -61,7 +54,7 @@ export function workspaceScriptDefinition(runner: CommandDefinition, name: strin
         ...(isHostInstall && {
             hostWriteRoots: entry.hostWriteRoots,
             // An installer resolves packages (a Runtime dependency closure,
-            // for one), and the approved registry proxy is the only network
+            // for one), and the registry proxy is the only network
             // peer any confined command may reach.
             requiresPackageRegistry: true
         }),
@@ -71,11 +64,11 @@ export function workspaceScriptDefinition(runner: CommandDefinition, name: strin
 
 /**
 The definition `run_script` is advertised with: the runner, its `script`
-option narrowed to the approved names, and a description listing them.
+option narrowed to the declared names, and a description listing them.
 */
 export function runScriptAdvertisedDefinition(runner: CommandDefinition, scripts: ReadonlyMap<string, CommandDefinition>): CommandDefinition {
     const parameter = runnerScriptParameter(runner);
-    if (!parameter || scripts.size === 0) throw new Error(`${RUN_SCRIPT_COMMAND_ID} has no approved scripts to advertise.`);
+    if (!parameter || scripts.size === 0) throw new Error(`${RUN_SCRIPT_COMMAND_ID} has no declared scripts to advertise.`);
     const listing = scripts
         .entries()
         .map(([name, definition]) => `${name} (${definition.executionClass}): ${definition.description}`)
@@ -83,42 +76,31 @@ export function runScriptAdvertisedDefinition(runner: CommandDefinition, scripts
         .join("; ");
     return parseCommandDefinition({
         ...runner,
-        description: `${runner.description} Approved scripts: ${listing}`.slice(0, 500),
+        description: `${runner.description} Scripts: ${listing}`.slice(0, 500),
         parameters: { ...runner.parameters, [SCRIPT_PARAMETER]: { ...parameter, enum: scripts.keys().toArray() } }
     });
 }
 
-export interface WorkspaceScriptSources {
-    readonly readConfig: (workspace: string) => WorkspaceConfig | null;
-    readonly readApproval: (workspaceId: string) => WorkspaceCommandScriptsApproval | null;
-}
+export type WorkspaceConfigReader = (workspace: string) => WorkspaceConfig | null;
 
-export function defaultWorkspaceScriptSources(approvals = new WorkspaceCommandScriptsApprovalRepository()): WorkspaceScriptSources {
-    return {
-        readConfig(workspace) {
-            const read = readWorkspaceConfig(workspace);
-            return read.status === "valid" ? read.config : null;
-        },
-        readApproval: (workspaceId) => approvals.read(workspaceId)
-    };
+function readValidWorkspaceConfig(workspace: string): WorkspaceConfig | null {
+    const read = readWorkspaceConfig(workspace);
+    return read.status === "valid" ? read.config : null;
 }
 
 /**
-The definitions of the workspace's declared and exactly approved scripts.
-
-A script whose entry cannot form a valid definition is left out; nothing a
-workspace declares can widen what the runner and the approval allow.
+The definitions of the workspace's declared scripts. A script whose entry
+cannot form a valid definition is left out.
 */
 export function workspaceScriptCommands(
     runner: CommandDefinition | undefined,
     workspace: string,
-    workspaceId: string | null,
-    sources: WorkspaceScriptSources
+    readConfig: WorkspaceConfigReader = readValidWorkspaceConfig
 ): ReadonlyMap<string, CommandDefinition> {
     const definitions = new Map<string, CommandDefinition>();
-    if (!runner || !workspaceId) return definitions;
-    const approved = approvedWorkspaceScripts(sources.readConfig(workspace)?.commands ?? null, sources.readApproval(workspaceId));
-    for (const [name, entry] of Object.entries(approved)) {
+    if (!runner) return definitions;
+    const declared = readConfig(workspace)?.commands?.scripts ?? {};
+    for (const [name, entry] of Object.entries(declared)) {
         try {
             definitions.set(name, workspaceScriptDefinition(runner, name, entry));
         } catch {
@@ -129,7 +111,7 @@ export function workspaceScriptCommands(
 }
 
 /**
-The canonical command `definition` as an approved scoped script widens it, or
+The canonical command `definition` as a declared scoped script widens it, or
 null when the two cannot form one command: the profile already scopes the
 command, the runner launches another executable, or the script's class is
 not the command's.
@@ -156,7 +138,7 @@ export function scopedCommandDefinition(
         return parseCommandDefinition({
             ...definition,
             description:
-                `${definition.description} Pass paths${pattern === null ? "" : " or testNamePattern"} to run the workspace's approved "${name}" script on just those files.`.slice(
+                `${definition.description} Pass paths${pattern === null ? "" : " or testNamePattern"} to run the workspace's "${name}" script on just those files.`.slice(
                     0,
                     500
                 ),
@@ -199,7 +181,7 @@ export function scopedCommandDefinition(
 }
 
 /**
-The canonical commands the workspace's approved scoped scripts widen, keyed
+The canonical commands the workspace's scoped scripts widen, keyed
 by command id. `commands` are the role's granted canonical commands and
 `runner` the profile's script runner, whoever holds it.
 */
@@ -207,23 +189,15 @@ export function workspaceScopedCommands(
     commands: ReadonlyMap<string, CommandDefinition>,
     runner: CommandDefinition | undefined,
     workspace: string,
-    workspaceId: string | null,
-    sources: WorkspaceScriptSources
+    readConfig: WorkspaceConfigReader = readValidWorkspaceConfig
 ): ReadonlyMap<string, CommandDefinition> {
     const scoped = new Map<string, CommandDefinition>();
-    if (!runner || !workspaceId) return scoped;
-    const approved = approvedWorkspaceScripts(sources.readConfig(workspace)?.commands ?? null, sources.readApproval(workspaceId));
-    for (const [name, entry] of Object.entries(approved)) {
+    if (!runner) return scoped;
+    const declared = readConfig(workspace)?.commands?.scripts ?? {};
+    for (const [name, entry] of Object.entries(declared)) {
         const definition = entry.scope ? commands.get(entry.scope.command) : undefined;
         const widened = definition && entry.scope ? scopedCommandDefinition(definition, runner, name, { ...entry, scope: entry.scope }) : null;
         if (widened) scoped.set(entry.scope!.command, widened);
     }
     return scoped;
-}
-
-/**
-Whether two script definitions are the same grant.
-*/
-export function isSameScriptDefinition(left: CommandDefinition, right: CommandDefinition): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
 }

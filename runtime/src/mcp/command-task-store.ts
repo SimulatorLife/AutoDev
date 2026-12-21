@@ -91,7 +91,7 @@ export interface DurableCommandTaskStoreOptions {
   */
     readonly directory: string;
     /**
-  Re-check the operator's approval and the session's grant before every
+  Re-check the installed catalogue and the session's grant before every
   lifecycle operation.
   */
     readonly authorize: () => void;

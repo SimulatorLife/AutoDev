@@ -11,7 +11,7 @@ AutoDev is an autonomous development and AI agent orchestration platform for arb
 
 - **Provider & Client Integration**: Works with Claude Code, Codex CLI, Gemini CLI, Qwen, MiniMax Code (`mcode`), GitHub Copilot, Antigravity (`agy`), Claude Desktop, and ChatGPT web (`/goal` / external gateway).
 - **Multi-Owner & Local Workspaces**: Register GitHub repositories from individual users and multiple organizations concurrently alongside local-only workspaces (`local/<slug>`), with explicit disambiguation when different owners share a short repository name.
-- **Confined Commands MCP & Toolchain Profiles**: Executes only operator-approved commands under macOS Seatbelt confinement using reusable language profiles (`pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `autodev`, `none`)—keeping AutoDev's own `pnpm` toolchain separate from consumer projects.
+- **Confined Commands MCP & Toolchain Profiles**: Executes only catalogued commands and each workspace's own declared scripts under macOS Seatbelt confinement using reusable language profiles (`pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `autodev`, `none`)—keeping AutoDev's own `pnpm` toolchain separate from consumer projects.
 - **Role-Scoped Delegation (`xacpx`)**: Coordinates explorer, worker, validator, and orchestrator roles under one declarative execution contract.
 - **Operator Console & Observability**: Local dark-only web Console (`http://127.0.0.1:3000`) backed by the Control API, Model Router, OpenTelemetry, OpenLIT, and ClickHouse.
 - **Optional GitHub Actions Automation**: Parameterized scheduler, prompt runner, PR workflow, multi-toolchain target validation, merge-conflict resolution, and status-gated auto-merge.

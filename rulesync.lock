@@ -15,20 +15,6 @@
       ],
       "skillsPath": "skills"
     },
-    "multica-ai/andrej-karpathy-skills": {
-      "requestedRef": "main",
-      "resolvedRef": "2c606141936f1eeef17fa3043a72095b4765b9c2",
-      "resolvedAt": "2026-11-14T03:15:45.654Z",
-      "skills": {
-        "karpathy-guidelines": {
-          "integrity": "sha256-5e8a1677df986d47abaf3d42f1ce0c7427ea030f50370c52baf9ba1e2c7c3db9"
-        }
-      },
-      "skillSelection": [
-        "karpathy-guidelines"
-      ],
-      "skillsPath": "skills"
-    },
     "google/skills": {
       "requestedRef": "main",
       "resolvedRef": "7ed844c6ea4113a9a845657bf83078254a5de22f",
@@ -56,6 +42,20 @@
         "impeccable"
       ],
       "skillsPath": ".agents/skills"
+    },
+    "multica-ai/andrej-karpathy-skills": {
+      "requestedRef": "main",
+      "resolvedRef": "2c606141936f1eeef17fa3043a72095b4765b9c2",
+      "resolvedAt": "2026-12-21T07:49:15.738Z",
+      "skills": {
+        "karpathy-guidelines": {
+          "integrity": "sha256-5e8a1677df986d47abaf3d42f1ce0c7427ea030f50370c52baf9ba1e2c7c3db9"
+        }
+      },
+      "skillSelection": [
+        "karpathy-guidelines"
+      ],
+      "skillsPath": "skills"
     }
   }
 }

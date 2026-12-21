@@ -25,7 +25,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
-import { resolveTrustedExecutables, runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import { resolveTrustedExecutables, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 
@@ -135,7 +135,7 @@ test(
         }
         // The workspace pins a package manager version that is not the one
         // installed. The install must not download that version and run it: the
-        // operator approved an executable, not whatever it fetches at install
+        // catalogue names an executable, not whatever it fetches at install
         // time.
         writeFileSync(
             path.join(workspace, "package.json"),
@@ -147,7 +147,7 @@ test(
             }) + "\n"
         );
 
-        const result = await runApprovedCommand(
+        const result = await runConfinedCommand(
             "install_dependencies",
             install,
             install.args,

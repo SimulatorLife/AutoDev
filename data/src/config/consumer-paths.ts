@@ -28,19 +28,47 @@ export function resolveAutodevConfigDirectory(
     return path.join(autodevHome(environment, home), "config");
 }
 
+type ConsumerConfigOverrideVariable =
+    "AUTODEV_CONSUMER_CONFIG_FILE" | "AUTODEV_WORKSPACES_FILE" | "AUTODEV_WEIGHTS_FILE" | "AUTODEV_VALIDATION_PROFILES_FILE";
+
+interface ConsumerConfigFallback {
+    repositoryRoot: string;
+    repositoryFallback: readonly string[];
+    checkTarget: "directory" | "file";
+}
+
+function resolveConsumerConfigFile(
+    environment: NodeJS.ProcessEnv,
+    home: string,
+    overrideVariable: ConsumerConfigOverrideVariable,
+    consumerFileName: string,
+    fallback?: ConsumerConfigFallback
+): string {
+    const explicit = environment[overrideVariable]?.trim();
+    if (explicit) {
+        return path.resolve(explicit);
+    }
+    const consumerDirectory = resolveAutodevConfigDirectory(environment, home);
+    const consumerPath = path.join(consumerDirectory, consumerFileName);
+    if (!fallback) {
+        return consumerPath;
+    }
+    const targetToCheck = fallback.checkTarget === "directory" ? consumerDirectory : consumerPath;
+    if (existsSync(targetToCheck)) {
+        return consumerPath;
+    }
+    return path.join(fallback.repositoryRoot, ...fallback.repositoryFallback);
+}
+
 export function consumerConfigFilePath(environment: NodeJS.ProcessEnv = process.env, home: string = environment.HOME?.trim() || homedir()): string {
-    const explicit = environment.AUTODEV_CONSUMER_CONFIG_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
-    return path.join(resolveAutodevConfigDirectory(environment, home), "consumer.json");
+    return resolveConsumerConfigFile(environment, home, "AUTODEV_CONSUMER_CONFIG_FILE", "consumer.json");
 }
 
 export function writableWorkspaceCatalogFilePath(
     environment: NodeJS.ProcessEnv = process.env,
     home: string = environment.HOME?.trim() || homedir()
 ): string {
-    const explicit = environment.AUTODEV_WORKSPACES_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
-    return path.join(resolveAutodevConfigDirectory(environment, home), "workspaces.json");
+    return resolveConsumerConfigFile(environment, home, "AUTODEV_WORKSPACES_FILE", "workspaces.json");
 }
 
 export function resolveWorkspaceCatalogFilePath(
@@ -48,24 +76,22 @@ export function resolveWorkspaceCatalogFilePath(
     environment: NodeJS.ProcessEnv = process.env,
     home: string = environment.HOME?.trim() || homedir()
 ): string {
-    const explicit = environment.AUTODEV_WORKSPACES_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
     // The consumer's config directory owns the catalogue when the consumer
     // has one, whether or not the catalogue file has been created yet. The
     // repository's own catalogue belongs to the checkout the CLI runs from, so
     // a consumer's read and write never fall back to it.
-    const consumerDirectory = resolveAutodevConfigDirectory(environment, home);
-    if (existsSync(consumerDirectory)) return path.join(consumerDirectory, "workspaces.json");
-    return path.join(repositoryRoot, "config", "workspaces.json");
+    return resolveConsumerConfigFile(environment, home, "AUTODEV_WORKSPACES_FILE", "workspaces.json", {
+        repositoryRoot,
+        repositoryFallback: ["config", "workspaces.json"],
+        checkTarget: "directory"
+    });
 }
 
 export function writableSchedulerPolicyFilePath(
     environment: NodeJS.ProcessEnv = process.env,
     home: string = environment.HOME?.trim() || homedir()
 ): string {
-    const explicit = environment.AUTODEV_WEIGHTS_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
-    return path.join(resolveAutodevConfigDirectory(environment, home), "weights.json");
+    return resolveConsumerConfigFile(environment, home, "AUTODEV_WEIGHTS_FILE", "weights.json");
 }
 
 /**
@@ -84,11 +110,11 @@ Resolve a configuration file the consumer owns: an explicit environment override
 wins, then the consumer's own file when it exists, then the repository's copy.
 */
 function resolveConsumerOwnedConfigFile(repositoryRoot: string, environment: NodeJS.ProcessEnv, home: string, file: ConsumerOwnedConfigFile): string {
-    const explicit = environment[file.overrideVariable]?.trim();
-    if (explicit) return path.resolve(explicit);
-    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), file.consumerFileName);
-    if (existsSync(consumerPath)) return consumerPath;
-    return path.join(repositoryRoot, ...file.repositoryFallback);
+    return resolveConsumerConfigFile(environment, home, file.overrideVariable, file.consumerFileName, {
+        repositoryRoot,
+        repositoryFallback: file.repositoryFallback,
+        checkTarget: "file"
+    });
 }
 
 export function resolveSchedulerPolicyFilePath(
@@ -107,9 +133,7 @@ export function writableValidationProfilesFilePath(
     environment: NodeJS.ProcessEnv = process.env,
     home: string = environment.HOME?.trim() || homedir()
 ): string {
-    const explicit = environment.AUTODEV_VALIDATION_PROFILES_FILE?.trim();
-    if (explicit) return path.resolve(explicit);
-    return path.join(resolveAutodevConfigDirectory(environment, home), "validation-profiles.json");
+    return resolveConsumerConfigFile(environment, home, "AUTODEV_VALIDATION_PROFILES_FILE", "validation-profiles.json");
 }
 
 export function resolveValidationProfilesFilePath(

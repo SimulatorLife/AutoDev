@@ -12,7 +12,7 @@ import { connect } from "node:net";
 import path from "node:path";
 
 import type { CommandDefinition } from "../../src/mcp/commands-catalogue.ts";
-import { type ApprovedCommandScope, runApprovedCommand } from "../../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, runConfinedCommand } from "../../src/mcp/commands-execution.ts";
 
 const SHELL = realpathSync("/bin/sh");
 const NODE = realpathSync(process.execPath);
@@ -38,7 +38,7 @@ A private workspace, scratch and cache, with the system binaries and the
 running Node binary trusted -- the same toolchain roots the Runtime admits
 for a real command.
 */
-export function scopeFixture(root: string): ApprovedCommandScope {
+export function scopeFixture(root: string): CommandExecutionScope {
     const base = mkdtempSync(path.join(root, "scope-"));
     const workspace = path.join(base, "workspace");
     const scratch = path.join(base, "scratch");
@@ -99,7 +99,7 @@ Open a connection to a loopback port from inside the sandbox, and report what
 the operating system answered.
 */
 export async function connectThroughSandbox(
-    scope: ApprovedCommandScope,
+    scope: CommandExecutionScope,
     port: number,
     executionClass: CommandDefinition["executionClass"]
 ): Promise<string> {
@@ -110,6 +110,6 @@ export async function connectThroughSandbox(
         timeoutMs: 30_000,
         executionClass
     } satisfies CommandDefinition;
-    const result = await runApprovedCommand("connect", definition, definition.args, scope, AbortSignal.timeout(60_000));
+    const result = await runConfinedCommand("connect", definition, definition.args, scope, AbortSignal.timeout(60_000));
     return result.stdout.trim();
 }

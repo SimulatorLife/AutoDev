@@ -520,7 +520,7 @@ Playwright is reserved for explicitly granted UI/browser testing roles; document
 
 CocoIndex Code is a Runtime-owned, hash-locked Python project:
 `runtime/src/shared/cocoindex-code/pyproject.toml` pins
-`cocoindex-code[full]==0.2.41` and its `uv.lock` records the SHA-256 of every
+`cocoindex-code[full]==0.2.44` and its `uv.lock` records the SHA-256 of every
 package in the closure. On Linux, `torch` comes from PyTorch's CPU index, since
 the index embeds with small local models and the PyPI Linux wheels pull several
 GB of CUDA libraries. Every install runs the pinned uv's `uv sync --frozen
@@ -1307,7 +1307,7 @@ installer may configure the shell PATH; AutoDev itself resolves the absolute pat
 The `github` MCP server is GitHub's official `github-mcp-server`, a native Go
 binary rather than a Runtime package. AutoDev pins one release and the SHA-256
 digest GitHub publishes for each platform archive (`GITHUB_MCP_RELEASE` in
-`runtime/src/shared/executables.ts`: 2.3.0 for darwin arm64/x64, linux
+`runtime/src/shared/executables.ts`: 2.4.1 for darwin arm64/x64, linux
 arm64/ia32/x64 and win32 arm64/ia32/x64). The installer downloads the archive
 from the `github/github-mcp-server` release with Node's built-in `fetch`
 (every redirect hop must stay HTTPS; no `curl` is needed, so minimal hosts such

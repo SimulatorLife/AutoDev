@@ -31,7 +31,7 @@ import {
     parseCommandCatalogueText,
     resolveProfileCommands
 } from "../src/mcp/commands-catalogue.ts";
-import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, commandSandboxProfile, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 
 function defaultArguments(definition: CommandDefinition): string[] {
     const argv = defaultCommandArguments(definition);
@@ -395,7 +395,7 @@ test(
         const executable = realpathSync("/usr/bin/printf");
         const shell = realpathSync("/bin/sh");
         const node = realpathSync(process.execPath);
-        const scope: ApprovedCommandScope = {
+        const scope: CommandExecutionScope = {
             workspace,
             scratch,
             cache,
@@ -428,7 +428,7 @@ test(
             const before = await observation.revision(AbortSignal.timeout(10_000));
             assert.ok(before, JSON.stringify({ failure: observation.failure?.(), diagnostics: observation.diagnostics?.() }));
 
-            const result = await runApprovedCommand("typecheck", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
+            const result = await runConfinedCommand("typecheck", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
             assert.equal(result.status, "succeeded", result.stderr);
             const after = await observation.revision(AbortSignal.timeout(10_000));
             assert.equal(after, before);
@@ -450,7 +450,7 @@ test(
         mkdirSync(cache, { mode: 0o700 });
         const cachedFile = path.join(cache, "oversized");
         const node = realpathSync(process.execPath);
-        const scope: ApprovedCommandScope = {
+        const scope: CommandExecutionScope = {
             workspace,
             scratch,
             cache,
@@ -500,7 +500,7 @@ test(
             const before = await privateCache.revision(AbortSignal.timeout(10_000));
             assert.ok(before, JSON.stringify(privateCache.diagnostics?.()));
             assert.equal(privateCache.diagnostics?.()?.entriesInspected, 2);
-            const result = await runApprovedCommand("validate", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
+            const result = await runConfinedCommand("validate", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
             assert.equal(result.status, "succeeded", result.stderr);
             assert.equal(readFileSync(source, "utf8"), "export const value = 1;");
             truncateSync(cachedFile, 1024 ** 3 + 2);
@@ -1310,7 +1310,7 @@ test(
         mkdirSync(scratch, { mode: 0o700 });
         mkdirSync(cache, { mode: 0o700 });
         const shell = realpathSync("/bin/sh");
-        const scope: ApprovedCommandScope = {
+        const scope: CommandExecutionScope = {
             workspace,
             scratch,
             cache,
@@ -1331,7 +1331,7 @@ test(
                 concurrency: "exclusive",
                 coalescing: "verified_inputs"
             };
-            return runApprovedCommand("isolation", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
+            return runConfinedCommand("isolation", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
         };
         try {
             mkdirSync(path.join(workspace, "tmp"));
@@ -1369,7 +1369,7 @@ test(
         mkdirSync(cache, { mode: 0o700 });
         mkdirSync(path.join(toolchain, "bin"), { recursive: true });
         const node = realpathSync(process.execPath);
-        const scope: ApprovedCommandScope = {
+        const scope: CommandExecutionScope = {
             workspace,
             scratch,
             cache,
@@ -1606,7 +1606,7 @@ test(
         const executable = path.join(toolchain, "bin", "tool");
         writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
         const node = realpathSync(process.execPath);
-        const scope: ApprovedCommandScope = {
+        const scope: CommandExecutionScope = {
             workspace,
             scratch,
             cache,
@@ -1707,7 +1707,7 @@ test(
         const executable = path.join(toolchain, "tool");
         writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
         const node = realpathSync(process.execPath);
-        const scope: ApprovedCommandScope = {
+        const scope: CommandExecutionScope = {
             workspace,
             scratch,
             cache,

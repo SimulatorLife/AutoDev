@@ -15,7 +15,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
-import { type ApprovedCommandScope, resolveTrustedExecutables, runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, resolveTrustedExecutables, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 import { createWorkspaceLease, inspectCommandLeases } from "../src/mcp/commands-main.ts";
 
 const SHELL = realpathSync("/bin/sh");
@@ -37,7 +37,7 @@ A private workspace, scratch and cache, with the system binaries and the
 running Node binary trusted -- the same toolchain roots the Runtime admits
 for a real command.
 */
-function scopeFixture(root: string): ApprovedCommandScope {
+function scopeFixture(root: string): CommandExecutionScope {
     const base = mkdtempSync(path.join(root, "scope-"));
     const workspace = path.join(base, "workspace");
     const scratch = path.join(base, "scratch");
@@ -188,7 +188,7 @@ test("an already cancelled command never launches or records a process", async (
     const scope = scopeFixture(root);
     const controller = new AbortController();
     controller.abort();
-    const result = await runApprovedCommand("cancelled", fixture, fixture.args, scope, controller.signal, () =>
+    const result = await runConfinedCommand("cancelled", fixture, fixture.args, scope, controller.signal, () =>
         assert.fail("a cancelled command started")
     );
     assert.equal(result.status, "cancelled");
@@ -210,7 +210,7 @@ test(
             timeoutMs: 30_000
         } satisfies CommandDefinition;
         let startedPid: number | undefined;
-        const result = await runApprovedCommand("registration_failure", definition, definition.args, scope, AbortSignal.timeout(35_000), (pid) => {
+        const result = await runConfinedCommand("registration_failure", definition, definition.args, scope, AbortSignal.timeout(35_000), (pid) => {
             startedPid = pid;
             t.after(() => killIfAlive(pid));
             throw new Error("fixture lease recording failure");
@@ -240,7 +240,7 @@ test(
             timeoutMs: 60_000
         } satisfies CommandDefinition;
         const controller = new AbortController();
-        const pending = runApprovedCommand("cancelled", definition, definition.args, scope, controller.signal);
+        const pending = runConfinedCommand("cancelled", definition, definition.args, scope, controller.signal);
         const pids = await waitForPids(pidFile);
         t.after(() => {
             killIfAlive(pids.group);
@@ -273,7 +273,7 @@ test(
             args: ["-c", `${JSON.stringify(NODE)} -e ${JSON.stringify(spawnScript(pidFile))}`],
             timeoutMs: 2000
         } satisfies CommandDefinition;
-        const pending = runApprovedCommand("expired", definition, definition.args, scope, AbortSignal.timeout(30_000));
+        const pending = runConfinedCommand("expired", definition, definition.args, scope, AbortSignal.timeout(30_000));
         const pids = await waitForPids(pidFile);
         t.after(() => {
             killIfAlive(pids.group);
@@ -303,7 +303,7 @@ test(
             timeoutMs: 60_000
         } satisfies CommandDefinition;
         const controller = new AbortController();
-        const pending = runApprovedCommand("stray", definition, definition.args, scope, controller.signal);
+        const pending = runConfinedCommand("stray", definition, definition.args, scope, controller.signal);
         const pids = await waitForPids(pidFile);
         t.after(() => {
             killIfAlive(pids.group);
@@ -349,7 +349,7 @@ test(
             args: ["-e", script],
             timeoutMs: 15_000
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("completed", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        const result = await runConfinedCommand("completed", definition, definition.args, scope, AbortSignal.timeout(20_000));
         const leftover = Number(readFileSync(pidFile, "utf8"));
         t.after(() => killIfAlive(leftover));
         assert.equal(result.status, "succeeded", result.stderr);
@@ -388,7 +388,7 @@ test(
             args: ["run", "typecheck"],
             timeoutMs: 30_000
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("typecheck", definition, definition.args, scope, AbortSignal.timeout(35_000));
+        const result = await runConfinedCommand("typecheck", definition, definition.args, scope, AbortSignal.timeout(35_000));
         assert.equal(result.status, "succeeded", result.stdout + result.stderr);
         assert.equal(result.exitCode, 0);
         assert.match(result.stdout, /\b42\b/u);
@@ -415,7 +415,7 @@ test(
         // Record from before the command starts to capture the group transition.
         const recorder = startProcessGroupRecorder();
         t.after(() => recorder.stop());
-        const pending = runApprovedCommand("tree", definition, definition.args, scope, controller.signal);
+        const pending = runConfinedCommand("tree", definition, definition.args, scope, controller.signal);
         const pids = await waitForPids(pidFile);
         t.after(() => {
             killIfAlive(pids.group);
@@ -459,11 +459,11 @@ test(
         } satisfies CommandDefinition;
         const brokerScript = [
             `import { createWorkspaceLease } from ${JSON.stringify(new URL("../src/mcp/commands-main.ts", import.meta.url).href)};`,
-            `import { runApprovedCommand } from ${JSON.stringify(new URL("../src/mcp/commands-execution.ts", import.meta.url).href)};`,
+            `import { runConfinedCommand } from ${JSON.stringify(new URL("../src/mcp/commands-execution.ts", import.meta.url).href)};`,
             `const lease = createWorkspaceLease(${JSON.stringify(run)}, ${JSON.stringify(workspaceKey)}).tryAcquire();`,
             "if (!lease) throw new Error('fixture admission failed');",
             `const definition = ${JSON.stringify(definition)};`,
-            `await runApprovedCommand("crash_fixture", definition, definition.args, ${JSON.stringify(scope)}, new AbortController().signal, (pid) => lease.noteCommand(pid), undefined, lease.supervisorDescriptor);`,
+            `await runConfinedCommand("crash_fixture", definition, definition.args, ${JSON.stringify(scope)}, new AbortController().signal, (pid) => lease.noteCommand(pid), undefined, lease.supervisorDescriptor);`,
             "lease.release();"
         ].join("\n");
         const broker = spawn(NODE, ["--input-type=module", "--eval", brokerScript], {
@@ -543,7 +543,7 @@ test(
         } satisfies CommandDefinition;
         let isVerified = true;
         try {
-            const result = await runApprovedCommand(
+            const result = await runConfinedCommand(
                 "descriptor_isolation",
                 definition,
                 definition.args,

@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
-import * as ts from "typescript";
+import * as ts from "typescript6";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -441,14 +441,14 @@ function workspaceCatalogs(): Map<string, Map<string, string>> {
 The catalogs a dependency may be read from when more than one workspace
 declares it.
 
-`typescript` names two roles. Every workspace type-checks with the compiler,
-and the root and the Runtime also install the API package, because the ESLint
-TypeScript stack and the Runtime's AST import resolve `typescript` by name
-and need its classic JavaScript API. The two catalogs say which is which. A
-dependency read from two catalogs and not listed here is drift.
+`typescript` has a current compiler catalog and a TypeScript 5 tooling catalog
+for upstream peer ranges that do not accept the current compiler. The Runtime's
+TypeScript 6 classic API is installed separately as the `typescript6` alias
+through `typescript-api`. A dependency read from two catalogs and not listed
+here is drift.
 */
 const DECLARED_CATALOG_SPLITS: Readonly<Record<string, readonly string[]>> = {
-    typescript: ["catalog:", "catalog:typescript-api"]
+    typescript: ["catalog:", "catalog:typescript-tooling"]
 };
 
 /**

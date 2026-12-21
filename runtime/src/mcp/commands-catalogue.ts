@@ -313,7 +313,7 @@ export const commandInputCoverageSchema = z.strictObject({
     */
     excluded: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS),
     /**
-    The toolchain the run used, outside the workspace: the approved
+    The toolchain the run used, outside the workspace: the trusted
     executables and the reviewed toolchain roots. Their identity is part of
     the revision, so a replaced toolchain cannot keep an earlier pass valid.
     */
@@ -390,7 +390,7 @@ const commandDefinitionSchema = z
     */
         cacheScope: z.literal("execution").optional(),
         /**
-    Approved generated files or directories that are not inputs to ordinary
+    Declared generated files or directories that are not inputs to ordinary
     validation. The observer checks each path and kind; explicit selections
     inside a generated output make that output an input for the call.
     */
@@ -403,7 +403,7 @@ const commandDefinitionSchema = z
     */
         isolatedPaths: z.array(generatedOutputPathSchema).max(16).optional(),
         /**
-    Whether the command needs the approved package-registry boundary.
+    Whether the command needs the configured package-registry boundary.
 
     A command that installs or resolves packages cannot finish without it: the
     sandbox denies the network outright, and the only reachable peer is the
@@ -436,7 +436,7 @@ const commandDefinitionSchema = z
         /**
     The home-relative directories a `host_install` command may read and
     write, besides its workspace. Every other host path stays denied, and
-    the Workspaces approval stores are denied even inside these roots.
+    the Workspaces records are denied even inside these roots.
     */
         hostWriteRoots: z.array(homeRelativeRootSchema).min(1).max(16).optional(),
         /**
@@ -504,7 +504,7 @@ const commandDefinitionSchema = z
             context.addIssue({
                 code: "custom",
                 path: ["allowsLocalListening"],
-                message: "Only non-Git validation and workspace mutation commands may serve explicitly approved local IPC"
+                message: "Only non-Git validation and workspace mutation commands may serve explicitly declared local IPC"
             });
         }
     })
@@ -788,7 +788,7 @@ export function resolveProfileCommands(catalogue: CommandCatalogue, profile?: st
         if (normalized === "none") {
             return catalogue.commands;
         }
-        throw new CommandCatalogueError(`Command profile "${normalized}" is not approved in the catalogue.`, "UNKNOWN_PROFILE");
+        throw new CommandCatalogueError(`Command profile "${normalized}" is not in the catalogue.`, "UNKNOWN_PROFILE");
     }
     return {
         ...catalogue.commands,
@@ -797,7 +797,7 @@ export function resolveProfileCommands(catalogue: CommandCatalogue, profile?: st
 }
 
 /**
-Whether a command needs the approved package-registry boundary.
+Whether a command needs the configured package-registry boundary.
 
 Installing dependencies always does. A command that only resolves packages --
 a regression suite that builds a dependency closure, for instance -- declares
@@ -807,7 +807,7 @@ command that never finishes is a command whose result the caller never sees.
 /**
 Whether a command's runs are goal evidence. Git operations (`git_*`, the
 only commands that run `git`) are version-control inspection and
-bookkeeping; every other approved command is a project check or tool whose
+bookkeeping; every other catalogued command is a project check or tool whose
 outcome a goal records as an independent observation.
 */
 export function isGoalEvidenceCommand(commandId: string): boolean {
@@ -830,8 +830,8 @@ export function isPackageRegistryRequired(definition: CommandDefinition): boolea
 }
 
 /**
-Validate one command definition the Runtime assembles from approved parts
-(a profile's script runner and an operator-approved workspace script).
+Validate one command definition the Runtime assembles from catalogued parts
+(a profile's script runner and a declared workspace script).
 */
 export function parseCommandDefinition(input: unknown): CommandDefinition {
     return commandDefinitionSchema.parse(input);
@@ -1075,7 +1075,7 @@ export function commandInputSchema(definition: CommandDefinition) {
         if (parameter.pattern !== undefined) {
             const regex = new RegExp(parameter.pattern, "u");
             field = field.refine((value) => regex.test(value), {
-                message: "A parameter must match its approved pattern"
+                message: "A parameter must match its declared pattern"
             });
         }
         if (name === "branch" && definition.requiresGitHubPushTransport) {
@@ -1086,7 +1086,7 @@ export function commandInputSchema(definition: CommandDefinition) {
         if (parameter.enum !== undefined) {
             const allowed = new Set(parameter.enum);
             field = field.refine((value) => allowed.has(value), {
-                message: "A parameter must be one of the approved values"
+                message: "A parameter must be one of the declared values"
             });
         }
         shape[name] = (parameter.optional ? field.optional() : field).describe(parameter.description);
@@ -1235,7 +1235,7 @@ export const commandResultSchema = z.strictObject({
         "cancelled",
         "timed_out",
         "output_limit",
-        // The approved executable could not be started: no process ran, so
+        // The trusted executable could not be started: no process ran, so
         // there is no exit status to report.
         "startup_failure",
         "infrastructure_error"
@@ -1284,7 +1284,7 @@ export const commandResultSchema = z.strictObject({
   */
     progress: z.string().max(1500).optional(),
     /**
-  Approved execution deadline in milliseconds when reported on a `running`
+  Catalogued execution deadline in milliseconds when reported on a `running`
   hosted receipt.
   */
     deadlineMs: z.number().int().positive().optional(),
@@ -1303,7 +1303,7 @@ export const commandResultSchema = z.strictObject({
 export type CommandResult = z.infer<typeof commandResultSchema>;
 
 /**
-Canonical order for independently approved coverage sets. Order in a
+Canonical order for independently declared coverage sets. Order in a
 catalogue or persisted check is not part of its filesystem coverage.
 */
 function canonicalExcludedInputs(inputs: readonly ExcludedInput[]): ExcludedInput[] {

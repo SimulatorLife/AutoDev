@@ -30,11 +30,11 @@ import {
     OBSERVATION_MAX_REPORTED_BYTES
 } from "./commands-catalogue.ts";
 import {
-    type ApprovedCommandScope,
+    type CommandExecutionScope,
     commandSandboxProfile,
     commandSandboxReadRoots,
     prepareCommand,
-    runApprovedCommand
+    runConfinedCommand
 } from "./commands-execution.ts";
 import { acquireHostObservationSlot, type HostObservationAdmissionOptions, type HostObservationRefusal } from "./observation-admission.ts";
 
@@ -222,7 +222,7 @@ export async function observeWithRaceRecovery(
 The identity of a toolchain root directory: which directory it is, not when
 something inside it last changed. Package managers create and remove
 temporary entries in their home directory on every run, which moves its
-modification time without changing a single approved executable; those
+modification time without changing a single trusted executable; those
 executables carry their own full file identity.
 */
 function executionRootIdentity(directory: string): readonly string[] {
@@ -1290,12 +1290,12 @@ function executionFileIdentity(file: string): readonly string[] {
 }
 
 /**
-The physical roots whose contents can be carried into an approved execution.
+The physical roots whose contents can be carried into an execution.
 Its private scratch is initially empty; a persistent cache is a real input
 unless the command uses an independently confined execution-private cache.
 */
 export function commandInputRoots(
-    scope: Pick<ApprovedCommandScope, "workspace" | "cache">,
+    scope: Pick<CommandExecutionScope, "workspace" | "cache">,
     definition: Pick<CommandDefinition, "cacheScope">
 ): string[] {
     return [scope.workspace, ...(definition.cacheScope === "execution" ? [] : [scope.cache])].map((root) => realpathSync(root));
@@ -1351,10 +1351,10 @@ export function commandInputCoverage(
 }
 
 /**
-The toolchain one run used: the approved executables and the reviewed
+The toolchain one run used: the trusted executables and the reviewed
 toolchain roots, outside the workspace.
 */
-function toolchainPaths(scope: ApprovedCommandScope): string[] {
+function toolchainPaths(scope: CommandExecutionScope): string[] {
     return [...Object.values(scope.executables), ...scope.toolchainRoots];
 }
 
@@ -1414,7 +1414,7 @@ export function commandInputObservation(
     commandId: string,
     definition: CommandDefinition,
     argv: readonly string[],
-    scope: ApprovedCommandScope,
+    scope: CommandExecutionScope,
     canUseGoalObservation = false,
     selectedPaths: readonly string[] = []
 ): CommandInputObservation | null {
@@ -1475,7 +1475,7 @@ export function commandInputObservation(
     }
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
-    const probeScope: ApprovedCommandScope = {
+    const probeScope: CommandExecutionScope = {
         ...scope,
         ...(cache && { inputRevisionCacheRoot: cache.directory }),
         executables: {
@@ -1529,7 +1529,7 @@ export function commandInputObservation(
             realpathSync(scope.workspace),
             ...scanRoots
         ];
-        const result = await runApprovedCommand("input_revision", { ...probeDefinition, args: probeArgv }, probeArgv, probeScope, signal);
+        const result = await runConfinedCommand("input_revision", { ...probeDefinition, args: probeArgv }, probeArgv, probeScope, signal);
         if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");
         if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "capacity_limit");
         const currentKey = effectiveKey();

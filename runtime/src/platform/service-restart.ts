@@ -20,7 +20,6 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
-import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompatibility } from "../shared/control-api-preflight.ts";
 import {
     isRuntimeSourceGenerationName,
     readVerifiedRuntimeRelease,
@@ -33,6 +32,7 @@ import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL, resolveConsolePort } from "./console-ensure.ts";
+import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
 import { ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";

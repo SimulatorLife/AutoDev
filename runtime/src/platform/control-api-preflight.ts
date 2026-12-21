@@ -1,4 +1,14 @@
+/**
+Control API readiness policy for Console startup and service reconciliation.
+It owns the Console-specific configuration and the API response probes required
+before a service serves its pages.
+*/
+
 import path from "node:path";
+
+import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { DelegateBackoff, handleWhen, retry } from "cockatiel";
 
 import {
     CONTROL_API_CONTRACT,
@@ -16,10 +26,7 @@ import {
     controlApiProvidersResponseSchema,
     isRecord,
     LOCAL_CONTROL_API_ACTOR
-} from "@simulatorlife/autodev-core";
-import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
-import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { DelegateBackoff, handleWhen, retry } from "cockatiel";
+} from "../shared/core-contract.ts";
 
 const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 const CONTROL_API_EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;

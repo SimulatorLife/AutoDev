@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
+import { WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
 
-import { readWorkspaceConfig, WorkspaceCommandScriptsApprovalRepository } from "../../src/workspaces/index.ts";
+import { readWorkspaceConfig } from "../../src/workspaces/index.ts";
 
 function temporary(t: test.TestContext, prefix: string): string {
     const created = mkdtempSync(path.join(tmpdir(), prefix));
@@ -14,25 +14,6 @@ function temporary(t: test.TestContext, prefix: string): string {
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     return directory;
 }
-
-test("a command scripts approval round-trips owner-only and can be revoked", (t) => {
-    const root = temporary(t, "autodev-script-approvals-");
-    const repository = new WorkspaceCommandScriptsApprovalRepository(path.join(root, "approvals"));
-    const scripts = parseWorkspaceConfig({
-        schema: WORKSPACE_CONFIG_SCHEMA,
-        commands: { scripts: { build: { description: "Build it", timeoutMs: 1000 } } }
-    }).commands!.scripts;
-    assert.equal(repository.read("owner/repo"), null);
-    const approved = repository.approve("owner/repo", scripts, "2026-12-11T00:00:00.000Z");
-    assert.deepEqual(repository.read("owner/repo"), approved);
-    assert.deepEqual(approved.scripts, scripts);
-    assert.equal(statSync(repository.rootDirectory()).mode & 0o777, 0o700);
-    assert.equal(repository.read("other/repo"), null);
-    assert.equal(repository.revoke("owner/repo"), true);
-    assert.equal(repository.read("owner/repo"), null);
-    assert.equal(repository.revoke("owner/repo"), false);
-    assert.throws(() => repository.read("not-a-workspace-id"), /canonical owner\/repository/u);
-});
 
 test("autodev.jsonc is read as JSONC from the workspace root, never through a link", (t) => {
     const workspace = temporary(t, "autodev-workspace-config-");

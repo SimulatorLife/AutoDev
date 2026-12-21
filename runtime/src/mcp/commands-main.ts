@@ -36,7 +36,6 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { hasModeBits } from "@simulatorlife/autodev-core";
 import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
-import { defaultWorkspaceCommandScriptsApprovalRoot, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -47,7 +46,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { defaultWorkspaceScriptSources, workspaceScopedCommands, workspaceScriptCommands } from "./command-scripts.ts";
+import { workspaceScopedCommands, workspaceScriptCommands } from "./command-scripts.ts";
 import type { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
     type CommandCatalogue,
@@ -56,7 +55,7 @@ import {
     parseCommandCatalogueText,
     type PostSettleStatus
 } from "./commands-catalogue.ts";
-import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
+import { type CommandExecutionScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
 import { parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
 import {
@@ -82,7 +81,7 @@ The environment variable that names the workspace root.
 */
 const COMMANDS_WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
 /**
-The approved command profile assigned to the workspace, if any.
+The command profile assigned to the workspace, if any.
 */
 const COMMANDS_PROFILE_ENV = "AUTODEV_MCP_COMMAND_PROFILE";
 /**
@@ -1304,7 +1303,7 @@ export interface ResolvedCommandsScope {
     readonly workspace: string;
     readonly workspaceId: string | null;
     readonly commandProfile: string | null;
-    readonly scope: ApprovedCommandScope;
+    readonly scope: CommandExecutionScope;
     readonly catalogue: CommandCatalogue;
     readonly digest: string;
     readonly isAuthorized: () => boolean;
@@ -1315,21 +1314,21 @@ export interface ResolvedCommandsScope {
   */
     readonly taskDirectory: string;
     /**
-  The workspace's declared and operator-approved scripts, as `run_script`
+  The workspace's declared scripts, as `run_script`
   definitions, resolved at admission.
   */
     readonly scripts: ReadonlyMap<string, CommandDefinition>;
     /**
-  Re-resolve the approved scripts from the workspace and the approval store.
+  Re-resolve the declared scripts from the workspace.
   */
     readonly currentScripts: () => ReadonlyMap<string, CommandDefinition>;
     /**
-  The canonical commands the workspace's approved scoped scripts widen,
+  The canonical commands the workspace's scoped scripts widen,
   resolved at admission.
   */
     readonly scopedCommands: ReadonlyMap<string, CommandDefinition>;
     /**
-  Re-resolve the scoped commands from the workspace and the approval store.
+  Re-resolve the scoped commands from the workspace.
   */
     readonly currentScopedCommands: () => ReadonlyMap<string, CommandDefinition>;
     /**
@@ -1415,14 +1414,10 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     );
     const profileCommands = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
     const scriptRunner = effectiveScriptRunner({ role, workspaceId, commandProfile, catalogue });
-    const scriptSources = defaultWorkspaceScriptSources(
-        new WorkspaceCommandScriptsApprovalRepository(defaultWorkspaceCommandScriptsApprovalRoot(environment, home))
-    );
-    const currentScripts = (): ReadonlyMap<string, CommandDefinition> => workspaceScriptCommands(scriptRunner, workspace, workspaceId, scriptSources);
+    const currentScripts = (): ReadonlyMap<string, CommandDefinition> => workspaceScriptCommands(scriptRunner, workspace);
     const scripts = currentScripts();
     const profileRunner = profileScriptRunner({ commandProfile, catalogue });
-    const currentScopedCommands = (): ReadonlyMap<string, CommandDefinition> =>
-        workspaceScopedCommands(profileCommands, profileRunner, workspace, workspaceId, scriptSources);
+    const currentScopedCommands = (): ReadonlyMap<string, CommandDefinition> => workspaceScopedCommands(profileCommands, profileRunner, workspace);
     const scopedCommands = currentScopedCommands();
     const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue, scopedCommands });
     const executables = resolveTrustedExecutables(
@@ -1432,7 +1427,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     );
     const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
     const dependencyStateRoot = privateCommandRoot(runDirectory, "command-dependency-state", workspaceKey);
-    const scope: ApprovedCommandScope = {
+    const scope: CommandExecutionScope = {
         workspace,
         scratch: commandScratchRoot(runDirectory),
         cache: commandCacheRoot(runDirectory, workspaceKey),
@@ -1446,8 +1441,8 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         commitIdentityEnv: gitCommitIdentityEnvironment({ role }),
         hostHome: home,
         ...(environment.PATH && { hostSearchPath: environment.PATH }),
-        // No Workspaces approval may be rewritten by a host install, inside
-        // its approved roots or not.
+        // A host install never writes the Workspaces records or the broker's
+        // dependency state, inside its declared roots or not.
         protectedHostPaths: [path.join(codexHome, "workspaces"), dependencyStateRoot]
     };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
@@ -1580,7 +1575,7 @@ export async function startCommandsServer(
               registry: environment[COMMANDS_REGISTRY_ENV]?.trim() || "https://registry.npmjs.org"
           })
         : null;
-    const scope: ApprovedCommandScope = registry ? { ...resolved.scope, registryEndpoint: registry.endpoint } : resolved.scope;
+    const scope: CommandExecutionScope = registry ? { ...resolved.scope, registryEndpoint: registry.endpoint } : resolved.scope;
     let created: ReturnType<typeof createCommandsMcpServer> | undefined;
     try {
         created = createCommandsMcpServer({

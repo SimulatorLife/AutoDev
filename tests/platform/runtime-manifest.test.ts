@@ -24,7 +24,7 @@ import {
     resolveRuntimeModuleClosure
 } from "@simulatorlife/autodev-runtime/platform/runtime-module-closure";
 import { materializeRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
-import * as ts from "typescript";
+import * as ts from "typescript6";
 
 import { removeDirectoryTree } from "../support/test-helpers.ts";
 
@@ -639,10 +639,10 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
         assert.equal(existsSync(join(repositoryRoot, "runtime/src/cli", filename)), true);
         assert.equal(existsSync(join(repositoryRoot, "src/cli", filename)), false);
     }
-    const sharedPreflightPath = "runtime/src/shared/control-api-preflight.ts";
-    assert.equal(existsSync(join(repositoryRoot, sharedPreflightPath)), true);
-    assert.ok((installedModules as readonly string[]).includes(sharedPreflightPath));
-    assert.equal(runtimePackage.exports["./shared/control-api-preflight"], "./src/shared/control-api-preflight.ts");
+    const platformPreflightPath = "runtime/src/platform/control-api-preflight.ts";
+    assert.equal(existsSync(join(repositoryRoot, platformPreflightPath)), true);
+    assert.ok((installedModules as readonly string[]).includes(platformPreflightPath));
+    assert.equal(runtimePackage.exports["./platform/control-api-preflight"], "./src/platform/control-api-preflight.ts");
     assert.equal(runtimePackage.exports["./cli"], "./src/cli/index.ts");
     assert.equal(runtimePackage.exports["./cli/provider-agent"], "./src/cli/provider-agent.ts");
     assert.equal(runtimePackage.exports["./cli/autodev"], "./src/cli/autodev.ts");

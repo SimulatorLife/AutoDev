@@ -53,12 +53,11 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "reconcile-chatgpt-goal"
     ],
     "workspace goals": WORKSPACE_GOAL_TOOL_NAMES,
-    "workspace approval and scripts": [
+    "workspace visual targets and code graph": [
         "get-workspace-code-graph-status",
         "list-workspace-playtesting-grant",
         "approve-workspace-playtesting-grant",
-        "revoke-workspace-playtesting-grant",
-        "manage-workspace-command-scripts"
+        "revoke-workspace-playtesting-grant"
     ],
     "playtesting lifecycle": [
         "playtest.run",

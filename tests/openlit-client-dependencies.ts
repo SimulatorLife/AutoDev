@@ -29,7 +29,7 @@ import { builtinModules } from "node:module";
 import { join } from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
-import ts from "typescript";
+import ts from "typescript6";
 
 /**
 The result of auditing one client tree against its own lockfile.

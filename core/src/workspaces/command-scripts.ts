@@ -1,23 +1,16 @@
 /**
 The `commands` section of a workspace's `autodev.jsonc`: the repository's own
-scripts it offers to AutoDev's `run_script` command, and the operator approval
-that activates them.
-
-The repository only *declares* scripts. A declaration grants nothing until the
-operator approves that exact entry, field for field; any later difference --
-a new script, other arguments, another execution class or a wider host root --
-is pending approval and is never exposed. Editing the workspace can therefore
-only withdraw a script, never add or widen one.
+scripts AutoDev's `run_script` command may run. Declaring a script is what
+makes it available; the entry's execution class and host roots bound what it
+may write.
 */
 import { isRecord } from "../shared/object-guards.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { hasControlCharacters } from "../shared/text-guards.ts";
 
-export const WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA = "autodev-workspace-command-scripts-approval-v1" as const;
-
 /**
 The execution classes a workspace script may declare. `host_install` is the
-only class that may write outside the workspace, and only to its approved
+only class that may write outside the workspace, and only to its declared
 home-relative roots.
 */
 export const WORKSPACE_SCRIPT_EXECUTION_CLASSES = ["validation", "workspace_mutation", "host_install"] as const;
@@ -68,8 +61,7 @@ const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/u;
 const HOST_ROOT_SEGMENT_PATTERN = /^[A-Za-z0-9._ -]{1,128}$/u;
 
 /**
-One script entry, normalized: every optional field has its effective value,
-so a declaration and an approval compare field for field.
+One script entry, normalized: every optional field has its effective value.
 */
 export interface WorkspaceScriptEntry {
     readonly description: string;
@@ -85,21 +77,12 @@ export interface WorkspaceCommandsSection {
     readonly scripts: Readonly<Record<string, WorkspaceScriptEntry>>;
 }
 
-export interface WorkspaceCommandScriptsApproval {
-    readonly schema: typeof WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA;
-    readonly workspaceId: string;
-    readonly scripts: Readonly<Record<string, WorkspaceScriptEntry>>;
-    readonly approvedAt: string;
-}
-
 function assertOnlyKeys(value: Readonly<Record<string, unknown>>, keys: readonly string[], name: string): void {
     const unknown = Object.keys(value).find((key) => !keys.includes(key));
     if (unknown !== undefined) throw new TypeError(`${name} contains an unknown field: ${unknown}.`);
 }
 
-const CANONICAL_WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-
-export function isWorkspaceScriptName(value: unknown): value is string {
+function isWorkspaceScriptName(value: unknown): value is string {
     return typeof value === "string" && SCRIPT_NAME_PATTERN.test(value);
 }
 
@@ -146,9 +129,9 @@ function parseScriptScope(value: unknown, name: string): WorkspaceScriptScope {
 }
 
 /**
-Validate and normalize one declared or approved script entry.
+Validate and normalize one declared script entry.
 */
-export function parseWorkspaceScriptEntry(value: unknown, name: string): WorkspaceScriptEntry {
+function parseWorkspaceScriptEntry(value: unknown, name: string): WorkspaceScriptEntry {
     if (!isRecord(value)) throw new TypeError(`${name} must be an object.`);
     assertOnlyKeys(value, ["description", "args", "executionClass", "hostWriteRoots", "postSettle", "timeoutMs", "scope"], name);
     const description = value.description;
@@ -211,36 +194,6 @@ export function parseWorkspaceScriptEntry(value: unknown, name: string): Workspa
     };
 }
 
-/**
-The declaration form of a normalized entry (defaults omitted): what
-`parseWorkspaceScriptEntry` reads back to the same entry.
-*/
-export function serializeWorkspaceScriptEntry(entry: WorkspaceScriptEntry): Record<string, unknown> {
-    return {
-        description: entry.description,
-        args: entry.args,
-        executionClass: entry.executionClass,
-        ...(entry.hostWriteRoots.length > 0 && { hostWriteRoots: entry.hostWriteRoots }),
-        ...(entry.postSettle !== null && { postSettle: entry.postSettle }),
-        ...(entry.timeoutMs !== null && { timeoutMs: entry.timeoutMs }),
-        ...(entry.scope !== null && {
-            scope: {
-                command: entry.scope.command,
-                ...(entry.scope.testNamePatternOption !== null && { testNamePatternOption: entry.scope.testNamePatternOption })
-            }
-        })
-    };
-}
-
-export function serializeWorkspaceCommandScriptsApproval(approval: WorkspaceCommandScriptsApproval): Record<string, unknown> {
-    return {
-        schema: approval.schema,
-        workspaceId: approval.workspaceId,
-        scripts: Object.fromEntries(Object.entries(approval.scripts).map(([name, entry]) => [name, serializeWorkspaceScriptEntry(entry)])),
-        approvedAt: approval.approvedAt
-    };
-}
-
 function parseScripts(value: unknown, name: string): Readonly<Record<string, WorkspaceScriptEntry>> {
     if (!isRecord(value)) throw new TypeError(`${name} must be an object keyed by script name.`);
     const names = Object.keys(value);
@@ -263,80 +216,4 @@ export function parseWorkspaceCommandsSection(value: unknown): WorkspaceCommands
     if (!isRecord(value)) throw new TypeError("commands must be an object.");
     assertOnlyKeys(value, ["scripts"], "commands");
     return { scripts: value.scripts === undefined ? {} : parseScripts(value.scripts, "commands.scripts") };
-}
-
-export function parseWorkspaceCommandScriptsApproval(value: unknown): WorkspaceCommandScriptsApproval {
-    if (!isRecord(value)) throw new TypeError("Command scripts approval must be an object.");
-    assertOnlyKeys(value, ["schema", "workspaceId", "scripts", "approvedAt"], "Command scripts approval");
-    if (value.schema !== WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA) throw new TypeError("Command scripts approval has an unsupported schema.");
-    if (typeof value.workspaceId !== "string" || !CANONICAL_WORKSPACE_ID_PATTERN.test(value.workspaceId)) {
-        throw new TypeError("Command scripts approval must name a canonical owner/repository workspace.");
-    }
-    if (typeof value.approvedAt !== "string" || Number.isNaN(Date.parse(value.approvedAt))) {
-        throw new TypeError("Command scripts approval must record when it was approved.");
-    }
-    return {
-        schema: WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA,
-        workspaceId: value.workspaceId,
-        scripts: parseScripts(value.scripts, "Command scripts approval scripts"),
-        approvedAt: value.approvedAt
-    };
-}
-
-export function areWorkspaceScriptEntriesEqual(left: WorkspaceScriptEntry, right: WorkspaceScriptEntry): boolean {
-    return (
-        left.description === right.description &&
-        left.executionClass === right.executionClass &&
-        left.postSettle === right.postSettle &&
-        left.timeoutMs === right.timeoutMs &&
-        left.scope?.command === right.scope?.command &&
-        left.scope?.testNamePatternOption === right.scope?.testNamePatternOption &&
-        left.args.length === right.args.length &&
-        left.args.every((argument, index) => argument === right.args[index]) &&
-        left.hostWriteRoots.length === right.hostWriteRoots.length &&
-        left.hostWriteRoots.every((root, index) => root === right.hostWriteRoots[index])
-    );
-}
-
-export type WorkspaceScriptState = "approved" | "pending_approval";
-
-export interface WorkspaceScriptStatus {
-    readonly name: string;
-    readonly state: WorkspaceScriptState;
-    readonly declared: WorkspaceScriptEntry;
-    readonly approved: WorkspaceScriptEntry | null;
-}
-
-/**
-Each declared script with whether its exact entry is approved. Approved
-entries the workspace no longer declares are not listed: they are inert.
-*/
-export function workspaceScriptStatuses(
-    declared: WorkspaceCommandsSection | null,
-    approval: WorkspaceCommandScriptsApproval | null
-): readonly WorkspaceScriptStatus[] {
-    if (!declared) return [];
-    return Object.entries(declared.scripts).map(([name, entry]) => {
-        const approved = approval?.scripts[name] ?? null;
-        return {
-            name,
-            state: approved !== null && areWorkspaceScriptEntriesEqual(entry, approved) ? "approved" : "pending_approval",
-            declared: entry,
-            approved
-        };
-    });
-}
-
-/**
-The scripts `run_script` may expose: declared and approved exactly.
-*/
-export function approvedWorkspaceScripts(
-    declared: WorkspaceCommandsSection | null,
-    approval: WorkspaceCommandScriptsApproval | null
-): Readonly<Record<string, WorkspaceScriptEntry>> {
-    return Object.fromEntries(
-        workspaceScriptStatuses(declared, approval)
-            .filter((status) => status.state === "approved")
-            .map((status) => [status.name, status.declared])
-    );
 }

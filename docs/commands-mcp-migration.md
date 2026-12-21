@@ -85,7 +85,7 @@ The same role and workspace receive the same semantic command capabilities acros
 | Installation, health, reconciliation | Runtime installer and existing MCP management surface |
 | Agent delegation | XACPX, unchanged |
 
-Retain `@modelcontextprotocol/server-filesystem` as the file-interaction surface for reads and edits. The Commands MCP also exposes `delete_file` and `delete_directory` as operator-approved, single-path workspace mutations; it is not a substitute for ordinary file access. This migration does not by itself require removing provider-native shell tools; they remain subject to the existing execution contract.
+Retain `@modelcontextprotocol/server-filesystem` as the file-interaction surface for reads and edits. The Commands MCP also exposes `delete_file` and `delete_directory` as catalogued, single-path workspace mutations; it is not a substitute for ordinary file access. This migration does not by itself require removing provider-native shell tools; they remain subject to the existing execution contract.
 
 ## Implementation status (2026-11-25)
 
@@ -210,8 +210,8 @@ launchd services and the live provider surfaces still carry the previous state.
   only by port and `localhost:*` is the narrowest rule that parses, so
   services reachable on host loopback must authenticate callers. Git,
   dependency installs and host installs cannot declare this capability.
-  The new approved catalogue revision requires operator approval and
-  installed production-build qualification.
+  The new catalogue revision requires installed production-build
+  qualification.
 - **The suite splits into a confined lane and a host lane.** `pnpm test`
   (what `commands__test` runs) skips every test whose name starts with
   `[host] `, and `pnpm run test:host` runs exactly those. A host test needs
@@ -241,7 +241,7 @@ launchd services and the live provider surfaces still carry the previous state.
   reconciled as failed rather than lost.
 - `runtime/src/mcp/commands-main.ts` is the stdio entry point. It resolves the
   role and workspace from the trusted launcher's arguments or environment,
-  refuses to start when the approved catalogue resolves **inside** the
+  refuses to start when the installed catalogue resolves **inside** the
   authorized workspace (an agent that can edit its own authority is not a
   trusted authority), provisions private scratch, cache and task-record roots
   outside the workspace, and takes a
@@ -346,8 +346,7 @@ and remove time-only lease takeover. The registry proxy accepts scoped npm
 package paths, rejects query strings, request bodies and redirects, bounds
 active requests and response sizes, and streams tarballs instead of buffering
 them. New regression fixtures cover these boundaries; these changes have not
-been run through the local test suite or installed gateway. The independent
-operator approval boundary, production nested sandbox/registry egress,
+been run through the local test suite or installed gateway. Production nested sandbox/registry egress,
 cross-conversation task ownership, durable recovery, and detached descendant
 cleanup remain open.
 
@@ -532,8 +531,8 @@ the evidence.
 
 | Criterion | Reason |
 | --- | --- |
-| Gateway and provider acceptance (ChatGPT ingress, Codex, Claude, Antigravity, MiniMax Code, Copilot, OpenCLI ChatGPT/Gemini); concrete ChatGPT development scenario | Needs an installed deployment: the installer restarts launchd services and needs the operator's authorization, and the ChatGPT gateway serves no Commands backend until the operator approves a catalogue digest. Not done here by constraint |
-| Live GitHub push and approved-catalogue rollout | The implementation is exercised against a local Git HTTP backend only. No live GitHub credentials or remote effects were used; the exact catalogue revision still needs the normal explicit operator approval and installation before live acceptance. |
+| Gateway and provider acceptance (ChatGPT ingress, Codex, Claude, Antigravity, MiniMax Code, Copilot, OpenCLI ChatGPT/Gemini); concrete ChatGPT development scenario | Needs an installed deployment: the installer restarts launchd services and reconnects live sessions. Not done here by constraint |
+| Live GitHub push and catalogue rollout | The implementation is exercised against a local Git HTTP backend only. No live GitHub credentials or remote effects were used; the catalogue revision still needs installation before live acceptance. |
 | Native task negotiation through Supergateway, tunnel and real clients; client disconnect/reconnect over the live gateway | Same: requires the installed gateway. The pool and backend behaviour is proven in source tests only |
 | Metrics (counts, latency, active work, denials, cleanup) | Implemented in `runtime/src/mcp/mcp-telemetry.ts` (`autodev.command.executions`, `autodev.command.duration`, `autodev.command.active`, `autodev.command.denials`, `autodev.command.cleanups` plus `autodev.mcp.tool_calls` and `autodev.mcp.tool_call.duration`) with bounded dimensions and in-memory metric reader regression coverage; live collector reachability from the confined backend remains an installed-acceptance check |
 | Installer reconciliation, rollback, health and Console MCP management live | Installed-state evidence; the source surfaces are tested (approval suite, `get-mcp-catalog` publication) |
@@ -544,7 +543,7 @@ the evidence.
 
 ### What is still open
 
-- **GitHub push deployment and live acceptance.** The transport, role grant and catalogue proposal are covered by the local bare-repository fixture. No live push was attempted. The approved catalogue lives outside the workspace, so the changed exact revision must go through its normal operator approval and installation before testing a real GitHub target and its runtime secret.
+- **GitHub push deployment and live acceptance.** The transport, role grant and catalogue proposal are covered by the local bare-repository fixture. No live push was attempted. The live catalogue is the installed copy, so the changed revision must be installed before testing a real GitHub target and its runtime secret.
 - **Deployment (live, 2026-11-26).** Installed with the approved catalogue
   (`sha256:c347aad9…`, the checkout's revision) and exercised through the
   installed gateway from an unregistered temporary repository, by a client
@@ -1133,8 +1132,8 @@ For the distinct production build failure, the approved AutoDev catalogue
 now declares local IPC for build using the same narrow entitlement as
 test, preserving exclusive mutation ownership. Catalogue, approval and
 command-rules tests passed 48/48 with unchanged inputs. The actual
-installed production build remains to be qualified after operator approval
-of the changed catalogue. Full repository typecheck and scoped ESLint
+installed production build remains to be qualified after the changed
+catalogue is installed. Full repository typecheck and scoped ESLint
 and Prettier checks subsequently passed with unchanged inputs. The full
 regression submission `c088febaa2c94ece83f5e793efc1f780` (key
 `freshness-full-regression-20261215-07`) returned running receipts with
@@ -1210,8 +1209,8 @@ The dangling links themselves are an operational hazard (a pnpm install run in a
 
 Enforce all of these boundaries:
 
-- Discovery and invocation: grant only the intersection of operator approval, canonical role, workspace, command definition and supported runtime capability. Reauthorize before execution and on task operations. Deny unknown or revoked grants.
-- Catalogue integrity: agents cannot widen their own grants by editing source configuration or invoking reload/reconciliation. If declarations live in an editable checkout, distinguish proposed declarations from operator-approved, protected effective policy. Bind authorization to the approved revision and protect the materialized policy, executable resolution, launcher and privileged Runtime code against replacement or TOCTOU by the same principal. A writable AutoDev source checkout is not a trustworthy live security boundary.
+- Discovery and invocation: grant only the intersection of the installed catalogue, canonical role, workspace, command definition and supported runtime capability. Reauthorize before execution and on task operations. Deny unknown or revoked grants.
+- Catalogue integrity: the live catalogue is the installed copy, never the checkout's: editing `config/commands.json` changes nothing until an install, which any orchestrator may run without an approval step. Bind authorization to the installed revision and protect the materialized policy, executable resolution, launcher and privileged Runtime code against replacement or TOCTOU by the same principal. A writable AutoDev source checkout is not a trustworthy live security boundary.
 - Workspace: bind cwd to trusted structured context; canonicalize paths and account for symlinks, mounts and overlapping workspaces. No caller-controlled cwd or environment.
 - Trust boundary: confine once, at the boundary to untrusted execution. The Commands server is a trusted broker (installed Runtime code, the approved catalogue, task lifecycle and registry proxy) and runs without an outer Seatbelt profile, because macOS refuses `sandbox_apply` inside any restrictive profile; every command and its descendants run under their own mandatory profile, and a profile that cannot be applied refuses the command. Workspace-controlled code never runs outside that boundary. The other MCP servers keep their outer profiles.
 - OS confinement: generalize existing Seatbelt/host confinement where proven. Deny writes outside authorized workspace and explicitly scoped scratch/cache areas, and deny reads of protected secrets, unrelated repositories and host credentials. Control subprocess and IPC access, signaling and escape paths. If confinement cannot be established, fail closed.
@@ -1255,12 +1254,12 @@ Profiles name meaning-based operations. A repository's own installer, deploy or 
 }
 ```
 
-- **Declaration and approval.** Core validates the section: at most 16 scripts and fixed arguments only. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. Operators approve or revoke through the canonical Incur operation: `autodev operations manage-workspace-command-scripts --action approve --workspace-id <owner/repo> [--checkout-path <checkout>]` or `autodev operations manage-workspace-command-scripts --action revoke --workspace-id <owner/repo>`. Approval replaces the exact declared set after checking package.json defines each script. Approvals live owner-only under `$CODEX_HOME/workspaces/command-script-approvals`, one per workspace.
-- **Exposure.** Each profile with a script runner (`autodev`/`pnpm-node`: `pnpm run <script> <args>`; `npm-node`: `npm run <script> -- <args>`; `python-uv`: `uv run <script> <args>`) declares it as `run_script`. The runner is never a tool of its own. The broker synthesizes one definition per approved script: the runner's argv, then the script's fixed arguments, with its class and timeout, run exclusively. It registers `run_script` only when the role holds it (the orchestrator, by default) and at least one declared script equals its approval. Before launch, every call checks the current declaration and approval again. A script whose definition changed since admission is refused as pending approval.
+- **Declaration.** Core validates the section: at most 16 scripts and fixed arguments only. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. Declaring a script makes it available; there is no approval step.
+- **Exposure.** Each profile with a script runner (`autodev`/`pnpm-node`: `pnpm run <script> <args>`; `npm-node`: `npm run <script> -- <args>`; `python-uv`: `uv run <script> <args>`) declares it as `run_script`. The runner is never a tool of its own. The broker synthesizes one definition per declared script: the runner's argv, then the script's fixed arguments, with its class and timeout, run exclusively. It registers `run_script` only when the role holds it (the orchestrator, by default) and the workspace declares at least one script. Each call runs the script's current declaration; a script the workspace no longer declares is refused. A script added mid-session is listed from the next session.
 - **`host_install` confinement.** The command runs with the operator's `HOME`, the operator's global Git configuration and the broker's search path appended to its own. Its Seatbelt profile allows writes only to the resolved roots (plus the usual workspace, scratch and cache), host-wide reads and process execution (installs build from Xcode, the system Python and native addons), and network only to the registry proxy. It still denies the `.ssh`, `.aws`, `.gnupg` and `.config/gh` secrets and writes to `$CODEX_HOME/workspaces`. The `.env`/`.codex`/`.autodev` denies are lifted only inside the roots and the workspace, which an installer projects from.
 - **Deferred activation.** The installer's restart would end the broker that supervises it, so an agent-run AutoDev install passes `--materialize-only`. After a `host_install` with `postSettle: "service_restart"` settles successfully with verified cleanup, the broker spawns `runtime/src/platform/install-activation.ts` detached. That waits 5 s so the result is recorded first, then runs the same activation as a full install: gateway reconcile, service restart, gateway/XACPX readiness and the ChatGPT browser-bridge report. Activation logs to `install-activation.log` in the Commands run directory. A failed or cancelled install activates nothing. Activation installs the checkout's command catalogue into both Runtime homes before the gateway reconcile, so a changed catalogue goes live with the restart, after the install command has settled, and never revokes the session that ran it.
-- **Scoped canonical commands.** A generic profile cannot scope a repository's own checks: it does not know the tool behind `pnpm test`, arguments forwarded through a script that chains several tools reach only the last one, and behind a literal `--` (which `pnpm run` forwards verbatim) Vitest ignores the file filter and runs the whole suite (observed 2026-12-19: a one-file run through `pnpm run test:unit -- <file>` ran the full suite for over three minutes; `vitest run <file>` took 0.4 s). A workspace therefore declares the script that scopes a canonical command in the same `commands.scripts` entry: `"scope": { "command": "test", "testNamePatternOption": "--test-name-pattern=" }`. `command` is one of `test`, `lint`, `lint_fix`, `format_check` and `format_fix`, at most one script per command; `testNamePatternOption` is the tool's `--name=` option and only `test` takes it. Once the operator approves that exact entry, and where the profile's command declares no selectors of its own (AutoDev's own profile scopes through `check:scoped`), the command gains the shared `paths` selector and, with a pattern option, `testNamePattern`. A scoped call runs the runner, the script and its fixed arguments, then each selected path as `./<path>` and the pattern as `<option><value>`; an unscoped call runs the profile's command unchanged. The scoped form keeps the command's execution class (the script must declare that class) and timeout, and runs through the profile's runner for every role that holds the command, whether or not it holds `run_script`. Each scoped call re-checks the declaration and approval; if the script changed, scoped calls are refused as pending approval while unscoped calls still run.
-- **Qualified:** the real `pnpm run install:autodev --materialize-only` completes under this confinement against an isolated home, producing the same home layout as an unconfined run. Host-lane tests prove writes stay inside the roots and away from protected paths and `.ssh`, and that the dispatch, change refusal and post-settle record work.
+- **Scoped canonical commands.** A generic profile cannot scope a repository's own checks: it does not know the tool behind `pnpm test`, arguments forwarded through a script that chains several tools reach only the last one, and behind a literal `--` (which `pnpm run` forwards verbatim) Vitest ignores the file filter and runs the whole suite (observed 2026-12-19: a one-file run through `pnpm run test:unit -- <file>` ran the full suite for over three minutes; `vitest run <file>` took 0.4 s). A workspace therefore declares the script that scopes a canonical command in the same `commands.scripts` entry: `"scope": { "command": "test", "testNamePatternOption": "--test-name-pattern=" }`. `command` is one of `test`, `lint`, `lint_fix`, `format_check` and `format_fix`, at most one script per command; `testNamePatternOption` is the tool's `--name=` option and only `test` takes it. Where the profile's command declares no selectors of its own (AutoDev's own profile scopes through `check:scoped`), the command gains the shared `paths` selector and, with a pattern option, `testNamePattern`. A scoped call runs the runner, the script and its fixed arguments, then each selected path as `./<path>` and the pattern as `<option><value>`; an unscoped call runs the profile's command unchanged. The scoped form keeps the command's execution class (the script must declare that class) and timeout, and runs through the profile's runner for every role that holds the command, whether or not it holds `run_script`. Each scoped call uses the current declaration; if the script is no longer declared, scoped calls are refused while unscoped calls still run.
+- **Qualified:** the real `pnpm run install:autodev --materialize-only` completes under this confinement against an isolated home, producing the same home layout as an unconfined run. Host-lane tests prove writes stay inside the roots and away from protected paths and `.ssh`, and that the dispatch, current-declaration lookup and post-settle record work.
 
 ## 7. Long-running execution and native MCP Tasks
 
@@ -1473,7 +1472,7 @@ Do not declare provider parity based on a generated configuration, mocked client
 
 An authorized ChatGPT session should execute the named tools for dependency install, typecheck, test and lint fix in a controlled AutoDev checkout. Observe actual exit codes and bounded diagnostics; demonstrate a failing test result, cancellation of a long-running operation, and rejection of an arbitrary alternative. A read-only explorer must not execute these operations. Do not use XACPX, a manual terminal or a separate ChatGPT-specific execution backend to complete this acceptance.
 
-Run the repository's prescribed typecheck, lint, test and relevant integration/security suites. Include whole-repository and root-scoped Knip (normal and production modes) through the live approved catalogue. Qualify the [workspace-owned validation tools](autodev-console-target-state.md#workspace-owned-validation-tools) through the approved `run_script` entries after operator approval; demonstrate actual offline execution and nonzero exit on invalid input without host-installed linters. Record commands, outcomes, scope, observed provider identities and outstanding failures. Do not claim tests passed without execution.
+Run the repository's prescribed typecheck, lint, test and relevant integration/security suites. Include whole-repository and root-scoped Knip (normal and production modes) through the live installed catalogue. Qualify the [workspace-owned validation tools](autodev-console-target-state.md#workspace-owned-validation-tools) through the `run_script` entries; demonstrate actual offline execution and nonzero exit on invalid input without host-installed linters. Record commands, outcomes, scope, observed provider identities and outstanding failures. Do not claim tests passed without execution.
 
 ## 12. Definition of done
 
@@ -1869,7 +1868,7 @@ because that is the convention the other Node package managers follow.
 
 **The package manager that runs is the approved one.** A workspace that pins
 a different `packageManager` version made the install download that version
-and run it instead. The operator approved an executable, not whatever it
+and run it instead. The catalogue names an executable, not whatever it
 fetches at install time. pnpm's own `manage_package_manager_versions`
 setting is now written in the executable's namespace alone.
 
@@ -1910,7 +1909,7 @@ still needs the deployed services.
   execution recovery guards. Read-only Git inspections have separately
   confined no-write profiles. The proposed catalogue opts tests,
   typechecking, lint and static analysis into verified-input sharing; it does
-  not change the operator-approved installed catalogue automatically.
+  not change the installed catalogue until the next install.
   Builds remain exclusive workspace mutations. When a build runs for an
   active ChatGPT goal, Commands measures inputs before and after execution
   so a stable build can supply verification evidence. It runs a separate

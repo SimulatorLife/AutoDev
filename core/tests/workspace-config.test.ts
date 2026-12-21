@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-    approvedWorkspaceScripts,
-    parseWorkspaceCommandScriptsApproval,
-    parseWorkspaceConfig,
-    serializeWorkspaceCommandScriptsApproval,
-    WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA,
-    WORKSPACE_CONFIG_SCHEMA,
-    workspaceScriptStatuses
-} from "../src/index.ts";
+import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA } from "../src/index.ts";
 
 const install = {
     description: "Install onto this machine",
@@ -58,46 +50,13 @@ test("script names cannot be options, and entries carry no unknown fields", () =
     assert.throws(() => config({ build: { description: "x", shell: true } }), /unknown field: shell/u);
 });
 
-test("only exactly approved entries are exposed; any difference is pending approval", () => {
-    const declared = config({ "install:autodev": install, build: { description: "Build it" } }).commands;
-    const approval = parseWorkspaceCommandScriptsApproval(
-        serializeWorkspaceCommandScriptsApproval({
-            schema: WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA,
-            workspaceId: "owner/repo",
-            scripts: { "install:autodev": declared!.scripts["install:autodev"]! },
-            approvedAt: "2026-12-11T00:00:00.000Z"
-        })
-    );
-    assert.deepEqual(Object.keys(approvedWorkspaceScripts(declared, approval)), ["install:autodev"]);
-    assert.deepEqual(
-        workspaceScriptStatuses(declared, approval).map(({ name, state }) => [name, state]),
-        [
-            ["install:autodev", "approved"],
-            ["build", "pending_approval"]
-        ]
-    );
-    const widened = config({ "install:autodev": { ...install, hostWriteRoots: [".autodev", ".codex", ".ssh"] } }).commands;
-    assert.deepEqual(approvedWorkspaceScripts(widened, approval), {});
-    assert.deepEqual(approvedWorkspaceScripts(declared, null), {});
-});
-
-test("a script's scope survives approval round-trip, and a changed scope is pending approval", () => {
-    const scoped = {
-        description: "Unit tests",
-        executionClass: "validation",
-        scope: { command: "test", testNamePatternOption: "--test-name-pattern=" }
-    };
-    const declared = config({ "test:unit": scoped }).commands;
+test("a script's scope is read from its declaration", () => {
+    const declared = config({
+        "test:unit": {
+            description: "Unit tests",
+            executionClass: "validation",
+            scope: { command: "test", testNamePatternOption: "--test-name-pattern=" }
+        }
+    }).commands;
     assert.deepEqual(declared?.scripts["test:unit"]?.scope, { command: "test", testNamePatternOption: "--test-name-pattern=" });
-    const approval = parseWorkspaceCommandScriptsApproval(
-        serializeWorkspaceCommandScriptsApproval({
-            schema: WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA,
-            workspaceId: "owner/repo",
-            scripts: { "test:unit": declared!.scripts["test:unit"]! },
-            approvedAt: "2026-12-19T00:00:00.000Z"
-        })
-    );
-    assert.deepEqual(Object.keys(approvedWorkspaceScripts(declared, approval)), ["test:unit"]);
-    const unfiltered = config({ "test:unit": { ...scoped, scope: { command: "test" } } }).commands;
-    assert.deepEqual(approvedWorkspaceScripts(unfiltered, approval), {});
 });

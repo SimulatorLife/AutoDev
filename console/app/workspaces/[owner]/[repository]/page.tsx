@@ -6,7 +6,7 @@ import { runtimeLiveProjectionFromRead } from "../../../../src/components/runtim
 import { RuntimeLiveProjectionProvider } from "../../../../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/config.ts";
-import { WorkspaceCodeGraphLoading } from "../../../../src/features/workspaces/WorkspaceCodeGraphSection.ts";
+import { WorkspaceCodeGraphSection } from "../../../../src/features/workspaces/WorkspaceCodeGraphSection.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
 import { isControlFailure, readControlRefusal } from "../../../../src/lib/control-failure.ts";
 import { isWorkspaceId } from "../../../../src/lib/routes.ts";
@@ -19,7 +19,6 @@ import {
 } from "../../../../src/lib/server/control-api.ts";
 import { readRuntimeLiveProjection } from "../../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
-import { WorkspaceCodeGraphStatusRead } from "./WorkspaceCodeGraphStatusRead.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -54,15 +53,15 @@ export default async function WorkspaceDetailPage({
     if (!isWorkspaceId(id)) notFound();
 
     const query = (await searchParams) ?? {};
-    const codeGraphStatusPromise = fetchWorkspaceCodeGraphStatus(id, config);
     // The Usage read is not among these. It is a twenty-four hour telemetry
     // aggregation that answers a question about one cell rather than about the
     // page, and it is the most expensive read the Console makes; the browser
     // reads it and the cell fills in when it answers.
-    const [workspacesResult, grantResult, liveProjectionResult] = await Promise.all([
+    const [workspacesResult, grantResult, liveProjectionResult, codeGraphResult] = await Promise.all([
         fetchWorkspaces(config),
         fetchWorkspacePlaytestingGrant(id, config),
-        readRuntimeLiveProjection(config)
+        readRuntimeLiveProjection(config),
+        fetchWorkspaceCodeGraphStatus(id, config)
     ]);
 
     if (workspacesResult.kind !== "ok") {
@@ -95,11 +94,15 @@ export default async function WorkspaceDetailPage({
     // operator's edit is not silently paired with a catalog it never saw.
     const basedOn = editorBaseRevisionFromQuery(query.based);
     const saveOutcome = workspaceSaveOutcomeFromQuery(query.save);
-    const codeGraphSection = React.createElement(
-        React.Suspense,
-        { fallback: React.createElement(WorkspaceCodeGraphLoading) },
-        React.createElement(WorkspaceCodeGraphStatusRead, { statusPromise: codeGraphStatusPromise })
-    );
+    const codeGraphSection = React.createElement(WorkspaceCodeGraphSection, {
+        status: codeGraphResult.kind === "ok" ? codeGraphResult.data : null,
+        ...(codeGraphResult.kind !== "ok" && {
+            unavailable: {
+                code: controlApiFailureCode(codeGraphResult),
+                message: codeGraphResult.message
+            }
+        })
+    });
     const detailView = React.createElement(WorkspaceDetailView, {
         workspace,
         codeGraphSection,

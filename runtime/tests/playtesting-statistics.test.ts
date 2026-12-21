@@ -106,7 +106,7 @@ function discardableProjectRoot(): {
 }
 
 test("EXPECTED_LOCK_TAG carries the §4 pin order", () => {
-    assert.equal(EXPECTED_LOCK_TAG, "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6");
+    assert.equal(EXPECTED_LOCK_TAG, "scipy-1.18.1/numpy-2.5.5/statsmodels-0.15.0");
 });
 
 test("[host] RuntimePlaytestStatAnalysis returns the locked SciPy exact preference interval", async () => {

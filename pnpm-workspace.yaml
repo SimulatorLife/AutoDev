@@ -15,30 +15,33 @@ verifyDepsBeforeRun: error
 # here with `catalog:`, so the two can never disagree.
 catalog:
     "@opentelemetry/api": ^1.10.0
-    "@opentelemetry/sdk-metrics": ^3.1.2
-    "@opentelemetry/sdk-trace": ^3.1.2
+    "@opentelemetry/sdk-metrics": ^3.2.0
+    "@opentelemetry/sdk-trace": ^3.2.0
     # Same release as playwright-core: the two launch one Chromium revision, the
     # one the AutoDev installer provisions.
-    "@playwright/test": 1.66.0
+    "@playwright/test": 1.66.1
     "@types/node": ^26.6.12
     cockatiel: 4.0.0
     incur: 0.12.1
-    playwright-core: 1.66.0
+    playwright-core: 1.66.1
     # React DOM peers on React; keep both packages on the same release.
     react: 19.3.1
     react-dom: 19.3.1
     smol-toml: ^1.9.1
-    typescript: 7.0.2
-    typescript7: npm:typescript@7.0.2
+    typescript: 7.1.2
+    typescript7: npm:typescript@7.1.2
     yaml: ^2.9.1
+    # Shared by the Runtime and root MCP SDK peers; v4.6.6+ contains the collection-size validation fix.
     zod: ^4.6.7
 
-# TypeScript 6.0.3 stays only where a tool resolves `typescript` by name and
-# needs its classic JavaScript API. The `typescript7` alias above carries the
-# compiler's version, so the two entries must name the same release.
+# Tools that require the TypeScript 5 peer range use its latest release. The
+# Runtime's AST scanner uses the classic TypeScript 6 API through an explicit
+# alias; the shared `typescript` catalog carries the current native compiler.
 catalogs:
     typescript-api:
-        typescript: 6.0.3
+        typescript6: npm:typescript@6.0.3
+    typescript-tooling:
+        typescript: 5.9.3
 
 allowBuilds:
     "@anthropic-ai/claude-code": true
@@ -53,16 +56,18 @@ allowBuilds:
 patchedDependencies:
     "@agentclientprotocol/codex-acp@2.16.1": patches/@agentclientprotocol__codex-acp@2.16.1.patch
     incur@0.12.1: patches/incur@0.12.1.patch
+    # XACPX bundles Zod 3; guard oversized arrays in the bundle and drop its unused dependency.
     "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
+    # The built LSP server does not import Zod, so its direct v3 dependency is unnecessary.
+    "lsp-mcp-server@1.1.28": patches/lsp-mcp-server@1.1.28.patch
     quota-axi@0.1.74: patches/quota-axi@0.1.74.patch
     supergateway@4.5.0: patches/supergateway@4.5.0.patch
-    zod@3.25.76: patches/zod@3.25.76.patch
     "@jackwener/opencli@2.1.0": patches/@jackwener__opencli@2.1.0.patch
-# Transitive versions that carry advisories no direct dependency can raise.
-# Each override stays inside the vulnerable package's own major line, so the
-# API the depending package was written against does not change, and each one
-# names its parent so a sibling consumer keeps the version it already pins.
+# Transitive dependency ranges that cannot yet be raised upstream.
+# The MCP SDK accepts Zod 4, LSP's shipped bundle has no Zod import, and the
+# XACPX package patch guards oversized arrays in its embedded Zod 3 parser.
 overrides:
+    "zod@<4.6.6": "catalog:"
     # cross-spawn < 7.1.0 spawns batch files through cmd.exe on Windows
     # (GHSA-1250823, critical). ESLint and the MCP SDK both call its stable
     # `spawn(command, arguments, options)` signature.
@@ -86,10 +91,22 @@ skills:
 # package's own release line declares; report it upstream and drop the entry
 # once a release declares it.
 packageExtensions:
-    # 3.7.0's dist/util/resolution/cargo-targets.js imports smol-toml, which
+    # 3.9.0's dist/util/resolution/cargo-targets.js imports smol-toml, which
     # only the full @lzehrung/codegraph package declares.
-    "@lzehrung/codegraph-core@3.7.0":
+    "@lzehrung/codegraph-core@3.9.0":
         dependencies:
             smol-toml: ^1.9.1
 minimumReleaseAgeExclude:
     - "@types/node@26.6.12"
+    - "@lzehrung/codegraph-core@3.9.0"
+    - "@lzehrung/codegraph-native-darwin-arm64@2.9.0"
+    - "@lzehrung/codegraph-native-darwin-x64@2.9.0"
+    - "@lzehrung/codegraph-native-linux-arm64-gnu@2.9.0"
+    - "@lzehrung/codegraph-native-linux-arm64-musl@2.9.0"
+    - "@lzehrung/codegraph-native-linux-x64-gnu@2.9.0"
+    - "@lzehrung/codegraph-native-linux-x64-musl@2.9.0"
+    - "@lzehrung/codegraph-native-win32-arm64-msvc@2.9.0"
+    - "@lzehrung/codegraph-native-win32-x64-msvc@2.9.0"
+    - "@lzehrung/codegraph-native@2.9.0"
+    - "@tanstack/react-table@9.3.3"
+    - "@tanstack/table-core@9.3.3"

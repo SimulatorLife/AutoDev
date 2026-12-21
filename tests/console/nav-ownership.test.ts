@@ -91,12 +91,11 @@ test("canonicalNavPath stays owned by lib/routes.ts and AppNav imports it", () =
 });
 
 test("the public barrel no longer reaches canonicalNavPath through AppNav", () => {
-    // `src/index.ts` still aggregates AppNav for its component exports -- that is
-    // the aggregator doing its job. What must not come back is the component
-    // exporting the route helper, which would put a second home for
-    // `canonicalNavPath` straight back on the public surface.
+    // The public barrel exposes components through their owning aggregator.
+    // What must not come back is AppNav exporting the route helper, which would
+    // put a second home for `canonicalNavPath` on the public surface.
     const barrel = source("console/src/index.ts");
-    assert.match(barrel, /export \* from "\.\/components\/navigation\/AppNav\.ts";/u);
+    assert.match(barrel, /export \* from "\.\/components\/index\.ts";/u);
 
     const appNav = source("console/src/components/navigation/AppNav.ts");
     // Both quote styles, and the multi-line `export {\n  x\n} from "..."` form:

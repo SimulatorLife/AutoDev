@@ -1,6 +1,5 @@
 // AutoDev's own workspace configuration: how AutoDev may interact with this
-// repository. Nothing declared here runs until the operator approves it:
-//   autodev operations manage-workspace-command-scripts --action approve --workspace-id SimulatorLife/AutoDev
+// repository.
 {
     "schema": "autodev-workspace-config-v1",
     "commands": {
@@ -22,7 +21,7 @@
             // agent rules and skills, launch agents, Claude/Gemini/Copilot
             // configuration and the global Git ignore), so it is granted the
             // whole home; ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh and the
-            // Workspaces approvals stay denied. After it succeeds, the broker
+            // Workspaces records stay denied. After it succeeds, the broker
             // installs the checkout's command catalogue, reconciles the gateway
             // and restarts the managed services.
             "install:autodev": {

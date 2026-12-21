@@ -16,9 +16,9 @@ without rewriting correlation/bootstrap math.
 | Library     | Version      |
 | ----------- | ------------ |
 | Python      | >=3.12,<3.14 |
-| NumPy       | 2.3.5        |
-| SciPy       | 1.17.0       |
-| statsmodels | 0.14.6       |
+| NumPy       | 2.5.5        |
+| SciPy       | 1.18.1       |
+| statsmodels | 0.15.0       |
 
 The exact resolved package set, including hashes, lives in `uv.lock`.
 Reproducing the install:

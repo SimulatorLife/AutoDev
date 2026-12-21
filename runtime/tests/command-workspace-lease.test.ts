@@ -28,7 +28,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
-import { commandWorkspaceKey, runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import { commandWorkspaceKey, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 import { createWorkspaceLease, inspectCommandLeases, inspectCommandWorkspaceActivity, releaseCommandLease } from "../src/mcp/commands-main.ts";
 
 const WORKSPACE_KEY = "workspace-key";
@@ -423,7 +423,7 @@ test("[host] the lease records the command that ran, and the operating system ag
         for (const directory of [workspace, scratch, cache]) {
             mkdirSync(directory, { mode: 0o700 });
         }
-        const result = await runApprovedCommand(
+        const result = await runConfinedCommand(
             "fixture",
             {
                 description: "Print a literal",

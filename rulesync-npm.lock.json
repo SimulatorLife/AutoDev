@@ -3,12 +3,12 @@
   "sources": {
     "acpx": {
       "requestedVersion": "latest",
-      "resolvedVersion": "0.25.0",
-      "integrity": "sha512-MyvAIPgs3N+ByPuFqjdi2BRFI1v3Wsfy2JeSxjwDizyTkn7Te640xhBRIHesSRjouIavYBgvF3ew1jz0I8PUfQ==",
-      "resolvedAt": "2026-12-14T17:40:47.567Z",
+      "resolvedVersion": "0.27.1",
+      "integrity": "sha512-QPXGiNrCkL2TAfHHHvUUxejYRUWS5/R0YGEsaLjOrvhrR+tdtoT55zKsWqHUaGczVrKdrQ8w7jbI5ky7wbIiyg==",
+      "resolvedAt": "2026-12-21T07:49:16.112Z",
       "skills": {
         "acpx": {
-          "integrity": "sha256-6ece84da23d331deda5d9b5f01da2ca69db68e188725093bb8436318fca300d1"
+          "integrity": "sha256-3bfae0a133b2181f340352cc31ec4ebd4f74b7ed65922f7eaeaae7eb3995110c"
         }
       },
       "skillSelection": [
@@ -20,7 +20,7 @@
       "requestedVersion": "latest",
       "resolvedVersion": "0.1.74",
       "integrity": "sha512-8LdgMhBuVZUKLd3Kr1Sm5b45Y2zp1N+gGGilfhls9kUzcKDqPmaGywGVYCPAE9GIyDq0BTQ+OpxgxBOlJ8YH/g==",
-      "resolvedAt": "2026-12-14T17:40:47.816Z",
+      "resolvedAt": "2026-12-21T07:49:16.331Z",
       "skills": {
         "quota-axi": {
           "integrity": "sha256-e5d4999e8b73bf64e518d96762fbc602ed99bd1c12f89466a9846a2c9e1baacf"
@@ -35,7 +35,7 @@
       "requestedVersion": "latest",
       "resolvedVersion": "2.1.0",
       "integrity": "sha512-MybimqwKooFqjp+LPqbeuHvDPDQ2miF3OTIxf4LUoyoMFT5rXHvQtzVVzY9KNKEJBgvw66+dSYskDpY3DRj6JQ==",
-      "resolvedAt": "2026-12-18T18:11:47.354Z",
+      "resolvedAt": "2026-12-21T07:49:16.864Z",
       "skills": {
         "opencli-autofix": {
           "integrity": "sha256-7b2c594f381894116d87bf3230e3725affd0fd851671ec957b30ce7547615434"
@@ -56,15 +56,15 @@
     },
     "@tanstack/react-table": {
       "requestedVersion": "latest",
-      "resolvedVersion": "9.3.1",
-      "integrity": "sha512-E6Ya5TnY6EaGyZYIUqig/29Lr/gJSAubQkLJFqiWkUl5nRCr0Xr9hvJot+NiRTtG+TzGxHTiqUW3bnLtQxlHug==",
-      "resolvedAt": "2026-12-14T17:40:48.727Z",
+      "resolvedVersion": "9.3.3",
+      "integrity": "sha512-eq9AUuDL2TdiMai3GoisZC/T/Vcr6AUNpI31AXeiF4nq2BfX47cFAXygsp3SB16//F1l1TcPYHLoBFqTC9zXqw==",
+      "resolvedAt": "2026-12-21T07:49:17.176Z",
       "skills": {
         "getting-started": {
-          "integrity": "sha256-90a178a7d65b58c7c427bd798390b7fe3ae425e6262865929741024777c55551"
+          "integrity": "sha256-ea8cd904f9b745e3f1026bb875fce786e093e6b4250c129d2f99a94f7671a6e9"
         },
         "table-state": {
-          "integrity": "sha256-250106b39cd0a39f747674722e1ff1aef553fa339360a9773efd272aeb760c12"
+          "integrity": "sha256-452c1b56707ce0dbb37bb60202cab8ebced36d2e91b9df1ce04d483a8e94f7d5"
         }
       },
       "skillSelection": [

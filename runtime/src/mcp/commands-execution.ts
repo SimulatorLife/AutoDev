@@ -1,5 +1,5 @@
 /**
-Execute an operator-approved command under a closed macOS Seatbelt profile.
+Execute a catalogued command under a closed macOS Seatbelt profile.
 
 This module owns two things and refuses to own a third: the confinement
 profile a command runs under, and the process that runs it. It never
@@ -54,7 +54,7 @@ export function commandWorkspaceKey(workspace: string, options: { readonly allow
     return createHash("sha256").update(physical).digest("hex").slice(0, 16);
 }
 
-export interface ApprovedCommandScope {
+export interface CommandExecutionScope {
     /**
   Canonical, independently authorized workspace.
   */
@@ -112,7 +112,7 @@ export interface ApprovedCommandScope {
     readonly commitIdentityEnv?: Readonly<Record<string, string>>;
     /**
   The operator's real home directory. Only a `host_install` command sees it:
-  its approved `hostWriteRoots` resolve against it, and it runs with it as
+  its declared `hostWriteRoots` resolve against it, and it runs with it as
   `HOME` so the install lands in the operator's installation rather than in
   the command's private scratch. Absent means no host install can run.
   */
@@ -125,8 +125,7 @@ export interface ApprovedCommandScope {
     readonly hostSearchPath?: string;
     /**
   Host files a `host_install` command may never write even inside its
-  approved roots: the Workspaces approval stores, so an install cannot
-  approve its own workspace scripts.
+  declared roots: the Workspaces records and the broker's dependency state.
   */
     readonly protectedHostPaths?: readonly string[];
 }
@@ -401,7 +400,7 @@ export function commandSandboxProfile(
     const hostRoots = options.hostRoots ?? [];
     // A host install reads its own checkout's agent configuration (`.codex/`)
     // and environment file to project them; for it, the workspace is exempt
-    // from those denies exactly like its approved roots.
+    // from those denies exactly like its declared roots.
     const hostExempt = hostRoots.length > 0 ? [...hostRoots, workspace] : [];
     const virtualStore = path.posix.join(workspace, "node_modules", ".pnpm");
     // Packages can ship literal .env and .npmrc files. Only the canonical
@@ -451,9 +450,9 @@ export function commandSandboxProfile(
         // The execution's own scratch is exempt: it starts empty and is private
         // to this execution, so a credential-named file there is one the
         // command made itself (a test's fixture home), never a host secret.
-        // An approved host root is exempt too: an installer manages the
+        // An declared host root is exempt too: an installer manages the
         // configuration files (its own `.env` included) in the roots the
-        // operator approved for it.
+        // install declares.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.env(\.[^/]*)?|\.npmrc)(/|$)") ` +
             "(require-not (require-any " +
             [scratch, ...hostExempt, ...packageArtifacts].map(subtree).join(" ") +
@@ -476,7 +475,7 @@ export function commandSandboxProfile(
         ...(options.excludedCacheRoot ? ["(deny file-read-data file-write* " + subtree(options.excludedCacheRoot) + ")"] : []),
         // Declared isolation: incidental activity there is provably not an
         // input, because the command cannot see it at all.
-        // Protected host files stay unwritable inside every approved root.
+        // Protected host files stay unwritable inside every declared root.
         ...(hostRoots.length > 0 && options.protectedHostPaths?.length
             ? ["(deny file-write* " + options.protectedHostPaths.map(subtree).join(" ") + ")"]
             : []),
@@ -515,7 +514,7 @@ export function commandSandboxProfile(
     return rules.join("\n");
 }
 
-function resolveHostHome(scope: ApprovedCommandScope): string {
+function resolveHostHome(scope: CommandExecutionScope): string {
     if (!scope.hostHome) throw new Error("Host installation requires the operator's home in the command scope.");
     const home = directory(scope.hostHome);
     if (home === path.parse(home).root) throw new Error("Host installation requires a real home directory.");
@@ -523,7 +522,7 @@ function resolveHostHome(scope: ApprovedCommandScope): string {
 }
 
 /**
-Resolve approved home-relative roots to absolute paths inside the home. A
+Resolve declared home-relative roots to absolute paths inside the home. A
 root that exists must resolve, through any link, to a directory still inside
 the home; one that does not exist yet is granted at its lexical path, where
 the install may create it. `.` is the home itself.
@@ -545,14 +544,14 @@ function resolveHostRoots(home: string, roots: readonly string[]): readonly stri
 }
 
 /**
-The approved executable is no longer present or runnable where it was
+The trusted executable is no longer present or runnable where it was
 resolved when the scope was admitted. Nothing was started, so the command has
 no exit status, and the caller reports a startup failure rather than an
 infrastructure fault or a command that ran and failed.
 */
 class CommandExecutableUnavailableError extends Error {
     constructor() {
-        super("The command's approved executable is unavailable.");
+        super("The command's trusted executable is unavailable.");
         this.name = "CommandExecutableUnavailableError";
     }
 }
@@ -583,9 +582,9 @@ the name of a per-execution directory is not part of what a command is.
 The loopback registry proxy's port for a command that installs packages;
 undefined for any other command.
 */
-function resolveRegistryPort(scope: ApprovedCommandScope, definition: CommandDefinition): number | null {
+function resolveRegistryPort(scope: CommandExecutionScope, definition: CommandDefinition): number | null {
     if (!isPackageRegistryRequired(definition)) return null;
-    if (!scope.registryEndpoint) throw new Error("Dependency installation requires an approved package-registry boundary.");
+    if (!scope.registryEndpoint) throw new Error("Dependency installation requires an configured package-registry boundary.");
     const endpoint = new URL(scope.registryEndpoint);
     if (
         endpoint.protocol !== "http:" ||
@@ -603,12 +602,12 @@ function resolveRegistryPort(scope: ApprovedCommandScope, definition: CommandDef
 }
 
 /**
-What a `host_install` command acts on: the operator's home, its approved
+What a `host_install` command acts on: the operator's home, its declared
 write roots there, and the broker's own search path for the host tools it
 configures. Every other command gets none of them.
 */
 function resolveHostInstall(
-    scope: ApprovedCommandScope,
+    scope: CommandExecutionScope,
     definition: CommandDefinition
 ): { readonly home: string; readonly roots: readonly string[]; readonly searchPath: readonly string[] } | null {
     if (definition.executionClass !== "host_install") return null;
@@ -742,7 +741,7 @@ function hasInvalidCommandScopeRoots(scope: {
 }
 
 export function prepareCommand(
-    scope: ApprovedCommandScope,
+    scope: CommandExecutionScope,
     definition: CommandDefinition,
     arguments_: readonly string[],
     executionScratch: string
@@ -765,7 +764,7 @@ export function prepareCommand(
     const { directory: cache, ...cacheBoundary } = commandCacheBoundary(definition, scratch, persistentCache);
     const configured = Object.hasOwn(scope.executables, definition.executable) ? scope.executables[definition.executable] : undefined;
     if (!configured || !path.isAbsolute(configured)) {
-        throw new Error("Command executable has not been approved.");
+        throw new Error("Command executable is not in the trusted toolchain.");
     }
     let executable: string;
     try {
@@ -776,16 +775,16 @@ export function prepareCommand(
         throw new CommandExecutableUnavailableError();
     }
     if (roots.every((root) => !isPathWithin(root, executable))) {
-        throw new Error("Command executable is outside the approved toolchain.");
+        throw new Error("Command executable is outside the trusted toolchain.");
     }
-    // PATH holds only approved executable directories, OS binaries and the
+    // PATH holds only trusted executable directories, OS binaries and the
     // workspace's own tool directory. Everything else a child resolves is
     // confined by the profile.
     const binDirectories = Object.values(scope.executables).map((entry) => {
-        if (!path.isAbsolute(entry)) throw new Error("Invalid approved executable path.");
+        if (!path.isAbsolute(entry)) throw new Error("Invalid trusted executable path.");
         const resolved = realpathSync(entry);
         if (roots.every((root) => !isPathWithin(root, resolved))) {
-            throw new Error("Approved executable lies outside its toolchain.");
+            throw new Error("Trusted executable lies outside its toolchain.");
         }
         return path.dirname(resolved);
     });
@@ -922,20 +921,20 @@ The environment a Node package manager reads its own settings from.
 A package manager reads its own settings from its own namespace: pnpm reads
 `pnpm_config_*` and ignores npm's `npm_config_*` entirely. Written only in
 npm's namespace, the registry stays the public one, so the confined install
-cannot reach the approved proxy. The approved executable names the namespace the
+cannot reach the broker proxy. The trusted executable names the namespace the
 program that runs certainly reads, and npm's is written alongside it because
 it is the convention the other Node package managers follow.
 
-The package manager never asks the approved proxy for more concurrent
+The package manager never asks the broker proxy for more concurrent
 requests than it relays.
 
 The package manager must also not phone home for anything but the packages.
 The private XDG data directory supplies a default store, while a workspace's
 native store configuration can select a store inside the admitted checkout.
 The package manager that runs is the
-approved one -- a workspace that pins a different version must not make the
+trusted one -- a workspace that pins a different version must not make the
 install download that version and run it instead, because the operator
-approved an executable, not whatever it fetches at install time. That is
+names an executable, not whatever it fetches at install time. That is
 pnpm's own setting, so it is written in the executable's namespace alone.
 */
 function packageManagerEnvironment(executable: string, proxy: string | undefined): Record<string, string> {
@@ -947,7 +946,7 @@ function packageManagerEnvironment(executable: string, proxy: string | undefined
     };
     if (proxy) {
         // A registry identity that never changes, reached through the
-        // approved loopback proxy: package managers key their metadata
+        // broker loopback proxy: package managers key their metadata
         // caches by registry URL, so the proxy's per-start port must not be
         // part of it.
         settings.registry = `${REGISTRY_IDENTITY_ORIGIN}/`;
@@ -971,7 +970,7 @@ function packageManagerEnvironment(executable: string, proxy: string | undefined
 }
 
 /**
-Run one approved command and report what actually happened.
+Run one command and report what actually happened.
 
 The exit status is the one the process reported. A failed test is a
 completed command with a nonzero status, not a transport failure, and the
@@ -987,11 +986,11 @@ The workspace lease records it for recovery. The optional inherited
 descriptor is the original protected recovery inode. `onCleanupUncertain`
 tells admission to retain the guard rather than claim the workspace is idle.
 */
-export async function runApprovedCommand(
+export async function runConfinedCommand(
     commandId: string,
     definition: CommandDefinition,
     arguments_: readonly string[],
-    scope: ApprovedCommandScope,
+    scope: CommandExecutionScope,
     signal: AbortSignal,
     onStarted?: (pid: number) => void,
     onCleanupUncertain?: () => void,

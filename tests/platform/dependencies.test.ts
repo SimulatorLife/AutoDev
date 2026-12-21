@@ -376,17 +376,26 @@ function releaseDependencies(settings: { archiveBody?: string; downloadFails?: b
     return { dependencies: dependencies_, runs, downloads };
 }
 
-test("the GitHub MCP release pins one version and a SHA-256 digest for every published platform archive", () => {
-    assert.match(GITHUB_MCP_RELEASE.version, /^\d+\.\d+\.\d+$/u);
+test("the GitHub MCP release pins version 2.4.1 and its published SHA-256 digest for every platform archive", () => {
+    assert.equal(GITHUB_MCP_RELEASE.version, "2.4.1");
     const assets = Object.entries(GITHUB_MCP_RELEASE.assets);
     assert.deepEqual(
         assets.map(([key]) => key),
         ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-ia32", "linux-x64", "win32-arm64", "win32-ia32", "win32-x64"]
     );
-    for (const [, asset] of assets) assert.match(asset.sha256, /^[0-9a-f]{64}$/u);
+    assert.deepEqual(Object.fromEntries(assets.map(([key, asset]) => [key, asset.sha256])), {
+        "darwin-arm64": "1828c3ceeca346ef8c27646b05266bb1a66748660b0c145203d38a7599812f70",
+        "darwin-x64": "228ddc256e4f5b7093e194a2926f1980801bc1dc1e87c2f6118b8eaed55335f8",
+        "linux-arm64": "dda9898e823dacf2da849406ca33387cf60636a2d93cff1dd85514620daa88dd",
+        "linux-ia32": "be9be700ba9cec4baa84e8074654fa066c2b82e34914072ad073197be79969f1",
+        "linux-x64": "0cfa5ad51b4351c33d4f8ffd81a7216a08dc30833af578d25d5df1bb8c662c17",
+        "win32-arm64": "9f6a832917c337c781418643ff53ff4782dd2bc99e319c4d32c24d80f2cd5020",
+        "win32-ia32": "82d78c248ad4480c833ee00309afc03e6e65414abc30bf3396eba457e4f50c6c",
+        "win32-x64": "afd67ae06e307298d63335ff9621d2294e50bcdd05acf96f2437686593c87c99"
+    });
     assert.equal(pinnedReleaseAsset(GITHUB_MCP_RELEASE, "darwin", "arm64").name, "github-mcp-server_Darwin_arm64.tar.gz");
     assert.equal(pinnedReleaseAsset(GITHUB_MCP_RELEASE, "win32", "x64").name, "github-mcp-server_Windows_x86_64.zip");
-    assert.throws(() => pinnedReleaseAsset(GITHUB_MCP_RELEASE, "freebsd", "x64"), /github-mcp-server 2\.3\.0 publishes no archive for freebsd-x64/u);
+    assert.throws(() => pinnedReleaseAsset(GITHUB_MCP_RELEASE, "freebsd", "x64"), /github-mcp-server 2\.4\.1 publishes no archive for freebsd-x64/u);
 });
 
 test("the uv release pins a digest for every platform, using the static musl builds on Linux", () => {

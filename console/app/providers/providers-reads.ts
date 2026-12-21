@@ -23,6 +23,8 @@ budgets for the same reason (`GITHUB_CONTROL_API_TIMEOUT_MS`,
 read set of that shape, and they had none.
 */
 
+import { createHash } from "node:crypto";
+
 import {
     type ControlApiModelsResponse,
     type ControlApiProviderModelsResponse,
@@ -106,38 +108,36 @@ export interface ProvidersSurfaceReadOptions extends FetchControlApiOptions {
     readonly includeProviderVersions?: boolean;
 }
 
-/**
-The Providers surfaces' Control API reads, as one fan-out.
+const inFlightSurfaceReads = new Map<string, Promise<ProvidersSurfaceReads>>();
 
-Every read carries the Providers budget, so a surface cannot be assembled
-from reads with the generic deadline by accident: the budget travels with
-the fan-out rather than with each call site. A caller that states its own
-deadline still wins -- the budget is this surface's default, not a rule it
-imposes on a caller that knows better.
-*/
-export async function readProvidersSurface(
-    config: ControlApiConfig,
-    options: ProvidersSurfaceReadOptions & {
-        readonly includeModels: true;
-        readonly includeProviderVersions: true;
+function singleFlightKey(config: ControlApiConfig, options: ProvidersSurfaceReadOptions, effectiveTimeoutMs: number): string | null {
+    if (options.signal !== undefined || options.fetchImpl !== undefined) {
+        return null;
     }
-): Promise<ProvidersSurfaceReadsWithModelsAndVersions>;
-export async function readProvidersSurface(
+    return createHash("sha256")
+        .update(
+            JSON.stringify([
+                config.baseUrl,
+                config.serviceToken,
+                options.includeModels === true,
+                options.includeProviderVersions === true,
+                effectiveTimeoutMs,
+                options.maxRetries ?? "default",
+                options.retryDelayMs ?? "default"
+            ])
+        )
+        .digest("hex");
+}
+
+async function executeProvidersSurfaceRead(
     config: ControlApiConfig,
-    options: ProvidersSurfaceReadOptions & { readonly includeModels: true }
-): Promise<ProvidersSurfaceReadsWithModels>;
-export async function readProvidersSurface(
-    config: ControlApiConfig,
-    options: ProvidersSurfaceReadOptions & {
-        readonly includeProviderVersions: true;
-    }
-): Promise<ProvidersSurfaceReadsWithVersions>;
-export async function readProvidersSurface(config: ControlApiConfig, options?: ProvidersSurfaceReadOptions): Promise<ProvidersSurfaceReads>;
-export async function readProvidersSurface(config: ControlApiConfig, options: ProvidersSurfaceReadOptions = {}): Promise<ProvidersSurfaceReads> {
+    options: ProvidersSurfaceReadOptions,
+    effectiveTimeoutMs: number
+): Promise<ProvidersSurfaceReads> {
     const { includeModels, includeProviderVersions, ...controlOptions } = options;
     const budget: FetchControlApiOptions = {
         ...controlOptions,
-        timeoutMs: controlOptions.timeoutMs ?? PROVIDERS_CONTROL_API_TIMEOUT_MS
+        timeoutMs: effectiveTimeoutMs
     };
     const [providers, models, modelDiscovery, providerVersions, runtime] = await Promise.all([
         fetchProviders(config, budget),
@@ -153,4 +153,59 @@ export async function readProvidersSurface(config: ControlApiConfig, options: Pr
         providerVersions,
         runtime
     };
+}
+
+async function runInFlightProvidersSurfaceRead(
+    key: string,
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions,
+    effectiveTimeoutMs: number
+): Promise<ProvidersSurfaceReads> {
+    try {
+        return await executeProvidersSurfaceRead(config, options, effectiveTimeoutMs);
+    } finally {
+        inFlightSurfaceReads.delete(key);
+    }
+}
+
+/**
+The Providers surfaces' Control API reads, as one fan-out.
+
+Every read carries the Providers budget, so a surface cannot be assembled
+from reads with the generic deadline by accident: the budget travels with
+the fan-out rather than with each call site. A caller that states its own
+deadline still wins -- the budget is this surface's default, not a rule it
+imposes on a caller that knows better.
+*/
+export function readProvidersSurface(
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions & {
+        readonly includeModels: true;
+        readonly includeProviderVersions: true;
+    }
+): Promise<ProvidersSurfaceReadsWithModelsAndVersions>;
+export function readProvidersSurface(
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions & { readonly includeModels: true }
+): Promise<ProvidersSurfaceReadsWithModels>;
+export function readProvidersSurface(
+    config: ControlApiConfig,
+    options: ProvidersSurfaceReadOptions & {
+        readonly includeProviderVersions: true;
+    }
+): Promise<ProvidersSurfaceReadsWithVersions>;
+export function readProvidersSurface(config: ControlApiConfig, options?: ProvidersSurfaceReadOptions): Promise<ProvidersSurfaceReads>;
+export function readProvidersSurface(config: ControlApiConfig, options: ProvidersSurfaceReadOptions = {}): Promise<ProvidersSurfaceReads> {
+    const effectiveTimeoutMs = options.timeoutMs ?? PROVIDERS_CONTROL_API_TIMEOUT_MS;
+    const key = singleFlightKey(config, options, effectiveTimeoutMs);
+    if (key === null) {
+        return executeProvidersSurfaceRead(config, options, effectiveTimeoutMs);
+    }
+    const existing = inFlightSurfaceReads.get(key);
+    if (existing !== undefined) {
+        return existing;
+    }
+    const pending = runInFlightProvidersSurfaceRead(key, config, options, effectiveTimeoutMs);
+    inFlightSurfaceReads.set(key, pending);
+    return pending;
 }

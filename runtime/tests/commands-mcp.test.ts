@@ -49,12 +49,12 @@ import {
     resolveProfileCommands
 } from "../src/mcp/commands-catalogue.ts";
 import {
-    type ApprovedCommandScope,
+    type CommandExecutionScope,
     commandSandboxProfile,
     commandWorkspaceKey,
     prepareCommand,
     resolveTrustedExecutables,
-    runApprovedCommand
+    runConfinedCommand
 } from "../src/mcp/commands-execution.ts";
 import {
     catalogueDigest,
@@ -103,7 +103,7 @@ A command prepared for its identity and launchability, as advertising and
 coalescing prepare it: against the scope's scratch root rather than a
 per-execution directory.
 */
-function prepareIdentity(scope: ApprovedCommandScope, definition: CommandDefinition) {
+function prepareIdentity(scope: CommandExecutionScope, definition: CommandDefinition) {
     return prepareCommand(scope, definition, literalArguments(definition), scope.scratch);
 }
 
@@ -134,7 +134,7 @@ const catalogue = { version: 1, commands: { fixture } };
 /**
 A private workspace, scratch and cache, with the system binaries trusted.
 */
-function scopeFixture(root: string): ApprovedCommandScope {
+function scopeFixture(root: string): CommandExecutionScope {
     const base = mkdtempSync(path.join(root, "scope-"));
     const workspace = path.join(base, "workspace");
     const scratch = path.join(base, "scratch");
@@ -1004,7 +1004,7 @@ test(
             const tools = mkdtempSync(path.join(root, "tools-"));
             const tool = path.join(tools, "fixture-tool");
             writeFileSync(tool, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-            const toolScope: ApprovedCommandScope = {
+            const toolScope: CommandExecutionScope = {
                 ...scope,
                 toolchainRoots: [...scope.toolchainRoots, tools],
                 executables: { ...scope.executables, "fixture-tool": tool }
@@ -1013,7 +1013,7 @@ test(
             // The scope admitted the executable; it is gone by the time it runs.
             prepareIdentity(toolScope, definition);
             rmSync(tool);
-            const result = await runApprovedCommand("fixture", definition, [], toolScope, new AbortController().signal);
+            const result = await runConfinedCommand("fixture", definition, [], toolScope, new AbortController().signal);
             assert.equal(result.status, "startup_failure");
             // No process ran, so no exit status is claimed.
             assert.equal(result.exitCode, null);
@@ -1781,7 +1781,7 @@ test(
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-ipc-"));
         try {
             const scope = scopeFixture(root);
-            const ipcScope: ApprovedCommandScope = {
+            const ipcScope: CommandExecutionScope = {
                 ...scope,
                 executables: {
                     ...scope.executables,
@@ -1793,7 +1793,7 @@ test(
                 executable: "notifyutil",
                 args: ["-g", "com.apple.system.timezone"]
             };
-            const result = await runApprovedCommand("fixture", definition, definition.args, ipcScope, new AbortController().signal);
+            const result = await runConfinedCommand("fixture", definition, definition.args, ipcScope, new AbortController().signal);
             // notifyutil exits 0 either way; the Mach lookup's failure is what
             // it reports.
             assert.doesNotMatch(result.stdout, /^com\.apple\.system\.timezone \d+$/mu);
@@ -1814,7 +1814,7 @@ test(
         try {
             const scope = scopeFixture(root);
             const node = realpathSync(process.execPath);
-            const nodeScope: ApprovedCommandScope = {
+            const nodeScope: CommandExecutionScope = {
                 ...scope,
                 toolchainRoots: [...scope.toolchainRoots, path.dirname(node)],
                 executables: { ...scope.executables, node }
@@ -1839,12 +1839,12 @@ test(
                 "})();"
             ].join("\n");
             const listening = { ...fixture, executable: "node", args: ["-e", script], timeoutMs: 10_000, allowsLocalListening: true };
-            const allowed = await runApprovedCommand("fixture", listening, listening.args, nodeScope, new AbortController().signal);
+            const allowed = await runConfinedCommand("fixture", listening, listening.args, nodeScope, new AbortController().signal);
             assert.equal(allowed.status, "succeeded", allowed.stderr);
             assert.deepEqual(JSON.parse(allowed.stdout), { loopback: "pong", scratch: "pong", workspace: "EPERM" });
 
             const { allowsLocalListening: _, ...confined } = listening;
-            const denied = await runApprovedCommand("fixture", confined, confined.args, nodeScope, new AbortController().signal);
+            const denied = await runConfinedCommand("fixture", confined, confined.args, nodeScope, new AbortController().signal);
             assert.equal(denied.status, "succeeded", denied.stderr);
             assert.deepEqual(JSON.parse(denied.stdout), { loopback: "EPERM", scratch: "EPERM", workspace: "EPERM" });
         } finally {
@@ -1863,7 +1863,7 @@ test("local IPC is an explicit non-Git validation or workspace mutation capabili
         { ...definition, executionClass: "dependency_install" },
         { ...definition, executionClass: "host_install", hostWriteRoots: [".autodev"] }
     ]) {
-        assert.throws(() => parseCommandCatalogue({ version: 1, commands: { definition: denied } }), /explicitly approved local IPC/u);
+        assert.throws(() => parseCommandCatalogue({ version: 1, commands: { definition: denied } }), /explicitly declared local IPC/u);
     }
 });
 
@@ -1977,7 +1977,7 @@ test(
             } satisfies CommandDefinition;
             const runs = [];
             for (let index = 0; index < 2; index += 1) {
-                runs.push(await runApprovedCommand("fixture", definition, definition.args, scope, new AbortController().signal));
+                runs.push(await runConfinedCommand("fixture", definition, definition.args, scope, new AbortController().signal));
             }
             const homes = runs.map((result) => {
                 assert.equal(result.status, "succeeded", result.stderr);
@@ -2121,7 +2121,7 @@ test(
                 executable: "sh",
                 args: ["-c", `cat ${JSON.stringify(globalConfig)}`]
             };
-            const result = await runApprovedCommand("probe", definition, literalArguments(definition), scope, new AbortController().signal);
+            const result = await runConfinedCommand("probe", definition, literalArguments(definition), scope, new AbortController().signal);
             // The file is outside every admitted root, so the read is refused and
             // the configuration never reaches the command.
             assert.equal(result.status, "failed");
@@ -2140,7 +2140,7 @@ test(
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
         try {
             const scope = scopeFixture(root);
-            assert.throws(() => prepareIdentity(scope, { ...fixture, executable: "unknown" }), /not been approved/u);
+            assert.throws(() => prepareIdentity(scope, { ...fixture, executable: "unknown" }), /not in the trusted toolchain/u);
             // The scratch may not be the workspace, and the workspace may not be the
             // filesystem root.
             assert.throws(() => prepareIdentity({ ...scope, scratch: scope.workspace }, fixture), /overlaps/u);
@@ -2436,7 +2436,7 @@ test(
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-fixture-"));
         t.after(() => rmSync(root, { recursive: true, force: true }));
         const scope = scopeFixture(root);
-        const result = await runApprovedCommand("fixture", fixture, fixture.args, scope, AbortSignal.timeout(10_000));
+        const result = await runConfinedCommand("fixture", fixture, fixture.args, scope, AbortSignal.timeout(10_000));
         assert.equal(result.status, "succeeded", result.stderr);
         assert.equal(result.stdout, "literal; $HOME");
         assert.equal(result.exitCode, 0);
@@ -2451,14 +2451,14 @@ test(
             args: ["-c", 'printf changed > "$1"', "sh", protectedPath],
             executionClass: "workspace_mutation"
         } satisfies CommandDefinition;
-        const denied = await runApprovedCommand("denied", mutation, mutation.args, scope, AbortSignal.timeout(10_000));
+        const denied = await runConfinedCommand("denied", mutation, mutation.args, scope, AbortSignal.timeout(10_000));
         assert.notEqual(denied.status, "succeeded");
         assert.equal(readFileSync(protectedPath, "utf8"), "original");
 
         // A workspace secret file is not readable through the command either.
         const secretPath = path.join(scope.workspace, ".env");
         writeFileSync(secretPath, "fixture-secret");
-        const secret = await runApprovedCommand(
+        const secret = await runConfinedCommand(
             "secret",
             { ...mutation, args: ["-c", 'cat "$1"', "sh", secretPath] },
             ["-c", 'cat "$1"', "sh", secretPath],
@@ -2492,10 +2492,10 @@ test(
             executable: "sh",
             args: ["-c", 'printf ok > "$HOME/probe"; printf ok > "$1/probe"; cat "$HOME/probe" "$1/probe"', "sh", cache]
         } satisfies CommandDefinition;
-        const allowed = await runApprovedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(10_000));
+        const allowed = await runConfinedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(10_000));
         assert.equal(allowed.status, "succeeded", allowed.stderr);
         assert.equal(allowed.stdout, "okok");
-        const denied = await runApprovedCommand("fixture", command, ["-c", 'cat "$1"', "sh", sibling], approvedScope, AbortSignal.timeout(10_000));
+        const denied = await runConfinedCommand("fixture", command, ["-c", 'cat "$1"', "sh", sibling], approvedScope, AbortSignal.timeout(10_000));
         assert.notEqual(denied.status, "succeeded");
         assert.doesNotMatch(denied.stdout, /outside-private-state/u);
     }
@@ -2548,7 +2548,7 @@ test(
                 proposal
             ]
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(20_000));
+        const result = await runConfinedCommand("fixture", command, command.args, approvedScope, AbortSignal.timeout(20_000));
         assert.equal(result.status, "succeeded", result.stderr);
         assert.match(result.stdout, /denied-write-installed/u);
         assert.match(result.stdout, /denied-write-policy/u);
@@ -2583,7 +2583,7 @@ test(
             args: ["-c", 'cat "$1"', "sh", link],
             executionClass: "validation"
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("symlink", definition, definition.args, scope, AbortSignal.timeout(10_000));
+        const result = await runConfinedCommand("symlink", definition, definition.args, scope, AbortSignal.timeout(10_000));
         // Reading through the symlink resolves outside the workspace, so the
         // profile's read grant does not cover it.
         assert.doesNotMatch(result.stdout, /outside-secret/u);
@@ -2605,7 +2605,7 @@ test(
             args: ["-c", "sleep 30"],
             timeoutMs: 1500
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("slow", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        const result = await runConfinedCommand("slow", definition, definition.args, scope, AbortSignal.timeout(20_000));
         assert.equal(result.status, "timed_out");
     }
 );
@@ -2626,7 +2626,7 @@ test(
             timeoutMs: 30_000
         } satisfies CommandDefinition;
         const controller = new AbortController();
-        const pending = runApprovedCommand("cancelled", definition, definition.args, scope, controller.signal);
+        const pending = runConfinedCommand("cancelled", definition, definition.args, scope, controller.signal);
         setTimeout(() => controller.abort(), 500);
         const result = await pending;
         assert.equal(result.status, "cancelled");
@@ -2648,7 +2648,7 @@ test(
             args: ["-c", "yes abcdefghijklmnopqrstuvwxyz"],
             timeoutMs: 20_000
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("noisy", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        const result = await runConfinedCommand("noisy", definition, definition.args, scope, AbortSignal.timeout(20_000));
         assert.equal(result.outputTruncated, true);
         assert.equal(result.status, "output_limit");
         assert.ok(result.stdout.length <= 256 * 1024);
@@ -2673,7 +2673,7 @@ test(
             ],
             timeoutMs: 20_000
         } satisfies CommandDefinition;
-        const result = await runApprovedCommand("noisy_bounded", definition, definition.args, scope, AbortSignal.timeout(20_000));
+        const result = await runConfinedCommand("noisy_bounded", definition, definition.args, scope, AbortSignal.timeout(20_000));
         assert.equal(result.status, "succeeded");
         assert.equal(result.exitCode, 0);
         assert.equal(result.outputTruncated, true);
@@ -2794,7 +2794,7 @@ test("the installed catalogue separates universal git commands from reusable too
         "duplicates"
     ]);
     // A profile's run_script is only the toolchain's script runner: which
-    // scripts it may run is each workspace's operator-approved declaration.
+    // scripts it may run is each workspace's own declaration.
     // pnpm forwards everything after the script name; npm needs "--" so a
     // script's own flags never reach npm as its configuration.
     assert.deepEqual(effectiveAutodev.run_script?.args, ["run", "{script}"]);
@@ -2979,7 +2979,7 @@ async function exercisePnpmStoreMigration(t: TestContext, isHostSandbox: boolean
     const incomplete = path.join(dependencyStateRoot, "incomplete");
     const run = (definition: CommandDefinition, argv: readonly string[], selection: CommandSelection | null = null) =>
         runWithDependencyState(dependencyStateRoot, definition, selection, async (isDependencyRepair) => {
-            if (isHostSandbox) return runApprovedCommand("fixture", definition, argv, { ...scope, isDependencyRepair }, AbortSignal.timeout(45_000));
+            if (isHostSandbox) return runConfinedCommand("fixture", definition, argv, { ...scope, isDependencyRepair }, AbortSignal.timeout(45_000));
             const result = native(definition, argv, isDependencyRepair);
             return {
                 commandId: "fixture",
@@ -3568,12 +3568,12 @@ test(
             writeFileSync(npmrcPath, "//registry.npmjs.org/:_authToken=secret\n", { mode: 0o600 });
 
             const trusted = resolveTrustedExecutables(["pnpm"], { HOME: home }, home);
-            const scope: ApprovedCommandScope = {
+            const scope: CommandExecutionScope = {
                 ...scopeFixture(root),
                 ...trusted
             };
             const definition = { ...fixture, executable: "pnpm", args: ["test"] } satisfies CommandDefinition;
-            const result = await runApprovedCommand("pnpm_shim", definition, definition.args, scope, AbortSignal.timeout(15_000));
+            const result = await runConfinedCommand("pnpm_shim", definition, definition.args, scope, AbortSignal.timeout(15_000));
             assert.equal(result.status, "succeeded", result.stderr);
             assert.equal(result.exitCode, 0);
             assert.match(result.stdout, /pnpm-shim-ok:test/u);
@@ -3602,13 +3602,13 @@ test(
             const shim = path.join(shimDirectory, "pnpm");
             writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(target)} "$@"\n`, { mode: 0o755 });
 
-            const brokenScope: ApprovedCommandScope = {
+            const brokenScope: CommandExecutionScope = {
                 ...scope,
                 toolchainRoots: [...scope.toolchainRoots, shimDirectory],
                 executables: { ...scope.executables, pnpm: shim }
             };
             const definition = { ...fixture, executable: "pnpm", args: ["test"] } satisfies CommandDefinition;
-            const result = await runApprovedCommand("pnpm_broken", definition, definition.args, brokenScope, AbortSignal.timeout(15_000));
+            const result = await runConfinedCommand("pnpm_broken", definition, definition.args, brokenScope, AbortSignal.timeout(15_000));
             assert.equal(result.status, "startup_failure", JSON.stringify(result));
             assert.equal(result.exitCode, null);
             assert.match(result.stderr, /Operation not permitted/u);

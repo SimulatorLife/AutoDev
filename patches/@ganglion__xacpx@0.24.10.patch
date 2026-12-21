@@ -209,3 +209,30 @@ diff --git a/dist/cli.js b/dist/cli.js
    if (result.isError) {
      throw new McpError(ErrorCode.InvalidRequest, result.content.map((item) => item.type === "text" ? item.text : "").filter(Boolean).join(`
  `) || "Delegation failed");
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -113,3 +113,2 @@
+     "ws": "^8.20.0",
+-    "zod": "^3",
+     "zod-to-json-schema": "^3"
+diff --git a/dist/cli.js b/dist/cli.js
+--- a/dist/cli.js
++++ b/dist/cli.js
+@@ -19945,6 +19945,8 @@
+             exact: true,
+             message: def.exactLength.message
+           });
+           status.dirty();
++          if (tooBig)
++            return status;
+         }
+       }
+@@ -19971,6 +19971,7 @@
+             exact: false,
+             message: def.maxLength.message
+           });
+           status.dirty();
++          return status;
+         }
+       }

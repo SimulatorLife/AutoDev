@@ -89,19 +89,19 @@ test("pyProjectTomlPath/uvLockPath resolve into the in-tree project root", () =>
 });
 
 test("lock-manifest documents the §4 contract pin order", () => {
-    assert.equal(EXPECTED_SCIENTIFIC_LOCK.scipy, "1.17.0");
-    assert.equal(EXPECTED_SCIENTIFIC_LOCK.numpy, "2.3.5");
-    assert.equal(EXPECTED_SCIENTIFIC_LOCK.statsmodels, "0.14.6");
-    assert.equal(EXPECTED_LOCK_TAG, "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6");
+    assert.equal(EXPECTED_SCIENTIFIC_LOCK.scipy, "1.18.1");
+    assert.equal(EXPECTED_SCIENTIFIC_LOCK.numpy, "2.5.5");
+    assert.equal(EXPECTED_SCIENTIFIC_LOCK.statsmodels, "0.15.0");
+    assert.equal(EXPECTED_LOCK_TAG, "scipy-1.18.1/numpy-2.5.5/statsmodels-0.15.0");
 });
 
 test("assertDeclaredPinsMatchContract accepts the in-tree pyproject", () => {
     const text = readFileSync(pyProjectTomlPath(), "utf8");
     const pins = assertDeclaredPinsMatchContract(text);
     assert.deepEqual(pins, {
-        numpy: "2.3.5",
-        scipy: "1.17.0",
-        statsmodels: "0.14.6",
+        numpy: "2.5.5",
+        scipy: "1.18.1",
+        statsmodels: "0.15.0",
         python: ">=3.12,<3.14"
     });
 });
@@ -116,7 +116,7 @@ test("assertDeclaredPinsMatchContract rejects drifted pins", () => {
             "dependencies = [",
             `    "numpy==2.4.0",`,
             `    "scipy==1.18.0",`,
-            `    "statsmodels==0.15.0",`,
+            `    "statsmodels==0.14.0",`,
             "]"
         ].join("\n");
         assert.throws(() => assertDeclaredPinsMatchContract(drifted), /drifted pins/u);

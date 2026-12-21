@@ -18,7 +18,7 @@ import {
     workspaceScriptDefinition
 } from "../src/mcp/command-scripts.ts";
 import { type CommandDefinition, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
-import { type ApprovedCommandScope, commandSandboxProfile, prepareCommand } from "../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, commandSandboxProfile, prepareCommand } from "../src/mcp/commands-execution.ts";
 import { createCommandsMcpServer, effectiveCommands, effectiveScriptRunner, profileScriptRunner } from "../src/mcp/commands-server.ts";
 import { parseInstallActivationArguments } from "../src/platform/install-activation.ts";
 
@@ -30,11 +30,11 @@ const isHost = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exe
 A runner that records the script name and its fixed arguments in `ran`.
 */
 const shellRunner = {
-    description: "Run an approved script.",
+    description: "Run a script.",
     executable: "sh",
     args: ["-c", 'printf "%s" "$0 $*" > ran', "{script}"],
     parameters: {
-        script: { type: "string", description: "The approved script.", minLength: 1, maxLength: 128, forbidLeadingDash: true }
+        script: { type: "string", description: "The script.", minLength: 1, maxLength: 128, forbidLeadingDash: true }
     },
     timeoutMs: 10_000,
     executionClass: "workspace_mutation",
@@ -45,7 +45,7 @@ function entries(scripts: Record<string, unknown>): Readonly<Record<string, Work
     return parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }).commands!.scripts;
 }
 
-function scopeFixture(t: test.TestContext): ApprovedCommandScope {
+function scopeFixture(t: test.TestContext): CommandExecutionScope {
     const created = mkdtempSync(path.join(tmpdir(), "autodev-run-script-"));
     const base = realpathSync(created);
     t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -67,7 +67,7 @@ function scopeFixture(t: test.TestContext): ApprovedCommandScope {
     };
 }
 
-test("an approved script runs as the runner's argv plus its own fixed arguments and class", () => {
+test("a declared script runs as the runner's argv plus its own fixed arguments and class", () => {
     const definition = workspaceScriptDefinition(
         shellRunner,
         "install:x",
@@ -103,22 +103,13 @@ test("a fixed argument cannot reference an option the runner does not declare, a
     );
 });
 
-test("only scripts the workspace declares and the operator approved exactly become commands", () => {
-    const declared = entries({ build: { description: "Build" }, lint: { description: "Lint" } });
-    const sources = {
-        readConfig: () => ({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts: declared }, playtest: null }),
-        readApproval: () => ({
-            schema: "autodev-workspace-command-scripts-approval-v1" as const,
-            workspaceId: "owner/repo",
-            scripts: { build: declared.build!, lint: { ...declared.lint!, args: ["--other"] } },
-            approvedAt: "2026-12-11T00:00:00.000Z"
-        })
-    };
-    assert.deepEqual(workspaceScriptCommands(shellRunner, "/w", "owner/repo", sources).keys().toArray(), ["build"]);
-    assert.equal(workspaceScriptCommands(shellRunner, "/w", null, sources).size, 0);
-    assert.equal(workspaceScriptCommands(undefined, "/w", "owner/repo", sources).size, 0);
-    const advertised = runScriptAdvertisedDefinition(shellRunner, workspaceScriptCommands(shellRunner, "/w", "owner/repo", sources));
-    assert.match(advertised.description, /build \(workspace_mutation\): Build/u);
+test("every script the workspace declares becomes a command, with no further step", () => {
+    const readConfig = configReader({ build: { description: "Build" }, lint: { description: "Lint" } });
+    const scripts = workspaceScriptCommands(shellRunner, "/w", readConfig);
+    assert.deepEqual(scripts.keys().toArray(), ["build", "lint"]);
+    assert.equal(workspaceScriptCommands(undefined, "/w", readConfig).size, 0);
+    assert.equal(workspaceScriptCommands(shellRunner, "/w", () => null).size, 0);
+    assert.match(runScriptAdvertisedDefinition(shellRunner, scripts).description, /build \(workspace_mutation\): Build/u);
 });
 
 test("run_script's catalogue entry is a runner, never a tool of its own, and only the orchestrator holds it", () => {
@@ -131,16 +122,8 @@ test("run_script's catalogue entry is a runner, never a tool of its own, and onl
 const shippedCatalogueFile = new URL("../../config/commands.json", import.meta.url);
 const shippedCatalogue = parseCommandCatalogue(JSON.parse(readFileSync(shippedCatalogueFile, "utf8")));
 
-function scopedSources(scripts: Record<string, unknown>, approved: Record<string, unknown> = scripts) {
-    return {
-        readConfig: () => ({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts: entries(scripts) }, playtest: null }),
-        readApproval: () => ({
-            schema: "autodev-workspace-command-scripts-approval-v1" as const,
-            workspaceId: "owner/repo",
-            scripts: entries(approved),
-            approvedAt: "2026-12-19T00:00:00.000Z"
-        })
-    };
+function configReader(scripts: Record<string, unknown>) {
+    return () => parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } });
 }
 
 const vitestScript = {
@@ -151,7 +134,7 @@ const vitestScript = {
     }
 };
 
-test("an approved scoped script gives a generic profile's command paths and a name filter, and leaves unscoped calls unchanged", (t) => {
+test("a scoped script gives a generic profile's command paths and a name filter, and leaves unscoped calls unchanged", (t) => {
     const created = mkdtempSync(path.join(tmpdir(), "autodev-scoped-script-"));
     const workspace = realpathSync(created);
     t.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -161,13 +144,7 @@ test("an approved scoped script gives a generic profile's command paths and a na
     // The worker holds test but not run_script: the scoped form runs as the
     // canonical command it already holds.
     assert.equal(effectiveScriptRunner(grant), undefined);
-    const scoped = workspaceScopedCommands(
-        effectiveCommands(grant),
-        profileScriptRunner(grant),
-        workspace,
-        "owner/repo",
-        scopedSources(vitestScript)
-    );
+    const scoped = workspaceScopedCommands(effectiveCommands(grant), profileScriptRunner(grant), workspace, configReader(vitestScript));
     const test_ = effectiveCommands({ ...grant, scopedCommands: scoped }).get("test");
     assert.ok(test_?.selectors?.paths);
     assert.equal(test_.executionClass, "validation");
@@ -184,14 +161,12 @@ test("an approved scoped script gives a generic profile's command paths and a na
     assert.throws(() => resolveCommandInvocation(test_, { paths: ["tests/missing.test.ts"] }, workspace));
 });
 
-test("a scoped script widens a command only where it is approved, matches the command's class and the profile has no selectors", () => {
+test("a scoped script widens a command only where it matches the command's class and the profile has no selectors", () => {
     const grant = { role: "worker", workspaceId: "owner/repo", commandProfile: "pnpm-node", catalogue: shippedCatalogue };
     const commands = effectiveCommands(grant);
     const runner = profileScriptRunner(grant);
-    const widened = (scripts: Record<string, unknown>, approved?: Record<string, unknown>) =>
-        workspaceScopedCommands(commands, runner, "/w", "owner/repo", scopedSources(scripts, approved)).keys().toArray();
+    const widened = (scripts: Record<string, unknown>) => workspaceScopedCommands(commands, runner, "/w", configReader(scripts)).keys().toArray();
     assert.deepEqual(widened(vitestScript), ["test"]);
-    assert.deepEqual(widened(vitestScript, { "test:unit": { ...vitestScript["test:unit"], scope: { command: "test" } } }), []);
     assert.deepEqual(
         widened({ "lint:js": { description: "ESLint", scope: { command: "lint" } } }),
         [],
@@ -259,7 +234,7 @@ test("only selected paths may be passed ./-relative ahead of an end-of-options m
     );
 });
 
-test("a host install profile grants its roots, keeps host secrets denied and protects the approval stores", () => {
+test("a host install profile grants its roots, keeps host secrets denied and protects the Workspaces records", () => {
     const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"], {
         hostRoots: ["/home/.codex"],
         protectedHostPaths: ["/home/.codex/workspaces"]
@@ -276,7 +251,7 @@ test("a host install profile grants its roots, keeps host secrets denied and pro
     assert.doesNotMatch(ordinary, /^\(allow (?:file-read\*|process-exec)\)$/mu);
 });
 
-test("[host] a host install writes only inside its approved roots, never a protected path", { skip: !isHost }, (t) => {
+test("[host] a host install writes only inside its declared roots, never a protected path", { skip: !isHost }, (t) => {
     const scope = { ...scopeFixture(t), registryEndpoint: "http://127.0.0.1:9/" };
     const home = scope.hostHome!;
     mkdirSync(path.join(home, "allowed", "protected"), { recursive: true });
@@ -324,7 +299,7 @@ test("[host] a host install writes only inside its approved roots, never a prote
     assert.equal(readFileSync(path.join(home, "allowed", "leak"), "utf8"), "");
 });
 
-test("[host] run_script runs an approved script, refuses a changed one and reports its post-settle action", { skip: !isHost }, async (t) => {
+test("[host] run_script runs a declared script, follows its current declaration and reports its post-settle action", { skip: !isHost }, async (t) => {
     const scope = { ...scopeFixture(t), registryEndpoint: "http://127.0.0.1:9/" };
     const createdTasks = mkdtempSync(path.join(tmpdir(), "autodev-run-script-tasks-"));
     const taskDirectory = realpathSync(createdTasks);
@@ -379,12 +354,15 @@ test("[host] run_script runs an approved script, refuses a changed one and repor
         ["build", workspaceScriptDefinition(shellRunner, "build", entries({ build: { description: "Build", args: ["--slow"] } }).build!)]
     ]);
     const changed = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
-    assert.equal(changed.isError, true);
-    assert.match(JSON.stringify(changed.content), /pending approval/u);
+    assert.equal(changed.isError, false, JSON.stringify(changed));
+    assert.equal(readFileSync(path.join(scope.workspace, "ran"), "utf8"), "build --slow");
+    const withdrawn = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "install" } });
+    assert.equal(withdrawn.isError, true);
+    assert.match(JSON.stringify(withdrawn.content), /declares no such script/u);
 });
 
 test(
-    "[host] a role without run_script scopes its test through the approved script, and a changed approval refuses only scoped calls",
+    "[host] a role without run_script scopes its test through the declared script, and withdrawing it refuses only scoped calls",
     { skip: !isHost },
     async (t) => {
         const scope = scopeFixture(t);
@@ -407,8 +385,7 @@ test(
             effectiveCommands(grant),
             profileScriptRunner(grant),
             scope.workspace,
-            "owner/repo",
-            scopedSources({ "test:unit": { description: "Unit tests", executionClass: "validation", scope: { command: "test" } } })
+            configReader({ "test:unit": { description: "Unit tests", executionClass: "validation", scope: { command: "test" } } })
         );
         let current = scopedCommands;
         const created = createCommandsMcpServer({
@@ -443,7 +420,7 @@ test(
         current = new Map();
         const refused = await client.callTool({ name: "test", arguments: { paths: ["a.test.txt"] } });
         assert.equal(refused.isError, true);
-        assert.match(JSON.stringify(refused.content), /pending approval/u);
+        assert.match(JSON.stringify(refused.content), /no longer declares the script/u);
         rmSync(path.join(scope.workspace, "ran"));
         const stillUnscoped = await client.callTool({ name: "test", arguments: {} });
         assert.equal(stillUnscoped.isError, false, JSON.stringify(stillUnscoped));

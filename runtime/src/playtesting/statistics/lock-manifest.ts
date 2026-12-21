@@ -21,9 +21,9 @@ requiring an exact-pinned string of the resolved lock.
 
 export const EXPECTED_SCIENTIFIC_LOCK = Object.freeze({
     python: ">=3.12,<3.14",
-    numpy: "2.3.5",
-    scipy: "1.17.0",
-    statsmodels: "0.14.6"
+    numpy: "2.5.5",
+    scipy: "1.18.1",
+    statsmodels: "0.15.0"
 });
 
 export const EXPECTED_LOCK_TAG = Object.freeze(

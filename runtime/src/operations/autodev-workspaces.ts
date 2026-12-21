@@ -71,12 +71,6 @@ import {
     workspaceCatalogUpsertResponse
 } from "./workspace-catalog.ts";
 import { readWorkspaceCodeGraphStatus } from "./workspace-code-graph.ts";
-import {
-    manageWorkspaceCommandScripts,
-    WorkspaceCommandScriptsError,
-    workspaceCommandScriptsInputSchema,
-    workspaceCommandScriptsOutputSchema
-} from "./workspace-command-scripts.ts";
 
 const GITHUB_CONTROL_ERROR_STATUSES = Object.fromEntries(GITHUB_CONTROL_ERROR_STATUS);
 
@@ -110,16 +104,6 @@ const WORKSPACE_CODE_GRAPH_OPERATION_ERROR_STATUSES = {
     autodev_control_api_forbidden: 403,
     autodev_workspace_catalog_unavailable: 503,
     autodev_workspace_not_found: 404
-} as const;
-
-const WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES = {
-    autodev_control_api_forbidden: 403,
-    autodev_workspace_command_scripts_checkout_unavailable: 404,
-    autodev_workspace_command_scripts_config_invalid: 400,
-    autodev_workspace_command_scripts_manifest_invalid: 400,
-    autodev_workspace_command_scripts_not_declared: 400,
-    autodev_workspace_command_scripts_manifest_mismatch: 400,
-    autodev_workspace_command_scripts_store_unavailable: 503
 } as const;
 
 function requireGithubOperator(operatorActor: string | null | undefined): string {
@@ -557,69 +541,6 @@ export function registerWorkspaceAndGithubOperations(operations: Cli.Cli, contex
                         changes: { grantId: grant.grantId, revision: grant.revision }
                     });
                     return playtestingGrantResponse(options.workspaceId, workspace.enabled, grant);
-                })
-        })
-        .command("manage-workspace-command-scripts", {
-            description: "Approve or revoke exactly the scripts declared by one workspace. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceCommandScriptsInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 8192,
-                audit: {
-                    action: (input) =>
-                        operationInputString(input, "action") === "revoke" ? "revoke_workspace_command_scripts" : "approve_workspace_command_scripts",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        return workspaceId ? `workspace-command-scripts:${workspaceId}` : "workspace-command-scripts";
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: (input) => ({
-                        action: operationInputString(input, "action")
-                    }),
-                    recordsOutcome: (status, errorCode) =>
-                        status < 400 || (errorCode !== undefined && Object.hasOwn(WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES, errorCode)),
-                    failureReason: (_status, errorCode) => {
-                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                        return errorCode === "VALIDATION_ERROR" ? "invalid_input" : "workspace_command_scripts_failed";
-                    },
-                    transportFailureReason: "workspace_command_scripts_failed"
-                },
-                httpErrorStatuses: WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES
-            }),
-            output: workspaceCommandScriptsOutputSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Manage workspace command script approval",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
-            run: ({ options, error }) =>
-                execute({ error }, () => {
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Workspace command script approvals require an operator.");
-                    try {
-                        const result = manageWorkspaceCommandScripts(scope.workspace, environment, options);
-                        auditMutation({
-                            actor,
-                            actorVerified: true,
-                            role: "operator",
-                            action: options.action === "approve" ? "approve_workspace_command_scripts" : "revoke_workspace_command_scripts",
-                            resource: `workspace-command-scripts:${options.workspaceId}`,
-                            outcome: "ok",
-                            changes:
-                                result.action === "approve"
-                                    ? {
-                                          scripts: result.scripts,
-                                          approvedAt: result.approvedAt
-                                      }
-                                    : { revoked: result.revoked }
-                        });
-                        return result;
-                    } catch (error_) {
-                        if (error_ instanceof WorkspaceCommandScriptsError) {
-                            throw new AutoDevelopmentDiagnosticsError(error_.code, error_.message);
-                        }
-                        throw error_;
-                    }
                 })
         })
         .command(GITHUB_CONTROL_OPERATION_NAMES.workflows, {

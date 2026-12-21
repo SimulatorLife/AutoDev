@@ -1,7 +1,7 @@
 {
     "description": "docs/playtesting-measurement-contract.md \u00a74 worked A/B fixture",
     "expectedConfidenceLevel": 0.95,
-    "expectedLibraryVersion": "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6",
+    "expectedLibraryVersion": "scipy-1.18.1/numpy-2.5.5/statsmodels-0.15.0",
     "expectedMethods": ["percentile-bootstrap"],
     "expectedResamples": 100000,
     "expectedSeed": 42,

@@ -321,16 +321,16 @@ export const GITHUB_MCP_RELEASE: PinnedRelease = {
     overrideEnvironment: "AUTODEV_GITHUB_MCP_BIN",
     repository: "github/github-mcp-server",
     tagPrefix: "v",
-    version: "2.3.0",
+    version: "2.4.1",
     assets: {
-        "darwin-arm64": { name: "github-mcp-server_Darwin_arm64.tar.gz", sha256: "dbe8322b27ab50af8e378e0ceebabb98512ac481e498bd5d239d95a8c2a8a93e" },
-        "darwin-x64": { name: "github-mcp-server_Darwin_x86_64.tar.gz", sha256: "38acb7d9794fde8e0bfe808ac2e6e3c99cd5d8191b7704758da7f9e6a476edf4" },
-        "linux-arm64": { name: "github-mcp-server_Linux_arm64.tar.gz", sha256: "6f79d97406ab6ac5a19f418f25ad5eca2a739f8d651d3b59595cbb90c0b8b648" },
-        "linux-ia32": { name: "github-mcp-server_Linux_i386.tar.gz", sha256: "322dd3f37edc776b6c5c35da4dc997051694166b83503606c57814ebebcf6137" },
-        "linux-x64": { name: "github-mcp-server_Linux_x86_64.tar.gz", sha256: "c420926e6a59bf29b18eb80c36f0f48fafb733c3c008bb1d487c294f4d3c6fd7" },
-        "win32-arm64": { name: "github-mcp-server_Windows_arm64.zip", sha256: "0476af53024a9d9256737592b1e4b70cfb7bd815fd9d43cec4213b6b74856abf" },
-        "win32-ia32": { name: "github-mcp-server_Windows_i386.zip", sha256: "ea2c7f8e2efca9b22ec0b97535e507aee6e53e6ca1a6d91aff16346826ad8489" },
-        "win32-x64": { name: "github-mcp-server_Windows_x86_64.zip", sha256: "15b658171f82622975f9d72037c7ad1ce8a5124cd1d516925c19c908a5b646d8" }
+        "darwin-arm64": { name: "github-mcp-server_Darwin_arm64.tar.gz", sha256: "1828c3ceeca346ef8c27646b05266bb1a66748660b0c145203d38a7599812f70" },
+        "darwin-x64": { name: "github-mcp-server_Darwin_x86_64.tar.gz", sha256: "228ddc256e4f5b7093e194a2926f1980801bc1dc1e87c2f6118b8eaed55335f8" },
+        "linux-arm64": { name: "github-mcp-server_Linux_arm64.tar.gz", sha256: "dda9898e823dacf2da849406ca33387cf60636a2d93cff1dd85514620daa88dd" },
+        "linux-ia32": { name: "github-mcp-server_Linux_i386.tar.gz", sha256: "be9be700ba9cec4baa84e8074654fa066c2b82e34914072ad073197be79969f1" },
+        "linux-x64": { name: "github-mcp-server_Linux_x86_64.tar.gz", sha256: "0cfa5ad51b4351c33d4f8ffd81a7216a08dc30833af578d25d5df1bb8c662c17" },
+        "win32-arm64": { name: "github-mcp-server_Windows_arm64.zip", sha256: "9f6a832917c337c781418643ff53ff4782dd2bc99e319c4d32c24d80f2cd5020" },
+        "win32-ia32": { name: "github-mcp-server_Windows_i386.zip", sha256: "82d78c248ad4480c833ee00309afc03e6e65414abc30bf3396eba457e4f50c6c" },
+        "win32-x64": { name: "github-mcp-server_Windows_x86_64.zip", sha256: "afd67ae06e307298d63335ff9621d2294e50bcdd05acf96f2437686593c87c99" }
     }
 };
 

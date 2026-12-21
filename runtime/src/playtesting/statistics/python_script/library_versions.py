@@ -13,9 +13,9 @@ from __future__ import annotations
 import importlib.metadata
 
 # Exact pin order from pyproject.toml / docs/playtesting-measurement-contract.md.
-EXPECTED_NUMPY = "2.3.5"
-EXPECTED_SCIPY = "1.17.0"
-EXPECTED_STATSMODELS = "0.14.6"
+EXPECTED_NUMPY = "2.5.5"
+EXPECTED_SCIPY = "1.18.1"
+EXPECTED_STATSMODELS = "0.15.0"
 
 
 def resolved_version(distribution_name: str) -> str:
