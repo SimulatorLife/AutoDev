@@ -52,7 +52,11 @@ test("host setup groups generate command help and option contracts from Incur de
             argv: ["compose", "--help"],
             expected: ["--portable-source", "--mcp-source", "--root-role", "--existing-config", "--output", "--permissions-source", "--check"]
         },
-        { cli: createWorkspacesCli(), argv: ["discover", "--help"], expected: ["--root"] },
+        {
+            cli: createWorkspacesCli(),
+            argv: ["discover", "--help"],
+            expected: ["--root", "One-off root directory to scan", "repeat to scan multiple roots", "replacing configured and default roots"]
+        },
         { cli: createRepositoryCli(), argv: ["bootstrap", "--help"], expected: ["--check"] },
         { cli: createCheckCli(), argv: ["--help"], expected: ["check"] },
         { cli: createRenderCli(), argv: ["contract", "--help"], expected: ["--output", "--subagents-dir", "--root-config", "--contract", "--check"] },
@@ -133,15 +137,30 @@ test("config set rejects unknown keys and invalid boolean values before executio
 });
 
 test("workspace discovery honors its repeated root option", async () => {
-    const root = temporaryRoot("autodev-host-discovery-");
-    const workspace = path.join(root, "example-workspace");
-    mkdirSync(workspace, { recursive: true });
-    writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ name: "example-workspace" }), "utf8");
+    const firstRoot = temporaryRoot("autodev-host-discovery-first-");
+    const firstWorkspace = path.join(firstRoot, "example-workspace");
+    mkdirSync(firstWorkspace, { recursive: true });
+    writeFileSync(path.join(firstWorkspace, "package.json"), JSON.stringify({ name: "example-workspace" }), "utf8");
 
-    const result = await serve(createWorkspacesCli(), ["discover", "--root", root, "--json"]);
+    const secondRoot = temporaryRoot("autodev-host-discovery-second-");
+    const secondWorkspace = path.join(secondRoot, "second-workspace");
+    mkdirSync(secondWorkspace, { recursive: true });
+    writeFileSync(path.join(secondWorkspace, "package.json"), JSON.stringify({ name: "second-workspace" }), "utf8");
+
+    const result = await serve(createWorkspacesCli(), ["discover", "--root", firstRoot, "--root", secondRoot, "--json"]);
     assert.equal(result.exitCode, 0, result.output);
-    assert.ok(result.output.includes("local/example-workspace"), result.output);
-    assert.ok(result.output.includes(workspace), result.output);
+    const parsed = JSON.parse(result.output) as {
+        readonly scanRoots: readonly string[];
+        readonly workspaces: readonly { readonly id: string; readonly localPath: string }[];
+    };
+    assert.deepEqual(parsed.scanRoots, [path.resolve(firstRoot), path.resolve(secondRoot)]);
+    assert.deepEqual(
+        parsed.workspaces.map((entry) => ({ id: entry.id, localPath: entry.localPath })),
+        [
+            { id: "local/example-workspace", localPath: path.resolve(firstWorkspace) },
+            { id: "local/second-workspace", localPath: path.resolve(secondWorkspace) }
+        ]
+    );
 });
 
 test("repository bootstrap check-only mode leaves a temporary repository unchanged", async () => {

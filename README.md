@@ -75,15 +75,20 @@ scripts/install.sh --check
 
 ### 4. Discover Workspaces
 
-Scan the default development folders or configured/custom roots for local project candidates:
+By default, `workspaces discover` scans your configured `discovery.roots` plus the default development directories (when `discovery.includeDefaultDirectories` is enabled):
 
 ```bash
 # Preview discovered GitHub and local-only repositories
 pnpm autodev -- workspaces discover
 
+# Scan specific roots for one run only (replaces configured and default roots; not persisted)
+pnpm autodev -- workspaces discover --root ~/Work/repos --root ~/Sandbox
+
 # Return candidate details as JSON
 pnpm autodev -- workspaces discover --json
 ```
+
+Explicit `--root` values replace configured and default roots for that invocation only and are not persisted. To add a persistent discovery root, pass its directory to `pnpm autodev -- config set discovery.addRoot "$HOME/Work/repos"`.
 
 Discovery is read-only. To change the persistent workspace catalog, read its current revision with `pnpm autodev -- operations list-workspace-catalog`, then use the canonical `upsert-workspace-catalog-entry`, `update-workspace-catalog-entry`, or `remove-workspace-catalog-entry` operation. Incur provides the operation input help, including the required revision.
 

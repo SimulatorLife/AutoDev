@@ -262,7 +262,10 @@ export function createConfigCli(isMcpVisible = false) {
 }
 
 const workspaceDiscoveryOptionsSchema = z.strictObject({
-    root: z.array(z.string()).default([])
+    root: z
+        .array(z.string())
+        .default([])
+        .describe("One-off root directory to scan; repeat to scan multiple roots, replacing configured and default roots for this run.")
 });
 
 /**
