@@ -386,7 +386,7 @@ test("the gateway adapter names the server and role the gateway does not publish
     }
 });
 
-test("gateway adapter launched from home or root serves discovery, admits MCP roots, and refuses rootless calls", { timeout: 15_000 }, async () => {
+test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discovery, and refuses unbound calls", { timeout: 15_000 }, async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-roots-"));
     const home = realpathSync(root.path);
     const codexHome = path.join(home, ".codex");
@@ -398,6 +398,7 @@ test("gateway adapter launched from home or root serves discovery, admits MCP ro
     const secret = readLocalAdmission(codexHome)!.secret;
 
     const observedCalls: Array<{ workspace: string; session: string; name: string }> = [];
+    const observedListings: string[] = [];
     const server = createServer((request, response) => {
         if (request.method === "DELETE") {
             response.writeHead(204).end();
@@ -432,6 +433,8 @@ test("gateway adapter launched from home or root serves discovery, admits MCP ro
                     serverInfo: { name: "gateway-fixture", version: "1" }
                 });
             } else if (message.method === "tools/list") {
+                const claims = verifySessionGrant(secret, message.params?._meta?.[SESSION_GRANT_META_KEY]);
+                if (claims) observedListings.push(claims.workspace);
                 reply({
                     tools: [{ name: "ping_workspace", description: "fixture", inputSchema: { type: "object" } }]
                 });
@@ -492,28 +495,32 @@ test("gateway adapter launched from home or root serves discovery, admits MCP ro
             }
         }
 
-        // 2. A client launched in `$HOME` that advertises MCP roots admits its
-        //    project root, caches across calls, and rebinds on roots/list_changed.
+        // 2. A client launched in projectB prefers its selected Roots projectA,
+        //    caches across calls, and rebinds on roots/list_changed.
         let currentRoots = [{ uri: pathToFileURL(home).href }, { uri: pathToFileURL(projectA).href }];
         let rootsListRequests = 0;
+        let isRootsUnavailable = false;
         const rootsTransport = new StdioClientTransport({
             command: process.execPath,
             args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: home,
+            cwd: projectB,
             env: baseEnvironment,
             stderr: "pipe"
         });
         const rootsClient = new Client({ name: "gui-with-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
         rootsClient.setRequestHandler(ListRootsRequestSchema, () => {
             rootsListRequests += 1;
+            if (isRootsUnavailable) throw new Error("roots unavailable");
             return { roots: currentRoots };
         });
         try {
             await rootsClient.connect(rootsTransport, { timeout: 10_000 });
-            assert.equal(rootsListRequests, 0, "discovery does not query roots before a scoped call");
+            assert.equal(rootsListRequests, 0, "initialization does not query roots before a scoped request");
             assert.equal((await rootsClient.listTools()).tools.length, 1);
+            assert.equal(rootsListRequests, 1, "the first scoped listing resolves the selected Roots workspace");
+            assert.equal(observedListings[0], projectA, "selected Roots scope workspace-specific tool discovery");
 
-            // First call skips refused `$HOME` root and admits `projectA`.
+            // The selected Roots workspace takes precedence over the admissible launch directory.
             const first = await rootsClient.callTool({ name: "ping_workspace", arguments: {} });
             assert.match(JSON.stringify(first), new RegExp(projectA.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`), "u"));
             assert.equal(rootsListRequests, 1);
@@ -540,6 +547,19 @@ test("gateway adapter launched from home or root serves discovery, admits MCP ro
                 /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
             );
             assert.equal(observedCalls.length, 3);
+
+            // Once a Roots binding has existed, an empty refresh must not
+            // silently switch to the otherwise admissible projectB cwd.
+            currentRoots = [];
+            await rootsClient.sendRootsListChanged();
+            await assert.rejects(rootsClient.callTool({ name: "ping_workspace", arguments: {} }));
+            assert.equal(observedCalls.length, 3);
+
+            // A failed refresh after binding must also keep the workspace unbound.
+            isRootsUnavailable = true;
+            await rootsClient.sendRootsListChanged();
+            await assert.rejects(rootsClient.callTool({ name: "ping_workspace", arguments: {} }));
+            assert.equal(observedCalls.length, 3);
         } finally {
             try {
                 await rootsClient.close();
@@ -548,7 +568,82 @@ test("gateway adapter launched from home or root serves discovery, admits MCP ro
             }
         }
 
-        // 3. Explicit AUTODEV_MCP_WORKSPACE pointing at `$HOME` still fails fast.
+        // 3. A nonempty Roots response containing only `$HOME` refuses even
+        //    when the process launch directory itself is admissible.
+        const homeRootsTransport = new StdioClientTransport({
+            command: process.execPath,
+            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+            cwd: projectB,
+            env: baseEnvironment,
+            stderr: "pipe"
+        });
+        const homeRootsClient = new Client({ name: "gui-home-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
+        homeRootsClient.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [{ uri: pathToFileURL(home).href }] }));
+        try {
+            await homeRootsClient.connect(homeRootsTransport, { timeout: 10_000 });
+            await assert.rejects(
+                homeRootsClient.callTool({ name: "ping_workspace", arguments: {} }),
+                /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
+            );
+            assert.equal(observedCalls.length, 3, "a refused selected root never falls back to the launch directory");
+        } finally {
+            try {
+                await homeRootsClient.close();
+            } catch {
+                // Best effort cleanup.
+            }
+        }
+
+        // 4. Empty Roots before a binding exists falls back to the admissible
+        //    process launch directory.
+        const emptyRootsTransport = new StdioClientTransport({
+            command: process.execPath,
+            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+            cwd: projectB,
+            env: baseEnvironment,
+            stderr: "pipe"
+        });
+        const emptyRootsClient = new Client({ name: "gui-empty-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
+        emptyRootsClient.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [] }));
+        try {
+            await emptyRootsClient.connect(emptyRootsTransport, { timeout: 10_000 });
+            await emptyRootsClient.callTool({ name: "ping_workspace", arguments: {} });
+            assert.equal(observedCalls.at(-1)?.workspace, projectB);
+        } finally {
+            try {
+                await emptyRootsClient.close();
+            } catch {
+                // Best effort cleanup.
+            }
+        }
+
+        // 5. An unavailable Roots request before a binding exists also falls
+        //    back to the admissible process launch directory.
+        const unavailableRootsTransport = new StdioClientTransport({
+            command: process.execPath,
+            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+            cwd: projectB,
+            env: baseEnvironment,
+            stderr: "pipe"
+        });
+        const unavailableRootsClient = new Client(
+            { name: "gui-unavailable-roots", version: "1" },
+            { capabilities: { roots: { listChanged: true } } }
+        );
+        unavailableRootsClient.setRequestHandler(ListRootsRequestSchema, () => Promise.reject(new Error("roots unavailable")));
+        try {
+            await unavailableRootsClient.connect(unavailableRootsTransport, { timeout: 10_000 });
+            await unavailableRootsClient.callTool({ name: "ping_workspace", arguments: {} });
+            assert.equal(observedCalls.at(-1)?.workspace, projectB);
+        } finally {
+            try {
+                await unavailableRootsClient.close();
+            } catch {
+                // Best effort cleanup.
+            }
+        }
+
+        // 6. Explicit AUTODEV_MCP_WORKSPACE pointing at `$HOME` still fails fast.
         const badEnvironmentTransport = new StdioClientTransport({
             command: process.execPath,
             args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],

@@ -194,7 +194,19 @@ function installTransportCallbacks(transport: Transport, callbacks: TransportCal
     Object.assign(transport, callbacks);
 }
 
-class WorkspaceAdmissionError extends Error {}
+class WorkspaceAdmissionError extends Error {
+    readonly isRootsRefused: boolean;
+
+    constructor(message: string, isRootsRefused = false) {
+        super(message);
+        this.isRootsRefused = isRootsRefused;
+    }
+}
+
+function missingWorkspaceHandoffMessage(launchRefusal?: string): string {
+    const refusal = launchRefusal ?? "AutoDev MCP is unavailable here: no admissible workspace root was provided.";
+    return `${refusal} The selected project was not provided through MCP Roots; set this server's working directory to the selected project or expose its file root.`;
+}
 
 function isScopedMessage(message: JSONRPCMessage): boolean {
     if (!("method" in message)) return false;
@@ -305,12 +317,11 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             try {
                 fixedGrant = createRenewableWorkspaceGrant(context, surface, context.cwd).grant;
             } catch (error: unknown) {
-                // Desktop/IDE hosts (e.g. Antigravity IDE, Claude Desktop) often
-                // launch global MCP servers from `/` or `$HOME` before any project
-                // workspace is bound. Keep discovery (`initialize`, `tools/list`)
-                // available on the gateway's catalogue backend and resolve a
-                // workspace from MCP Roots (`roots/list`) when supported, refusing
-                // scoped calls if no admissible workspace exists.
+                // Desktop/IDE hosts (e.g. Antigravity IDE, Claude Desktop) can
+                // launch global MCP servers outside the selected project. Keep
+                // discovery available on the catalogue backend; for scoped
+                // requests, prefer an admitted MCP Root over this generic launch
+                // directory and use the latter only as a pre-binding fallback.
                 launchRefusal = errorMessage(error);
             }
         }
@@ -324,6 +335,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     let canQueryRoots = false;
     let hasRootChangeNotifications = false;
     let rootsGrant: RenewableWorkspaceGrant | undefined;
+    let hasResolvedRoots = false;
     let isRootsGrantStale = true;
     let rootsLookup: Promise<string> | undefined;
     let nextLocalRequestId = 0;
@@ -372,6 +384,11 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         const lookup = (async (): Promise<string> => {
             const result = await requestClientRoots();
             const candidates = parseRootWorkspacePaths(result);
+            if (candidates.length === 0) {
+                rootsGrant = undefined;
+                isRootsGrantStale = true;
+                throw new WorkspaceAdmissionError(missingWorkspaceHandoffMessage(launchRefusal));
+            }
             const protectedRoots = {
                 home: surface.home,
                 configuration: [surface.codexHome, autodevHome(context.env)]
@@ -384,10 +401,12 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                     continue;
                 }
                 if (rootsGrant?.workspace === admitted.workspace) {
+                    hasResolvedRoots = true;
                     isRootsGrantStale = false;
                     return rootsGrant.grant();
                 }
                 rootsGrant = createRenewableWorkspaceGrant(context, surface, admitted.workspace);
+                hasResolvedRoots = true;
                 isRootsGrantStale = false;
                 return rootsGrant.grant();
             }
@@ -396,7 +415,8 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             throw new WorkspaceAdmissionError(
                 lastRefusal
                     ? `AutoDev MCP is unavailable here: ${lastRefusal}`
-                    : (launchRefusal ?? "AutoDev MCP is unavailable here: no admissible workspace root was provided.")
+                    : "AutoDev MCP is unavailable here: no admissible workspace root was provided.",
+                lastRefusal !== undefined
             );
         })();
         rootsLookup = lookup;
@@ -406,18 +426,27 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             if (rootsLookup === lookup) rootsLookup = undefined;
         }
     };
-    const resolveMessageGrant = (message: JSONRPCMessage): Promise<string | null> | string | null => {
+    const resolveMessageGrant = async (message: JSONRPCMessage): Promise<string | null> => {
         if (!isScopedMessage(message)) return null;
+        if ("method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
+            return rootsGrant?.grant() ?? fixedGrant?.() ?? null;
+        }
+        const isToolListing = "method" in message && message.method === "tools/list";
+        if (canQueryRoots && !surface.handedOver && !context.env.AUTODEV_MCP_WORKSPACE?.trim()) {
+            try {
+                return await resolveRootsGrant();
+            } catch (error: unknown) {
+                const isRootsRefusal = error instanceof WorkspaceAdmissionError && error.isRootsRefused;
+                if (fixedGrant && !hasResolvedRoots && !isRootsRefusal) {
+                    return fixedGrant();
+                }
+                if (isToolListing) return null;
+                throw error;
+            }
+        }
         if (fixedGrant) return fixedGrant();
-        // Discovery and cancellation use a workspace already bound, and never
-        // admit one: before a workspace is bound, a listing is the catalogue's.
-        if ("method" in message && (message.method === CANCELLED_NOTIFICATION_METHOD || message.method === "tools/list")) {
-            return rootsGrant ? rootsGrant.grant() : null;
-        }
-        if (canQueryRoots) {
-            return resolveRootsGrant();
-        }
-        throw new WorkspaceAdmissionError(launchRefusal ?? "AutoDev MCP is unavailable here.");
+        if (isToolListing) return null;
+        throw new WorkspaceAdmissionError(missingWorkspaceHandoffMessage(launchRefusal));
     };
     /**
   A transport whose events count only while it is the current upstream: a
