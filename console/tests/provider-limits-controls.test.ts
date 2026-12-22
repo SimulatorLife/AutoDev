@@ -144,6 +144,26 @@ test("ProviderLimitsControls renders infinity symbol and clamped step when unlim
     assert.doesNotMatch(markup, /data-testid="limits-unconfigured/u);
 });
 
+test("ProviderLimitsControls clamps a step to the range a provider limit may take", () => {
+    const atLimits = createMockProvider({ agentLimits: { perSession: 999, acrossSessions: 1 } });
+    const markup = renderToStaticMarkup(
+        React.createElement(ProviderLimitsControls, {
+            provider: atLimits,
+            returnTo: "/providers"
+        })
+    );
+
+    // The ceiling holds: a step up from the maximum stays at the maximum.
+    assert.match(markup, /<button\b(?=[^>]*name="setPerSession")(?=[^>]*value="999")[^>]*data-step="anthropic-perSession-plus"/u);
+    assert.match(markup, /<button\b(?=[^>]*name="setPerSession")(?=[^>]*value="998")[^>]*data-step="anthropic-perSession-minus"/u);
+
+    // The floor holds: a step down from one stays at one. Zero is not a limit
+    // here -- it would read as "no agents allowed", which is a different
+    // decision from "no limit set".
+    assert.match(markup, /<button\b(?=[^>]*name="setAcrossSessions")(?=[^>]*value="1")[^>]*data-step="anthropic-acrossSessions-minus"/u);
+    assert.match(markup, /<button\b(?=[^>]*name="setAcrossSessions")(?=[^>]*value="2")[^>]*data-step="anthropic-acrossSessions-plus"/u);
+});
+
 test("ProviderLimitsControls keeps hidden inputs synchronized with wire contract", () => {
     const provider = createMockProvider({
         agentLimits: { perSession: 8, acrossSessions: 16 }

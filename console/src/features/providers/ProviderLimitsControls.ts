@@ -2,6 +2,7 @@ import type { ControlApiProviderRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
+import { boundedLimitStep, type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**
@@ -19,10 +20,21 @@ The submit buttons deliberately use *different* field names (`setPerSession`,
 would produce two values under one name, and `URLSearchParams.get` returns the
 first -- so the hidden state would win and the operator's new value would be
 silently discarded.
+
+The stepper and the Unlimited button themselves are the Console's shared
+bounded limit control; what stays here is this column's own contract: the
+range a provider limit may take, the two axes, and the fields the form posts.
 */
 
-const MIN_LIMIT = 1;
-const MAX_LIMIT = 999;
+/**
+The range a provider-wide agent limit may take.
+
+A limit of zero is not a limit: it would read as "no agents allowed", which
+is a different decision from "no limit set" and would silently stop the
+provider spawning. So the range starts at 1, and an unlimited axis steps
+from that same minimum.
+*/
+const PROVIDER_LIMIT_RANGE: LimitRange = { min: 1, max: 999, unlimitedBase: 1 };
 
 /**
 The submitted wire value for one axis: an integer, or `unlimited`.
@@ -42,98 +54,14 @@ const AXES: readonly LimitAxis[] = [
     { name: "acrossSessions", label: "Across sessions" }
 ];
 
-/**
-The value the stepper submits, clamped to the range the steppers can produce.
-*/
-function stepped(current: AxisValue, delta: number): number {
-    // An Unlimited axis starts from the minimum rather than from zero: zero is
-    // not a limit, it would read as "no agents allowed", which is a different
-    // decision from "no limit set" and would silently stop the provider spawning.
-    const base = current ?? MIN_LIMIT;
-    return Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, base + delta));
-}
-
 function wire(value: AxisValue): string {
     return value === null ? "unlimited" : String(value);
-}
-
-/**
-What the stepper shows: the configured number, or ∞ for Unlimited.
-*/
-function display(value: AxisValue): string {
-    return value === null ? "∞" : String(value);
 }
 
 function axisValue(provider: ControlApiProviderRecord, axis: LimitAxis): AxisValue {
     // A null limits record represents the explicit Unlimited choice per the
     // core contract. Both axes render as Unlimited (∞) in that state.
     return provider.agentLimits === null ? null : provider.agentLimits[axis.name];
-}
-
-const STEP_BUTTON_CLASS = "inline-flex shrink-0 items-center justify-center leading-none";
-
-/**
-One `− n +` stepper row.
-*/
-function LimitStepper({
-    axis,
-    value,
-    provider
-}: {
-    readonly axis: LimitAxis;
-    readonly value: AxisValue;
-    readonly provider: string;
-}): React.JSX.Element {
-    const decreaseProperties: React.ComponentProps<typeof Button> = {
-        type: "submit",
-        name: `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`,
-        value: String(stepped(value, -1)),
-        size: "icon",
-        className: STEP_BUTTON_CLASS,
-        ariaLabel: `Decrease ${axis.label.toLowerCase()} for ${provider}`,
-        title: `Decrease ${axis.label.toLowerCase()}`,
-        dataAttributes: { "data-step": `${provider}-${axis.name}-minus` }
-    };
-    const increaseProperties: React.ComponentProps<typeof Button> = {
-        type: "submit",
-        name: `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`,
-        value: String(stepped(value, 1)),
-        size: "icon",
-        className: STEP_BUTTON_CLASS,
-        ariaLabel: `Increase ${axis.label.toLowerCase()} for ${provider}`,
-        title: `Increase ${axis.label.toLowerCase()}`,
-        dataAttributes: { "data-step": `${provider}-${axis.name}-plus` }
-    };
-    const valueLabel = display(value);
-    return React.createElement(
-        "div",
-        {
-            className: "flex min-w-0 flex-col items-start gap-1",
-            "data-limit-stepper": `${provider}-${axis.name}`
-        },
-        React.createElement(
-            "span",
-            {
-                className: `${MUTED_META_CLASS} shrink-0`
-            },
-            axis.label
-        ),
-        React.createElement(
-            "span",
-            { className: "flex shrink-0 items-center gap-1" },
-            React.createElement(Button, decreaseProperties, "−"),
-            React.createElement(
-                "span",
-                {
-                    className: "inline-flex h-7 w-8 shrink-0 items-center justify-center text-center font-mono text-xs tabular-nums text-fg",
-                    "data-limit-value": `${provider}-${axis.name}`,
-                    ...(value === null && { title: "Unlimited" })
-                },
-                valueLabel
-            ),
-            React.createElement(Button, increaseProperties, "+")
-        )
-    );
 }
 
 /**
@@ -233,38 +161,17 @@ export function ProviderLimitsControls({
     readonly returnTo: string;
 }): React.JSX.Element {
     const isUnlimited = provider.agentLimits === null || (provider.agentLimits.perSession === null && provider.agentLimits.acrossSessions === null);
-    const unlimitedIndicator = React.createElement(
-        "span",
-        {
-            className: `inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
-                isUnlimited ? "border-accent bg-accent text-fg-inverse" : "border-border-strong bg-surface"
-            }`,
-            "aria-hidden": "true"
-        },
-        isUnlimited ? React.createElement("span", { className: "text-micro font-bold leading-none" }, "✓") : null
-    );
     const unlimitedButton = React.createElement(
         "div",
         { className: "flex min-w-0 items-center" },
-        React.createElement(
-            Button,
-            {
-                type: "submit",
-                name: "setUnlimited",
-                value: "true",
-                size: "compact",
-                variant: "secondary",
-                className: "inline-flex shrink-0 items-center gap-1.5",
-                ariaLabel: `Set agent limits to Unlimited for ${provider.id}`,
-                title: "Unlimited means no operator-set ceiling. This is not the same as a provider that was never configured.",
-                dataAttributes: {
-                    "data-limit-unlimited": provider.id,
-                    "data-checked": isUnlimited ? "true" : "false"
-                }
-            },
-            unlimitedIndicator,
-            "Unlimited"
-        )
+        React.createElement(UnlimitedLimitButton, {
+            name: "setUnlimited",
+            value: "true",
+            isUnlimited,
+            ariaLabel: `Set agent limits to Unlimited for ${provider.id}`,
+            title: "Unlimited means no operator-set ceiling. This is not the same as a provider that was never configured.",
+            dataAttributes: { "data-limit-unlimited": provider.id }
+        })
     );
 
     return React.createElement(
@@ -305,14 +212,52 @@ export function ProviderLimitsControls({
                     value: wire(axisValue(provider, axis))
                 })
             ),
-            ...AXES.map((axis) =>
-                React.createElement(LimitStepper, {
-                    key: axis.name,
-                    axis,
-                    value: axisValue(provider, axis),
-                    provider: provider.id
-                })
-            ),
+            ...AXES.map((axis) => {
+                const value = axisValue(provider, axis);
+                const submitName = `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`;
+                const axisLabel = axis.label.toLowerCase();
+                const stepperId = `${provider.id}-${axis.name}`;
+                const decreaseValue = String(boundedLimitStep(value, -1, PROVIDER_LIMIT_RANGE));
+                const increaseValue = String(boundedLimitStep(value, 1, PROVIDER_LIMIT_RANGE));
+                return React.createElement(
+                    "div",
+                    {
+                        key: axis.name,
+                        className: "flex min-w-0 flex-col items-start gap-1",
+                        "data-limit-stepper": stepperId
+                    },
+                    React.createElement(
+                        "span",
+                        {
+                            className: `${MUTED_META_CLASS} shrink-0`
+                        },
+                        axis.label
+                    ),
+                    React.createElement(
+                        "span",
+                        { className: "flex shrink-0 items-center gap-1" },
+                        React.createElement(LimitStepper, {
+                            value,
+                            decrease: {
+                                name: submitName,
+                                value: decreaseValue,
+                                ariaLabel: `Decrease ${axisLabel} for ${provider.id}`,
+                                title: `Decrease ${axisLabel}`,
+                                dataAttributes: { "data-step": `${stepperId}-minus` }
+                            },
+                            increase: {
+                                name: submitName,
+                                value: increaseValue,
+                                ariaLabel: `Increase ${axisLabel} for ${provider.id}`,
+                                title: `Increase ${axisLabel}`,
+                                dataAttributes: { "data-step": `${stepperId}-plus` }
+                            },
+                            valueDataAttributes: { "data-limit-value": stepperId },
+                            valueTitle: value === null ? "Unlimited" : undefined
+                        })
+                    )
+                );
+            }),
             unlimitedButton
         ),
         React.createElement(ProviderDisabledToggle, { provider, returnTo })

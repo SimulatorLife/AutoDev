@@ -1011,9 +1011,12 @@ function parseCliOptions(tokens: readonly string[]): {
     return options;
 }
 
+function loadCliCatalog(catalogPath: string): WorkspaceCatalog {
+    return loadWorkspaceCatalog(catalogPath, process.env.AUTODEV_WORKSPACES_JSON);
+}
+
 function runCli(argv: readonly string[]): void {
     const [command, ...rest] = argv;
-    const loadCliCatalog = (catalogPath: string) => loadWorkspaceCatalog(catalogPath, process.env.AUTODEV_WORKSPACES_JSON);
     switch (command) {
         case "load": {
             const [catalogPath] = rest;

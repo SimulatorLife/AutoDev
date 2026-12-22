@@ -792,23 +792,22 @@ test("the scheduler plans against the catalog the owner reads across unrelated G
     const planBlock = extractScriptBlocks(source).find((block) => block.body.includes("workflow_id: 'run-prompt.yml'"));
     assert.ok(planBlock, "expected to find the scheduler's plan script block");
     const config_ = JSON.parse(await readFile(path.join(root, ".github", "workflows", "weights.json"), "utf8")) as Record<string, unknown>;
+    const workspaceConfig = JSON.stringify({
+        schema: "autodev-workspaces-v1",
+        workspaces: [
+            { id: "alice/app", baseBranch: "main", enabled: true, agentRoles: null },
+            { id: "acme-org/app", baseBranch: "develop", enabled: true, agentRoles: null },
+            { id: "local/notes", baseBranch: "main", enabled: true, agentRoles: null, kind: "local", visibility: "local" }
+        ],
+        scheduledRepositories: [
+            { workspaceId: "alice/app", weight: 1 },
+            { workspaceId: "acme-org/app", weight: 1 }
+        ]
+    });
     const consumerWorkspace = await mkdtemp(path.join(tmpdir(), "autodev-scheduler-consumer-"));
     const previousCwd = process.cwd();
     try {
         await cp(path.join(root, "data"), path.join(consumerWorkspace, "data"), { recursive: true });
-        await mkdir(path.join(consumerWorkspace, "config"), { recursive: true });
-        await writeFile(
-            path.join(consumerWorkspace, "config", "workspaces.json"),
-            JSON.stringify({
-                schema: "autodev-workspaces-v1",
-                workspaces: [
-                    { id: "alice/app", baseBranch: "main", enabled: true, agentRoles: null },
-                    { id: "acme-org/app", baseBranch: "develop", enabled: true, agentRoles: null },
-                    { id: "local/notes", baseBranch: "main", enabled: true, agentRoles: null, kind: "local", visibility: "local" }
-                ]
-            }),
-            "utf8"
-        );
         const consumerConfig = {
             ...config_,
             jobs: [
@@ -819,21 +818,23 @@ test("the scheduler plans against the catalog the owner reads across unrelated G
                     name: "Weighted Prompt Planner",
                     enabled: true
                 }
-            ],
-            repositories: [
-                { workspaceId: "alice/app", weight: 1 },
-                { workspaceId: "acme-org/app", weight: 1 }
             ]
         };
         process.chdir(consumerWorkspace);
         const plan = (await runGithubScriptBody(planBlock!.body, {
             env: {
                 GITHUB_WORKSPACE: consumerWorkspace,
+                AUTODEV_WORKSPACES_JSON: workspaceConfig,
                 CFG_JSON: JSON.stringify(consumerConfig),
                 GITHUB_RUN_NUMBER: "1",
                 DEFAULT_DISTRIBUTION_REPOSITORY: "upstream/AutoDev"
             },
-            core: { info: () => {} }
+            core: {
+                info: () => {},
+                warning: (message: string) => {
+                    throw new Error(message);
+                }
+            }
         })) as {
             target_repository?: string;
             base_branch?: string;
@@ -848,6 +849,7 @@ test("the scheduler plans against the catalog the owner reads across unrelated G
         const disabledPlan = await runGithubScriptBody(planBlock!.body, {
             env: {
                 GITHUB_WORKSPACE: consumerWorkspace,
+                AUTODEV_WORKSPACES_JSON: workspaceConfig,
                 CFG_JSON: JSON.stringify({
                     ...consumerConfig,
                     jobs: [
@@ -863,7 +865,12 @@ test("the scheduler plans against the catalog the owner reads across unrelated G
                 GITHUB_RUN_NUMBER: "1",
                 DEFAULT_DISTRIBUTION_REPOSITORY: "upstream/AutoDev"
             },
-            core: { info: () => {} }
+            core: {
+                info: () => {},
+                warning: (message: string) => {
+                    throw new Error(message);
+                }
+            }
         });
         assert.equal(disabledPlan, null, "disabling scheduler:plan-and-dispatch in weights.json prevents dispatch planning");
     } finally {
@@ -1021,19 +1028,16 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         await cp(path.join(root, "data"), path.join(consumerRoot, "data"), { recursive: true });
         await mkdir(path.join(consumerRoot, "config"), { recursive: true });
         await mkdir(path.join(consumerRoot, ".github", "workflows"), { recursive: true });
-        await writeFile(
-            path.join(consumerRoot, ".github", "workflows", "weights.json"),
-            JSON.stringify({ repositories: [{ workspaceId: "alice/app", weight: 1 }], jobs: [] }),
-            "utf8"
-        );
-        await writeFile(
-            path.join(consumerRoot, "config", "workspaces.json"),
-            JSON.stringify({
-                schema: "autodev-workspaces-v1",
-                workspaces: [{ id: "alice/app", baseBranch: "main", enabled: true, agentRoles: null }]
-            }),
-            "utf8"
-        );
+        const workspaceCatalog = {
+            schema: "autodev-workspaces-v1",
+            workspaces: [{ id: "alice/app", baseBranch: "main", enabled: true, agentRoles: null }]
+        };
+        const workspaceConfig = JSON.stringify({
+            ...workspaceCatalog,
+            scheduledRepositories: [{ workspaceId: "alice/app", weight: 1 }]
+        });
+        await writeFile(path.join(consumerRoot, ".github", "workflows", "weights.json"), JSON.stringify({ jobs: [] }), "utf8");
+        await writeFile(path.join(consumerRoot, "config", "workspaces.json"), JSON.stringify(workspaceCatalog), "utf8");
         process.chdir(consumerRoot);
         const automergeSource = await readWorkflow("target-automerge.yml");
         const planBlock = extractScriptBlocks(automergeSource).find((block) => block.body.includes("core.setOutput('matrix'"));
@@ -1042,6 +1046,8 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         await runGithubScriptBody(planBlock!.body, {
             env: {
                 GITHUB_WORKSPACE: consumerRoot,
+                AUTODEV_WORKSPACES_JSON: workspaceConfig,
+                AUTODEV_TARGET_AUTOMERGE_ENABLED: "true",
                 REQUESTED_REPOSITORY: "alice/app",
                 REQUESTED_PR: "4242"
             },
@@ -1049,6 +1055,7 @@ test("target-handling github-script bodies load the workspace-catalog owner with
                 setOutput: (key: string, value: string) => {
                     planOutputs[key] = value;
                 },
+                warning: () => {},
                 info: () => {}
             },
             github: {

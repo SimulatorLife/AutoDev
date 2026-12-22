@@ -2,6 +2,7 @@ import type { ControlApiConcurrencyLimitSource, ControlApiConcurrencyStatus } fr
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
+import { boundedLimitStep, type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 
@@ -10,23 +11,20 @@ export interface ConcurrencyLimitControlProperties {
     readonly returnTo: string;
 }
 
-const MIN_LIMIT = 0;
 const MAX_LIMIT = 999;
-const DEFAULT_STEP_LIMIT = 8;
+const DEFAULT_UNLIMITED_LIMIT = 8;
 
-const STEP_BUTTON_CLASS = "inline-flex shrink-0 items-center justify-center leading-none";
+/**
+The range a session concurrency limit may take, and the limit an unlimited
+value steps from.
 
-function stepped(current: number | null | undefined, delta: number, fallbackLimit?: number | null): number {
-    if (current === null || current === undefined) {
-        const base = fallbackLimit ?? DEFAULT_STEP_LIMIT;
-        return Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, base + (delta < 0 ? -1 : 1)));
-    }
-    return Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, current + delta));
-}
-
-function display(value: number | null | undefined): string {
-    if (value === undefined) return NOT_OBSERVED_LABEL;
-    return value === null ? "∞" : String(value);
+Zero is a real limit here: it is "no subagent threads at all", which is a
+decision the operator can make. An unlimited limit has no number to step
+from, so it steps from the limit the config file declares, and from the
+router's own default when the file declared none.
+*/
+function concurrencyLimitRange(configFileLimit: number | null | undefined): LimitRange {
+    return { min: 0, max: MAX_LIMIT, unlimitedBase: configFileLimit ?? DEFAULT_UNLIMITED_LIMIT };
 }
 
 /**
@@ -82,55 +80,11 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
     const configSource = concurrency.configSource;
     const isStoredOverride = configSource === "stored_override";
     const configFileLimit = concurrency.maxConcurrentThreadsPerSession;
+    const limitRange = concurrencyLimitRange(configFileLimit);
+    const decreaseValue = String(boundedLimitStep(effectiveLimit, -1, limitRange));
+    const increaseValue = String(boundedLimitStep(effectiveLimit, 1, limitRange));
+    const valueAttribute = String(effectiveLimit);
 
-    const decrementButton = React.createElement(
-        Button,
-        {
-            type: "submit",
-            name: "setLimit",
-            value: String(stepped(effectiveLimit, -1, configFileLimit)),
-            size: "icon",
-            className: STEP_BUTTON_CLASS,
-            ariaLabel: "Decrease session concurrency limit",
-            title: "Decrease session concurrency limit",
-            dataAttributes: { "data-step": "concurrency-minus" }
-        },
-        "−"
-    );
-    const limitValue = React.createElement(
-        "span",
-        {
-            className:
-                "inline-flex h-7 w-8 shrink-0 items-center justify-center text-center font-mono text-xs tabular-nums text-fg border border-border rounded bg-surface",
-            "data-concurrency-value": String(effectiveLimit),
-            ...(isUnlimited && { title: "Unlimited (no ceiling)" })
-        },
-        display(effectiveLimit)
-    );
-    const incrementButton = React.createElement(
-        Button,
-        {
-            type: "submit",
-            name: "setLimit",
-            value: String(stepped(effectiveLimit, 1, configFileLimit)),
-            size: "icon",
-            className: STEP_BUTTON_CLASS,
-            ariaLabel: "Increase session concurrency limit",
-            title: "Increase session concurrency limit",
-            dataAttributes: { "data-step": "concurrency-plus" }
-        },
-        "+"
-    );
-    const unlimitedIndicator = React.createElement(
-        "span",
-        {
-            className: `inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
-                isUnlimited ? "border-accent bg-accent text-fg-inverse" : "border-border-strong bg-surface"
-            }`,
-            "aria-hidden": "true"
-        },
-        isUnlimited ? React.createElement("span", { className: "text-micro font-bold leading-none" }, "✓") : null
-    );
     const sourceLabel = isStoredOverride
         ? React.createElement(
               "span",
@@ -161,6 +115,34 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
                   `• rev ${concurrency.revision}`
               );
 
+    const stepper = React.createElement(
+        "div",
+        {
+            className: "inline-flex items-center gap-1",
+            "data-concurrency-stepper": "true"
+        },
+        React.createElement(LimitStepper, {
+            value: effectiveLimit,
+            decrease: {
+                name: "setLimit",
+                value: decreaseValue,
+                ariaLabel: "Decrease session concurrency limit",
+                title: "Decrease session concurrency limit",
+                dataAttributes: { "data-step": "concurrency-minus" }
+            },
+            increase: {
+                name: "setLimit",
+                value: increaseValue,
+                ariaLabel: "Increase session concurrency limit",
+                title: "Increase session concurrency limit",
+                dataAttributes: { "data-step": "concurrency-plus" }
+            },
+            valueDataAttributes: { "data-concurrency-value": valueAttribute },
+            valueTitle: isUnlimited ? "Unlimited (no ceiling)" : undefined,
+            valueClassName: "border border-border rounded bg-surface"
+        })
+    );
+
     return React.createElement(
         // A write surface inside a table cell is a group of controls rather
         // than a landmark: the operator finds it in the cell, and an
@@ -188,35 +170,15 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center gap-2" },
-            React.createElement(
-                "div",
-                {
-                    className: "inline-flex items-center gap-1",
-                    "data-concurrency-stepper": "true"
-                },
-                decrementButton,
-                limitValue,
-                incrementButton
-            ),
-            React.createElement(
-                Button,
-                {
-                    type: "submit",
-                    name: "setUnlimited",
-                    value: "true",
-                    size: "compact",
-                    variant: "secondary",
-                    className: "inline-flex shrink-0 items-center gap-1.5",
-                    ariaLabel: "Set session concurrency limit to Unlimited",
-                    title: "Unlimited means no per-session subagent ceiling. Agents can spawn up to system capacity.",
-                    dataAttributes: {
-                        "data-concurrency-unlimited": "true",
-                        "data-checked": isUnlimited ? "true" : "false"
-                    }
-                },
-                unlimitedIndicator,
-                "Unlimited"
-            ),
+            stepper,
+            React.createElement(UnlimitedLimitButton, {
+                name: "setUnlimited",
+                value: "true",
+                isUnlimited,
+                ariaLabel: "Set session concurrency limit to Unlimited",
+                title: "Unlimited means no per-session subagent ceiling. Agents can spawn up to system capacity.",
+                dataAttributes: { "data-concurrency-unlimited": "true" }
+            }),
             isStoredOverride
                 ? React.createElement(
                       Button,

@@ -136,6 +136,53 @@ test("ConcurrencyLimitControl renders numeric value and unchecked Unlimited butt
     assert.match(markup, /value="9"/);
 });
 
+test("ConcurrencyLimitControl clamps a step to the range a concurrency limit may take", () => {
+    const atCeiling = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: { ...mockBoundedConcurrency, effectivePerSessionLimit: 999, maxConcurrentThreadsPerSession: 999 },
+            returnTo: "/agents"
+        })
+    );
+    // The ceiling holds: a step up from the maximum stays at the maximum.
+    assert.match(atCeiling, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="999")[^>]*data-step="concurrency-plus"/u);
+    assert.match(atCeiling, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="998")[^>]*data-step="concurrency-minus"/u);
+
+    const atFloor = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: { ...mockBoundedConcurrency, effectivePerSessionLimit: 0, maxConcurrentThreadsPerSession: 0 },
+            returnTo: "/agents"
+        })
+    );
+    // The floor holds: a step down from zero stays at zero. Zero is a real
+    // limit here -- "no subagent threads at all" is a decision an operator can
+    // make -- so it is a floor rather than a value the control steps past.
+    assert.match(atFloor, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="0")[^>]*data-step="concurrency-minus"/u);
+    assert.match(atFloor, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="1")[^>]*data-step="concurrency-plus"/u);
+});
+
+test("ConcurrencyLimitControl steps an unlimited limit from the limit the config file declares", () => {
+    const fromConfigFile = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: { ...mockUnlimitedConcurrency, maxConcurrentThreadsPerSession: 4 },
+            returnTo: "/agents"
+        })
+    );
+    // An unlimited limit has no number to step from, so it steps from the
+    // limit the config file declares.
+    assert.match(fromConfigFile, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="3")[^>]*data-step="concurrency-minus"/u);
+    assert.match(fromConfigFile, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="5")[^>]*data-step="concurrency-plus"/u);
+
+    // No file declared a limit, so the stepper starts at the router's default.
+    const fromDefault = renderToStaticMarkup(
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency: mockUnlimitedConcurrency,
+            returnTo: "/agents"
+        })
+    );
+    assert.match(fromDefault, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="7")[^>]*data-step="concurrency-minus"/u);
+    assert.match(fromDefault, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="9")[^>]*data-step="concurrency-plus"/u);
+});
+
 test("ConcurrencyLimitControl renders stored override warning and reset button", () => {
     const markup = renderToStaticMarkup(
         React.createElement(ConcurrencyLimitControl, {
