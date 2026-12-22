@@ -64,6 +64,15 @@ Discover available evidence through the active authorized interface. A root tool
 - Compare investigation costs by information capability (semantic discovery, structural analysis, language-aware analysis, source inspection) when observed. Retain originating tool identity. Existing diagnostic fields are implementation-specific; do not invent generic fields or claim unobserved counts. Missing observations are not zero.
 - A timeout, absent telemetry, or empty transcript is not proof that a task failed or did not execute.
 
+### Workspace admission refusals
+
+When a local `filesystem` or `xacpx` call reports `The home directory and its ancestors are never a workspace`:
+
+- Treat it as a workspace admission refusal, not a generic transport outage. Determine whether the rejected workspace came from an explicit `AUTODEV_MCP_WORKSPACE` or the MCP server's launch directory. If session evidence does not distinguish them, keep the source unknown.
+- For local MCP clients, `runtime/src/mcp/gateway-client.ts` defers an inadmissible launch directory and resolves a workspace from MCP Roots when the host provides them. Without an admissible root, the refusal is intentional. Check the launch context and `roots/list` before attributing the error to backend availability.
+- Restore the trusted binding at its owner: launch the client inside the intended workspace, set `AUTODEV_MCP_WORKSPACE` from an authorized execution context, or have the host advertise the project through MCP Roots. Do not infer a project from `$HOME`, broaden the workspace policy, or use native file or shell tools to bypass a repository-required MCP boundary. If no authorized workspace is available, report the blocker and stop workspace-scoped work.
+- Verify the boundary with `runtime/tests/gateway-client.test.ts` (rootless refusal and MCP Roots admission) and `runtime/tests/gateway-local-admission.integration.test.ts` when its integration prerequisites are available. Passing the rootless-refusal test does not establish that a particular host supplies MCP Roots or a valid workspace.
+
 ## 4. Reproduce, fix, verify
 
 Use hermetic reproductions first; isolate provider/session/workspace state and fake external services where feasible. Use an authorized live probe only when necessary, without interrupting unrelated work. Verify the regression test fails before the fix and passes afterward; run proportionate validation against an identified repository state.
