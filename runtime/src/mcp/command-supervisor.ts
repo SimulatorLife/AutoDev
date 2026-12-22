@@ -9,6 +9,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 import {
     CommandProcessTree,
     didReleaseObservedExecutor,
@@ -18,7 +19,7 @@ import {
     PROCESS_OBSERVATION_INTERVAL_MS,
     startProcessTreeObserver
 } from "./command-process-tree.ts";
-import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
+import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandResult } from "./commands-catalogue.ts";
 import type { PreparedCommand } from "./commands-execution.ts";
 
@@ -526,7 +527,7 @@ function supervise(): void {
     const recordNoStart = (): void => {
         if (!isRecovery) return;
         try {
-            recordLeaseTransition(4, `${SUPERVISED_NOT_STARTED_KEY}=1\n`);
+            writeAndSyncPrivateRecord(4, `${SUPERVISED_NOT_STARTED_KEY}=1\n`);
         } catch {
             process.exitCode = 2;
         }
@@ -626,7 +627,7 @@ function supervise(): void {
             // next generation may reclaim only with both PIDs gone and this proof.
             if (isCleanupVerified && message.recovery) {
                 try {
-                    recordLeaseTransition(4, `${SUPERVISED_SETTLED_KEY}=1\n`);
+                    writeAndSyncPrivateRecord(4, `${SUPERVISED_SETTLED_KEY}=1\n`);
                 } catch {
                     isCleanupVerified = false;
                     result = {

@@ -43,8 +43,9 @@ import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/sha
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
-import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
+import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
 import { workspaceScopedCommands, workspaceScriptCommands } from "./command-scripts.ts";
 import type { DurableCommandTaskStore } from "./command-task-store.ts";
@@ -767,7 +768,7 @@ export function createWorkspaceLease(
                     // Process start identity is optional; kill(pid, 0) remains fail-closed.
                 }
                 const startLine = holderStart && LEASE_START_VALUE.test(holderStart) ? `${LEASE_HOLDER_START_KEY}=${holderStart}\n` : "";
-                recordLeaseTransition(descriptor, `${LEASE_HOLDER_KEY}=${process.pid}\n${startLine}${LEASE_PREPARED_KEY}=1\n`);
+                writeAndSyncPrivateRecord(descriptor, `${LEASE_HOLDER_KEY}=${process.pid}\n${startLine}${LEASE_PREPARED_KEY}=1\n`);
             } catch {
                 closeSync(descriptor);
                 // Preserve the lease on an uncertain acquisition failure.
@@ -791,7 +792,7 @@ export function createWorkspaceLease(
                         // Optional start identity; kill(pid, 0) remains fail-closed.
                     }
                     const startLine = commandStart && LEASE_START_VALUE.test(commandStart) ? `${LEASE_COMMAND_START_KEY}=${commandStart}\n` : "";
-                    recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n${startLine}`);
+                    writeAndSyncPrivateRecord(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n${startLine}`);
                     isCommandRecorded = true;
                 },
                 release(isCleanupVerified = true): void {
@@ -803,7 +804,7 @@ export function createWorkspaceLease(
                         const marker = isCleanupVerified ? LEASE_SETTLED_KEY : LEASE_UNCERTAIN_KEY;
                         // Record evidence on the original open inode, even if the
                         // directory was moved. Never remove a replacement guard.
-                        recordLeaseTransition(descriptor, `${marker}=1\n`);
+                        writeAndSyncPrivateRecord(descriptor, `${marker}=1\n`);
                         if (!isSameDirectory(physicalRun, runIdentity)) throw new Error("Command recovery state directory changed.");
                         const current = lstatSync(lockPath);
                         if (current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Command recovery guard identity changed.");

@@ -7,10 +7,10 @@ import test from "node:test";
 
 import { type ManagedTurnReservation, ManagedTurnReservations } from "@simulatorlife/autodev-core";
 
-import { recordLeaseTransition } from "../src/mcp/command-recovery-record.ts";
 import type { OpencliExecutionLookupResult } from "../src/providers/opencli-role.ts";
 import { inspectSpecializedTurns, SpecializedTurnRecovery } from "../src/router/specialized-turn-recovery.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
+import { writeAndSyncPrivateRecord } from "../src/shared/private-service-files.ts";
 import { ACP_EXECUTOR_SETTLED } from "../src/xacpx/executor-supervisor.ts";
 
 const LIMIT = { perSession: null, acrossSessions: 1 };
@@ -46,7 +46,7 @@ test("registered specialized turns retain capacity on disconnect and restart unt
     assert.equal(capacity.denial(reservation(), LIMIT), "agent_limit_across_sessions");
     const fd = openSync(receipt, "a");
     try {
-        recordLeaseTransition(fd, ACP_EXECUTOR_SETTLED);
+        writeAndSyncPrivateRecord(fd, ACP_EXECUTOR_SETTLED);
     } finally {
         closeSync(fd);
     }
@@ -335,7 +335,7 @@ test("managed ACP turns reuse parked executor lifetime evidence and reclaim only
     assert.equal(inspectSpecializedTurns(directory).reservations[0]?.supervisorPid, 456);
     const fd = openSync(executor.receiptPath, "a");
     try {
-        recordLeaseTransition(fd, ACP_EXECUTOR_SETTLED);
+        writeAndSyncPrivateRecord(fd, ACP_EXECUTOR_SETTLED);
     } finally {
         closeSync(fd);
     }
@@ -415,7 +415,7 @@ test("managed Smart-direct capacity is held until its one-shot supervisor settle
     assert.equal(capacity.denial(reservation(), LIMIT), "agent_limit_across_sessions");
     const proof = openSync(binding.receiptPath, "a");
     try {
-        recordLeaseTransition(proof, ACP_EXECUTOR_SETTLED);
+        writeAndSyncPrivateRecord(proof, ACP_EXECUTOR_SETTLED);
     } finally {
         closeSync(proof);
     }

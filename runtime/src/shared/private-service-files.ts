@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, type Stats, writeSync } from "node:fs";
 import path from "node:path";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
@@ -79,6 +79,15 @@ export function openPrivateEmptyFile(file: string, failureMessage: string): numb
         closeSync(descriptor);
         throw error;
     }
+}
+
+/**
+Persist a complete record on an already-open private service file.
+*/
+export function writeAndSyncPrivateRecord(descriptor: number, entry: string): void {
+    const bytes = Buffer.from(entry, "utf8");
+    if (writeSync(descriptor, bytes) !== bytes.length) throw new Error("Private service record was incomplete.");
+    fsyncSync(descriptor);
 }
 
 export function isPrivateOwnedDirectory(stat: Stats): boolean {

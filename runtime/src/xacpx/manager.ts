@@ -39,7 +39,6 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 
-import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import {
     cancelOpencliRoleTurn,
     isOpencliProvider,
@@ -50,6 +49,7 @@ import {
     runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 import {
     ACP_CANCEL_GRACE_MS,
     acpErrorDetail,
@@ -342,7 +342,7 @@ export class XacpxSessionManager {
 
     private settleRecoveryTicket(ticket: ExecutorTicket | undefined, source?: "acp" | "opencli", reason?: string): void {
         if (!ticket) return;
-        recordLeaseTransition(ticket.receipt, ACP_EXECUTOR_SETTLED);
+        writeAndSyncPrivateRecord(ticket.receipt, ACP_EXECUTOR_SETTLED);
         appendExecutorDiagnostic(ticket.diagnostics, {
             event: "settlement",
             at: new Date().toISOString(),

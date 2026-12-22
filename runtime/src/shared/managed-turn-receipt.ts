@@ -5,8 +5,7 @@ inode survives lost IPC replies and ingress replacement.
 */
 import path from "node:path";
 
-import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
-import { openPrivateEmptyFile } from "./private-service-files.ts";
+import { openPrivateEmptyFile, writeAndSyncPrivateRecord } from "./private-service-files.ts";
 
 export const MANAGED_TURN_AUTHORIZED = "managed-turn-authorized\n";
 export const MANAGED_TURN_SETTLED = MANAGED_TURN_AUTHORIZED + "managed-turn-settled\n";
@@ -18,9 +17,9 @@ export function openManagedTurnReceipt(file: string, id: string): number {
 }
 
 export function authorizeManagedTurnReceipt(fd: number): void {
-    recordLeaseTransition(fd, MANAGED_TURN_AUTHORIZED);
+    writeAndSyncPrivateRecord(fd, MANAGED_TURN_AUTHORIZED);
 }
 
 export function settleManagedTurnReceipt(fd: number, isSettled: boolean): void {
-    recordLeaseTransition(fd, isSettled ? "managed-turn-settled\n" : "managed-turn-uncertain\n");
+    writeAndSyncPrivateRecord(fd, isSettled ? "managed-turn-settled\n" : "managed-turn-uncertain\n");
 }

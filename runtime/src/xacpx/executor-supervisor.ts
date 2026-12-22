@@ -17,9 +17,9 @@ import {
     PROCESS_OBSERVATION_INTERVAL_MS,
     startProcessTreeObserver
 } from "../mcp/command-process-tree.ts";
-import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import type { ExecutorLaunch } from "../shared/executor-launch.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 
 /** Optional diagnostic descriptor is separate from the settlement receipt.
 Old workers continue to read the unchanged settlement proof format. */
@@ -84,7 +84,7 @@ export function appendExecutorDiagnostic(descriptor: number | undefined, event: 
     if (descriptor === undefined) return;
     // Diagnostics never authorize execution or settlement.
     try {
-        recordLeaseTransition(descriptor, JSON.stringify(event) + "\n");
+        writeAndSyncPrivateRecord(descriptor, JSON.stringify(event) + "\n");
     } catch {
         /*
     evidence remains unavailable
@@ -374,7 +374,7 @@ function recordSupervisorSettlement(descriptors: readonly number[], failure?: Ex
     let outcome = failure;
     for (const fd of descriptors) {
         try {
-            recordLeaseTransition(fd, evidence);
+            writeAndSyncPrivateRecord(fd, evidence);
         } catch {
             outcome = "receipt_write_failed";
         }

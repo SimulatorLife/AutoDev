@@ -8,8 +8,13 @@ import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
 import { isRecordedProcessAlive } from "../mcp/command-process-tree.ts";
-import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
-import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import {
+    assertPrivateDirectory,
+    ensurePrivateDirectory,
+    privateRead,
+    privateWrite,
+    writeAndSyncPrivateRecord
+} from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
@@ -660,7 +665,7 @@ export function openXacpxCoordinatorJournal(
                         at: new Date().toISOString(),
                         attribution
                     });
-                    recordLeaseTransition(diagnostics, JSON.stringify(admitted) + "\n");
+                    writeAndSyncPrivateRecord(diagnostics, JSON.stringify(admitted) + "\n");
                 }
                 record(id); // durable inclusion before the descriptor reaches an executor
                 return {
@@ -677,7 +682,7 @@ export function openXacpxCoordinatorJournal(
         const writeSettlement = (ticketId: string, mode: number, source: "opencli" | "process_exit", reason: string | undefined): void => {
             const receiptFd = openSync(ticketFile(ticketId), constants.O_WRONLY | mode | constants.O_NOFOLLOW, 0o600);
             try {
-                recordLeaseTransition(receiptFd, ACP_EXECUTOR_SETTLED);
+                writeAndSyncPrivateRecord(receiptFd, ACP_EXECUTOR_SETTLED);
             } finally {
                 closeSync(receiptFd);
             }
@@ -695,7 +700,7 @@ export function openXacpxCoordinatorJournal(
                         source,
                         ...(reason !== undefined && { reason })
                     });
-                    recordLeaseTransition(diagFd, JSON.stringify(event) + "\n");
+                    writeAndSyncPrivateRecord(diagFd, JSON.stringify(event) + "\n");
                 } finally {
                     closeSync(diagFd);
                 }

@@ -48,19 +48,6 @@ function isModelWindow(window: QuotaAxiWindow): boolean {
     return kind === "model" || id.startsWith("model:");
 }
 
-/**
-The windows quota-axi bound to each Antigravity route.
-
-quota-axi interprets the shared Antigravity service as three separate quota
-scopes and names the windows that bound each one, so the route a window
-belongs to is read from the report rather than reconstructed from a window
-id's spelling. A report that carries no scopes for the service contributes
-no windows to any route.
-*/
-function antigravityWindowsByRoute(entry: QuotaAxiProvider): ReadonlyMap<string, ReadonlySet<string>> {
-    return antigravityRouteWindows(entry);
-}
-
 const GEMINI_PREFIX_RE = /^gemini\s+/iu;
 const CLAUDE_GPT_PREFIX_RE = /^claude\/gpt\s+/iu;
 
@@ -142,7 +129,7 @@ function resolveQuotaWindowReset(window: QuotaAxiWindow): {
 }
 
 function quotaBarsForProviderEntry(entry: QuotaAxiProvider, providerId: string): ProviderQuotaWindowBar[] {
-    const routeWindowIds = antigravityWindowsByRoute(entry);
+    const routeWindowIds = antigravityRouteWindows(entry);
     const routeWindows = entry.windows.filter(
         (window) => window.shareOf === undefined && (entry.provider !== "agy" || routeWindowIds.get(providerId)?.has(window.id) === true)
     );

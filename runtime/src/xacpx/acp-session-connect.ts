@@ -25,9 +25,9 @@ import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/execu
 import { parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { claudeModelAlias, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
-import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 import {
     ACP_CANCEL_GRACE_MS,
     ACP_STARTUP_TIMEOUT_MS,
@@ -89,7 +89,7 @@ async function waitForSupervisorExitOrFail(wait: Promise<number | null>, cause: 
 function settleUnspawnedReceipt(receipt: number | undefined, diagnostics: number | undefined, reason?: string): void {
     if (receipt === undefined) return;
     try {
-        recordLeaseTransition(receipt, ACP_EXECUTOR_SETTLED);
+        writeAndSyncPrivateRecord(receipt, ACP_EXECUTOR_SETTLED);
         appendExecutorDiagnostic(diagnostics, {
             event: "settlement",
             at: new Date().toISOString(),
