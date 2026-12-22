@@ -29,7 +29,7 @@ import React from "react";
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
-import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
+import { ChatgptGoalDetail } from "../../src/features/mcps/chatgpt-goals/index.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
 import { GoalMcpActivityPanel } from "../../src/features/usage/GoalMcpActivityPanel.ts";

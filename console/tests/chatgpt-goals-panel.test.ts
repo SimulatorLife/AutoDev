@@ -6,8 +6,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { GOALS_FIXTURE as STATUS } from "../e2e/execution-lookup-fixture.ts";
-import { ChatgptGoalHistoryContent } from "../src/features/mcps/ChatgptGoalHistory.ts";
-import { ChatgptGoalDetail, ChatgptGoalsPanel } from "../src/features/mcps/ChatgptGoalsPanel.ts";
+import { ChatgptGoalHistoryContent } from "../src/features/mcps/chatgpt-goals/ChatgptGoalHistory.ts";
+import { ChatgptGoalDetail, ChatgptGoalsPanel } from "../src/features/mcps/chatgpt-goals/index.ts";
 import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 
 test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, and reconciliation controls", () => {

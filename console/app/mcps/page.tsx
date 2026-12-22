@@ -4,7 +4,7 @@ import React from "react";
 import { mcpLiveProjectionFromRead } from "../../src/components/mcp-live/mcp-live-projection.ts";
 import { McpLiveProjectionProvider } from "../../src/components/mcp-live/McpLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
-import { ChatgptGoalsPanel } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
+import { ChatgptGoalsPanel } from "../../src/features/mcps/chatgpt-goals/index.ts";
 import { ChatgptTunnelPanel } from "../../src/features/mcps/ChatgptTunnelPanel.ts";
 import { ExternalWorkspaceAdmissionsPanel } from "../../src/features/mcps/ExternalWorkspaceAdmissionsPanel.ts";
 import { McpGatewayPanel } from "../../src/features/mcps/McpGatewayPanel.ts";

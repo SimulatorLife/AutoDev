@@ -6,6 +6,7 @@ export * from "./github/GithubView.ts";
 export * from "./hooks/applied.ts";
 export * from "./hooks/HookEventDetailView.ts";
 export * from "./hooks/HooksView.ts";
+export * from "./mcps/chatgpt-goals/index.ts";
 export * from "./mcps/McpDetailView.ts";
 export * from "./mcps/McpGatewayPanel.ts";
 export * from "./mcps/McpsView.ts";

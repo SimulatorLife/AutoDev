@@ -16437,7 +16437,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Keeps Playtesting grant approval and revocation in one accessible workspace-owned interaction island, then renders only Runtime-confirmed state."
         ],
         [
-            join("src", "features", "mcps", "ChatgptGoalHistory.ts"),
+            join("src", "features", "mcps", "chatgpt-goals", "ChatgptGoalHistory.ts"),
             "Mounts a goal's retained history only after the operator opens the native disclosure; the history itself stays server-supplied and no page read moves to the browser."
         ],
         [

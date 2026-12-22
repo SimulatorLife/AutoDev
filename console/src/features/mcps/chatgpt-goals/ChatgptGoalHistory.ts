@@ -9,8 +9,8 @@ import type {
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
-import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { InstantDisplay } from "../../../components/ui/InstantDisplay.ts";
+import { MUTED_BODY_CLASS } from "../../../components/ui/text-classes.ts";
 
 type GoalHistoryData = Pick<
     ChatgptGoalOperatorView,

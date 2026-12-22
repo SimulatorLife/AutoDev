@@ -10,24 +10,24 @@ import type {
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { Button } from "../../components/forms/Button.ts";
-import { TextField } from "../../components/forms/TextField.ts";
-import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
-import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { EntityLink } from "../../components/navigation/EntityLink.ts";
-import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
-import { pageRows, Pagination } from "../../components/navigation/Pagination.ts";
-import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
+import { Button } from "../../../components/forms/Button.ts";
+import { TextField } from "../../../components/forms/TextField.ts";
+import { SECTION_HEADING_CLASS } from "../../../components/layout/Heading.ts";
+import { DETAIL_PANEL_CLASS } from "../../../components/layout/Panel.ts";
+import { EntityLink } from "../../../components/navigation/EntityLink.ts";
+import { NavigationLink } from "../../../components/navigation/NavigationLink.ts";
+import { pageRows, Pagination } from "../../../components/navigation/Pagination.ts";
+import { DetailGrid, DetailValue } from "../../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
     NOT_OBSERVED_STATUS,
     NOT_OBSERVED_VALUE,
     StatusBadge,
     type StatusBadgeStatus
-} from "../../components/status/StatusBadge.ts";
-import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
-import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
-import { agentDetailHref, DEFAULT_MCPS_LIST_OFFSETS, MCPS_LIST_PAGE_SIZE, mcpsListHref, type McpsListOffsets } from "../../lib/routes.ts";
+} from "../../../components/status/StatusBadge.ts";
+import { InstantDisplay } from "../../../components/ui/InstantDisplay.ts";
+import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../../components/ui/text-classes.ts";
+import { agentDetailHref, DEFAULT_MCPS_LIST_OFFSETS, MCPS_LIST_PAGE_SIZE, mcpsListHref, type McpsListOffsets } from "../../../lib/routes.ts";
 import { ChatgptGoalHistory } from "./ChatgptGoalHistory.ts";
 
 export interface ChatgptGoalsPanelProperties {
