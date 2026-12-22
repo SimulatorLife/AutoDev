@@ -20,7 +20,7 @@ const COPILOT_NATIVE_EVENTS = [
 
 const COPILOT_CLIENT_ARGUMENT = "--client=copilot_cli";
 
-export interface CopilotNativeSessionHooksPlan {
+interface CopilotNativeSessionHooksPlan {
     readonly settings: Record<string, unknown>;
     readonly changed: boolean;
     readonly missingEvents: readonly string[];
@@ -52,7 +52,7 @@ function createHook(nodeExecutable: string, scriptPath: string, event: string, c
 /**
 Plan the four lifecycle hooks while preserving every unrelated Copilot hook.
 */
-export function planCopilotNativeSessionHooks(
+function planCopilotNativeSessionHooks(
     existing: unknown,
     nodeExecutable: string,
     scriptPath: string,
