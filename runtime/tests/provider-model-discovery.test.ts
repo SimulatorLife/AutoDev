@@ -863,6 +863,125 @@ test("restoring persisted listings drops providers that are no longer configured
     didRestoreProviderModelDiscoveryPersistence(null);
 });
 
+/**
+One provider's persisted listing, as the Runtime writes it.
+*/
+function persistedProviderEntry(overrides?: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    return {
+        provider: "antigravity-gemini",
+        source: "fixture provider list",
+        observedAt: "2026-10-14T12:00:00.000Z",
+        lastAttemptAt: "2026-10-14T12:00:00.000Z",
+        reason: null,
+        models: [{ id: "gemini-3.8-flash-high", displayName: null }],
+        ...overrides
+    };
+}
+
+/**
+The persisted snapshot, as the Runtime writes it.
+*/
+function persistedSnapshot(providers: readonly unknown[], overrides?: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    return {
+        schema: "autodev-provider-model-discovery-state-v1",
+        providers,
+        ...overrides
+    };
+}
+
+/**
+The Runtime refuses a snapshot the schema does not state.
+*/
+function assertSnapshotRefused(snapshot: unknown): void {
+    assert.equal(didRestoreProviderModelDiscoveryPersistence(snapshot), false);
+}
+
+test("a persisted model snapshot outside the schema's own limits is refused", () => {
+    const blankSource = " ".repeat(3);
+    const oversizedSource = "s".repeat(129);
+    const oversizedReason = "r".repeat(2049);
+    const providersOverLimit = Array.from({ length: 65 }, (_unused, index) => persistedProviderEntry({ provider: `provider-${index}` }));
+    const modelsOverLimit = Array.from({ length: 513 }, (_unused, index) => ({ id: `model-${index}`, displayName: null }));
+
+    // The schema revision is the record's own name.
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry()], { schema: "autodev-provider-model-discovery-state-v2" }));
+    // A provider may be persisted only once.
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry(), persistedProviderEntry()]));
+    // A provider may list one model only once.
+    assertSnapshotRefused(
+        persistedSnapshot([
+            persistedProviderEntry({
+                models: [
+                    { id: "gemini-3.8-flash-high", displayName: null },
+                    { id: "gemini-3.8-flash-high", displayName: "Duplicate" }
+                ]
+            })
+        ])
+    );
+    // A timestamp that only parses is not the timestamp that was written down.
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ observedAt: "2026-10-14T12:00:00Z" })]));
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ lastAttemptAt: "2026-10-14T12:00:00+02:00" })]));
+    // A provider id is a name, and a name is not padded with whitespace.
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ provider: " antigravity-gemini" })]));
+    // A source says something, and a reason says something.
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ source: blankSource })]));
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ reason: "" })]));
+    // A source and a reason are bounded.
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ source: oversizedSource })]));
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ reason: oversizedReason })]));
+    // The snapshot holds at most 64 providers, and one provider at most 512 models.
+    assertSnapshotRefused(persistedSnapshot(providersOverLimit));
+    assertSnapshotRefused(persistedSnapshot([persistedProviderEntry({ models: modelsOverLimit })]));
+    didRestoreProviderModelDiscoveryPersistence(null);
+});
+
+test("a bad provider entry discards the whole persisted snapshot", () => {
+    const snapshot = persistedSnapshot([
+        persistedProviderEntry(),
+        persistedProviderEntry({ provider: "antigravity-claude-gpt", models: [{ id: "invalid/model", displayName: null }] })
+    ]);
+    assert.equal(didRestoreProviderModelDiscoveryPersistence(snapshot), false);
+    const persisted = providerModelDiscoveryPersistenceSnapshot() as {
+        readonly providers: readonly unknown[];
+    };
+    assert.deepEqual(persisted.providers, []);
+    didRestoreProviderModelDiscoveryPersistence(null);
+});
+
+test("a persisted snapshot with unknown keys is read for the fields the Runtime knows", () => {
+    const snapshot = persistedSnapshot(
+        [
+            persistedProviderEntry({
+                models: [{ id: "gemini-3.8-flash-high", displayName: null, routeability: { status: "supported" } }],
+                observedBy: "a newer Runtime"
+            })
+        ],
+        { writtenBy: "a newer Runtime" }
+    );
+    assert.equal(didRestoreProviderModelDiscoveryPersistence(snapshot), true);
+    const persisted = providerModelDiscoveryPersistenceSnapshot() as {
+        readonly providers: readonly {
+            readonly provider: string;
+            readonly source: string;
+            readonly observedAt: string;
+            readonly lastAttemptAt: string;
+            readonly reason: string | null;
+            readonly models: readonly { readonly id: string; readonly displayName: string | null }[];
+        }[];
+    };
+    assert.deepEqual(persisted.providers, [
+        {
+            provider: "antigravity-gemini",
+            source: "fixture provider list",
+            observedAt: "2026-10-14T12:00:00.000Z",
+            lastAttemptAt: "2026-10-14T12:00:00.000Z",
+            reason: null,
+            models: [{ id: "gemini-3.8-flash-high", displayName: null }]
+        }
+    ]);
+    didRestoreProviderModelDiscoveryPersistence(null);
+});
+
 test("an empty listing keeps the provider's last non-empty models", async () => {
     didRestoreProviderModelDiscoveryPersistence(null);
     let isEmpty = false;

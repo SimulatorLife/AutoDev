@@ -10,6 +10,7 @@ import { Readable, Writable } from "node:stream";
 import { AGENT_METHODS, ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import {
     type AntigravityProvider,
+    canonicalTimestampSchema,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
     type ControlApiDiscoveredProviderModel,
     type ControlApiProviderModelDiscovery,
@@ -35,6 +36,7 @@ import {
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { ExponentialBackoff, type IBackoff, noJitterGenerator } from "cockatiel";
+import { z } from "zod";
 
 import type { ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
@@ -95,14 +97,67 @@ const MODEL_LIST_LINE_SPLIT = /\r?\n/u;
 const TRAILING_SLASH_PATTERN = /\/+$/u;
 const MODEL_DISCOVERY_COLLATOR = new Intl.Collator();
 const DISCOVERY_PERSISTENCE_SCHEMA = "autodev-provider-model-discovery-state-v1" as const;
+const MAX_PERSISTED_PROVIDERS = 64;
+const MAX_PERSISTED_SOURCE_LENGTH = 128;
+const MAX_PERSISTED_REASON_LENGTH = 2048;
 
-interface PersistedProviderModels {
-    readonly source: string;
-    readonly observedAt: string;
-    readonly lastAttemptAt: string;
-    readonly reason: string | null;
-    readonly models: readonly ProviderModelDiscoveryItem[];
-}
+/**
+The persisted snapshot of the last provider listings the Runtime confirmed.
+
+The snapshot is a persisted record, so Zod owns its structure: the schemas
+below are the one contract that says what a persisted listing may look like,
+and the record's own type is read out of them. A key this Runtime does not
+know is left out of the record rather than refused -- a snapshot written by a
+newer Runtime is still read for the fields this one understands.
+*/
+const persistedProviderModelSchema = z.object({
+    id: z.string().regex(MODEL_ID_PATTERN),
+    displayName: z.string().max(DISPLAY_NAME_LIMIT).nullable()
+});
+
+const persistedProviderEntrySchema = z
+    .object({
+        provider: z
+            .string()
+            .regex(PROVIDER_ID_PATTERN)
+            .refine((value) => value.trim() === value, {
+                message: "A provider id must not carry surrounding whitespace."
+            }),
+        source: z
+            .string()
+            .max(MAX_PERSISTED_SOURCE_LENGTH)
+            .refine((value) => value.trim().length > 0, {
+                message: "A source must say something."
+            }),
+        observedAt: canonicalTimestampSchema,
+        lastAttemptAt: canonicalTimestampSchema,
+        reason: z
+            .string()
+            .max(MAX_PERSISTED_REASON_LENGTH)
+            .refine((value) => value.trim().length > 0, {
+                message: "A reason must say something."
+            })
+            .nullable(),
+        models: z.array(persistedProviderModelSchema).max(MAX_DISCOVERED_MODELS)
+    })
+    .refine((entry) => new Set(entry.models.map((model) => model.id)).size === entry.models.length, {
+        message: "A provider may list one model only once."
+    });
+
+const persistedProviderModelsSnapshotSchema = z
+    .object({
+        schema: z.literal(DISCOVERY_PERSISTENCE_SCHEMA),
+        providers: z.array(persistedProviderEntrySchema).max(MAX_PERSISTED_PROVIDERS)
+    })
+    .refine((snapshot) => new Set(snapshot.providers.map((entry) => entry.provider)).size === snapshot.providers.length, {
+        message: "A provider may be persisted only once."
+    });
+
+/**
+One provider's listing as the Runtime keeps it: the persisted entry without
+the provider it is keyed by.
+*/
+type PersistedProviderModels = Omit<z.infer<typeof persistedProviderEntrySchema>, "provider">;
 
 const persistedProviderModels = new Map<string, PersistedProviderModels>();
 const persistedProviderModelsValidity = { isInvalid: false };
@@ -157,10 +212,6 @@ export class ProviderSignInRequiredError extends Error {
     override readonly name = "ProviderSignInRequiredError";
 }
 
-function isCanonicalTimestamp(value: unknown): value is string {
-    return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
-
 /**
 Snapshot only the last provider-confirmed IDs, never credentials or routing policy.
 */
@@ -180,65 +231,23 @@ export function didRestoreProviderModelDiscoveryPersistence(value: unknown): boo
     persistedProviderModels.clear();
     persistedProviderModelsValidity.isInvalid = false;
     if (value === null || value === undefined) return true;
-    if (!isRecord(value) || value.schema !== DISCOVERY_PERSISTENCE_SCHEMA || !Array.isArray(value.providers) || value.providers.length > 64) {
+    const parsed = persistedProviderModelsSnapshotSchema.safeParse(value);
+    if (!parsed.success) {
         persistedProviderModelsValidity.isInvalid = true;
         return false;
     }
 
     const configured = new Set(ROUTING_POLICY.providerIds());
-    const providers = new Set<string>();
-    for (const candidate of value.providers) {
-        if (
-            !isRecord(candidate) ||
-            typeof candidate.provider !== "string" ||
-            candidate.provider.trim() !== candidate.provider ||
-            !PROVIDER_ID_PATTERN.test(candidate.provider) ||
-            providers.has(candidate.provider) ||
-            typeof candidate.source !== "string" ||
-            candidate.source.trim().length === 0 ||
-            candidate.source.length > 128 ||
-            !isCanonicalTimestamp(candidate.observedAt) ||
-            !isCanonicalTimestamp(candidate.lastAttemptAt) ||
-            (candidate.reason !== null &&
-                (typeof candidate.reason !== "string" || candidate.reason.trim().length === 0 || candidate.reason.length > 2048)) ||
-            !Array.isArray(candidate.models) ||
-            candidate.models.length > MAX_DISCOVERED_MODELS
-        ) {
-            persistedProviderModels.clear();
-            persistedProviderModelsValidity.isInvalid = true;
-            return false;
-        }
-
-        const modelIds = new Set<string>();
-        const models: ProviderModelDiscoveryItem[] = [];
-        for (const model of candidate.models) {
-            if (
-                !isRecord(model) ||
-                typeof model.id !== "string" ||
-                !MODEL_ID_PATTERN.test(model.id) ||
-                modelIds.has(model.id) ||
-                (model.displayName !== null && (typeof model.displayName !== "string" || model.displayName.length > DISPLAY_NAME_LIMIT))
-            ) {
-                persistedProviderModels.clear();
-                persistedProviderModelsValidity.isInvalid = true;
-                return false;
-            }
-            modelIds.add(model.id);
-            models.push({
-                id: model.id,
-                displayName: model.displayName as string | null
-            });
-        }
-        providers.add(candidate.provider);
+    for (const entry of parsed.data.providers) {
         // A provider that is no longer configured has no listing to refresh, so
         // restoring its snapshot would persist it again on every write.
-        if (!configured.has(candidate.provider)) continue;
-        persistedProviderModels.set(candidate.provider, {
-            source: candidate.source,
-            observedAt: candidate.observedAt,
-            lastAttemptAt: candidate.lastAttemptAt,
-            reason: candidate.reason as string | null,
-            models
+        if (!configured.has(entry.provider)) continue;
+        persistedProviderModels.set(entry.provider, {
+            source: entry.source,
+            observedAt: entry.observedAt,
+            lastAttemptAt: entry.lastAttemptAt,
+            reason: entry.reason,
+            models: entry.models.map((model) => ({ id: model.id, displayName: model.displayName }))
         });
     }
     return true;
