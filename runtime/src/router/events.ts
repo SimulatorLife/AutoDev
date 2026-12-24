@@ -14,6 +14,7 @@ export type ProviderFailureClass =
     | "timeout"
     | "unavailable"
     | "invalid_model"
+    | "model_unavailable"
     | "authentication"
     | typeof SIGN_IN_REQUIRED_FAILURE_CLASS
     | "unsupported_request"
@@ -128,7 +129,7 @@ const UNAVAILABLE_PATTERN = /temporarily unavailable|unavailable/i;
 export const INVALID_MODEL_PATTERN = /invalid[ _]model|model name.*(?:invalid|not found)|unknown model/i;
 
 export function isRequestRefusalClass(failureClass: string | null | undefined): boolean {
-    return failureClass === "unsupported_request" || failureClass === "invalid_model";
+    return failureClass != null && ["unsupported_request", "invalid_model", "model_unavailable"].includes(failureClass);
 }
 
 export function classifyProviderFailure(status: number, body: unknown = ""): ProviderFailureClass {

@@ -1334,6 +1334,7 @@ function boundedXacpxStartupFailureClass(value: string | null | undefined): stri
     switch (value) {
         case "authentication":
         case "invalid_model":
+        case "model_unavailable":
         case "quota_exhausted":
         case "session_limit":
         case "throttled":

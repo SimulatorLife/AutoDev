@@ -33,7 +33,8 @@ function allocationVerdicts(now: number): ControlApiAllocation[] {
 Read the router's current runtime policy, routes, cooldowns, and allocation
 verdicts without recording an allocation.
 */
-export function readControlApiRoutingView(now: number): ControlApiRoutingResponse {
+export async function readControlApiRoutingView(now: number): Promise<ControlApiRoutingResponse> {
+    await ROUTING_POLICY.refreshManagedTransportReadiness();
     const activeCooldowns: Record<string, unknown> = {};
     for (const route of ROUTES) {
         const entry = COOLDOWNS.get(route.provider, now);

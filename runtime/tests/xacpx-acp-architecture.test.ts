@@ -1780,6 +1780,12 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     const registered: string[] = [];
     acpFirstPolicy.setManagedTurnAdmission({
         hasEligibleRoleCapacity: async () => true,
+        inspectRoleEligibility: async (role) => ({
+            observedAt: new Date().toISOString(),
+            ...acpFirstPolicy.allocationRoleVerdict(role),
+            roleEnabled: true,
+            capacityAvailable: true
+        }),
         acquire: async (reservation) => {
             admitted.push(reservation.id);
             return null;
@@ -2271,6 +2277,10 @@ test("root and delegated selection share Router quota eligibility and never laun
         for (const role of ["orchestrator", "worker"]) {
             assert.equal(policy.selectSessionCandidate(role).provider, "codex");
             assert.equal(manager.selectCandidateForSession("quota-" + role, role).provider, "codex");
+            assert.throws(
+                () => manager.selectCandidateForSession("exact-quota-" + role, role, new Map(), { provider: "claude" }),
+                /quota exhausted/u
+            );
         }
         assert.throws(
             () =>
@@ -2707,7 +2717,7 @@ test("MiniMax Code token-plan exhaustion is a reported quota and routes new work
         assert.equal(cooldown?.kind, "hard");
         assert.equal(cooldown?.failureClass, "quota_exhausted");
         assert.equal(cooldown?.resetsAt, null);
-        assert.ok(COOLDOWNS.persistedHardEntries().some((entry) => entry.provider === "minimax"));
+        assert.ok(COOLDOWNS.persistedEntries().some((entry) => entry.provider === "minimax"));
 
         const second = await manager.executeTurn({
             sessionId: "mcode-token-plan-follow-up",
@@ -2805,7 +2815,7 @@ test("MiniMax Code token-plan exhaustion after prompt submission cools future al
         assert.equal(failures[0]?.failureClass, "quota_exhausted");
         assert.equal(COOLDOWNS.get("minimax")?.kind, "hard");
         assert.equal(COOLDOWNS.get("minimax")?.failureClass, "quota_exhausted");
-        assert.ok(COOLDOWNS.persistedHardEntries().some((entry) => entry.provider === "minimax"));
+        assert.ok(COOLDOWNS.persistedEntries().some((entry) => entry.provider === "minimax"));
 
         const followUp = await manager.executeTurn({
             sessionId: "mcode-token-plan-follow-up-after-prompt",
@@ -3748,6 +3758,12 @@ test("a managed executor bind that fails is a startup failure: no executor launc
     const released: boolean[] = [];
     policy.setManagedTurnAdmission({
         hasEligibleRoleCapacity: async () => true,
+        inspectRoleEligibility: async (role) => ({
+            observedAt: new Date().toISOString(),
+            ...policy.allocationRoleVerdict(role),
+            roleEnabled: true,
+            capacityAvailable: true
+        }),
         acquire: async () => null,
         bindExecutor: async () => {
             throw new Error('Shared state RPC "bind_managed_executor" timed out');

@@ -1,15 +1,7 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import {
-    CONTROL_API_OPERATIONS_PATH,
-    CONTROL_API_PLAYTESTING_SERVICE_ROLES,
-    type ControlApiActor,
-    type ControlApiAuthorization,
-    type ControlApiAvailability,
-    type ControlApiConfig,
-    LOCAL_CONTROL_API_ACTOR
-} from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PLAYTESTING_SERVICE_ROLES, type ControlApiActor } from "@simulatorlife/autodev-core";
 import { ConfigRepository, type EvaluationRepository } from "@simulatorlife/autodev-data";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -19,10 +11,19 @@ import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
 import { type PlaytestRunControl, PlaytestSessionContextError } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
+import {
+    authorizeControlApiRequest,
+    controlApiActorClaim,
+    controlApiHeader,
+    getControlApiAvailability,
+    isControlApiActorId,
+    isControlApiSecretMatches
+} from "../shared/control-api-authorization.ts";
 import { auditMutation } from "./operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER, resolvePlaytestingSessionContext } from "./playtesting-session-context.ts";
+import { readControlApiRoutingView } from "./routing-view.ts";
 
 export type { ControlApiActor, ControlApiAuthorization, ControlApiAvailability, ControlApiConfig } from "@simulatorlife/autodev-core";
 
@@ -36,8 +37,6 @@ const PLAYTESTING_OPERATIONS_PATH = `${CONTROL_API_OPERATIONS_PATH}/playtesting/
 const PLAYTEST_SERVICE_NOT_MATCHED = { kind: "not-matched" } as const;
 
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
-
-const ACTOR_ID_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
 
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";
 /**
@@ -67,96 +66,6 @@ export interface ControlApiRequestOptions {
     readonly operationsCliFactory?: (environment: NodeJS.ProcessEnv, actor: ControlApiActor) => ReturnType<typeof createAutoDevelopmentControlCli>;
 }
 
-function actorSet(value: string | undefined): Set<string> {
-    return new Set(
-        (value ?? "")
-            .split(",")
-            .map((actor) => actor.trim())
-            .filter((actor) => actor.length > 0 && ACTOR_ID_PATTERN.test(actor))
-    );
-}
-
-export function getControlApiAvailability(environment: NodeJS.ProcessEnv = process.env): ControlApiAvailability {
-    const serviceToken = environment.AUTODEV_CONTROL_API_TOKEN?.trim() ?? "";
-    if (!serviceToken) {
-        return {
-            enabled: false,
-            reason: "Configure AUTODEV_CONTROL_API_TOKEN."
-        };
-    }
-    const viewers = actorSet(environment.AUTODEV_CONTROL_VIEWERS);
-    const operators = actorSet(environment.AUTODEV_CONTROL_OPERATORS);
-    const hostAdmins = actorSet(environment.AUTODEV_CONTROL_HOST_ADMINS);
-    // A private, service-authenticated request from the Console is the local
-    // single-user operator identity. Host-wide workflows require the separate,
-    // explicit host-admin allowlist even in local mode.
-    if (viewers.size === 0 && operators.size === 0 && hostAdmins.size === 0) {
-        operators.add(LOCAL_CONTROL_API_ACTOR);
-    }
-    const config: ControlApiConfig = { serviceToken, viewers, operators, hostAdmins };
-    return { enabled: true, config };
-}
-
-function header(request: IncomingMessage, name: string): string | null {
-    const raw = request.headers[name];
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
-function actorClaim(request: IncomingMessage): string | null {
-    const actor = header(request, "x-autodev-actor");
-    return actor && ACTOR_ID_PATTERN.test(actor) ? actor : null;
-}
-
-function isSecretMatches(actual: string, expected: string): boolean {
-    const a = Buffer.from(actual);
-    const b = Buffer.from(expected);
-    return a.length === b.length && timingSafeEqual(a, b);
-}
-
-function authorizeControlApiRequest(
-    request: IncomingMessage,
-    availability: ControlApiAvailability = getControlApiAvailability()
-): ControlApiAuthorization {
-    if (!availability.enabled) {
-        return {
-            authorized: false,
-            status: 503,
-            code: "autodev_control_api_disabled",
-            message: availability.reason
-        };
-    }
-    const authorization = header(request, "authorization");
-    if (!authorization || !isSecretMatches(authorization, "Bearer " + availability.config.serviceToken)) {
-        return {
-            authorized: false,
-            status: 401,
-            code: "autodev_control_api_unauthorized",
-            message: "Control API requires the AutoDev server-side service credential."
-        };
-    }
-    const actor = actorClaim(request);
-    if (!actor) {
-        return {
-            authorized: false,
-            status: 401,
-            code: "autodev_control_api_actor_missing",
-            message: "Control API requires a verified AutoDev user identity."
-        };
-    }
-    const hostAdmin = availability.config.hostAdmins.has(actor);
-    if (availability.config.operators.has(actor))
-        return { authorized: true, actor, role: "operator", ...(hostAdmin && { hostAdmin: true as const }) };
-    if (availability.config.viewers.has(actor)) return { authorized: true, actor, role: "viewer", ...(hostAdmin && { hostAdmin: true as const }) };
-    if (hostAdmin) return { authorized: true, actor, role: "viewer", hostAdmin: true };
-    return {
-        authorized: false,
-        status: 403,
-        code: "autodev_control_api_actor_forbidden",
-        message: "The AutoDev user is not authorized for AutoDev control."
-    };
-}
-
 function sendControlError(response: ServerResponse, status: number, code: string, message: string): void {
     sendJson(response, status, errorBody(message, "autodev_control_api_error", { code }), {
         "cache-control": "no-store",
@@ -171,7 +80,7 @@ function isMethodChangesState(method: string): boolean {
 function auditRejectedRequest(request: IncomingMessage, method: string, pathname: string, reason: string, actor?: ControlApiActor): void {
     if (!isMethodChangesState(method)) return;
     auditMutation({
-        actor: actor?.actor ?? actorClaim(request),
+        actor: actor?.actor ?? controlApiActorClaim(request),
         actorVerified: actor !== undefined,
         role: actor?.role ?? null,
         action: method.toLowerCase(),
@@ -217,17 +126,17 @@ function authorizePlaytestingService(
 ): { readonly kind: "not-matched" } | { readonly kind: "denied" } | { readonly kind: "authorized"; readonly actor: ControlApiActor } {
     if (!pathname.startsWith(PLAYTESTING_OPERATIONS_PATH)) return PLAYTEST_SERVICE_NOT_MATCHED;
 
-    const authorization = header(request, "authorization");
+    const authorization = controlApiHeader(request, "authorization");
     if (!authorization) return PLAYTEST_SERVICE_NOT_MATCHED;
     const configuredRole = process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() || "playtester";
     const playtestingServiceRole = CONTROL_API_PLAYTESTING_SERVICE_ROLES.find((role) => role === configuredRole);
     const configuredToken =
         process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN?.trim() || readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN", process.env) || "";
-    if (!configuredToken || !playtestingServiceRole || !isSecretMatches(authorization, "Bearer " + configuredToken)) {
+    if (!configuredToken || !playtestingServiceRole || !isControlApiSecretMatches(authorization, "Bearer " + configuredToken)) {
         return PLAYTEST_SERVICE_NOT_MATCHED;
     }
     const actor = process.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR?.trim() || "autodev-playtester-runtime";
-    if (!ACTOR_ID_PATTERN.test(actor)) {
+    if (!isControlApiActorId(actor)) {
         sendControlError(
             response,
             503,
@@ -325,6 +234,7 @@ function controlApiOperationsCli(
     const options = {
         environment,
         operatorActor,
+        readRoutingView: () => readControlApiRoutingView(Date.now()),
         ...(requestOptions.evaluationRepository !== undefined && { evaluationRepository: requestOptions.evaluationRepository }),
         playtestingOptions,
         hostAdminMcp: actor.hostAdmin === true

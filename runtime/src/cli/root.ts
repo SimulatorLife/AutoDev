@@ -45,14 +45,15 @@ const ROOT_COMMAND_LOADERS: Record<string, RootCommandLoader> = {
         };
     },
     router: async (root, environment) => {
-        const [lifecycle, server, router] = await Promise.all([
+        const [lifecycle, server, router, health] = await Promise.all([
             import("../operations/host/lifecycle.ts"),
             import("../router/server-api.ts"),
-            import("./router.ts")
+            import("./router.ts"),
+            import("../router/managed-transport-readiness.ts")
         ]);
         const group = lifecycle.createRouterCli(
             router.createRouterCommandBackend(environment, () => {
-                server.startRouterServer();
+                server.startRouterServer({ managedTransportReadiness: new health.ManagedTransportReadiness() });
                 return 0;
             })
         );

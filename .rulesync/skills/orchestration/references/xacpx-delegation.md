@@ -4,7 +4,8 @@ Use the single authorized AutoDev delegation surface: xacpx MCP. The canonical a
 
 ## Task operations
 
-- `delegate_request`: delegate a bounded task to a configured `targetAgent`, with the full `task` and absolute `workingDirectory`. Set `role`, `groupId`, or `parallel` only when supported and appropriate.
+- `provider_eligibility`: inspect the canonical fresh-child allocation verdict and immediate capacity for a declared delegated role. This is an advisory read, not a reservation or a settings change. Continue to use the ordinary delegation tools for actual admission.
+- `delegate_request`: delegate a bounded task to a configured `targetAgent`, with the full `task` and absolute `workingDirectory`. Set `role`, `groupId`, or `parallel` only when supported and appropriate. When exact routing is requested and the tool schema supports it, set `routingConstraint: { provider, model? }`; this constrains only this child, never shared priorities, and cannot bypass Router admission.
 - `delegate_batch`: dispatch multiple independent tasks together using `tasks`; each carries the same request fields. Inspect each admission result independently. For native MCP Tasks, use the single-request operation as advertised instead.
 - `task_watch`: follow the returned opaque task ID; use `mode: "until_attention_or_terminal"` and a bounded timeout appropriate to the task. Continue from the returned `nextAfterSeq` when applicable; a terminal watch already includes the result.
 - `task_get`: recover or inspect a known task when necessary; do not fetch again after a terminal watch already supplied the output.

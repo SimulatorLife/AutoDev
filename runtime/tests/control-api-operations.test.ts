@@ -38,6 +38,7 @@ import { resetOperationHistoryForTests } from "../src/control-api/operation-audi
 import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import {
     AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
@@ -466,11 +467,20 @@ test("prompt and skill reads return the same canonical data through CLI, MCP, an
 
 test("canonical read operations match across CLI, MCP, and the authenticated gateway", async () => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-control-read-"));
+    const temporaryDirectory = createShortTemporaryDirectory("routing-parity-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = localIpcEndpoint(temporaryDirectory, "routing.sock");
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        repositoryRoot: REPOSITORY_ROOT,
+        manager: createScriptedAcpManager(async () => "unused"),
+        readRoutingView: () => readControlApiRoutingView(Date.now())
+    });
     try {
         await withControlApiConfig(async () => {
             const environment: NodeJS.ProcessEnv = {
                 ...process.env,
                 CODEX_HOME: codexHome,
+                XACPX_ORCHESTRATION_SOCKET: socketPath,
                 AUTODEV_AGENT_ROLE: "orchestrator",
                 AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
                 AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
@@ -606,6 +616,8 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
             }
         });
     } finally {
+        await orchestration.close();
+        rmSync(temporaryDirectory, { recursive: true, force: true });
         rmSync(codexHome, { recursive: true, force: true });
     }
 });

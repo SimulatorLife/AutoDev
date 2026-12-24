@@ -20,6 +20,25 @@ Select a named capability role, not a provider/model, when requesting routed exe
 
 `runtime/src/router/routing.ts` owns session candidate selection, quota exclusion, pin eligibility and bounded provisional fallback; `runtime/src/xacpx/manager.ts` consumes that policy and owns transport lifecycle. Full admission and specialized direct-execution convergence remain open. XACPX owns session lifecycle and consumes the canonical allocation decision, not an independent selection policy. It rejects role changes and ineligible established pins. The Runtime exposes the ACP session lifecycle at `/v1/acp/sessions` (create/list, prompt, cancel, close). To supply a session ID on the collection POST, use the `x-autodev-session-id` header. Omit the header for a generated ID. A `sessionId` in the body is rejected. See `runtime/src/xacpx/http.ts` for the current typed request contracts and [local setup](local-setup.md) for installation. Native provider sessions own history and auto-compaction. The former per-provider Responses translation bridges, custom continuation/compaction adapters and Codex-specific tool mirroring are not prerequisites or fallback paths.
 
+### Exact root admission
+
+An operator can constrain a **new root orchestrator** to a provider and optionally an exact model without changing shared priority or role settings. Send a JSON request to the ordinary Router listener's `POST /v1/acp/sessions` (the local default is `http://127.0.0.1:4100`). To use the opt-in `rootRoutingIntent`, authenticate with the existing server-side Control API bearer credential and `X-AutoDev-Actor` for a configured operator (the local single-user identity is `autodev-local`). A viewer, host-admin-only identity, missing or invalid credential, or unconfigured authorization is refused. Keep the credential private; do not put it into a prompt or a child tool call.
+
+```json
+{
+    "role": "orchestrator",
+    "cwd": "/absolute/workspace/path",
+    "promptOrTask": "Perform this bounded root task.",
+    "rootRoutingIntent": {
+        "provider": "opencli-chatgpt",
+        "model": "opencli-chatgpt-advanced"
+    }
+}
+```
+
+The root-only request has no `parentSessionId` and does not accept the delegated tools' `routingConstraint`. The exact intent is optional; omitting it leaves the ordinary root admission and selection behavior unchanged. Router enforces the same role capabilities, model/provider enablement, fresh quota/admission and capacity checks on each attempt. Provider-only intent may use another eligible model within that provider; exact provider/model intent never falls through outside the pair. No global priorities or cooldowns are changed. The same native root pin serves later prompts; a repeated exact create for an already pinned session is refused, so use its `/prompt` route for a deliberate follow-up. Do not replay an ambiguous turn. Use a fresh session identifier for a separate root task; close only the session you own.
+
+
 ### Copilot model assignments
 
 The Runtime ships the named IDs in the [GitHub Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models). The Providers and Models views identify them as **Declared, not discovered**. Account and organization policy can still affect whether the CLI accepts a model. A named assignment passes its exact ID to `copilot --acp --stdio --model <id>`. An Auto assignment uses the provider default. Copilot model enablement is independent of other providers that serve the same ID.
@@ -96,7 +115,9 @@ The policy's decision is observable in two places, and they are one decision. Th
 
 `RoutingPolicy.allocationVerdict` is the computation both come from: for one role it returns every registered provider, each marked `selected` (the highest-priority candidate that can serve the role), `available` (another candidate that could serve it) or `excluded`, with the category and the prose the policy would use. It covers the providers that never became candidates -- a provider that is switched off, whose role is disabled, or whose model is switched off is named rather than omitted, because a verdict that omitted it would answer "why is this provider not serving?" with silence. The verdict is computed in the configured order rather than a shuffled one, so two reads of the same state answer the same way; within one priority band the policy still shuffles its candidates to spread the load, so `selected` names the highest-priority candidate that can serve the role rather than the one the next draw would happen to pick.
 
-Reading the verdict records nothing. A Control API read is not an allocation, so it must not report one; only the selection path emits the telemetry spans.
+Reading the verdict records nothing. A Control API read is not an allocation, so it must not report one; only the selection path emits the telemetry spans. The standalone CLI and MCP `get-routing` operation read this same live Router-owned view through the scoped, read-only `provider.routing-view` coordinator RPC rather than a caller-local policy singleton. The existing authenticated HTTP operation uses the canonical owner directly. The global view remains restricted to an AutoDev repository orchestrator; cross-project orchestrators use the narrower XACPX provider eligibility surface. If the Router is down or does not support the native method, the CLI/MCP reports `autodev_control_api_routing_unavailable` instead of returning an empty or stale provider snapshot. The operation does not read service credentials, reserve capacity, modify routing, or submit a turn.
+
+OpenCLI's local browser-transport health is distinct from a model's catalogue membership, account selection, quota and request-outcome cooldown. The managed selection and ingress admission boundaries, advisory role eligibility and routing/inventory reads use the browser owner's configured loopback health endpoint and the same bounded `ManagedTransportReadiness` observation. An HTTP 503 with the owner's unhealthy response excludes the affected shared transport as `candidate_unavailable` with its reported detail; a failed or malformed health check records only unverified readiness. Coalesced observations expire after three seconds, with a two-second local call deadline. They do not reserve capacity, contact a provider site, change priorities, clear quotas or persist speculative failures. A healthy observation restores transport eligibility only if the independent quota, model and capacity checks allow it. Admission refreshes the transport observation before inserting a reservation; the ingress revalidates the owner and rebuilds the policy after the async health check, so an abandoned requester or concurrent policy update cannot grant a stale reservation. The actual browser owner still checks readiness before submission. A model-specific pre-submit disabled-selection refusal has a separate exact-model config cooldown, persisted with its original bounded deadline and no fabricated provider reset.
 
 ### The request's own record of the decision
 

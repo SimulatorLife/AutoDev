@@ -53,7 +53,7 @@ export interface CooldownOptions {
     resetsAt?: string | null;
     structured?: boolean;
     /**
-  The model that failed; an `invalid_model` failure cools down only it.
+  The model that failed; an exact model refusal cools down only it.
   */
     model?: string | null;
     detail?: string | null;
@@ -76,6 +76,8 @@ export interface PersistedCooldownEntry {
     failureClass: string | null;
     resetsAt: string | null;
     since: number;
+    model?: string;
+    detail?: string | null;
 }
 
 export interface CooldownConfig {
@@ -352,7 +354,7 @@ export class ProviderCooldowns {
         provider: string,
         { now = Date.now(), failureClass = null, resetsAt = null, structured = false, model = null, detail = null }: CooldownOptions = {}
     ): CooldownResult {
-        if (failureClass === "invalid_model" && model !== null) {
+        if (model !== null && (failureClass === "invalid_model" || failureClass === "model_unavailable")) {
             const until = now + this.config.providerCooldownMs;
             this.modelCooldowns.set(modelKey(provider, model), {
                 until,
@@ -501,33 +503,62 @@ export class ProviderCooldowns {
             });
     }
 
-    persistedHardEntries(): PersistedCooldownEntry[] {
-        return Array.from(this.cooldowns.entries(), ([provider, entry]) => ({
+    persistedEntries(): PersistedCooldownEntry[] {
+        const hard = Array.from(this.cooldowns.entries(), ([provider, entry]) => ({
             provider,
             ...entry
         })).filter((entry) => entry.kind === "hard");
+        const modelRefusals: PersistedCooldownEntry[] = [];
+        for (const [key, entry] of this.modelCooldowns) {
+            if (entry.kind !== "config" || entry.failureClass !== "model_unavailable") continue;
+            const separator = key.indexOf("\0");
+            if (separator < 1 || entry.model !== key.slice(separator + 1)) continue;
+            modelRefusals.push({ provider: key.slice(0, separator), ...entry });
+        }
+        return [...hard, ...modelRefusals];
     }
 
-    restoreHardEntries(entries: readonly unknown[], now = Date.now()): void {
+    restorePersistedEntries(entries: readonly unknown[], now = Date.now()): void {
         for (const entry of entries) {
-            if (!isRecord(entry) || entry.kind !== "hard" || typeof entry.provider !== "string") continue;
-            if (this.runtime.isKnownProvider && !this.runtime.isKnownProvider(entry.provider)) continue;
+            if (!isRecord(entry)) continue;
+            const scope = persistedCooldownScope(entry);
+            if (!scope || (this.runtime.isKnownProvider && !this.runtime.isKnownProvider(scope.provider))) continue;
             const until = Number(entry.until);
             if (!Number.isFinite(until) || until <= now) continue;
-            const restored: CooldownEntry = {
-                // The persisted deadline is restored as it was: a hard cooldown that
-                // was declared until a reset three days out still ends three days out
-                // after a restart. Re-clamping it here would reset the clock on every
-                // restart, which is exactly what the durability policy forbids.
+            // A persisted deadline is restored unchanged: extending it on each
+            // restart would manufacture a new backoff or provider reset.
+            const common = {
                 until,
-                kind: "hard",
                 failureClass: typeof entry.failureClass === "string" ? entry.failureClass : null,
-                resetsAt: normalizeResetsAt(entry.resetsAt),
                 since: typeof entry.since === "number" ? entry.since : now
             };
-            this.cooldowns.set(entry.provider, restored);
+            if (scope.model === null) {
+                this.cooldowns.set(scope.provider, { ...common, kind: "hard", resetsAt: normalizeResetsAt(entry.resetsAt) });
+            } else {
+                this.modelCooldowns.set(modelKey(scope.provider, scope.model), {
+                    ...common,
+                    kind: "config",
+                    resetsAt: null,
+                    model: scope.model,
+                    detail: typeof entry.detail === "string" ? entry.detail : null
+                });
+            }
         }
     }
+}
+
+function persistedCooldownScope(entry: Record<string, unknown>): { provider: string; model: string | null } | null {
+    if (typeof entry.provider !== "string") return null;
+    if (entry.kind === "hard" && entry.model === undefined) return { provider: entry.provider, model: null };
+    if (
+        entry.kind !== "config" ||
+        entry.failureClass !== "model_unavailable" ||
+        typeof entry.model !== "string" ||
+        entry.model.length === 0 ||
+        entry.model.includes("\0")
+    )
+        return null;
+    return { provider: entry.provider, model: entry.model };
 }
 
 /**

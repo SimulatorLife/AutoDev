@@ -8,7 +8,7 @@ usable, the MCP app is not offered, or the role's tool surface is missing.
 One generic failure message is what made the first failure unreadable, so
 each refusal is named here and carries the action that resolves it.
 */
-import { OpencliCommandError } from "./opencli-turn.ts";
+import { OPENCLI_MODEL_UNAVAILABLE, OpencliCommandError } from "./opencli-turn.ts";
 
 type OpencliReadinessDimension = "bridge" | "site_auth" | "composer_model" | "mcp_integration" | "role_capability";
 
@@ -62,7 +62,7 @@ export function classifyOpencliFailure(error: unknown): OpencliReadiness | null 
     if (error.code === "APP_NOT_FOUND" || MCP_APP_UNAVAILABLE.test(detail)) {
         return readiness("mcp_integration", "MCP_APP_UNAVAILABLE", detail);
     }
-    if (MODEL_UNAVAILABLE.test(detail)) return readiness("composer_model", "MODEL_UNAVAILABLE", detail);
+    if (error.code === OPENCLI_MODEL_UNAVAILABLE || MODEL_UNAVAILABLE.test(detail)) return readiness("composer_model", "MODEL_UNAVAILABLE", detail);
     if (COMPOSER_UNAVAILABLE.test(detail)) return readiness("composer_model", "COMPOSER_UNAVAILABLE", detail);
     if (ROLE_CAPABILITY_UNAVAILABLE.test(detail)) {
         return readiness("role_capability", "ROLE_CAPABILITY_UNAVAILABLE", detail);

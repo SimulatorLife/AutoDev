@@ -189,7 +189,6 @@ index 976208d..2b47941 100644
          const currentUrl = await currentChatGPTUrl(page);
          const conversationId = parseChatGPTConversationId(currentUrl) || '';
 diff --git a/clis/chatgpt/ask.js b/clis/chatgpt/ask.js
-index 7d615f3..dca55e9 100644
 --- a/clis/chatgpt/ask.js
 +++ b/clis/chatgpt/ask.js
 @@ -1,19 +1,21 @@
@@ -217,7 +216,7 @@ index 7d615f3..dca55e9 100644
      selectChatGPTTool,
      isGenerating,
      startNewChat,
-@@ -54,8 +56,10 @@ export const askCommand = cli({
+@@ -54,8 +56,10 @@
          { name: 'wait', type: 'boolean', default: true, help: 'Wait for the assistant response after sending' },
          { name: 'deep-research', type: 'boolean', default: false, help: 'Enable ChatGPT 深度研究 (Deep Research)' },
          { name: 'web-search', type: 'boolean', default: false, help: 'Enable ChatGPT 网页搜索 (Web Search)' },
@@ -229,7 +228,7 @@ index 7d615f3..dca55e9 100644
      func: async (page, kwargs) => {
          const prompt = requireNonEmptyPrompt(kwargs.prompt, 'chatgpt ask');
          const timeout = requirePositiveInt(
-@@ -86,44 +90,65 @@ export const askCommand = cli({
+@@ -86,44 +90,65 @@
          }
          const tool = useDeepResearch ? 'deep-research' : (useWebSearch ? 'web-search' : null);
  
@@ -291,7 +290,7 @@ index 7d615f3..dca55e9 100644
 +        } catch (error) {
 +            // This block has not attempted to send the prompt. Preserve that
 +            // fact in the structured CLI error rather than infer it downstream.
-+            const code = error?.code === 'AUTH_REQUIRED' ? 'PRE_SUBMIT_AUTH_REQUIRED' : 'PRE_SUBMIT_REJECTED';
++            const code = error?.code === 'AUTH_REQUIRED' ? 'PRE_SUBMIT_AUTH_REQUIRED' : error?.code === 'MODEL_UNAVAILABLE' ? 'PRE_SUBMIT_MODEL_UNAVAILABLE' : 'PRE_SUBMIT_REJECTED';
 +            throw new CliError(code, error instanceof Error ? error.message : String(error), error?.hint, error?.exitCode);
          }
  
@@ -326,7 +325,7 @@ new file mode 100644
 index 0000000..6fd32ca
 --- /dev/null
 +++ b/clis/chatgpt/utils.d.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +0,41 @@
 +/** Types for the ChatGPT adapter entry points consumed outside OpenCLI's CLI. */
 +import type { IPage } from '../../dist/src/types.js';
 +
@@ -369,10 +368,18 @@ index 0000000..6fd32ca
 +export declare function sendChatGPTMessage(page: IPage, text: string): Promise<boolean>;
 +export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 40aefe4..46f24db 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
-@@ -92,6 +92,7 @@ const COMPOSER_SELECTORS = [
+@@ -4,7 +4,7 @@
+  */
+ 
+ import { htmlToMarkdown } from '@jackwener/opencli/utils';
+-import { ArgumentError, AuthRequiredError, CommandExecutionError, TimeoutError } from '@jackwener/opencli/errors';
++import { ArgumentError, AuthRequiredError, CliError, CommandExecutionError, TimeoutError } from '@jackwener/opencli/errors';
+ 
+ export const CHATGPT_DOMAIN = 'chatgpt.com';
+ export const CHATGPT_URL = 'https://chatgpt.com';
+@@ -92,6 +92,7 @@
      '#prompt-textarea',
      '[data-testid="prompt-textarea"]',
  ];
@@ -380,7 +387,7 @@ index 40aefe4..46f24db 100644
  const SEND_BUTTON_SELECTOR = 'button[data-testid="send-button"]:not([disabled])';
  const SEND_BUTTON_FALLBACK_SELECTORS = [
      '#composer-submit-button:not([disabled])',
-@@ -314,6 +315,9 @@ const PROJECT_LINK_SELECTOR = 'a[href*="/g/g-p-"]';
+@@ -314,6 +315,9 @@
  // Selector used by detail.js to wait for at least one rendered message bubble
  // after navigating to /c/<id>; mirrors the markup queried by getVisibleMessages.
  // 2026-10 redesign: turns are [data-chatgpt-search-unit-key="…:user|:assistant"].
@@ -390,7 +397,7 @@ index 40aefe4..46f24db 100644
  export const CONVERSATION_MESSAGE_SELECTOR = '[data-message-author-role], article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]';
  
  async function activateChatGPTSessionTab(page) {
-@@ -435,6 +439,22 @@ function requireKnownChatGPTTool(tool) {
+@@ -435,6 +439,22 @@
      return { key, ...option };
  }
  
@@ -413,7 +420,25 @@ index 40aefe4..46f24db 100644
  const REASONING_CONTROLS_JS = `
      const reasoningVisible = (element) => {
          if (!(element instanceof HTMLElement) || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-@@ -625,6 +645,52 @@ async function setChatGPTModelConfig(page, target) {
+@@ -452,11 +472,14 @@
+ const FOCUS_REASONING_SLIDER_JS = `(() => {
+     ${REASONING_CONTROLS_JS}
+     const rows = reasoningMatches('[data-reasoning-slider="true"]');
+-    if (rows.length !== 1) return false;
++    if (rows.length !== 1) return { focused: false, ambiguous: rows.length > 1 };
+     const row = rows[0];
+-    if (!row.querySelector('[role="slider"]') || row.getAttribute('aria-disabled') === 'true') return false;
++    if (row.getAttribute('aria-disabled') === 'true' || row.hasAttribute('data-disabled')) return { disabled: true };
++    const sliders = Array.from(row.querySelectorAll('[role="slider"]')).filter(reasoningVisible);
++    if (sliders.length !== 1) return { focused: false, ambiguous: sliders.length > 1 };
++    if (sliders[0].getAttribute('aria-disabled') === 'true' || sliders[0].hasAttribute('data-disabled')) return { disabled: true };
+     row.focus();
+-    return document.activeElement === row;
++    return { focused: document.activeElement === row };
+ })()`;
+ 
+ export async function getCurrentChatGPTModel(page) {
+@@ -625,6 +648,63 @@
      return { ok: true, status: response.status, modelSlug, effort };
  }
  
@@ -463,12 +488,35 @@ index 40aefe4..46f24db 100644
 +    })()`);
 +}
 +
++function disabledReasoningModel(target) {
++    return new CliError('MODEL_UNAVAILABLE', 'ChatGPT model selection is disabled for ' + target.label + ' in the current browser session.');
++}
++
++async function focusReasoningSlider(page, target) {
++    const state = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus');
++    if (state.disabled) throw disabledReasoningModel(target);
++    if (state.ambiguous) throw new CommandExecutionError('ChatGPT reasoning slider is ambiguous.');
++    return state.focused === true;
++}
++
  async function selectModernChatGPTIntelligence(page, target) {
      const desiredEffort = { fast: 'low', balanced: 'medium', advanced: 'high', 'very-high': 'xhigh' }[target.key];
      if (!desiredEffort) return false;
-@@ -643,10 +709,7 @@ async function selectModernChatGPTIntelligence(page, target) {
-         throw new CommandExecutionError('ChatGPT reasoning control is ambiguous or disabled.');
-     }
+@@ -634,24 +714,20 @@
+         if (buttons.length > 1) return { ambiguous: true };
+         const button = buttons[0];
+         if (!button) return { found: false };
+-        if (button.disabled || button.getAttribute('aria-disabled') === 'true') return { disabled: true };
++        if (button.disabled || button.getAttribute('aria-disabled') === 'true' || button.hasAttribute('data-disabled')) return { disabled: true };
+         const rect = button.getBoundingClientRect();
+         if (!rect.width || !rect.height) return { found: false };
+         return { found: true, open: button.getAttribute('aria-expanded') === 'true', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+     })()`)), 'chatgpt reasoning trigger');
+-    if (trigger.ambiguous || trigger.disabled) {
+-        throw new CommandExecutionError('ChatGPT reasoning control is ambiguous or disabled.');
+-    }
++    if (trigger.disabled) throw disabledReasoningModel(target);
++    if (trigger.ambiguous) throw new CommandExecutionError('ChatGPT reasoning control is ambiguous.');
      if (!trigger.found) return false;
 -    if (typeof page.nativeKeyPress !== 'function' || (!trigger.open && typeof page.nativeClick !== 'function')) {
 -        throw new CommandExecutionError('ChatGPT reasoning selection requires native browser keyboard support.');
@@ -478,8 +526,22 @@ index 40aefe4..46f24db 100644
      await page.wait(0.5);
      try {
          let focused = false;
-@@ -668,26 +731,43 @@ async function selectModernChatGPTIntelligence(page, target) {
-             if (!requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus')) {
+         for (let attempt = 0; attempt < 6 && !focused; attempt += 1) {
+-            focused = requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus');
++            focused = await focusReasoningSlider(page, target);
+             if (!focused) await page.wait({ time: 0.25 });
+         }
+         if (!focused) throw new CommandExecutionError('Could not focus the ChatGPT reasoning slider.');
+@@ -662,32 +738,49 @@
+                 const buttons = reasoningMatches('button[data-selected-reasoning-effort]');
+                 return buttons.length === 1 ? buttons[0].getAttribute('data-selected-reasoning-effort') : null;
+             })()`));
+-            if (effort === desiredEffort) return true;
++            if (effort === desiredEffort) return attempt === 0 ? 'Already selected' : 'Success';
+             const currentIndex = order.indexOf(effort);
+             if (currentIndex < 0) throw new CommandExecutionError('ChatGPT returned an unknown reasoning effort.');
+-            if (!requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus')) {
++            if (!(await focusReasoningSlider(page, target))) {
                  throw new CommandExecutionError('ChatGPT reasoning slider lost its unique focus target.');
              }
 -            await page.nativeKeyPress(currentIndex < order.indexOf(desiredEffort) ? 'ArrowRight' : 'ArrowLeft');
@@ -489,11 +551,14 @@ index 40aefe4..46f24db 100644
          throw new CommandExecutionError(`ChatGPT reasoning effort did not switch to ${target.label}.`);
      } finally {
 -        await page.nativeKeyPress('Escape');
-+        await pressChatGPTKey(page, 'Escape');
-     }
- }
- 
+-    }
+-}
+-
 -export async function selectChatGPTModel(page, model) {
++        await pressChatGPTKey(page, 'Escape');
++    }
++}
++
 +/**
 + * Report one step of a turn to the process that owns it.
 + *
@@ -529,7 +594,21 @@ index 40aefe4..46f24db 100644
          await page.goto(`${CHATGPT_URL}/new`, { waitUntil: 'none' });
          await page.wait(2);
      }
-@@ -774,7 +854,7 @@ export async function selectChatGPTModel(page, model) {
+@@ -699,11 +792,10 @@
+     if (before.ambiguousReasoning) {
+         throw new CommandExecutionError('ChatGPT reasoning control is ambiguous.');
+     }
++    const modernSelection = await selectModernChatGPTIntelligence(page, target);
++    if (modernSelection) return { Status: modernSelection, Model: target.label };
+     if (before.model === target.key) {
+         return { Status: 'Already selected', Model: target.label };
+-    }
+-    if (await selectModernChatGPTIntelligence(page, target)) {
+-        return { Status: 'Success', Model: target.label };
+     }
+     const apiResult = await setChatGPTModelConfig(page, target);
+     debugChatGPTModel(`api=${apiResult ? JSON.stringify({ ok: apiResult.ok, status: apiResult.status, reason: apiResult.reason }) : 'none'}`);
+@@ -774,7 +866,7 @@
      if (!menuButton.found) {
          throw new CommandExecutionError('Could not find the ChatGPT model selector in the composer.');
      }
@@ -538,7 +617,7 @@ index 40aefe4..46f24db 100644
      await page.wait(0.5);
  
      let optionCenter = null;
-@@ -852,12 +932,12 @@ export async function selectChatGPTModel(page, model) {
+@@ -852,12 +944,12 @@
      if (!optionCenter?.found) {
          throw new CommandExecutionError(`Could not click the ChatGPT ${target.label} model option.`);
      }
@@ -553,7 +632,7 @@ index 40aefe4..46f24db 100644
          await page.wait(0.5);
          const checked = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
              const isVisible = (el) => {
-@@ -879,10 +959,10 @@ export async function selectChatGPTModel(page, model) {
+@@ -879,10 +971,10 @@
              };
          })()`)), 'chatgpt model checked intelligence option');
          if (checked.recognized && checked.checkedIndex === target.intelligenceOrder) {
@@ -566,7 +645,7 @@ index 40aefe4..46f24db 100644
          throw new CommandExecutionError(`ChatGPT model did not switch to ${target.label}.`);
      }
      return { Status: 'Success', Model: target.label };
-@@ -946,9 +1026,6 @@ export async function getCurrentChatGPTTool(page) {
+@@ -946,9 +1038,6 @@
  
  export async function selectChatGPTTool(page, tool) {
      const target = requireKnownChatGPTTool(tool);
@@ -576,7 +655,7 @@ index 40aefe4..46f24db 100644
      await ensureOnChatGPT(page);
      await ensureChatGPTComposer(page, 'ChatGPT tool selection requires a logged-in ChatGPT session with a visible composer.');
  
-@@ -957,6 +1034,29 @@ export async function selectChatGPTTool(page, tool) {
+@@ -957,6 +1046,29 @@
          return { Status: 'Already selected', Tool: target.label };
      }
  
@@ -606,15 +685,16 @@ index 40aefe4..46f24db 100644
      const menuButton = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
          const isVisible = (el) => {
              if (!(el instanceof HTMLElement)) return false;
-@@ -978,9 +1078,17 @@ export async function selectChatGPTTool(page, tool) {
+@@ -978,9 +1090,17 @@
      if (!menuButton.found) {
          throw new CommandExecutionError('Could not find the ChatGPT tools menu button in the composer.');
      }
 -    await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
 +    await pressChatGPTPoint(page, menuButton.x, menuButton.y);
      await page.wait(0.5);
+-
 +}
- 
++
 +/**
 + * Find an open menu entry whose visible label matches one of `labels`.
 + *
@@ -625,7 +705,7 @@ index 40aefe4..46f24db 100644
      let optionCenter = null;
      for (let attempt = 0; attempt < 10; attempt += 1) {
          optionCenter = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
-@@ -993,7 +1101,7 @@ export async function selectChatGPTTool(page, tool) {
+@@ -993,7 +1113,7 @@
              };
              const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
              const compact = (value) => normalize(value).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
@@ -634,7 +714,7 @@ index 40aefe4..46f24db 100644
              const optionSelector = '[role="menuitemradio"], [role="menuitem"], [role="option"], button, div[tabindex="0"]';
              const matchesLabel = (value) => {
                  const normalized = normalize(value).toLowerCase();
-@@ -1010,7 +1118,13 @@ export async function selectChatGPTTool(page, tool) {
+@@ -1010,7 +1130,13 @@
              const rootSelector = '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-radix-menu-content], [data-testid*="menu"], [data-testid*="popover"], [data-mention-list-scroll-area]';
              const visibleRoots = Array.from(document.querySelectorAll(rootSelector))
                  .filter((node) => node instanceof HTMLElement && isVisible(node) && !node.closest('nav, aside'));
@@ -649,7 +729,7 @@ index 40aefe4..46f24db 100644
              const options = Array.from(new Set(searchRoots.flatMap((root) => {
                  const matchesRoot = root instanceof HTMLElement && root.matches(optionSelector) ? [root] : [];
                  return matchesRoot.concat(Array.from(root.querySelectorAll(optionSelector)));
-@@ -1037,23 +1151,117 @@ export async function selectChatGPTTool(page, tool) {
+@@ -1037,23 +1163,117 @@
                  x: Math.round(rect.left + rect.width / 2),
                  y: Math.round(rect.top + rect.height / 2),
              };
@@ -764,17 +844,18 @@ index 40aefe4..46f24db 100644
 -    const after = await getCurrentChatGPTTool(page);
 -    if (after.tool !== target.key) {
 -        throw new CommandExecutionError(`ChatGPT tool did not switch to ${target.label}.`);
+-    }
+-    return { Status: optionCenter.checked ? 'Already selected' : 'Success', Tool: target.label };
 +    const after = await getCurrentChatGPTApp(page, target);
 +    if (!after.selected) {
 +        throw new CommandExecutionError(`ChatGPT app did not switch to ${target.label}.`);
-     }
--    return { Status: optionCenter.checked ? 'Already selected' : 'Success', Tool: target.label };
++    }
 +    await reportChatGPTProgress('app_attached', { app: target.label, status: optionCenter.checked ? 'already_selected' : 'attached' });
 +    return { Status: optionCenter.checked ? 'Already selected' : 'Success', App: target.label };
  }
  
  export async function clearChatGPTDraft(page) {
-@@ -1421,7 +1629,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
+@@ -1421,7 +1641,7 @@
      };
  }
  
@@ -783,7 +864,7 @@ index 40aefe4..46f24db 100644
      const startTime = Date.now();
      let lastKey = '';
      let stableStartedAt = 0;
-@@ -2254,7 +2462,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
+@@ -2254,7 +2474,7 @@
      };
  }
  
@@ -792,13 +873,37 @@ index 40aefe4..46f24db 100644
      const startTime = Date.now();
      let lastReport = '';
      let stableStartedAt = 0;
-@@ -2336,66 +2544,270 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
+@@ -2336,66 +2556,288 @@
      return counts;
  }
  
 -function normalizeBaselinePairCounts(options) {
 -    if (options.baselinePairCounts instanceof Map) return options.baselinePairCounts;
 -    return new Map(Array.from(options.baselinePairKeys || []).map((key) => [key, 1]));
+-}
+-
+-function findLatestNewAssistantResponse(messages, prompt, baselinePairCounts) {
+-    const promptKey = cleanPromptText(prompt);
+-    if (!promptKey) return '';
+-    const currentPairCounts = getChatGPTResponsePairCounts(messages, prompt);
+-    for (let index = messages.length - 1; index >= 0; index -= 1) {
+-        const user = messages[index];
+-        if (user?.Role !== 'User' || cleanPromptText(user.Text) !== promptKey) continue;
+-        const assistantIndex = messages.findIndex((message, candidateIndex) => (
+-            candidateIndex > index
+-            && message?.Role === 'Assistant'
+-            && String(message.Text || '').trim()
+-        ));
+-        if (assistantIndex < 0) continue;
+-        const assistant = messages[assistantIndex];
+-        const key = responsePairKey(user, assistant);
+-        if ((currentPairCounts.get(key) || 0) <= (baselinePairCounts.get(key) || 0)) continue;
+-        return String(assistant.Text || '').trim();
+-    }
+-    return '';
+-}
+-
+-export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
 +/**
 + * The reply to the conversation's last prompt, as ChatGPT stored it: the text
 + * of every assistant message after the last user message on the conversation's
@@ -843,25 +948,8 @@ index 40aefe4..46f24db 100644
 +        .filter((part) => typeof part === 'string').join('').trim();
 +    return { text, finished: last?.author?.role === 'assistant' && last.end_turn === true,
 +        promptText, promptId: chainNodes[promptIndex].id };
- }
- 
--function findLatestNewAssistantResponse(messages, prompt, baselinePairCounts) {
--    const promptKey = cleanPromptText(prompt);
--    if (!promptKey) return '';
--    const currentPairCounts = getChatGPTResponsePairCounts(messages, prompt);
--    for (let index = messages.length - 1; index >= 0; index -= 1) {
--        const user = messages[index];
--        if (user?.Role !== 'User' || cleanPromptText(user.Text) !== promptKey) continue;
--        const assistantIndex = messages.findIndex((message, candidateIndex) => (
--            candidateIndex > index
--            && message?.Role === 'Assistant'
--            && String(message.Text || '').trim()
--        ));
--        if (assistantIndex < 0) continue;
--        const assistant = messages[assistantIndex];
--        const key = responsePairKey(user, assistant);
--        if ((currentPairCounts.get(key) || 0) <= (baselinePairCounts.get(key) || 0)) continue;
--        return String(assistant.Text || '').trim();
++}
++
 +/**
 + * The reply ChatGPT stored for the conversation's last prompt.
 + *
@@ -898,8 +986,7 @@ index 40aefe4..46f24db 100644
 +    const stored = await readChatGPTStoredReply(page, conversationId);
 +    if (stored.error || !stored.promptId) {
 +        throw new CommandExecutionError('ChatGPT could not establish the previous stored turn before sending');
-     }
--    return '';
++    }
 +    return stored.promptId;
 +}
 +
@@ -925,9 +1012,10 @@ index 40aefe4..46f24db 100644
 + * submitted one, and a prompt that names an MCP server in backticks can never
 + * equal its own stored turn.
 + *
-+ * The stored text still is the submitted text: the only difference is the
-+ * backslashes the site inserted. This accepts exactly that difference, and
-+ * refuses every other one.
++ * The stored text still is the submitted text: differences established by
++ * actual storage are inserted Markdown backslashes and an encoded first
++ * space of a two-space continuation line. Match only those site encodings,
++ * never decode arbitrary HTML entities or normalize unrelated whitespace.
 + */
 +export function chatgptStoredPromptMismatch(storedText, submittedText) {
 +    const stored = String(storedText ?? '');
@@ -946,6 +1034,15 @@ index 40aefe4..46f24db 100644
 +            storedIndex += 2;
 +            continue;
 +        }
++        // ChatGPT preserves a two-space Markdown continuation by storing its
++        // first space as a literal entity. The live probe confirmed this on
++        // each indented line, not in ordinary text or on single-space lines.
++        if (character === ' ' && submitted[submittedIndex - 1] === '\n'
++            && submitted[submittedIndex + 1] === ' '
++            && stored.startsWith('&#x20; ', storedIndex)) {
++            storedIndex += 6;
++            continue;
++        }
 +        return {
 +            storedLength: stored.length,
 +            submittedLength: submitted.length,
@@ -960,9 +1057,8 @@ index 40aefe4..46f24db 100644
 +        storedOffset: storedIndex,
 +        submittedOffset: submitted.length
 +    };
- }
- 
--export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
++}
++
 +export function chatgptStoredPromptMatches(storedText, submittedText) {
 +    return chatgptStoredPromptMismatch(storedText, submittedText) === null;
 +}
@@ -1050,6 +1146,14 @@ index 40aefe4..46f24db 100644
 +        }
 +        const matchesSubmittedTurn = mismatchReasons.length === 0;
 +        if (!matchesSubmittedTurn) {
++            // Persistence may still expose the exact node read before sending.
++            // While the new turn is generating, that is stale evidence, not a
++            // different newly stored prompt. Never accept it as this reply.
++            if (generatingNow && stored.promptId && stored.promptId === options.baselinePromptId) {
++                wrongPromptSince = 0;
++                wrongPromptReason = '';
++                continue;
++            }
 +            wrongPromptReason = mismatchReasons.join('; ');
 +            if (!wrongPromptSince) wrongPromptSince = now;
 +            if (now - wrongPromptSince >= 12000) {
@@ -1074,6 +1178,9 @@ index 40aefe4..46f24db 100644
 -        } else {
 -            lastText = candidate;
 -            stableCount = 0;
+-        }
+-    }
+-
 +        wrongPromptSince = 0;
 +        wrongPromptReason = '';
 +        if (stored.text !== lastStoredText || generatingNow) {
@@ -1091,9 +1198,8 @@ index 40aefe4..46f24db 100644
 +        }
 +        if (stored.finished === true || (!generatingNow && now - lastStoredChange >= 12000)) {
 +            return stored.text;
-         }
-     }
--
++        }
++    }
 +    if (!observedConversationId) {
 +        throw new CommandExecutionError('ChatGPT did not create a conversation URL after sending the message');
 +    }
@@ -1108,7 +1214,7 @@ index 40aefe4..46f24db 100644
      throw new TimeoutError(
          'chatgpt ask',
          timeoutSeconds,
-@@ -2692,6 +3104,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
+@@ -2692,6 +3134,97 @@
      };
  `;
  
@@ -1206,7 +1312,7 @@ index 40aefe4..46f24db 100644
  /** Attach documents to the active composer and verify new, ready attachment chips. */
  export async function uploadChatGPTFiles(page, filePaths) {
      const path = await import('node:path');
-@@ -2699,30 +3202,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2699,30 +3232,7 @@
      if (!prepared.ok) return prepared;
      const names = prepared.paths.map(file => path.default.basename(file));
      if (new Set(names).size !== names.length) return { ok: false, reason: 'Attachments must have distinct filenames' };
@@ -1238,7 +1344,7 @@ index 40aefe4..46f24db 100644
      if (!target.ok) return target;
      let uploaded = false;
      if (typeof page.setFileInput === 'function') {
-@@ -2793,60 +3273,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2793,60 +3303,223 @@
  /**
   * Check if ChatGPT is still generating a response.
   */
@@ -1327,10 +1433,44 @@ index 40aefe4..46f24db 100644
 -                if (label.includes('Stop generating')
 -                    || label.includes('停止生成')
 -                    || label.includes('正在思考')) return true;
+-            }
+-            // The "正在思考 / Thinking" pill can render as plain text without an
+-            // aria-label. Scope the text scan to small containers and use
+-            // textContent (does not trigger layout) instead of body.innerText.
+-            const scopes = [];
+-            // Cover both message shapes from CONVERSATION_MESSAGE_SELECTOR:
+-            // prefer the article turn (the wider container, so a pill outside
+-            // the message div is still seen), fall back to bare
+-            // [data-message-author-role] nodes when articles are absent.
+-            // Bare 'Thinking' only counts inside the last turn — the composer
+-            // area shows 'Thinking' as an idle model label.
+-            const turns = document.querySelectorAll('article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]');
+-            const messages = turns.length ? turns : document.querySelectorAll('[data-message-author-role]');
+-            if (messages.length) scopes.push([messages[messages.length - 1], /正在思考|停止生成|Thinking/]);
+-            const composer = document.querySelector('#prompt-textarea, [aria-label="Chat with ChatGPT"]');
+-            if (composer) {
+-                let root = composer;
+-                for (let i = 0; i < 4 && root.parentElement; i += 1) root = root.parentElement;
+-                scopes.push([root, /正在思考|停止生成/]);
+-            }
+-            // Only a short leaf element OUTSIDE rendered message content
+-            // counts as a status pill. Testing whole scope text would flag any
+-            // answer that merely *mentions* "Thinking" (prose or a backticked
+-            // code span in a conversation about this very code) as still
+-            // generating, permanently blocking follow-up sends.
+-            for (const [scope, pattern] of scopes) {
+-                for (const el of [scope, ...scope.querySelectorAll('*')]) {
+-                    if (el.children.length) continue;
+-                    if (el.closest('.markdown, pre, code')) continue;
+-                    const text = (el.textContent || '').trim();
+-                    if (text && text.length <= 40 && pattern.test(text)) return true;
+-                }
+-            }
+-            return false;
 +            ${buildGeneratingDetectorScript()}
 +            return detectGenerating();
-+        })()
-+    `)), 'chatgpt generation state');
+         })()
+     `)), 'chatgpt generation state');
 +}
 +
 +// Versioned: a journal installed by an older detector keeps running in an open
@@ -1411,21 +1551,7 @@ index 40aefe4..46f24db 100644
 +                    if (event.isTrusted && !journal.automatedInput && inComposer(event.target)) journal.humanInputAt = Date.now();
 +                }, true);
 +                window[${JSON.stringify(TURN_JOURNAL_KEY)}] = journal;
-             }
--            // The "正在思考 / Thinking" pill can render as plain text without an
--            // aria-label. Scope the text scan to small containers and use
--            // textContent (does not trigger layout) instead of body.innerText.
--            const scopes = [];
--            // Cover both message shapes from CONVERSATION_MESSAGE_SELECTOR:
--            // prefer the article turn (the wider container, so a pill outside
--            // the message div is still seen), fall back to bare
--            // [data-message-author-role] nodes when articles are absent.
--            // Bare 'Thinking' only counts inside the last turn — the composer
--            // area shows 'Thinking' as an idle model label.
--            const turns = document.querySelectorAll('article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]');
--            const messages = turns.length ? turns : document.querySelectorAll('[data-message-author-role]');
--            if (messages.length) scopes.push([messages[messages.length - 1], /正在思考|停止生成|Thinking/]);
--            const composer = document.querySelector('#prompt-textarea, [aria-label="Chat with ChatGPT"]');
++            }
 +            const units = Array.from(document.querySelectorAll(unitSelector))
 +                .filter((unit) => !unit.parentElement || !unit.parentElement.closest(unitSelector));
 +            const roleOf = (unit) => {
@@ -1441,31 +1567,15 @@ index 40aefe4..46f24db 100644
 +            const lastUser = [...units].reverse().find((unit) => roleOf(unit) === 'user');
 +            const composer = findComposer();
 +            let composerHasDraft = false;
-             if (composer) {
--                let root = composer;
--                for (let i = 0; i < 4 && root.parentElement; i += 1) root = root.parentElement;
--                scopes.push([root, /正在思考|停止生成/]);
--            }
--            // Only a short leaf element OUTSIDE rendered message content
--            // counts as a status pill. Testing whole scope text would flag any
--            // answer that merely *mentions* "Thinking" (prose or a backticked
--            // code span in a conversation about this very code) as still
--            // generating, permanently blocking follow-up sends.
--            for (const [scope, pattern] of scopes) {
--                for (const el of [scope, ...scope.querySelectorAll('*')]) {
--                    if (el.children.length) continue;
--                    if (el.closest('.markdown, pre, code')) continue;
--                    const text = (el.textContent || '').trim();
--                    if (text && text.length <= 40 && pattern.test(text)) return true;
++            if (composer) {
 +                if (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement) {
 +                    composerHasDraft = composer.value.trim().length > 0;
 +                } else {
 +                    const copy = composer.cloneNode(true);
 +                    copy.querySelectorAll('[contenteditable="false"]').forEach((node) => node.remove());
 +                    composerHasDraft = (copy.textContent || '').trim().length > 0;
-                 }
-             }
--            return false;
++                }
++            }
 +            const path = location.pathname.match(/^\\/(?:g\\/g-p-[^/]+\\/)?c\\/([A-Za-z0-9_-]{8,})$/);
 +            return {
 +                host: location.hostname,
@@ -1484,8 +1594,7 @@ index 40aefe4..46f24db 100644
 +                journal: { ...journal },
 +                observedAt: Date.now(),
 +            };
-         })()
--    `)), 'chatgpt generation state');
++        })()
 +    `)), 'chatgpt turn state');
 +}
 +
@@ -1505,7 +1614,7 @@ index 40aefe4..46f24db 100644
  }
  
  /**
-@@ -3719,3 +4362,42 @@ export async function getChatGPTImageAssets(page, urls) {
+@@ -3719,3 +4392,42 @@
          })(${urlsJson})
      `)), 'chatgpt image asset export');
  }

@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import type { Span } from "@opentelemetry/api";
-import { isRecord } from "@simulatorlife/autodev-core";
+import { isRecord, type ProviderRoutingIntent, providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
@@ -24,6 +24,7 @@ import {
     type XacpxTurnEvent,
     type XacpxTurnEventSink
 } from "@simulatorlife/autodev-runtime/xacpx/manager";
+import { z } from "zod";
 
 import { requestClientSurface } from "../router/client-surface.ts";
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
@@ -35,6 +36,7 @@ import {
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
+import { authorizeControlApiRequest } from "../shared/control-api-authorization.ts";
 import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 
@@ -43,6 +45,50 @@ const METHOD_NOT_ALLOWED_ERROR = "Method not allowed";
 const ACP_SESSION_PROMPT_ROUTE = /^\/v1\/acp\/sessions\/([^/]+)\/prompt$/u;
 const ACP_SESSION_CANCEL_ROUTE = /^\/v1\/acp\/sessions\/([^/]+)\/cancel$/u;
 const ACP_SESSION_ITEM_ROUTE = /^\/v1\/acp\/sessions\/([^/]+)$/u;
+
+// The exact root route is a new-session owner intent, not a delegated RPC.
+// No caller-supplied parent, role override, or unrecognized input can be
+// smuggled into this more explicit contract.
+const rootRoutingIntentRequestSchema = z
+    .strictObject({
+        role: z.literal("orchestrator"),
+        cwd: z.string().trim().min(1),
+        promptOrTask: z.string().min(1).optional(),
+        prompt: z.string().min(1).optional(),
+        systemPrompt: z.string().optional(),
+        repository: z.string().trim().min(1).optional(),
+        rootRoutingIntent: providerRoutingIntentSchema
+    })
+    .refine((body) => (body.promptOrTask !== undefined) !== (body.prompt !== undefined));
+
+function readRootRoutingIntent(
+    request: IncomingMessage,
+    response: ServerResponse,
+    body: Record<string, unknown>
+): ProviderRoutingIntent | false | null {
+    if (Object.hasOwn(body, "routingConstraint")) {
+        writeJson(response, 400, { error: "Delegated routing constraints are accepted only through XACPX child creation." });
+        return false;
+    }
+    if (!Object.hasOwn(body, "rootRoutingIntent")) return null;
+    const actor = authorizeControlApiRequest(request);
+    if (!actor.authorized) {
+        writeJson(response, actor.status, { error: actor.message, code: actor.code });
+        return false;
+    }
+    if (actor.role !== "operator") {
+        writeJson(response, 403, { error: "Root routing intent requires an authorized AutoDev operator." });
+        return false;
+    }
+    const parsed = rootRoutingIntentRequestSchema.safeParse(body);
+    if (!parsed.success) {
+        writeJson(response, 400, {
+            error: "Invalid root routing intent: supply a new root orchestrator request with an exact provider and optional model."
+        });
+        return false;
+    }
+    return parsed.data.rootRoutingIntent;
+}
 
 function writeJson(response: ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string> = {}): void {
     const encoded = Buffer.from(JSON.stringify(body));
@@ -97,8 +143,14 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
             });
             return;
         }
+        const rootRoutingIntent = readRootRoutingIntent(request, response, body);
+        if (rootRoutingIntent === false) return;
         const rawSessionId = request.headers["x-autodev-session-id"];
         const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
+        if (rootRoutingIntent && sessionId && manager.getPinnedSession(sessionId)) {
+            writeJson(response, 409, { error: "Root routing intent applies only to new root admissions; use the existing session's prompt route." });
+            return;
+        }
         const role = optionalTrimmedField(body, "role") ?? "";
         const cwd = optionalTrimmedField(body, "cwd") ?? "";
         const promptOrTask = typeof body.promptOrTask === "string" ? body.promptOrTask : typeof body.prompt === "string" ? body.prompt : "";
@@ -119,7 +171,8 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
             // The client names itself in the request it opens the session with.
             clientSurface: requestClientSurface(request),
             ...(repository && { repository }),
-            ...(parentSessionId && { parentSessionId })
+            ...(parentSessionId && { parentSessionId }),
+            ...(rootRoutingIntent && { rootRoutingIntent })
         };
         const result = await manager.executeTurn(planRequest);
         writeJson(response, 200, result, {

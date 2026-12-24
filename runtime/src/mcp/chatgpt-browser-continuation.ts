@@ -394,7 +394,57 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         return false;
     }
 
-    async function handleTransientTransportLoss(enrollment: BrowserTabEnrollment, unavailable: ChatgptTabUnavailableResult): Promise<void> {
+    /**
+    A missing verified profile is not a reconnectable transport. Preserve
+    the enrollment and the dispatch fence, but never keep retrying or pick
+    a different profile in the background.
+    */
+    function suspendUnverifiedProfile(
+        enrollment: BrowserTabEnrollment,
+        unavailable: ChatgptTabUnavailableResult,
+        scope: ChatgptGoalScope | null,
+        goal: ChatgptGoal | null,
+        nowIso: string
+    ): void {
+        const prior = enrollment.recovery;
+        const sinceIso = prior?.since ?? nowIso;
+        const reason = unavailable.reason.slice(0, 240);
+        if (prior?.state !== "suspended" || prior.nextAttemptAt !== null || prior.reason !== reason) {
+            dependencies.enrollments.update(enrollment.id, (entry) => ({
+                ...entry,
+                recovery: {
+                    state: "suspended",
+                    reason,
+                    since: sinceIso,
+                    attempts: prior?.attempts ?? 0,
+                    nextAttemptAt: null,
+                    lastError: reason,
+                    ...(prior?.confirmedClosedAt && { confirmedClosedAt: prior.confirmedClosedAt })
+                }
+            }));
+        }
+        const liveness = goal?.liveness;
+        if (
+            scope &&
+            goal?.status === "open" &&
+            (liveness?.waitReason !== "transport_suspended" ||
+                liveness.waitDetail !== reason ||
+                liveness.nextRecoveryAction !== "re_enroll_saved_conversation")
+        ) {
+            recordGoalLiveness(scope, {
+                expectedGoalId: goal.id,
+                waitReason: "transport_suspended",
+                waitDetail: reason,
+                nextRecoveryAction: "re_enroll_saved_conversation",
+                overdue: true
+            });
+        }
+        if (enrollment.observation?.decision !== "transport_suspended" || enrollment.observation.reason !== reason) {
+            note(enrollment, "transport_suspended", null, reason);
+        }
+    }
+
+    async function handleUnavailableTransport(enrollment: BrowserTabEnrollment, unavailable: ChatgptTabUnavailableResult): Promise<void> {
         const nowMs = now();
         const nowIso = new Date(nowMs).toISOString();
         const scope = enrollment.conversationKey && enrollment.role ? dependencies.resolveScope(enrollment.conversationKey, enrollment.role) : null;
@@ -413,6 +463,10 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return;
         }
 
+        if (unavailable.kind === "profile_unverified") {
+            suspendUnverifiedProfile(enrollment, unavailable, scope, goal, nowIso);
+            return;
+        }
         const prior = enrollment.recovery;
         const sinceIso = prior?.since ?? nowIso;
         // A long absence is never a reason to revoke: the verified enrollment
@@ -656,7 +710,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             });
             return;
         }
-        await handleTransientTransportLoss(closed, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
+        await handleUnavailableTransport(closed, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
     }
 
     /**
@@ -853,11 +907,11 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return null;
         }
         if (isChatgptTabUnavailable(result)) {
-            await handleTransientTransportLoss(enrollment, result);
+            await handleUnavailableTransport(enrollment, result);
             return null;
         }
         if (enrollment.recovery?.confirmedClosedAt) {
-            await handleTransientTransportLoss(enrollment, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
+            await handleUnavailableTransport(enrollment, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
             return null;
         }
         return { state: result };
@@ -1001,7 +1055,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         if (isChatgptTabUnavailable(latestResult)) {
             release("Browser transport became temporarily unavailable before submission.");
             const cleared = setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
-            await handleTransientTransportLoss(cleared ?? persisted, latestResult);
+            await handleUnavailableTransport(cleared ?? persisted, latestResult);
             return;
         }
         const latest = latestResult;

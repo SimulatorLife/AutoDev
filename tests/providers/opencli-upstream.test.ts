@@ -313,12 +313,81 @@ test("the model and the app are chosen on a page the browser keeps hidden, witho
         assert.deepEqual(await adapter.selectChatGPTModel(adapterPage, "balanced"), { Status: "Success", Model: "Balanced" });
         assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
         assert.equal(await page.isHidden("#reasoning"), true, "the reasoning control was closed again");
+        assert.deepEqual(await adapter.selectChatGPTModel(adapterPage, "balanced"), { Status: "Already selected", Model: "Balanced" });
+        assert.equal(await page.isHidden("#reasoning"), true);
 
         assert.deepEqual(await adapter.selectChatGPTApp(adapterPage, "AutoDev"), { Status: "Success", App: "AutoDev" });
         assert.equal(await page.locator("#prompt-textarea [app-mention-name]").count(), 1);
 
         assert.equal(native.calls, 0, "no selection needed native input");
         assert.equal(await page.evaluate("document.visibilityState"), "hidden");
+    } finally {
+        await browser.close();
+    }
+});
+
+test("the visible disabled reasoning row refuses the requested model even when its stale effort attribute matches", async () => {
+    const adapter = await chatgptAdapter();
+    if (adapter === null) return;
+    const browser = await headlessChromium();
+    if (browser === null) return;
+    try {
+        const page = await browser.newPage();
+        // Live owner-only diagnostic: Instant label, stale medium attribute,
+        // visible disabled Power row, hidden slider. No account or chat data.
+        const fixture = HIDDEN_CHATGPT_COMPOSER.replace(
+            'data-selected-reasoning-effort="high" aria-expanded="false">High',
+            'data-selected-reasoning-effort="medium" aria-expanded="false">Instant'
+        )
+            .replace(
+                'data-reasoning-slider="true" tabindex="0"',
+                'data-reasoning-slider="true" role="menuitem" aria-label="Power" aria-disabled="true" data-disabled tabindex="-1" style="min-height:24px"'
+            )
+            .replace(
+                '<div role="slider" style="width:80px;height:8px"></div>',
+                '<span role="slider" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" tabindex="-1" style="display:none"></span>'
+            );
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: fixture }));
+        await page.goto("https://chatgpt.com/new");
+        const calls = { native: 0 };
+        const adapterPage = {
+            async evaluate(script: string): Promise<unknown> {
+                if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
+                return page.evaluate(script);
+            },
+            async goto(): Promise<void> {},
+            wait: () => page.waitForTimeout(50),
+            sleep: () => page.waitForTimeout(50),
+            nativeClick: async (): Promise<never> => {
+                calls.native += 1;
+                throw new Error("Native input must not be dispatched");
+            },
+            nativeKeyPress: async (): Promise<never> => {
+                calls.native += 1;
+                throw new Error("Native input must not be dispatched");
+            }
+        };
+        for (const model of ["advanced", "balanced"]) {
+            await assert.rejects(adapter.selectChatGPTModel(adapterPage, model), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.equal((error as Error & { code?: string }).code, "MODEL_UNAVAILABLE");
+                assert.match(error.message, /model selection.*disabled/u);
+                return true;
+            });
+            assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
+        }
+        // The same disabled markup hidden from the operator is not proof that
+        // the selected model is unavailable.
+        await page.route("https://chatgpt.com/**", (route) =>
+            route.fulfill({ contentType: "text/html", body: fixture.replace('style="min-height:24px"', 'style="display:none"') })
+        );
+        await page.goto("https://chatgpt.com/new");
+        await assert.rejects(adapter.selectChatGPTModel(adapterPage, "balanced"), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal((error as Error & { code?: string }).code, "COMMAND_EXEC");
+            return true;
+        });
+        assert.equal(calls.native, 0);
     } finally {
         await browser.close();
     }
@@ -1192,6 +1261,62 @@ test("a repeated ChatGPT prompt waits for a new stored user node", async () => {
     assert.equal(reads, 2, "the completed previous turn must be ignored");
 });
 
+test("ChatGPT ignores a known previous stored node while the new turn is generating", async () => {
+    const utilities = await chatgptReplyUtilities();
+    assert.ok(utilities, "the patched OpenCLI adapter must be installed");
+    const originalNow = Date.now;
+    let now = 0;
+    let reads = 0;
+    Date.now = () => now;
+    try {
+        const chat = chatgptChat(
+            "",
+            () => {
+                reads += 1;
+                return Response.json(
+                    reads <= 8
+                        ? storedConversation(true, "Previous answer", "Previous prompt", "old-prompt")
+                        : storedConversation(true, "New answer", CHATGPT_PROMPT, "new-prompt")
+                );
+            },
+            () => reads < 8
+        );
+        chat.page.sleep = async () => {
+            now += 2000;
+        };
+        const result = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 120, { baselinePromptId: "old-prompt" });
+        assert.equal(result, "New answer");
+        assert.equal(reads, 9, "never accept or reject the known old reply while the submitted turn is generating");
+    } finally {
+        Date.now = originalNow;
+    }
+});
+
+test("ChatGPT still refuses an unchanged baseline once generation has stopped", async () => {
+    const utilities = await chatgptReplyUtilities();
+    assert.ok(utilities, "the patched OpenCLI adapter must be installed");
+    const originalNow = Date.now;
+    let now = 0;
+    Date.now = () => now;
+    try {
+        const chat = chatgptChat(
+            "",
+            () => Response.json(storedConversation(true, "Previous answer", CHATGPT_PROMPT, "old-prompt")),
+            () => now <= 20_000
+        );
+        chat.page.sleep = async () => {
+            now += 2000;
+        };
+        await assert.rejects(
+            utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 120, { baselinePromptId: "old-prompt" }),
+            /stored prompt id did not advance/u
+        );
+        assert.equal(now, 34_000, "the existing 12-second grace starts only once generation stops");
+    } finally {
+        Date.now = originalNow;
+    }
+});
+
 test("the ChatGPT send baseline reads the last persisted user-message ID", async () => {
     const utilities = await chatgptReplyUtilities();
     assert.ok(utilities, "the patched OpenCLI adapter must be installed");
@@ -1325,6 +1450,40 @@ test("an incomplete stored answer times out rather than becoming an unreadable-r
         utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 0.1),
         (error: unknown) => error instanceof Error && /timed out|timeout/iu.test(error.message)
     );
+});
+
+test("literal Markdown space entities at the start of two-space continuation lines match only the submitted indentation", async () => {
+    const adapter = await chatgptAdapter();
+    assert.ok(adapter, "the patched OpenCLI adapter must be installed");
+    const { chatgptStoredPromptMatches, chatgptStoredPromptMismatch } = adapter;
+    const prompt = "- Inspect source, tests, documentation,\n  and data flow.\n- Report *only* the result.";
+    // The real explorer probe persisted nine exactly two-space continuation
+    // lines with its first space encoded as &#x20; and 40 markup escapes.
+    const stored = "\\- Inspect source, tests, documentation,\n&#x20; and data flow.\n\\- Report \\*only\\* the result.";
+    assert.equal(chatgptStoredPromptMismatch(stored, prompt), null);
+    assert.equal(chatgptStoredPromptMatches(stored.replace("data flow", "other data"), prompt), false);
+    assert.equal(chatgptStoredPromptMatches("a&#x20; b", "a  b"), false);
+    assert.equal(chatgptStoredPromptMatches("line\n&#x20;one", "line\n one"), false);
+    assert.equal(chatgptStoredPromptMatches("line\n&#32; two", "line\n  two"), false);
+    assert.equal(chatgptStoredPromptMatches("line\n&#x20; two", "line\n&#x20; two"), true);
+    assert.equal(chatgptStoredPromptMatches("line\n&amp;#x20; two", "line\n  two"), false);
+});
+
+test("the completed stored reply after an indented continuation line is accepted only for the new prompt node", async () => {
+    const utilities = await chatgptReplyUtilities();
+    assert.ok(utilities, "the patched OpenCLI adapter must be installed");
+    const prompt = "- First line\n  continuation\nReply exactly AUTHORIZED_PROBE_OK.";
+    const stored = "\\- First line\n&#x20; continuation\nReply exactly AUTHORIZED_PROBE_OK.";
+    const chat = chatgptChat(
+        "AUTHORIZED_PROBE_OK",
+        () => Response.json(storedConversation(true, "AUTHORIZED_PROBE_OK", stored, "new-probe-prompt")),
+        () => false
+    );
+    const result = await utilities.waitForChatGPTResponse(chat.page, prompt, 2, {
+        expectedConversationId: CHATGPT_CHAT_ID,
+        baselinePromptId: "old-probe-prompt"
+    });
+    assert.equal(result, "AUTHORIZED_PROBE_OK");
 });
 
 test("the stored reply must belong to the submitted prompt", async () => {

@@ -16,7 +16,7 @@ import { closeSync } from "node:fs";
 import path from "node:path";
 
 import { type ActiveSession, AGENT_METHODS, RequestError } from "@agentclientprotocol/sdk";
-import { type ClientSurface, clientSurfaceFromCoordinatorSession } from "@simulatorlife/autodev-core";
+import { type ClientSurface, clientSurfaceFromCoordinatorSession, type ProviderRoutingIntent } from "@simulatorlife/autodev-core";
 import { buildAcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { agentActivity, type AgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
@@ -48,7 +48,7 @@ import {
     queryOpencliRoleTurn,
     runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
-import { OpencliCommandError } from "../providers/opencli-turn.ts";
+import { isOpencliModelSelectionRefusal, OpencliCommandError } from "../providers/opencli-turn.ts";
 import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 import {
     ACP_CANCEL_GRACE_MS,
@@ -514,6 +514,10 @@ export class XacpxSessionManager {
         recordLaunch("attempted");
         let plan: SessionDispatchPlan;
         try {
+            await this.policy.refreshManagedTransportReadiness(
+                this.pins.get(request.sessionId)?.provider ?? request.routingConstraint?.provider ?? request.rootRoutingIntent?.provider
+            );
+            if (signal?.aborted) throw new Error("Session turn cancelled before dispatch.");
             plan = this.planDispatch(request, environment, excluded);
         } catch (error) {
             if (isProvisional) this.clearPinnedSession(request.sessionId);
@@ -758,8 +762,15 @@ export class XacpxSessionManager {
     } {
         const detail = acpErrorDetail(error);
         const diagnostic = isCleanupFailure ? null : classifyAcpError(acpPlanExecutor(plan), error, plan.session.provider);
-        const limit = isCleanupFailure ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
-        const failureClass = isCleanupFailure ? null : diagnostic ? diagnostic.failureClass : "upstream_error";
+        const modelUnavailable = plan.kind === "opencli" && !isExecutorStarted && isOpencliModelSelectionRefusal(error);
+        const limit = isCleanupFailure || modelUnavailable ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
+        const failureClass = isCleanupFailure
+            ? null
+            : modelUnavailable
+              ? "model_unavailable"
+              : diagnostic
+                ? diagnostic.failureClass
+                : "upstream_error";
         const effectiveFailureClass = isCancelled || isCleanupFailure ? null : turnFailureClass(failureClass, limit);
         this.recordFailureCooldown(plan, effectiveFailureClass, limit, detail);
         recordLaunch(isExecutorStarted ? (isCancelled ? "cancelled" : "failed") : "failed_before_start", plan.session);
@@ -995,6 +1006,12 @@ export class XacpxSessionManager {
         readonly opencli: LiveOpencliSessionHandle | undefined;
     } {
         if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
+        if (request.routingConstraint && !request.parentSessionId) {
+            throw new Error("Exact delegated routing constraints require an authorized child request.");
+        }
+        if (request.rootRoutingIntent && (request.parentSessionId || request.role !== "orchestrator" || request.routingConstraint)) {
+            throw new Error("Root routing intent requires a root orchestrator request, without delegated constraints.");
+        }
         const role = request.parentSessionId ? validateDelegatedRole(request.role) : request.role.trim().toLowerCase();
         if (!hasRoleContract(role)) {
             throw new Error(`Unknown agent role '${request.role}'.`);
@@ -1088,7 +1105,7 @@ export class XacpxSessionManager {
   provider/model pin is still eligible. A pin without an executor is not a
   reusable conversation. This never changes an existing session's pin.
   */
-    canReuseIdleSession(sessionId: string): boolean {
+    canReuseIdleSession(sessionId: string, routingConstraint?: ProviderRoutingIntent): boolean {
         const pinned = this.pins.get(sessionId);
         const opencli = this.opencliSessions.get(sessionId);
         if (
@@ -1103,7 +1120,7 @@ export class XacpxSessionManager {
         )
             return false;
         try {
-            this.selectCandidateForSession(sessionId, pinned.role);
+            this.selectCandidateForSession(sessionId, pinned.role, NO_EXCLUDED_CANDIDATES, routingConstraint);
             return true;
         } catch {
             return false;
@@ -1125,18 +1142,33 @@ export class XacpxSessionManager {
         return this.policy.hasEligibleRoleCapacity(validateDelegatedRole(role), coordinatorSession);
     }
 
-    selectCandidateForSession(sessionId: string, role: string, excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES): Candidate {
+    selectCandidateForSession(
+        sessionId: string,
+        role: string,
+        excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
+        routingConstraint?: ProviderRoutingIntent
+    ): Candidate {
         return this.policy.selectSessionCandidate(role, {
             pinned: this.pins.get(sessionId) ?? null,
-            excluded
+            excluded,
+            ...(routingConstraint && { constraints: routingConstraint })
         });
     }
 
-    providerInventory(role: string) {
+    /**
+    Advisory fresh-child allocation verdict for an authorized coordinator.
+    Capacity is observed at ingress, never reserved by this lookup.
+    */
+    delegatedProviderEligibility(role: string, coordinatorSession: string) {
+        return this.policy.inspectRoleEligibility(validateDelegatedRole(role), coordinatorSession);
+    }
+
+    async providerInventory(role: string) {
         const normalizedRole = role.trim().toLowerCase();
         if (!hasRoleContract(normalizedRole)) throw new Error(`Unknown agent role '${role}'.`);
         const scope = this.policy.scopeForRole(normalizedRole);
         if (!scope) throw new Error(`Unknown agent role '${role}'.`);
+        await this.policy.refreshManagedTransportReadiness();
         const allocation = this.policy.allocationRoleVerdict(normalizedRole);
         const candidates =
             scope === "orchestrator" ? this.policy.orchestratorCandidates(() => 0) : this.policy.roleCandidates(normalizedRole, () => 0);
@@ -1238,8 +1270,9 @@ export class XacpxSessionManager {
         // request used marked as the one that was chosen. The request's
         // diagnostics trail carries it, so an operator can read why a request
         // went where it went without reading the allocation telemetry.
-        const chosen = this.selectCandidateForSession(request.sessionId, role, excluded);
-        const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
+        const routingIntent = request.rootRoutingIntent ?? request.routingConstraint;
+        const chosen = this.selectCandidateForSession(request.sessionId, role, excluded, routingIntent);
+        const allocation = this.policy.allocationTrail(role, chosen, routingIntent ?? {}, excluded);
 
         const session: PinnedSessionRecord = existing ?? {
             sessionId: request.sessionId,

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { closeSync, existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { connect as connectUnixSocket, createServer as createUnixServer } from "node:net";
+import { connect as connectUnixSocket, createServer as createUnixServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,7 +14,8 @@ import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_P
 
 import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
-import { loadRoutingConfig } from "../src/router/routing.ts";
+import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
+import { loadRoutingConfig, roleEligibilitySnapshotSchema } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
@@ -370,6 +372,54 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
         clientA.close();
         clientB.close();
         await server.close();
+        await rm(root, { recursive: true, force: true });
+        await rm(socketDirectory, { recursive: true, force: true });
+    }
+});
+
+test("the ingress persists an exact observed model refusal across restart without blocking other models", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "autodev-model-refusal-"));
+    const socketDirectory = createShortTemporaryDirectory("admr-", DAEMON_SOCKET_RESERVED_BYTES);
+    await chmod(socketDirectory, 0o700);
+    const options = {
+        socketPath: path.join(socketDirectory, "shared.sock"),
+        stateFile: () => path.join(root, "codex-router-state.json")
+    };
+    const first = new SharedRouterStateServer(options);
+    const second = new SharedRouterStateServer(options);
+    const cooldowns = new ProviderCooldowns();
+    const client = new SharedRouterStateClient({
+        socketPath: first.socketPath,
+        generationId: "model-refusal",
+        onSync: (snapshot) => cooldowns.restoreSyncState(snapshot.cooldowns)
+    });
+    try {
+        await first.listen();
+        await client.connectAndSync();
+        let update: Promise<unknown> | null = null;
+        cooldowns.setMutationListener((delta) => {
+            update = client.call("update_cooldown_delta", { delta });
+        });
+        const provider = "opencli-chatgpt";
+        const model = "opencli-chatgpt-balanced";
+        const detail = "ChatGPT model selection is disabled for Balanced.";
+        cooldowns.cooldownProvider(provider, { model, failureClass: "model_unavailable", detail });
+        assert.ok(update);
+        await update;
+        const expected = cooldowns.get(provider, Date.now(), model);
+        assert.ok(expected);
+        client.close();
+        await first.close();
+        await second.listen();
+        const restored = new ProviderCooldowns();
+        restored.restoreSyncState(second.snapshot().cooldowns);
+        assert.deepEqual(restored.get(provider, Date.now(), model), expected);
+        assert.equal(restored.get(provider, Date.now(), "opencli-chatgpt-advanced"), null);
+        assert.equal(restored.get(provider), null);
+    } finally {
+        client.close();
+        await first.close();
+        await second.close();
         await rm(root, { recursive: true, force: true });
         await rm(socketDirectory, { recursive: true, force: true });
     }
@@ -991,11 +1041,21 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
             sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
         });
         const readiness = (sessionId: string) => b.call("has_eligible_role_capacity", { role: "worker", sessionId });
+        const inspect = async (sessionId: string) =>
+            roleEligibilitySnapshotSchema.parse(await b.call("inspect_role_eligibility", { role: "worker", sessionId }));
         const reserve = (id: string, sessionId: string) => turns.reserve(a, id, id, sessionId, "codex", "gpt-6-luna");
         assert.deepEqual(await readiness("parent"), { ready: true });
         assert.deepEqual(await readiness("parent"), { ready: true }, "a read cannot consume capacity");
+        const before = await inspect("parent");
+        assert.equal(before.capacityAvailable, true);
+        assert.equal(before.candidates.find((candidate) => candidate.status === "selected")?.provider, "codex");
+        assert.equal((await inspect("parent")).capacityAvailable, true, "an eligibility verdict never reserves capacity");
         assert.deepEqual(await reserve("one", "parent"), { reason: null });
         assert.deepEqual(await readiness("parent"), { ready: false });
+        const during = await inspect("parent");
+        assert.equal(during.capacityAvailable, false);
+        assert.deepEqual(during.candidates, before.candidates, "policy eligibility does not claim immediate capacity");
+        assert.equal((await inspect("other")).capacityAvailable, true);
         assert.deepEqual(await readiness("other"), { ready: true });
         assert.deepEqual(await reserve("two", "other"), { reason: null });
         assert.deepEqual(await readiness("third"), { ready: false });
@@ -1017,12 +1077,154 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         });
         await a.call("update_cooldown_delta", { delta: cooldownDelta(now + 60_000) });
         assert.deepEqual(await readiness("parent"), { ready: false });
+        const exhausted = await inspect("parent");
+        assert.equal(exhausted.capacityAvailable, false);
+        assert.equal(exhausted.candidates.find((candidate) => candidate.provider === "codex")?.reason, "quota_exhausted");
+        assert.equal(
+            exhausted.candidates.some((candidate) => candidate.status === "selected"),
+            false
+        );
         await a.call("update_cooldown_delta", { delta: cooldownDelta(now - 1000) });
         assert.deepEqual(await readiness("parent"), { ready: true });
+        assert.equal((await inspect("parent")).capacityAvailable, true);
     } finally {
         turns.close();
         a.close();
         b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("shared ingress uses one fresh local transport observation for advisory and exact managed admission", { timeout: 15_000 }, async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-local-transport-"));
+    const turns = managedTurnFixture();
+    const socketPath = path.join(directory, "state.sock");
+    const provider = "opencli-chatgpt";
+    const model = "opencli-chatgpt-balanced";
+    let now = Date.now();
+    let status = 503;
+    let probes = 0;
+    let beforeProbe: (() => Promise<void>) | undefined;
+    const managedTransportReadiness = new ManagedTransportReadiness(
+        async () => {
+            probes += 1;
+            await beforeProbe?.();
+            return Response.json(
+                status === 503
+                    ? { provider: "opencli", status: "unhealthy", error: "Browser Bridge no-extension." }
+                    : { provider: "opencli", status: "ok" },
+                { status }
+            );
+        },
+        () => now
+    );
+    const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json"), managedTransportReadiness });
+    const client = new SharedRouterStateClient({ socketPath, generationId: "health", onSync: () => {} });
+    const disappearing = new SharedRouterStateClient({ socketPath, generationId: "disappearing", onSync: () => {} });
+    try {
+        await server.listen();
+        await client.connectAndSync();
+        await client.call("patch_routing_policy", {
+            routingPolicy: {
+                disabledProviders: Object.keys(loadRoutingConfig().config.providers).filter((p) => p !== provider && p !== "codex"),
+                roleAssignments: {
+                    [provider]: { subagent: { priority: 1, model } },
+                    codex: { subagent: { priority: 2, model: "gpt-6-luna" } }
+                },
+                providerLimits: { [provider]: { acrossSessions: 1, perSession: null } }
+            }
+        });
+        await client.call("report_persisted_sections", {
+            sections: {
+                providerModelDiscovery: {
+                    providers: [
+                        { provider, models: [{ id: model }] },
+                        { provider: "codex", models: [{ id: "gpt-6-luna" }] }
+                    ]
+                }
+            }
+        });
+        const inspect = async () =>
+            roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role: "worker", sessionId: "parent" }));
+        const reserve = (label: string) => turns.reserve(client, label, label, "parent", provider, model);
+        const offline = await inspect();
+        assert.equal(offline.capacityAvailable, true);
+        assert.deepEqual(
+            offline.candidates.find((candidate) => candidate.provider === provider),
+            {
+                provider,
+                model,
+                status: "excluded",
+                reason: "candidate_unavailable",
+                detail: "Browser Bridge no-extension."
+            }
+        );
+        assert.equal(offline.candidates.find((candidate) => candidate.status === "selected")?.provider, "codex");
+        assert.deepEqual(await reserve("offline"), { reason: "candidate_unavailable" });
+        assert.equal(probes, 1, "read and admission use the same bounded observation");
+        status = 200;
+        now += 5000;
+        assert.equal((await inspect()).candidates.find((candidate) => candidate.status === "selected")?.provider, provider);
+        assert.deepEqual(await reserve("healthy"), { reason: null });
+        assert.deepEqual(await turns.release(client, "healthy"), { ok: true });
+
+        // A healthy transport does not clear a separately observed model refusal.
+        const cooldowns = new ProviderCooldowns();
+        let update: Promise<unknown> | undefined;
+        cooldowns.setMutationListener((delta) => {
+            update = client.call("update_cooldown_delta", { delta });
+        });
+        cooldowns.cooldownProvider(provider, { failureClass: "model_unavailable", model, detail: "Model selection disabled." });
+        await update;
+        assert.equal((await inspect()).candidates.find((candidate) => candidate.provider === provider)?.detail, "Model selection disabled.");
+        assert.deepEqual(await reserve("model-refused"), { reason: "candidate_unavailable" });
+        cooldowns.cooldownProvider(provider, {
+            failureClass: "quota_exhausted",
+            structured: true,
+            resetsAt: new Date(Date.now() + 60_000).toISOString()
+        });
+        await update;
+        assert.equal((await inspect()).candidates.find((candidate) => candidate.provider === provider)?.reason, "quota_exhausted");
+        assert.deepEqual(await reserve("quota-refused"), { reason: "quota_exhausted" });
+
+        cooldowns.clear(provider);
+        await update;
+        now += 5000;
+        const entered = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        beforeProbe = async () => {
+            entered.resolve();
+            await resume.promise;
+        };
+        await disappearing.connectAndSync();
+        const abandoned = assert.rejects(
+            disappearing.call("reserve_managed_turn", {
+                id: randomUUID(),
+                subject: "abandoned",
+                sessionId: "abandoned",
+                provider,
+                model,
+                pid: process.pid
+            })
+        );
+        await entered.promise;
+        // Synchronize against the real ingress-side disconnect, not the
+        // caller's earlier local promise rejection.
+        const sockets = Reflect.get(server, "clients") as Map<Socket, { generationId: string | null }>;
+        const serverSocket = [...sockets].find(([, registration]) => registration.generationId === "disappearing")?.[0];
+        assert.ok(serverSocket);
+        const disconnected = once(serverSocket, "close");
+        disappearing.close();
+        await Promise.all([abandoned, disconnected]);
+        beforeProbe = undefined;
+        resume.resolve();
+        assert.deepEqual(await reserve("after-disconnect"), { reason: null }, "a disconnected owner cannot consume the only managed slot");
+        assert.deepEqual(await turns.release(client, "after-disconnect"), { ok: true });
+    } finally {
+        turns.close();
+        disappearing.close();
+        client.close();
         await server.close();
         await rm(directory, { recursive: true, force: true });
     }

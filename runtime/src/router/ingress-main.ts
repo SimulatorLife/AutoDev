@@ -9,11 +9,12 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import { startRouterIngressProcess } from "./ingress-process.ts";
+import { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 
 if (isEntryPoint(import.meta.url)) {
     void (async () => {
         try {
-            const handle = await startRouterIngressProcess();
+            const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness());
             const shutdown = () => {
                 void handle.close().finally(() => process.exit(0));
             };

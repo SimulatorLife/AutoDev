@@ -21,7 +21,7 @@ import {
     OpencliRoleTurnRejected,
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
-import { OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
+import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
@@ -401,6 +401,15 @@ test("pre-submit adapter errors retain rejection evidence, but unknown outcomes 
     assert.throws(
         () => parse("PRE_SUBMIT_REJECTED", "unknown"),
         (error: unknown) => error instanceof OpencliCommandError && error.settled === false && error.settlementReason === "cleanup_unverified"
+    );
+    assert.throws(() => parse("PRE_SUBMIT_MODEL_UNAVAILABLE"), isOpencliModelSelectionRefusal);
+    assert.throws(
+        () => parse("PRE_SUBMIT_MODEL_UNAVAILABLE", "unknown"),
+        (error) => !isOpencliModelSelectionRefusal(error)
+    );
+    assert.throws(
+        () => parse("MODEL_UNAVAILABLE"),
+        (error) => !isOpencliModelSelectionRefusal(error)
     );
     assert.throws(
         () => parse("COMMAND_EXEC"),

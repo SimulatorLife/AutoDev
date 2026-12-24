@@ -42,6 +42,17 @@ export function answeredIn(site: string, expected: string | null, reply: Opencli
 const SITE_AUTH_REQUIRED = "AUTH_REQUIRED";
 const PRE_SUBMIT_REJECTED = "PRE_SUBMIT_REJECTED";
 const PRE_SUBMIT_AUTH_REQUIRED = "PRE_SUBMIT_AUTH_REQUIRED";
+const PRE_SUBMIT_MODEL_UNAVAILABLE = "PRE_SUBMIT_MODEL_UNAVAILABLE";
+export const OPENCLI_MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE";
+
+export function isOpencliModelSelectionRefusal(error: unknown): boolean {
+    return (
+        error instanceof OpencliCommandError &&
+        error.code === OPENCLI_MODEL_UNAVAILABLE &&
+        error.settled === true &&
+        error.settlementReason === "rejected_before_start"
+    );
+}
 const CHATGPT_COMPOSER_REQUIRED =
     /^ChatGPT (?:ask|(?:model|tool|app) selection) requires a logged-in ChatGPT session with a visible composer\.(?:$|\s)/u;
 const SITE_VERIFICATION_REQUIRED =
@@ -206,8 +217,13 @@ export function parseOpencliOutput(stdout: string, exitCode: number | null): Jso
         const message = stringField(error, "message") ?? "opencli command failed";
         const hint = stringField(error, "hint");
         const reportedCode = stringField(error, "code") ?? "COMMAND_EXEC";
-        const isPreSubmitRejection = reportedCode === PRE_SUBMIT_REJECTED || reportedCode === PRE_SUBMIT_AUTH_REQUIRED;
-        const code = reportedCode === PRE_SUBMIT_AUTH_REQUIRED ? SITE_AUTH_REQUIRED : reportedCode;
+        const isPreSubmitRejection = [PRE_SUBMIT_REJECTED, PRE_SUBMIT_AUTH_REQUIRED, PRE_SUBMIT_MODEL_UNAVAILABLE].includes(reportedCode);
+        const code =
+            reportedCode === PRE_SUBMIT_AUTH_REQUIRED
+                ? SITE_AUTH_REQUIRED
+                : reportedCode === PRE_SUBMIT_MODEL_UNAVAILABLE
+                  ? OPENCLI_MODEL_UNAVAILABLE
+                  : reportedCode;
         const status = typeof error.exitCode === "number" ? error.exitCode : exitCode;
         const action = opencliOperatorAction(new OpencliCommandError(message, code, status));
         const detail = [hint, action].filter(Boolean).join(" ");

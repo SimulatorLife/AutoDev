@@ -18,10 +18,12 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../control-api/provider-routing-mutations.ts";
-import { didHandleControlApiRequest, getControlApiAvailability, warmupDefaultPlaytestingRepository } from "../control-api/request-handler.ts";
+import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../control-api/request-handler.ts";
+import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
+import { getControlApiAvailability } from "../shared/control-api-authorization.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
 import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
@@ -30,6 +32,7 @@ import { installControlApiSources, removeControlApiSources } from "./control-api
 import { configuredControlApiListener, isControlApiPath } from "./control-plane-config.ts";
 import { handle, HOST, initializeWorkerSharedState, PORT, recordProviderSignIn } from "./http.ts";
 import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
+import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { closePlaytesting } from "./playtesting-shutdown.ts";
 import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from "./proxy.ts";
 import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
@@ -145,6 +148,7 @@ export function createControlApiServer(): Server {
 }
 
 export interface RouterWorkerOptions {
+    readonly managedTransportReadiness?: ManagedTransportReadiness;
     readonly port?: number;
     readonly host?: string;
     /**
@@ -155,6 +159,7 @@ export interface RouterWorkerOptions {
 }
 
 export function startRouterServer(options: RouterWorkerOptions = {}): Server {
+    ROUTING_POLICY.setManagedTransportReadiness(options.managedTransportReadiness ?? null);
     const port = options.port ?? PORT;
     const host = options.host ?? HOST;
     const requestExit = options.exit ?? setExitCode;
@@ -421,6 +426,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             manager: SHARED_XACPX_SESSION_MANAGER,
                             readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
                             readModelCatalog: readControlApiModelCatalog,
+                            readRoutingView: () => readControlApiRoutingView(Date.now()),
                             updateProviderRouting,
                             ...(workerGenerationId && {
                                 onActiveOperationsChanged: (activeExecutions: number) => {
@@ -452,6 +458,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                                     manager: SHARED_XACPX_SESSION_MANAGER,
                                     readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
                                     readModelCatalog: readControlApiModelCatalog,
+                                    readRoutingView: () => readControlApiRoutingView(Date.now()),
                                     updateProviderRouting
                                 });
                                 if (isCleanedUp || processShutdown) {

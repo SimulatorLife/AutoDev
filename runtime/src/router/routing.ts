@@ -7,6 +7,7 @@ import {
     type AgentLimitReason,
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
+    controlApiAllocationVerdictSchema,
     type ControlApiDiscoveredProviderModel,
     isHardLimitClass,
     isRecord,
@@ -43,11 +44,13 @@ import {
 import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { z } from "zod";
 
 import { readPublishedGatewayRoles } from "../shared/local-admission.ts";
 import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
+import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
 import { recordRouterAllocationDecision } from "./telemetry.ts";
 
@@ -184,7 +187,7 @@ export function isProviderAllocationLimitReason(reason: string): reason is "quot
 
 interface CandidateAllocationBlocker {
     readonly detail: string;
-    readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down";
+    readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down" | "candidate_unavailable";
 }
 
 /**
@@ -251,8 +254,25 @@ Which of a provider's operator-set agent limits refuses a new agent.
 */
 export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev-core";
 
+/**
+The bounded role verdict and instantaneous capacity, from one policy owner.
+*/
+export const roleEligibilitySnapshotSchema = z
+    .object({
+        observedAt: z.iso.datetime(),
+        role: z.string(),
+        tier: z.string().nullable(),
+        candidates: z.array(controlApiAllocationVerdictSchema).readonly(),
+        roleEnabled: z.boolean(),
+        capacityAvailable: z.boolean()
+    })
+    .strict();
+
+export type RoleEligibilitySnapshot = z.infer<typeof roleEligibilitySnapshotSchema>;
+
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
+    inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot>;
     acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp" | "smart-direct"): Promise<ManagedTurnDenial | null>;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
     release(id: string, isSettled: boolean): Promise<void>;
@@ -509,6 +529,7 @@ export class RoutingPolicy {
     private readonly providerHosts = new Map<string, string>();
     private readonly localManagedTurns = new ManagedTurnReservations();
     private managedTurnAdmission: ManagedTurnAdmission | null = null;
+    private managedTransportReadiness: ManagedTransportReadiness | null = null;
     /**
   Per-provider, per-agent-role model preference. Agent roles that share a
   tier share its model; an entry here lets one of them (an explorer, say)
@@ -949,7 +970,8 @@ export class RoutingPolicy {
     private completeAllocationVerdicts(
         scope: ProviderRole,
         role: string,
-        evaluated: ReadonlyMap<string, AllocationCandidateVerdict>
+        evaluated: ReadonlyMap<string, AllocationCandidateVerdict>,
+        constraints: { readonly provider?: string; readonly model?: string }
     ): AllocationCandidateVerdict[] {
         // The verdict includes providers that never reached the candidate chain,
         // so disabled and otherwise ineligible providers have an explanation.
@@ -958,35 +980,40 @@ export class RoutingPolicy {
         const orderedProviders = [...this.effectiveProviderGroups(scope).flat(), ...universe.filter((provider) => !ranked.has(provider))];
         const configured = this.excludedProviders(scope);
         const blockers = this.scopeServingBlockers(scope);
-        const verdicts: AllocationCandidateVerdict[] = [];
-        for (const provider of orderedProviders) {
+        return orderedProviders.map((provider) => {
             const candidate = evaluated.get(provider);
-            if (candidate) {
-                verdicts.push(candidate);
-                continue;
+            if (candidate) return candidate;
+            const model = this.excludedProviderModel(provider, scope, role === "orchestrator" ? null : role);
+            if (constraints.provider !== undefined && provider !== constraints.provider) {
+                return {
+                    provider,
+                    model,
+                    status: "excluded",
+                    reason: "intent_mismatch",
+                    detail: "the provider does not match the requested provider"
+                };
             }
-            const status = this.providerDiscoveryStatus(provider);
+            const disabled = blockers.disabled.includes(provider);
+            const cannotDelegate = blockers.cannotDelegate.includes(provider);
             const detail =
                 configured.find((entry) => entry.provider === provider)?.reason ??
-                (blockers.disabled.includes(provider)
+                (disabled
                     ? "the provider is switched off"
-                    : blockers.cannotDelegate.includes(provider)
+                    : cannotDelegate
                       ? "it cannot delegate"
-                      : status === "stale"
-                        ? "model discovery is stale"
-                        : "no discovered models available");
-            verdicts.push({
+                      : constraints.model === undefined
+                        ? this.providerDiscoveryStatus(provider) === "stale"
+                            ? "model discovery is stale"
+                            : "no discovered models available"
+                        : "the requested model is not eligible");
+            return {
                 provider,
-                model: this.excludedProviderModel(provider, scope, role === "orchestrator" ? null : role),
+                model: constraints.model ?? model,
                 status: "excluded",
-                reason:
-                    blockers.disabled.includes(provider) || blockers.cannotDelegate.includes(provider)
-                        ? "provider_ineligible"
-                        : "candidate_unavailable",
+                reason: disabled || cannotDelegate ? "provider_ineligible" : "candidate_unavailable",
                 detail
-            });
-        }
-        return verdicts;
+            };
+        });
     }
 
     /**
@@ -1103,6 +1130,16 @@ export class RoutingPolicy {
         return [candidates[index]!, ...candidates.slice(0, index), ...candidates.slice(index + 1)];
     }
 
+    setManagedTransportReadiness(readiness: ManagedTransportReadiness | null): void {
+        this.managedTransportReadiness = readiness;
+    }
+
+    async refreshManagedTransportReadiness(provider?: string): Promise<void> {
+        await this.managedTransportReadiness?.refresh(
+            this.routes.filter((route) => this.isProviderEnabled(route.provider) && (provider === undefined || provider === route.provider))
+        );
+    }
+
     setManagedTurnAdmission(admission: ManagedTurnAdmission): void {
         this.managedTurnAdmission = admission;
     }
@@ -1112,14 +1149,27 @@ export class RoutingPolicy {
     ingress owns the current policy and all cross-generation reservations.
     No capacity is reserved by this observation.
     */
-    hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean> {
+    async hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean> {
         if (this.managedTurnAdmission) return this.managedTurnAdmission.hasEligibleRoleCapacity(role, sessionId);
-        return Promise.resolve(this.hasLocalRoleCapacity(role, sessionId, this.localManagedTurns));
+        const verdict = await this.inspectRoleEligibility(role, sessionId);
+        return verdict.capacityAvailable;
+    }
+
+    async inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot> {
+        if (this.managedTurnAdmission) return this.managedTurnAdmission.inspectRoleEligibility(role, sessionId);
+        await this.refreshManagedTransportReadiness();
+        return this.inspectLocalRoleEligibility(role, sessionId, this.localManagedTurns);
     }
 
     hasLocalRoleCapacity(role: string, sessionId: string, reservations: ManagedTurnReservations): boolean {
+        return this.inspectLocalRoleEligibility(role, sessionId, reservations).capacityAvailable;
+    }
+
+    inspectLocalRoleEligibility(role: string, sessionId: string, reservations: ManagedTurnReservations): RoleEligibilitySnapshot {
+        const now = Date.now();
+        const allocation = this.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now);
         const subject = randomUUID();
-        return this.allocationVerdict(role).some(
+        const capacityAvailable = allocation.candidates.some(
             (candidate) =>
                 candidate.status !== "excluded" &&
                 candidate.model !== null &&
@@ -1129,6 +1179,12 @@ export class RoutingPolicy {
                     this.limitsFor(candidate.provider)
                 ) === null
         );
+        return {
+            observedAt: new Date(now).toISOString(),
+            ...allocation,
+            roleEnabled: this.isAgentEnabled(role) !== false,
+            capacityAvailable
+        };
     }
 
     /**
@@ -1140,6 +1196,7 @@ export class RoutingPolicy {
         sessionId: string,
         transport?: "opencli" | "acp" | "smart-direct"
     ): Promise<ManagedTurnLease> {
+        await this.refreshManagedTransportReadiness(candidate.provider);
         const admissionBlocker = this.admissionBlocker(candidate);
         if (admissionBlocker) {
             throw new AllocationAttemptRejected(
@@ -1148,7 +1205,7 @@ export class RoutingPolicy {
                 "candidate_unavailable"
             );
         }
-        const blocker = this.allocationBlocker(candidate);
+        const blocker = this.allocationBlocker(candidate, Date.now(), true);
         if (blocker) throw new AllocationAttemptRejected(candidate, new Error(blocker.detail), blocker.reason);
         const reservation: ManagedTurnReservation = {
             id: randomUUID(),
@@ -2067,7 +2124,11 @@ export class RoutingPolicy {
     /**
   Shared availability guard for all managed allocations and pinned turns.
   */
-    allocationBlocker(candidate: Pick<Candidate, "provider" | "model">, now = Date.now()): CandidateAllocationBlocker | null {
+    allocationBlocker(
+        candidate: Pick<Candidate, "provider" | "model">,
+        now = Date.now(),
+        requiresFreshTransport = false
+    ): CandidateAllocationBlocker | null {
         const quota = this.runtime.quotaExclusion ? this.runtime.quotaExclusion(candidate, now) : QUOTA_POLL.exclusion(candidate, now);
         if (quota) {
             return {
@@ -2078,12 +2139,15 @@ export class RoutingPolicy {
         const cooldown = this.runtime.cooldown
             ? this.runtime.cooldown(candidate.provider, now, candidate.model)
             : COOLDOWNS.get(candidate.provider, now, candidate.model);
-        return cooldown
-            ? {
-                  detail: "cooling down",
-                  reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down"
-              }
-            : null;
+        if (cooldown) {
+            return {
+                detail: cooldown.failureClass === "model_unavailable" ? (cooldown.detail ?? "model selection unavailable") : "cooling down",
+                reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down"
+            };
+        }
+        const route = this.providerRoute(candidate.provider);
+        const transportBlocker = route && this.managedTransportReadiness?.blocker(route, requiresFreshTransport);
+        return transportBlocker ? { detail: transportBlocker, reason: "candidate_unavailable" } : null;
     }
 
     allocationVerdict(
@@ -2098,9 +2162,11 @@ export class RoutingPolicy {
     ): readonly AllocationCandidateVerdict[] {
         const scope = this.scopeForRole(role);
         if (!scope || this.isAgentEnabled(role) === false) return [];
-        const candidates = scope === "orchestrator" ? this.orchestratorCandidates(() => 0) : this.roleCandidates(role, () => 0);
+        const candidates =
+            this.resolveExplicitModelCandidates(scope, role, constraints) ??
+            (scope === "orchestrator" ? this.orchestratorCandidates(() => 0) : this.roleCandidates(role, () => 0));
         const evaluated = this.evaluateAllocationVerdictCandidates(role, candidates, constraints, excluded, now);
-        const verdicts = this.completeAllocationVerdicts(scope, role, evaluated);
+        const verdicts = this.completeAllocationVerdicts(scope, role, evaluated, constraints);
         const preferred = verdicts.findIndex((verdict) => verdict.status === "available");
         if (preferred !== -1) verdicts[preferred] = { ...verdicts[preferred]!, status: "selected" };
         return verdicts;

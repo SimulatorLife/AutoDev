@@ -51,7 +51,7 @@ test("an inferred hard-limit class with a stated future reset holds a hard coold
     assert.equal(inferred.cooldownUntil, NOW + resetMs);
     assert.equal(inferred.resetsAt, reset);
     assert.equal(cooldowns.get("antigravity-claude-gpt", NOW + 1)?.resetsAt, reset);
-    assert.equal(cooldowns.persistedHardEntries().length, 1);
+    assert.equal(cooldowns.persistedEntries().length, 1);
 
     // Far-future inferred reset is bounded by hardCooldownMaxMs, while reported stays unbounded.
     const farResetMs = 30 * 24 * 60 * 60_000;
@@ -87,7 +87,7 @@ test("an inferred hard-limit class without a future reset stays on the transient
     });
     assert.equal(noReset.kind, "transient");
     assert.equal(noReset.durationMs, cooldowns.config.providerCooldownMs);
-    assert.equal(cooldowns.persistedHardEntries().length, 0);
+    assert.equal(cooldowns.persistedEntries().length, 0);
 
     const pastReset = new Date(NOW - 5000).toISOString();
     const past = cooldowns.cooldownProvider("antigravity-gemini", {
@@ -158,14 +158,14 @@ test("typed cooldown persistence restores only future hard entries and keeps the
         structured: true
     });
     source.cooldownProvider("minimax", { now: NOW, failureClass: "throttled" });
-    const persisted = source.persistedHardEntries();
+    const persisted = source.persistedEntries();
     assert.deepEqual(
         persisted.map((entry) => entry.provider),
         ["claude"]
     );
 
     const restored = new ProviderCooldowns();
-    restored.restoreHardEntries([...persisted, { provider: "expired", kind: "hard", until: NOW - 1 }], NOW);
+    restored.restorePersistedEntries([...persisted, { provider: "expired", kind: "hard", until: NOW - 1 }], NOW);
     assert.equal(restored.isCooling("claude", NOW + 1), true);
     assert.equal(restored.isCooling("minimax", NOW + 1), false);
     assert.equal(restored.isCooling("expired", NOW + 1), false);
@@ -211,13 +211,13 @@ test("a restored hard cooldown keeps the deadline it was persisted with", () => 
         resetsAt,
         structured: true
     });
-    const persisted = source.persistedHardEntries();
+    const persisted = source.persistedEntries();
 
     // The router restarts seven hours later: the restored cooldown still ends
     // at the provider's reset instead of starting a fresh window.
     const restartedAt = NOW + 7 * 3_600_000;
     const restored = new ProviderCooldowns();
-    restored.restoreHardEntries(persisted, restartedAt);
+    restored.restorePersistedEntries(persisted, restartedAt);
     const entry = restored.get("claude", restartedAt + 1);
     assert.equal(entry?.kind, "hard");
     assert.equal(entry?.until, Date.parse(resetsAt));
@@ -243,7 +243,7 @@ test("Antigravity model-family routes keep independent cooldown state", () => {
 
     // A hard limit persists and restores against its own provider.
     const restored = new ProviderCooldowns();
-    restored.restoreHardEntries(cooldowns.persistedHardEntries(), NOW);
+    restored.restorePersistedEntries(cooldowns.persistedEntries(), NOW);
     assert.equal(restored.get("antigravity-claude-gpt", NOW + 1)?.kind, "hard");
     assert.equal(restored.get("antigravity-gemini", NOW + 1), null);
 
@@ -325,4 +325,23 @@ test("repeated config cooldowns escalate backoff and reset on success", () => {
     });
     assert.equal(reset.streak, 1);
     assert.equal(reset.durationMs, COOLDOWN_CONFIG.providerCooldownMs);
+});
+
+test("settled model unavailability persists its exact model and deadline without claiming a quota reset", () => {
+    const source = new ProviderCooldowns();
+    const provider = "opencli-chatgpt";
+    const model = "opencli-chatgpt-balanced";
+    const detail = "ChatGPT model selection is disabled for Balanced.";
+    const refusal = source.cooldownProvider(provider, { now: NOW, failureClass: "model_unavailable", model, detail });
+    source.cooldownProvider(provider, { now: NOW, failureClass: "invalid_model", model: "unrecognized" });
+    assert.equal(source.get(provider, NOW), null);
+    assert.equal(source.get(provider, NOW, "opencli-chatgpt-advanced"), null);
+    assert.equal(refusal.resetsAt, null);
+    assert.equal(source.allowsLastResort(source.get(provider, NOW, model), NOW), false);
+    assert.equal(source.persistedEntries().length, 1);
+    const restored = new ProviderCooldowns();
+    restored.restorePersistedEntries(source.persistedEntries(), NOW + 1);
+    assert.deepEqual(restored.get(provider, NOW + 1, model), source.get(provider, NOW, model));
+    assert.equal(restored.get(provider, NOW + 1, "unrecognized"), null);
+    assert.equal(restored.get(provider, refusal.cooldownUntil, model), null);
 });

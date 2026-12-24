@@ -13,7 +13,7 @@ them, so a producer that violates the contract fails at the persistence
 boundary instead of silently writing an unreadable journal.
 */
 
-import { TASK_FAILURE_KINDS, type TaskFailureKind } from "@simulatorlife/autodev-core";
+import { providerRoutingIntentSchema, TASK_FAILURE_KINDS, type TaskFailureKind } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { xacpxTaskProvenanceSchema } from "../shared/execution-context.ts";
@@ -102,6 +102,7 @@ export const xacpxTaskRecordSchema = z
         targetAgent: z.string(),
         role: z.string(),
         task: z.string(),
+        routingConstraint: providerRoutingIntentSchema.optional(),
         status: xacpxTaskStatusSchema,
         /**
     The execution reason a failed or cancelled task ended. Absent: the

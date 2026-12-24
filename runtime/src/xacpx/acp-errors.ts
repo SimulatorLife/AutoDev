@@ -1,5 +1,11 @@
 import { type ActiveSession, type AgentApp, type ClientConnection, RequestError, type Stream } from "@agentclientprotocol/sdk";
-import { type AllocationCandidateVerdict, type ClientSurface, isRecord, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
+import {
+    type AllocationCandidateVerdict,
+    type ClientSurface,
+    isRecord,
+    type ProviderRoutingIntent,
+    SIGN_IN_REQUIRED_FAILURE_CLASS
+} from "@simulatorlife/autodev-core";
 import type { AcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
 import {
@@ -200,6 +206,8 @@ export interface PlanSessionRequest {
     readonly promptOrTask: string;
     readonly repository?: string;
     readonly parentSessionId?: string | null;
+    readonly routingConstraint?: ProviderRoutingIntent;
+    readonly rootRoutingIntent?: ProviderRoutingIntent;
     readonly authorizedWorkspaceRoot?: string | null;
     /**
   The client surface the caller observed at its own ingress, when it observed
@@ -527,6 +535,7 @@ function classifyAcpDiagnostic(executor: string, outputText: string, routedProvi
 
 const PASSTHROUGH_FAILURE_CLASSES: ReadonlySet<string> = new Set([
     "invalid_model",
+    "model_unavailable",
     SIGN_IN_REQUIRED_FAILURE_CLASS,
     "authentication",
     "unsupported_request",

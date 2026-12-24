@@ -42,6 +42,7 @@ import {
     xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
 import { type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
+import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
 import { XacpxOrchestrationSocketRouter } from "./xacpx-ipc-proxy.ts";
 
@@ -74,6 +75,7 @@ export interface RouterIngressSupervisorOptions {
     recoveryBackoffMs?: readonly number[];
     sharedStateSocket?: string | null;
     xacpxSocketPath?: string | null;
+    managedTransportReadiness?: ManagedTransportReadiness;
 }
 
 export interface RouterIngressRecoveryStatus {
@@ -210,7 +212,8 @@ export class RouterIngressSupervisor {
             options.sharedStateSocket === null
                 ? null
                 : new SharedRouterStateServer({
-                      socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket)
+                      socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket),
+                      ...(options.managedTransportReadiness && { managedTransportReadiness: options.managedTransportReadiness })
                   });
         this.xacpxSocketRouter = options.xacpxSocketPath
             ? new XacpxOrchestrationSocketRouter(

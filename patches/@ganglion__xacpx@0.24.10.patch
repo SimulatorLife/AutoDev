@@ -1,9 +1,27 @@
 diff --git a/dist/cli.js b/dist/cli.js
 --- a/dist/cli.js
 +++ b/dist/cli.js
-@@ -31610,12 +31610,13 @@ function buildXacpxMcpToolRegistry(input) {
+@@ -31602,23 +31602,29 @@ function buildXacpxMcpToolRegistry(input) {
+   }
++  const routingConstraintSchema = exports_external.object({
++    provider: exports_external.string().trim().regex(/^[a-z][a-z0-9-]{0,63}$/u),
++    model: exports_external.string().trim().min(1).max(256).optional()
++  }).strict().optional();
+   const tools = [
+     {
+       name: "delegate_request",
+-      description: `Delegate a subtask to another agent under the current coordinator. Pass an absolute workingDirectory for the worker. Supports MCP Tasks when the client requests task execution: the tool can return a native task handle immediately, then clients can use tasks/get, tasks/result, tasks/list, and tasks/cancel.${availableAgents && availableAgents.length > 0 ? ` Available agents: ${availableAgents.join(", ")}.` : ""}`,
++      description: `Delegate a subtask to another agent under the current coordinator. Optional routingConstraint fixes a provider and optionally a model for this child only; normal Router admission applies and it never falls through to another provider or a different requested model. Pass an absolute workingDirectory for the worker. Supports MCP Tasks when the client requests task execution: the tool can return a native task handle immediately, then clients can use tasks/get, tasks/result, tasks/list, and tasks/cancel.${availableAgents && availableAgents.length > 0 ? ` Available agents: ${availableAgents.join(", ")}.` : ""}`,
+       execution: { taskSupport: "optional" },
+       inputSchema: exports_external.object({
+         targetAgent: exports_external.string().min(1),
+         task: exports_external.string().min(1),
+         workingDirectory: exports_external.string().min(1).optional(),
+         role: exports_external.string().min(1).optional(),
          groupId: exports_external.string().min(1).optional(),
-         parallel: exports_external.boolean().describe("Set to true to run this task in its own ephemeral session, concurrently with other in-flight tasks for the same agent.").optional()
+-        parallel: exports_external.boolean().describe("Set to true to run this task in its own ephemeral session, concurrently with other in-flight tasks for the same agent.").optional()
++        parallel: exports_external.boolean().describe("Set to true to run this task in its own ephemeral session, concurrently with other in-flight tasks for the same agent.").optional(),
++        routingConstraint: routingConstraintSchema
        }).strict(),
 -      handler: async (args) => await asToolResult(async () => {
 +      handler: async (args, context) => await asToolResult(async () => {
@@ -17,8 +35,10 @@ diff --git a/dist/cli.js b/dist/cli.js
          });
          return createSuccessResult(renderDelegateSuccess(result), result);
        })
-@@ -31633,7 +31634,7 @@ function buildXacpxMcpToolRegistry(input) {
-           parallel: exports_external.boolean().describe("Set to true to run this task in its own ephemeral session, concurrently with other in-flight tasks for the same agent.").optional()
+@@ -31633,7 +31639,8 @@ function buildXacpxMcpToolRegistry(input) {
+-          parallel: exports_external.boolean().describe("Set to true to run this task in its own ephemeral session, concurrently with other in-flight tasks for the same agent.").optional()
++          parallel: exports_external.boolean().describe("Set to true to run this task in its own ephemeral session, concurrently with other in-flight tasks for the same agent.").optional(),
++          routingConstraint: routingConstraintSchema
          }).strict()).min(1)
        }).strict(),
 -      handler: async (args) => await asToolResult(async () => {
@@ -26,21 +46,32 @@ diff --git a/dist/cli.js b/dist/cli.js
          const { title, tasks } = args;
          const groupId = tasks.length >= 2 ? (await transport.createGroup({
            coordinatorSession,
-@@ -31650,7 +31651,8 @@ function buildXacpxMcpToolRegistry(input) {
+@@ -31650,7 +31657,9 @@ function buildXacpxMcpToolRegistry(input) {
                ...entry.workingDirectory ? { workingDirectory: entry.workingDirectory } : {},
                ...entry.role ? { role: entry.role } : {},
                ...groupId ? { groupId } : {},
 -              ...entry.parallel !== undefined ? { parallel: entry.parallel } : {}
 +              ...entry.parallel !== undefined ? { parallel: entry.parallel } : {},
++              ...entry.routingConstraint !== undefined ? { routingConstraint: entry.routingConstraint } : {},
 +              ...context?.executionContext !== undefined ? { executionContext: context.executionContext, operationIndex: index } : {}
              });
              results.push({
                index,
-@@ -31841,39 +31843,51 @@
+@@ -31841,39 +31850,61 @@
  `);
        return createSuccessResult(text, { agents });
      })
    }, {
++    name: "provider_eligibility",
++    description: "Read the current Router eligibility verdict and capacity for a declared delegated role in this coordinator. No provider settings are changed, no task is created and no slot is reserved. The selected candidate is advisory; the actual delegation still uses normal admission and fallback.",
++    inputSchema: exports_external.object({
++      role: exports_external.string().trim().min(1).max(64).describe("Declared child role, for example worker or explorer")
++    }).strict(),
++    handler: async (args) => await asToolResult(async () => {
++      const verdict = await transport.providerEligibility({ coordinatorSession, role: args.role });
++      return createSuccessResult("Fresh delegated-role allocation verdict (advisory; capacity is not reserved): " + JSON.stringify(verdict), verdict);
++    })
++  }, {
 +    name: "agent_message_get",
 +    description: "Read an admitted peer message and its eventual outcome by caller-owned messageId, even if the worker is no longer reachable. Set timeoutMs for a bounded wait for terminal completion; use this rather than sending status messages. Unknown identity returns null; an uncertain outcome must not be replayed blindly.",
 +    inputSchema: exports_external.object({
@@ -92,7 +123,7 @@ diff --git a/dist/cli.js b/dist/cli.js
          messageId: receipt.messageId,
          status: receipt.status
        })}`;
-@@ -31882,14 +31896,14 @@ ${receiptMarker}`, receipt);
+@@ -31882,14 +31913,14 @@ ${receiptMarker}`, receipt);
      })
    }, {
      name: "peer_delegate",
@@ -109,7 +140,7 @@ diff --git a/dist/cli.js b/dist/cli.js
        if (!transport.peerDelegate)
          throw new Error(PEER_NOT_BOUND_MESSAGE);
        const input2 = args;
-@@ -31899,7 +31913,8 @@ ${receiptMarker}`, receipt);
+@@ -31899,7 +31930,8 @@ ${receiptMarker}`, receipt);
          ...input2.targetWorkspace !== undefined ? { targetWorkspace: input2.targetWorkspace } : {},
          task: input2.task,
          ...input2.requestId !== undefined ? { requestId: input2.requestId } : {},
@@ -119,7 +150,7 @@ diff --git a/dist/cli.js b/dist/cli.js
        });
        return createSuccessResult(`Peer delegation "${record3.requestId}" created.
  - Status: ${record3.status}
-@@ -31962,7 +31977,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
+@@ -31962,7 +31994,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
      })
    }, {
      name: "peer_cancel",
@@ -128,7 +159,7 @@ diff --git a/dist/cli.js b/dist/cli.js
      inputSchema: exports_external.object({
        requestId: exports_external.string().min(1)
      }).strict(),
-@@ -31974,7 +31989,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
+@@ -31974,7 +32006,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
          originatorAlias: sourceHandle ?? coordinatorSession
        });
        return createSuccessResult(`Peer delegation "${record3.requestId}" cancelled.
@@ -137,36 +168,46 @@ diff --git a/dist/cli.js b/dist/cli.js
  Next: if the task is still needed, delegate it again with a new requestId and approve it. This is a new delegation, not a resend.`, record3);
      })
    }, {
-@@ -32489,8 +32504,11 @@
+@@ -32489,8 +32521,14 @@
      return await this.request("conversation.group_say", input);
    }
    async agentSend(input) {
      return await this.request("agent.send", input);
    }
++  async providerEligibility(input) {
++    return await this.request("provider.eligibility", input);
++  }
 +  async agentMessageGet(input) {
 +    return await this.request("agent.message.get", input);
 +  }
    async peerDelegate(input) {
      return await this.request("peer.delegate", input);
    }
-@@ -32623,7 +32641,9 @@ function createOrchestrationTransport(endpoint, deps = {}) {
+@@ -32623,7 +32661,10 @@ function createOrchestrationTransport(endpoint, deps = {}) {
        ...input.workingDirectory !== undefined ? { cwd: input.workingDirectory } : {},
        ...input.role !== undefined ? { role: input.role } : {},
        ...input.groupId !== undefined ? { groupId: input.groupId } : {},
 -      ...input.parallel !== undefined ? { parallel: input.parallel } : {}
 +      ...input.parallel !== undefined ? { parallel: input.parallel } : {},
++      ...input.routingConstraint !== undefined ? { routingConstraint: input.routingConstraint } : {},
 +      ...input.executionContext !== undefined ? { executionContext: input.executionContext } : {},
 +      ...input.operationIndex !== undefined ? { operationIndex: input.operationIndex } : {}
      }),
      createGroup: async (input) => await client.createGroup(input),
      getTask: async (input) => await client.getTaskForCoordinator(input),
-@@ -32680,11 +32700,17 @@
+@@ -32680,11 +32721,23 @@
      sendAgentMessage: async (input) => {
        if (!client.agentSend) {
          throw new Error("orchestration client agentSend is not configured");
        }
        return await client.agentSend(input);
      },
++    providerEligibility: async (input) => {
++      if (!client.providerEligibility) {
++        throw new Error("orchestration client providerEligibility is not configured");
++      }
++      return await client.providerEligibility(input);
++    },
 +    getAgentMessage: async (input) => {
 +      if (!client.agentMessageGet) {
 +        throw new Error("orchestration client agentMessageGet is not configured");
@@ -178,7 +219,7 @@ diff --git a/dist/cli.js b/dist/cli.js
          throw new Error("orchestration client peerDelegate is not configured");
        }
        return await client.peerDelegate(input);
-@@ -32819,7 +32845,8 @@ function createXacpxMcpServer(options) {
+@@ -32819,7 +32872,8 @@ function createXacpxMcpServer(options) {
            state: await getToolState(),
            args: parsed.data,
            taskParams: request.params.task,
@@ -188,7 +229,7 @@ diff --git a/dist/cli.js b/dist/cli.js
          });
        }
        return await createWatchMcpTask({
-@@ -32830,7 +32857,10 @@ function createXacpxMcpServer(options) {
+@@ -32830,7 +32884,10 @@ function createXacpxMcpServer(options) {
          watchTasksById
        });
      }
@@ -200,7 +241,7 @@ diff --git a/dist/cli.js b/dist/cli.js
    });
    server.setRequestHandler(GetTaskPayloadRequestSchema, async (request) => {
      const watchTask = watchTasksById.get(request.params.taskId);
-@@ -32868,7 +32898,7 @@ async function createDelegationMcpTask(input) {
+@@ -32868,7 +32925,7 @@ async function createDelegationMcpTask(input) {
    if (!delegateTool) {
      throw new McpError(ErrorCode.MethodNotFound, "delegate_request is not registered");
    }
@@ -228,7 +269,7 @@ diff --git a/dist/cli.js b/dist/cli.js
 +            return status;
          }
        }
-@@ -19971,6 +19971,7 @@
+@@ -19971,6 +19973,7 @@
              exact: false,
              message: def.maxLength.message
            });

@@ -115,7 +115,7 @@ test("legacy unpinned browser lease cannot be observed, submitted to or released
     const driver = createOpenCliChatgptTabDriver();
     const target = { openCliSession: "autodev-goal-000000000001", contextId: null, pageId: "PAGE-A" };
     const result = await driver.observe(target);
-    assert.ok("kind" in result && result.kind === "observation_error");
+    assert.ok("kind" in result && result.kind === "profile_unverified");
     assert.match(result.reason, /no verified browser profile/u);
     assert.deepEqual(await driver.send(target, "test", BROWSER_A), result);
     await assert.rejects(driver.unbind(target), /without its verified profile/u);
@@ -448,7 +448,9 @@ function harness() {
     const decisions: string[] = [];
     let activity: WorkspaceScopeActivity = { busy: false };
     const queuedActivity: WorkspaceScopeActivity[] = [];
-    const coordinator = (extra: { readonly recoveryWindowMs?: number; readonly overdueContinuationMs?: number } = {}) =>
+    const coordinator = (
+        extra: { readonly recoveryWindowMs?: number; readonly overdueContinuationMs?: number; readonly driver?: ChatgptBrowserTabDriver } = {}
+    ) =>
         createBrowserContinuationCoordinator({
             goals,
             enrollments,
@@ -1451,6 +1453,71 @@ test("expired recovery challenge retains its fence and accepts only exact late p
     await restarted.tick();
     assert.equal(reopened.sent.length, 1);
     assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+});
+
+test("legacy unverified-profile recovery suspends once without counting impossible reconnect attempts", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const enrollment = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const oldSince = new Date(h.clock.now - 14 * 86_400_000).toISOString();
+    h.enrollments.update(enrollment.id, (entry) => ({
+        ...entry,
+        contextId: null,
+        recovery: {
+            state: "transient_loss",
+            reason: "Legacy enrollment has no verified profile.",
+            since: oldSince,
+            attempts: 33_562,
+            nextAttemptAt: new Date(h.clock.now - 1000).toISOString(),
+            lastError: "Legacy enrollment has no verified profile."
+        }
+    }));
+    // The real driver refuses this target locally, without consulting or
+    // touching any Chrome profile. Exercise its actual coordinator path.
+    const coordinator = h.coordinator({ driver: createOpenCliChatgptTabDriver() });
+    await coordinator.tick();
+    const first = h.enrollments.list().find((entry) => entry.id === enrollment.id);
+    assert.equal(first?.status, "verified", "preserve the original identity for explicit re-enrollment");
+    assert.equal(first?.recovery?.state, "suspended");
+    assert.equal(first?.recovery?.attempts, 33_562);
+    assert.equal(first?.recovery?.nextAttemptAt, null);
+    const goal = h.goals.get(SCOPE_A);
+    assert.equal(goal.goal?.status, "open");
+    assert.equal(goal.goal?.liveness?.waitReason, "transport_suspended");
+    assert.equal(goal.goal?.liveness?.nextRecoveryAction, "re_enroll_saved_conversation");
+    assert.equal(goal.goal?.inFlightDispatch, null);
+
+    h.clock.now += 60_000;
+    await coordinator.tick();
+    assert.deepEqual(
+        h.enrollments.list().find((entry) => entry.id === enrollment.id),
+        first
+    );
+    assert.equal(h.goals.get(SCOPE_A).revision, goal.revision, "no redundant liveness writes while awaiting explicit re-enrollment");
+});
+
+test("an unverified legacy profile cannot replace an ambiguous delivery fence", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    const enrollment = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 1);
+    const dispatch = h.goals.get(SCOPE_A).goal?.inFlightDispatch;
+    assert.ok(dispatch);
+    h.enrollments.update(enrollment.id, (entry) => ({ ...entry, contextId: null }));
+    h.clock.now += BROWSER_DELIVERY_WINDOW_MS;
+    const coordinator = h.coordinator({ driver: createOpenCliChatgptTabDriver() });
+    await coordinator.tick();
+    const fenced = h.goals.get(SCOPE_A).goal;
+    assert.equal(fenced?.inFlightDispatch?.dispatchId, dispatch.dispatchId);
+    assert.equal(fenced?.inFlightDispatch?.status, "ambiguous");
+    await coordinator.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
+    assert.equal(h.enrollments.list().find((entry) => entry.id === enrollment.id)?.recovery, null);
+    assert.equal(tab.sent.length, 1);
 });
 
 test("absence beyond the recovery window flags suspension without revoking, and human pause stops recovery immediately", async () => {

@@ -252,12 +252,13 @@ export function isChatgptTabGone(value: unknown): value is ChatgptTabGoneResult 
     return typeof value === "object" && value !== null && "kind" in value && value.kind === "tab_gone";
 }
 
-type ChatgptTabUnavailableKind = "bridge_unavailable" | "tab_missing" | "observation_error";
+type ChatgptTabUnavailableKind = "bridge_unavailable" | "tab_missing" | "observation_error" | "profile_unverified";
 
 const CHATGPT_TAB_UNAVAILABLE_KINDS: ReadonlySet<string> = new Set<ChatgptTabUnavailableKind>([
     "bridge_unavailable",
     "tab_missing",
-    "observation_error"
+    "observation_error",
+    "profile_unverified"
 ]);
 
 export interface ChatgptTabUnavailableResult {
@@ -507,7 +508,7 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
     const pageFor = async ({ openCliSession, contextId, pageId }: ChatgptBrowserTabTarget) => {
         if (!contextId) {
             return {
-                kind: "observation_error",
+                kind: "profile_unverified",
                 reason: "Legacy enrollment has no verified browser profile; explicitly re-enroll the saved conversation after reconciling outstanding delivery."
             } satisfies ChatgptTabUnavailableResult;
         }

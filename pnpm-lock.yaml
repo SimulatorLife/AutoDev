@@ -246,8 +246,8 @@ packageExtensionsChecksum: sha256-vLvUJ7EiEslcq/+MN9BRrns7jvZqIEbDMgPuEYFrmaY=
 
 patchedDependencies:
   '@agentclientprotocol/codex-acp@2.16.1': 13d522d359271841de318c632f62ad533d6bd8c0a5089b4223a37c74dff15f87
-  '@ganglion/xacpx@0.24.10': e13cc77555c404b79bf695310e605ea7df44b402d069018f69d3c085f672048b
-  '@jackwener/opencli@2.1.0': d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79
+  '@ganglion/xacpx@0.24.10': a69e444a18a9c36b570240f2b22fc9c9d16a7114062aa35a9d486f7f32467e5f
+  '@jackwener/opencli@2.1.0': ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
   lsp-mcp-server@1.1.28: 51f0c93a58e95398e7a418c17ec75d533db66f94ef3e04c41bb746000b3ae532
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
@@ -511,13 +511,13 @@ importers:
         version: 2.1.353
       '@ganglion/xacpx':
         specifier: 0.24.10
-        version: 0.24.10(patch_hash=e13cc77555c404b79bf695310e605ea7df44b402d069018f69d3c085f672048b)(@cfworker/json-schema@4.1.9)(bare-buffer@3.7.4)(supports-color@7.2.0)
+        version: 0.24.10(patch_hash=a69e444a18a9c36b570240f2b22fc9c9d16a7114062aa35a9d486f7f32467e5f)(@cfworker/json-schema@4.1.9)(bare-buffer@3.7.4)(supports-color@7.2.0)
       '@github/copilot':
         specifier: 1.0.129
         version: 1.0.129
       '@jackwener/opencli':
         specifier: 2.1.0
-        version: 2.1.0(patch_hash=d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79)
+        version: 2.1.0(patch_hash=ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811)
       '@letta-ai/trajectory':
         specifier: ^0.5.0
         version: 0.5.0
@@ -6903,7 +6903,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.13': {}
 
-  '@ganglion/xacpx@0.24.10(patch_hash=e13cc77555c404b79bf695310e605ea7df44b402d069018f69d3c085f672048b)(@cfworker/json-schema@4.1.9)(bare-buffer@3.7.4)(supports-color@7.2.0)':
+  '@ganglion/xacpx@0.24.10(patch_hash=a69e444a18a9c36b570240f2b22fc9c9d16a7114062aa35a9d486f7f32467e5f)(@cfworker/json-schema@4.1.9)(bare-buffer@3.7.4)(supports-color@7.2.0)':
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7)
       acpx: 0.22.0(bare-buffer@3.7.4)
@@ -7124,7 +7124,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.9': {}
 
-  '@jackwener/opencli@2.1.0(patch_hash=d038f0e6cabbb2403cc3bf889c05144d728ff3c0535b287a82fd45a67fe0dd79)':
+  '@jackwener/opencli@2.1.0(patch_hash=ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811)':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.2

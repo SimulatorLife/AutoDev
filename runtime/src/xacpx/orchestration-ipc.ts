@@ -27,7 +27,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
-import { isRecord } from "@simulatorlife/autodev-core";
+import { controlApiRoutingResponseSchema, isRecord, providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { verifiedOpencliSettlement } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { AllocationUnavailableError } from "@simulatorlife/autodev-runtime/router/routing";
@@ -50,6 +50,7 @@ import {
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateRpcSchema
 } from "../shared/provider-routing-contract.ts";
+import { PROVIDER_ROUTING_VIEW_RPC_METHOD, providerRoutingViewRpcRequestSchema } from "../shared/provider-routing-view-rpc.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import {
     isReadOnlyXacpxRpc,
@@ -137,6 +138,7 @@ export interface XacpxOrchestrationIpcOptions {
     readonly manager: XacpxSessionManager;
     readonly readProviderCatalogSnapshot?: () => unknown;
     readonly readModelCatalog?: () => unknown;
+    readonly readRoutingView?: () => Promise<unknown>;
     readonly updateProviderRouting?: (request: ProviderRoutingUpdateRequest) => Promise<unknown>;
     /**
   Catalogue startup may register an identity, but cannot launch agents.
@@ -203,7 +205,8 @@ const DISCOVERY_ALLOWED_ORCHESTRATION_METHODS = new Set([
     "agent.message.get",
     "provider.list",
     "provider.model-catalog",
-    PROVIDER_CONTROL_CATALOG_RPC_METHOD
+    PROVIDER_CONTROL_CATALOG_RPC_METHOD,
+    PROVIDER_ROUTING_VIEW_RPC_METHOD
 ]);
 
 /**
@@ -1652,6 +1655,29 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
+    Bounded read-only verdict for an admitted delegation coordinator. The
+    gateway grants the XACPX coordinator surface only to orchestrators; a
+    worker's pinned session or unbound registration cannot use this lookup.
+    */
+    function handleProviderEligibility(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
+        const coordinator = coordinatorSession ? coordinators.get(coordinatorSession) : undefined;
+        const pinned = coordinatorSession ? manager.getPinnedSession(coordinatorSession) : null;
+        if (!coordinatorSession || !coordinator?.workspaceRoot || (pinned && pinned.role !== "orchestrator")) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider eligibility requires an authorized workspace coordinator.");
+        }
+        const requestedRole = nonEmptyString(parameters.role);
+        if (!requestedRole || Object.keys(parameters).some((key) => key !== "coordinatorSession" && key !== "role")) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Only a delegated role and its bound coordinator may be supplied.");
+        }
+        try {
+            validateDelegatedRole(requestedRole);
+        } catch (error) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", errorMessage(error));
+        }
+        return manager.delegatedProviderEligibility(requestedRole, coordinatorSession);
+    }
+
+    /**
     The provider control catalogue the coordinator reads.
     */
     function handleProviderControlCatalog(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
@@ -1678,6 +1704,31 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         return options.readModelCatalog();
     }
 
+    function isAutoDevelopmentRepositoryCoordinator(coordinatorSession: string): boolean {
+        const workspaceRoot = coordinators.get(coordinatorSession)?.workspaceRoot;
+        const routingRoot = options.repositoryRoot ?? (environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot);
+        return Boolean(workspaceRoot && physicalPath(workspaceRoot) === physicalPath(routingRoot));
+    }
+
+    async function handleProviderRoutingView(
+        method: string,
+        parameters: Record<string, unknown>,
+        coordinatorSession: string | null
+    ): Promise<unknown> {
+        const request = providerRoutingViewRpcRequestSchema.safeParse(parameters);
+        if (!coordinatorSession || !request.success || request.data.coordinatorSession !== coordinatorSession) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.routing-view request is invalid.");
+        }
+        const pinned = manager.getPinnedSession(coordinatorSession);
+        if ((pinned && pinned.role !== "orchestrator") || !isAutoDevelopmentRepositoryCoordinator(coordinatorSession)) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing reads require the AutoDev repository orchestrator.");
+        }
+        if (!options.readRoutingView) {
+            throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", "The live Router routing view is unavailable.");
+        }
+        return controlApiRoutingResponseSchema.parse(await options.readRoutingView());
+    }
+
     /**
     Apply one provider routing mutation through the Router that owns
     the policy.
@@ -1686,9 +1737,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (!coordinatorSession) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", COORDINATOR_SESSION_REQUIRED_MESSAGE);
         }
-        const workspaceRoot = coordinators.get(coordinatorSession)?.workspaceRoot;
-        const mutationRoot = options.repositoryRoot ?? (environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot);
-        if (!workspaceRoot || physicalPath(workspaceRoot) !== physicalPath(mutationRoot)) {
+        if (!isAutoDevelopmentRepositoryCoordinator(coordinatorSession)) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing updates require the AutoDev repository coordinator.");
         }
         const request = parseProviderRoutingUpdate(parameters);
@@ -1765,6 +1814,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             throw refuse("invalid_role", errorMessage(error));
         }
 
+        const constraint = providerRoutingIntentSchema.optional().safeParse(parameters.routingConstraint);
+        if (!constraint.success)
+            throw refuse("invalid_request", "Invalid delegated routing constraint: supply an exact provider and optional model.");
+        const routingConstraint = constraint.data;
+
         const boundWorkspaceRoot = resolveBoundWorkspaceRoot(coordinatorSession);
         const requestedCwd = nonEmptyString(parameters.cwd) ?? boundWorkspaceRoot ?? "";
         let validatedCwd: string;
@@ -1814,7 +1868,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                           !workerOperations.has(previous.workerSession) &&
                           !uncertainWorkerSet.has(previous.workerSession) &&
                           manager.getPinnedSession(previous.workerSession)?.parentSessionId === coordinatorSession &&
-                          manager.canReuseIdleSession(previous.workerSession)
+                          manager.canReuseIdleSession(previous.workerSession, routingConstraint)
                   );
         const workerSession = reusableWorker?.workerSession ?? `child-${validatedRole}-${randomUUID().slice(0, 8)}`;
         const delegateScope: RecoveryScopeCheck = {
@@ -1839,6 +1893,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             targetAgent,
             role: validatedRole,
             task: taskPrompt,
+            ...(routingConstraint && { routingConstraint }),
             status: "running",
             summary: `Delegated ${validatedRole} task running`,
             resultText: "",
@@ -1898,6 +1953,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                             systemPrompt,
                             promptOrTask: taskPrompt,
                             parentSessionId: coordinatorSession,
+                            ...(routingConstraint && { routingConstraint }),
                             ...(boundWorkspaceRoot && {
                                 authorizedWorkspaceRoot: boundWorkspaceRoot
                             })
@@ -2495,7 +2551,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         ["coordinator.close", handleCoordinatorClose],
         ["coordinator.unregister_external", handleCoordinatorClose],
         ["provider.list", handleProviderList],
+        ["provider.eligibility", handleProviderEligibility],
         [PROVIDER_CONTROL_CATALOG_RPC_METHOD, handleProviderControlCatalog],
+        [PROVIDER_ROUTING_VIEW_RPC_METHOD, handleProviderRoutingView],
         ["provider.model-catalog", handleProviderModelCatalog],
         ["provider.update", handleProviderUpdate],
         ["group.new", handleGroupNew],

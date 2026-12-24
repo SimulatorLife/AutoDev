@@ -1,6 +1,23 @@
-import type { z } from "zod";
+import { z } from "zod";
 
 import { type providerRoleAssignmentSchema, type providerRolePrioritySchema, providerRoleSchema } from "../control-api/providers.ts";
+
+/**
+Request-scoped exact provider, optionally one exact model.
+Normal Router enablement, role, quota, availability and capacity rules apply.
+*/
+export const providerRoutingIntentSchema = z
+    .object({
+        provider: z
+            .string()
+            .trim()
+            .regex(/^[a-z][a-z0-9-]{0,63}$/u),
+        model: z.string().trim().min(1).max(256).optional()
+    })
+    .strict()
+    .transform(({ provider, model }) => ({ provider, ...(model !== undefined && { model }) }));
+
+export type ProviderRoutingIntent = z.infer<typeof providerRoutingIntentSchema>;
 
 /**
 The credential a provider's quota evidence must be attributed to.

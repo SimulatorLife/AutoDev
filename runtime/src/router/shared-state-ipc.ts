@@ -4,13 +4,7 @@ import { connect as connectUnixSocket, createServer, type Socket } from "node:ne
 import { isRecord, ManagedTurnReservations } from "@simulatorlife/autodev-core";
 import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
-import {
-    type CooldownEntry,
-    type CooldownSyncSnapshot,
-    emptyCooldownSyncSnapshot,
-    type PersistedCooldownEntry,
-    ProviderCooldowns
-} from "@simulatorlife/autodev-runtime/router/cooldown";
+import { type CooldownSyncSnapshot, emptyCooldownSyncSnapshot, ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
@@ -20,6 +14,7 @@ import {
     type SharedRouterStateAction
 } from "../shared/router-ingress-client.ts";
 import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
+import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
@@ -200,19 +195,6 @@ function applyCooldownDelta(current: CooldownSyncSnapshot, input: unknown): Cool
     };
 }
 
-function hardEntriesFromCooldowns(cooldowns: Record<string, CooldownEntry>): PersistedCooldownEntry[] {
-    return Object.entries(cooldowns)
-        .filter(([, entry]) => entry.kind === "hard")
-        .map(([provider, entry]) => ({
-            provider,
-            until: entry.until,
-            kind: entry.kind,
-            failureClass: entry.failureClass,
-            resetsAt: entry.resetsAt,
-            since: entry.since
-        }));
-}
-
 /**
 Aggregate counts by key across all generations OTHER than `excludingGenerationId`.
 */
@@ -251,10 +233,14 @@ export class SharedRouterStateServer {
         set_concurrency_limit: (_socket, payload) => this.handleSetConcurrencyLimit(payload),
         record_concurrency_denial: (socket, payload) => this.handleRecordConcurrencyDenial(socket, payload),
         reset_concurrency_telemetry: (socket) => this.handleResetConcurrencyTelemetry(socket),
-        reserve_managed_turn: (_socket, payload, client) => this.handleReserveManagedTurn(payload, client),
+        reserve_managed_turn: (socket, payload, client) => this.handleReserveManagedTurn(socket, payload, client),
         bind_managed_executor: (_socket, payload, client) => this.handleBindManagedExecutor(payload, client),
         register_managed_executor: (_socket, payload, client) => this.handleRegisterManagedExecutor(payload, client),
-        has_eligible_role_capacity: (_socket, payload, client) => this.handleHasEligibleRoleCapacity(payload, client),
+        has_eligible_role_capacity: async (_socket, payload, client) => {
+            const readiness = await this.handleRoleEligibility(payload, client);
+            return { ready: readiness.capacityAvailable };
+        },
+        inspect_role_eligibility: (_socket, payload, client) => this.handleRoleEligibility(payload, client),
         reserve_specialized_turn: (_socket, payload, client) => this.handleReserveSpecializedTurn(payload, client),
         authorize_specialized_turn: (_socket, payload, client) => this.handleAuthorizeSpecializedTurn(payload, client),
         release_managed_turn: (_socket, payload, client) => this.handleReleaseManagedTurn(payload, client),
@@ -267,6 +253,7 @@ export class SharedRouterStateServer {
         report_persisted_sections: (_socket, payload) => this.handleReportPersistedSections(payload)
     };
     private readonly persistence: RouterPersistence;
+    private readonly managedTransportReadiness: ManagedTransportReadiness | null;
     private version = 1;
 
     private persistedSections: Record<string, unknown> = {};
@@ -289,7 +276,8 @@ export class SharedRouterStateServer {
 
     readonly socketPath: string;
 
-    constructor(options: { socketPath: string; stateFile?: () => string }) {
+    constructor(options: { socketPath: string; stateFile?: () => string; managedTransportReadiness?: ManagedTransportReadiness }) {
+        this.managedTransportReadiness = options.managedTransportReadiness ?? null;
         this.socketPath = options.socketPath;
         this.recoveryDirectory = specializedTurnRecoveryDirectory((options.stateFile ?? effectiveStateFile)());
         this.persistence = new RouterPersistence({
@@ -330,6 +318,7 @@ export class SharedRouterStateServer {
                 cooldown: (provider, now, model) => cooldowns.get(provider, now, model)
             }
         });
+        policy.setManagedTransportReadiness(this.managedTransportReadiness);
         this.restoreDiscoveredProviderModels(policy);
         policy.restoreRuntimeState(this.persistedSections, { fromSync: true });
         return policy;
@@ -386,7 +375,9 @@ export class SharedRouterStateServer {
             }),
             revision: this.concurrency.revision
         };
-        out.providerCooldowns = hardEntriesFromCooldowns(this.cooldowns.cooldowns);
+        const cooldowns = new ProviderCooldowns();
+        cooldowns.restoreSyncState(this.cooldowns);
+        out.providerCooldowns = cooldowns.persistedEntries();
         return out;
     }
 
@@ -439,25 +430,15 @@ export class SharedRouterStateServer {
     }
 
     /**
-    The hard cooldowns the disk carried. A cooldown that already expired is
+    The durable cooldowns the disk carried. A cooldown that already expired is
     not restored: the provider is no longer in the backoff it recorded.
     */
     private restoreProviderCooldownsSection(value: readonly unknown[]): void {
-        const now = Date.now();
-        for (const entry of value) {
-            if (!isRecord(entry) || entry.kind !== "hard" || typeof entry.provider !== "string") {
-                continue;
-            }
-            const until = Number(entry.until);
-            if (!Number.isFinite(until) || until <= now) continue;
-            this.cooldowns.cooldowns[entry.provider] = {
-                until,
-                kind: "hard",
-                failureClass: typeof entry.failureClass === "string" ? entry.failureClass : null,
-                resetsAt: typeof entry.resetsAt === "string" ? entry.resetsAt : null,
-                since: typeof entry.since === "number" ? entry.since : now
-            };
-        }
+        const cooldowns = new ProviderCooldowns();
+        cooldowns.restorePersistedEntries(value);
+        const restored = cooldowns.snapshotSyncState();
+        Object.assign(this.cooldowns.cooldowns, restored.cooldowns);
+        Object.assign(this.cooldowns.modelCooldowns, restored.modelCooldowns);
     }
 
     private totalSubagentSlotsForSession(sessionKey: string): number {
@@ -626,17 +607,21 @@ export class SharedRouterStateServer {
         return { ok: this.recovery().authorize(id, owner, pid) };
     }
 
-    private handleHasEligibleRoleCapacity(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+    private async handleRoleEligibility(payload: Record<string, unknown>, client: ClientRegistration | undefined) {
         this.reconcileSpecializedReservations();
         const { role, sessionId } = payload;
         if (!client?.generationId || !isBoundedRpcString(role, 80) || !isBoundedRpcString(sessionId)) {
             throw new Error("Invalid managed role readiness request.");
         }
-        return { ready: this.admissionPolicy().hasLocalRoleCapacity(role, sessionId, this.managedTurns) };
+        await this.admissionPolicy().refreshManagedTransportReadiness();
+        return this.admissionPolicy().inspectLocalRoleEligibility(role, sessionId, this.managedTurns);
     }
 
-    private handleReserveManagedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
-        this.reconcileSpecializedReservations();
+    private async handleReserveManagedTurn(
+        socket: Socket,
+        payload: Record<string, unknown>,
+        client: ClientRegistration | undefined
+    ): Promise<unknown> {
         const owner = client?.generationId;
         const { id, provider, model, subject, sessionId, pid, transport } = payload;
         const isOpencliTransport = transport === "opencli";
@@ -654,6 +639,11 @@ export class SharedRouterStateServer {
             throw new Error("Invalid managed turn reservation.");
         }
         const candidate = { provider, model };
+        await this.admissionPolicy().refreshManagedTransportReadiness(provider);
+        if (socket.destroyed || this.clients.get(socket) !== client) throw new Error("Managed turn owner disconnected during readiness check.");
+        this.reconcileSpecializedReservations();
+        // Reload the authoritative quota, cooldown and reservations after the
+        // asynchronous observation. Selection and capacity insertion stay atomic.
         // The same policy the specialized allocation admits with, asked the
         // same positive question: would this policy select this candidate at
         // all? A second set of key formats kept beside the policy cannot see
@@ -661,7 +651,7 @@ export class SharedRouterStateServer {
         // refuse.
         const policy = this.admissionPolicy();
         if (policy.admissionBlocker(candidate)) return { reason: "candidate_unavailable" };
-        const blocker = policy.allocationBlocker(candidate);
+        const blocker = policy.allocationBlocker(candidate, Date.now(), true);
         if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
         const reservation = { id, owner, provider, model, subject, sessionId };
         const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));

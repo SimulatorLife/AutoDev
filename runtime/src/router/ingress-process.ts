@@ -14,6 +14,7 @@ import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path
 import { configuredControlApiListener } from "./control-plane-config.ts";
 import { RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
+import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
 
 export interface RouterIngressProcessHandle {
@@ -31,7 +32,10 @@ async function closeListeningServer(server: Server | null): Promise<void> {
     });
 }
 
-export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv = process.env): Promise<RouterIngressProcessHandle> {
+export async function startRouterIngressProcess(
+    environment: NodeJS.ProcessEnv = process.env,
+    managedTransportReadiness?: ManagedTransportReadiness
+): Promise<RouterIngressProcessHandle> {
     const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
     const releasesDirectory = environment.AUTODEV_ROUTER_RELEASES_DIRECTORY;
     if (!controlSocket || !releasesDirectory) {
@@ -64,6 +68,7 @@ export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv =
         controlSocket,
         releasesDirectory,
         xacpxSocketPath,
+        ...(managedTransportReadiness && { managedTransportReadiness }),
         ...(workerShutdownTimeout !== undefined && {
             workerShutdownTimeoutMs: Number(workerShutdownTimeout)
         })

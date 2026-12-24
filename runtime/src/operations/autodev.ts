@@ -57,12 +57,12 @@ import {
     updateProviderHost,
     updateProviderLimits
 } from "../control-api/provider-routing-mutations.ts";
-import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import type { ChatgptBrowserTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import type { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
 import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
+import { PROVIDER_ROUTING_VIEW_RPC_METHOD } from "../shared/provider-routing-view-rpc.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
 import { registerCatalogOperations } from "./autodev-catalogs.ts";
@@ -133,6 +133,7 @@ const CHATGPT_TUNNEL_UPDATE_ERROR_STATUSES = {
 export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly request?: typeof requestXacpxOrchestration;
+    readonly readRoutingView?: () => Promise<unknown>;
     readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
@@ -311,6 +312,7 @@ async function updateChatgptTunnel(
 export function createAutoDevelopmentCli({
     environment = process.env,
     request = requestXacpxOrchestration,
+    readRoutingView,
     diagnostics = readAutoDevelopmentDiagnostics,
     evaluationRepository = new EvaluationRepository(),
     operatorActor = null,
@@ -555,9 +557,30 @@ export function createAutoDevelopmentCli({
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ error }) =>
-                execute({ error }, () => {
-                    resolveAutoDevelopmentMcpScope(environment);
-                    return readControlApiRoutingView(Date.now());
+                execute({ error }, async () => {
+                    if (readRoutingView) {
+                        resolveAutoDevelopmentMcpScope(environment);
+                        return controlApiRoutingResponseSchema.parse(await readRoutingView());
+                    }
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    try {
+                        return controlApiRoutingResponseSchema.parse(
+                            await callRouter(scope, PROVIDER_ROUTING_VIEW_RPC_METHOD, {
+                                coordinatorSession: scope.coordinatorSession
+                            })
+                        );
+                    } catch (routingError) {
+                        if (
+                            routingError instanceof XacpxOrchestrationError &&
+                            routingError.code !== "ORCHESTRATION_UNAVAILABLE" &&
+                            routingError.message !== `Unsupported XACPX orchestration RPC method: ${PROVIDER_ROUTING_VIEW_RPC_METHOD}`
+                        )
+                            throw routingError;
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_control_api_routing_unavailable",
+                            "The live Router routing view is unavailable. Verify that the local AutoDev Router is running with a compatible Runtime."
+                        );
+                    }
                 })
         })
         .command("list-model-providers", {

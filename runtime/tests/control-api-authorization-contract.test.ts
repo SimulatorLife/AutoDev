@@ -9,8 +9,9 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { didHandleControlApiRequest, getControlApiAvailability } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
+import { getControlApiAvailability } from "../src/shared/control-api-authorization.ts";
 import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);

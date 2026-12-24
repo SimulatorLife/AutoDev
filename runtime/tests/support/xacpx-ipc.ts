@@ -11,6 +11,7 @@ import { createConnection } from "node:net";
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
 import { ensureLocalAdmission } from "../../src/mcp/gateway-admission.ts";
+import type { OpencliRunner } from "../../src/providers/opencli-role.ts";
 import { RoutingPolicy } from "../../src/router/routing.ts";
 import { ROUTING_POLICY } from "../../src/router/routing-state.ts";
 import { type GoalIncarnation, issueDelegationContext } from "../../src/shared/execution-context.ts";
@@ -115,11 +116,14 @@ export function createScriptedAcpManager(
     options: {
         stopReason?: "end_turn" | "refusal";
         onClose?: (sessionId: string) => Promise<void>;
+        policy?: RoutingPolicy;
+        opencliRunner?: OpencliRunner;
     } = {}
 ): XacpxSessionManager {
     let counter = 0;
     return new XacpxSessionManager({
-        policy: createSeededRoutingPolicy(),
+        policy: options.policy ?? createSeededRoutingPolicy(),
+        ...(options.opencliRunner && { opencliRunner: options.opencliRunner }),
         acpTransportFactory: () => ({
             target: new AgentApp({ name: "peer-fixture-acp" })
                 .onRequest(AGENT_METHODS.initialize, async () => ({

@@ -86,6 +86,7 @@ import {
     UPSTREAM_TRANSPORT_MAX_ATTEMPTS
 } from "./proxy.ts";
 import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
+import { roleEligibilitySnapshotSchema } from "./routing.ts";
 import { SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
 import { withExtractedTraceContext } from "./telemetry.ts";
 import { getDefaultUsageTracker, type RecordUsageEventParameters, safeWorkspaceId, usageOrigin, type UsageTracker } from "./usage.ts";
@@ -313,7 +314,7 @@ const PERSISTED_SECTION_RESTORERS: Readonly<Record<string, (value: unknown, pars
     },
     quotaPoll: (value) => warnDiscarded(QUOTA_POLL.restore(value), "quota poll"),
     providerCooldowns: (value) => {
-        if (Array.isArray(value)) COOLDOWNS.restoreHardEntries(value, Date.now());
+        if (Array.isArray(value)) COOLDOWNS.restorePersistedEntries(value, Date.now());
     },
     liveFeed: (value) => {
         if (Array.isArray(value)) liveFeedEvents.restore(value);
@@ -384,7 +385,7 @@ const routerPersistence = new RouterPersistence({
         providerModelDiscovery: providerModelDiscoveryPersistenceSnapshot(),
         usage: getDefaultUsageTracker().usagePersistenceSnapshot(),
         concurrency: concurrencyManager.persistenceSnapshot(),
-        providerCooldowns: COOLDOWNS.persistedHardEntries(),
+        providerCooldowns: COOLDOWNS.persistedEntries(),
         quotaPoll: QUOTA_POLL.persistenceSnapshot(),
         recentEvents: routerEvents.getRecentEvents(false),
         liveFeed: liveFeedEvents.getRecentEvents(false, true)
@@ -1316,6 +1317,8 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             if (!isRecord(response) || typeof response.ready !== "boolean") throw new Error("Invalid shared role readiness response.");
             return response.ready;
         },
+        inspectRoleEligibility: async (role, sessionId) =>
+            roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role, sessionId })),
         acquire: async (reservation, transport) => {
             const response = await client.call("reserve_managed_turn", {
                 ...reservation,
