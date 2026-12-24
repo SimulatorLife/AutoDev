@@ -18,7 +18,7 @@ profile's command unchanged. The scoped form keeps the canonical command's
 execution class, so the role that holds the command may scope it whether or
 not it holds `run_script`.
 */
-import type { WorkspaceConfig, WorkspaceScriptEntry, WorkspaceScriptScope } from "@simulatorlife/autodev-core";
+import { compareStrings, isRecord, type WorkspaceConfig, type WorkspaceScriptEntry, type WorkspaceScriptScope } from "@simulatorlife/autodev-core";
 import { readWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
 import { type CommandDefinition, parseCommandDefinition } from "./commands-catalogue.ts";
@@ -81,7 +81,49 @@ export function runScriptAdvertisedDefinition(runner: CommandDefinition, scripts
     });
 }
 
+/**
+An unbound catalogue is not the selected workspace. Do not present its
+repository-specific script choices as a global allowlist. The bound server
+still advertises and validates the exact set of declared scripts.
+*/
+export function unboundCommandListing(reply: Record<string, unknown> | null): Record<string, unknown> | null {
+    if (!reply || !isRecord(reply.result) || !Array.isArray(reply.result.tools)) return reply;
+    const tools = reply.result.tools.map((tool: unknown) => {
+        if (!isRecord(tool) || tool.name !== RUN_SCRIPT_COMMAND_ID || !isRecord(tool.inputSchema)) return tool;
+        const schema = tool.inputSchema;
+        if (!isRecord(schema.properties) || !isRecord(schema.properties.script)) return tool;
+        const { enum: _workspaceScripts, ...script } = schema.properties.script;
+        return {
+            ...tool,
+            description:
+                "Run a script declared in the assigned workspace's autodev.jsonc. Inspect that manifest for script names and execution classes; a script not declared in the selected workspace is refused.",
+            inputSchema: {
+                ...schema,
+                properties: { ...schema.properties, script: { ...script, description: "A script declared in the selected workspace." } }
+            }
+        };
+    });
+    return { ...reply, result: { ...reply.result, tools } };
+}
+
 export type WorkspaceConfigReader = (workspace: string) => WorkspaceConfig | null;
+
+/**
+A tracked workspace may narrow a non-Git validation command's readable inputs.
+Use execution-private cache so the same independently enforced boundary can be
+projected into a goal freshness proof. No coalescing is enabled by this opt-in.
+A malformed present manifest must not silently widen a declared boundary.
+*/
+export function workspaceValidationCommand(definition: CommandDefinition, workspace: string): CommandDefinition {
+    if (definition.executionClass !== "validation" || definition.executable === "git") return definition;
+    const read = readWorkspaceConfig(workspace);
+    if (read.status === "invalid") throw new Error("The workspace's AutoDev command configuration is invalid.");
+    const declared = read.status === "valid" ? (read.config.commands?.isolatedValidationPaths ?? []) : [];
+    if (declared.length === 0) return definition;
+    const paths = [...new Set([...(definition.isolatedPaths ?? []), ...declared])].sort(compareStrings);
+    const isolatedPaths = paths.filter((entry, index) => paths.slice(0, index).every((parent) => !entry.startsWith(`${parent}/`)));
+    return parseCommandDefinition({ ...definition, cacheScope: "execution", isolatedPaths });
+}
 
 function readValidWorkspaceConfig(workspace: string): WorkspaceConfig | null {
     const read = readWorkspaceConfig(workspace);
@@ -148,8 +190,10 @@ export function scopedCommandDefinition(
                     args: [
                         ...runnerArguments,
                         ...entry.args,
-                        { each: "paths", prefix: "./" },
-                        ...(pattern === null ? [] : [{ each: TEST_NAME_PATTERN_PARAMETER, prefix: pattern }])
+                        // Node's test runner stops reading options at its first
+                        // positional test file. Keep the filter before every file.
+                        ...(pattern === null ? [] : [{ each: TEST_NAME_PATTERN_PARAMETER, prefix: pattern }]),
+                        { each: "paths", prefix: "./" }
                     ],
                     otherwise: definition.args
                 }

@@ -14,7 +14,7 @@ it is never spliced into the middle of another argument, and a positional
 value only ever follows an end-of-options `--`. Nothing declared here is ever
 handed to a shell.
 */
-import { compareStrings, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
+import { compareStrings, isCommandInputRelativePath, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { sha256Hex } from "../shared/secure-digest.ts";
@@ -243,30 +243,7 @@ A bare executable name, never a path or a dot-directory.
 */
 export const commandExecutableNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
 
-export const generatedOutputPathSchema = z
-    .string()
-    .min(1)
-    .max(512)
-    .refine((value) => {
-        const segments = value.split("/");
-        return segments.every(
-            (segment) =>
-                segment !== "" &&
-                segment !== "." &&
-                segment !== ".." &&
-                Array.from(segment).every((character) => {
-                    const code = character.charCodeAt(0);
-                    return (
-                        (code >= 48 && code <= 57) ||
-                        (code >= 65 && code <= 90) ||
-                        (code >= 97 && code <= 122) ||
-                        character === "." ||
-                        character === "_" ||
-                        character === "-"
-                    );
-                })
-        );
-    });
+export const generatedOutputPathSchema = z.string().refine(isCommandInputRelativePath);
 const generatedOutputSchema = z.strictObject({
     path: generatedOutputPathSchema,
     kind: z.enum(["file", "directory"])
@@ -490,11 +467,11 @@ const commandDefinitionSchema = z
                 message: "Only verified-input validation commands may declare generated outputs"
             });
         }
-        if (definition.isolatedPaths?.length && (definition.executionClass !== "validation" || definition.coalescing !== "verified_inputs")) {
+        if (definition.isolatedPaths?.length && definition.executionClass !== "validation") {
             context.addIssue({
                 code: "custom",
                 path: ["isolatedPaths"],
-                message: "Only verified-input validation commands may declare isolated paths"
+                message: "Only validation commands may declare isolated paths"
             });
         }
         if (

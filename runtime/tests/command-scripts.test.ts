@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,16 +9,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA, type WorkspaceScriptEntry } from "@simulatorlife/autodev-core";
 
+import { commandInputCoverage } from "../src/mcp/command-input-revision.ts";
 import { resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
 import {
     RUN_SCRIPT_COMMAND_ID,
     runScriptAdvertisedDefinition,
     scopedCommandDefinition,
+    unboundCommandListing,
     workspaceScopedCommands,
     workspaceScriptCommands,
-    workspaceScriptDefinition
+    workspaceScriptDefinition,
+    workspaceValidationCommand
 } from "../src/mcp/command-scripts.ts";
-import { type CommandDefinition, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
+import { type CommandDefinition, parseCommandCatalogue, resolveProfileCommands } from "../src/mcp/commands-catalogue.ts";
 import { type CommandExecutionScope, commandSandboxProfile, prepareCommand } from "../src/mcp/commands-execution.ts";
 import { createCommandsMcpServer, effectiveCommands, effectiveScriptRunner, profileScriptRunner } from "../src/mcp/commands-server.ts";
 import { parseInstallActivationArguments } from "../src/platform/install-activation.ts";
@@ -66,6 +70,29 @@ function scopeFixture(t: test.TestContext): CommandExecutionScope {
         protectedHostPaths: [path.join(home, "allowed", "protected")]
     };
 }
+
+test("unbound Commands discovery never advertises another workspace's script names", () => {
+    const bound = {
+        result: {
+            tools: [
+                { name: "test", inputSchema: { properties: {} } },
+                {
+                    name: "run_script",
+                    description: "Run script. Scripts: install:autodev (host_install)",
+                    inputSchema: { properties: { script: { type: "string", enum: ["install:autodev"], minLength: 1 } }, required: ["script"] }
+                }
+            ]
+        }
+    };
+    const listed = unboundCommandListing(bound);
+    assert.match(JSON.stringify(listed), /assigned workspace/u);
+    assert.doesNotMatch(JSON.stringify(listed), /install:autodev/u);
+    assert.match(JSON.stringify(listed), /minLength/u);
+    assert.match(JSON.stringify(listed), /"required":\["script"\]/u);
+    assert.match(JSON.stringify(bound), /install:autodev/u);
+    const refusal = { error: { message: "refused" } };
+    assert.equal(unboundCommandListing(refusal), refusal);
+});
 
 test("a declared script runs as the runner's argv plus its own fixed arguments and class", () => {
     const definition = workspaceScriptDefinition(
@@ -154,12 +181,151 @@ test("a scoped script gives a generic profile's command paths and a name filter,
     assert.deepEqual(resolveCommandInvocation(test_, { paths: ["tests/-leading.test.ts"], testNamePattern: "parity" }, workspace).argv, [
         "run",
         "test:unit",
-        "./tests/-leading.test.ts",
-        "--test-name-pattern=parity"
+        "--test-name-pattern=parity",
+        "./tests/-leading.test.ts"
     ]);
+    // Prove the generated argument order against Node itself, not just the
+    // vector: an option appended after the first file is treated as a test path
+    // or ignored, causing both named tests to run.
+    writeFileSync(
+        path.join(workspace, "tests", "-leading.test.ts"),
+        'import { test } from "node:test"; test("parity", () => {}); test("unselected", () => { throw new Error("unexpected test"); });'
+    );
+    const scopedArgv = resolveCommandInvocation(test_, { paths: ["tests/-leading.test.ts"], testNamePattern: "parity" }, workspace).argv;
+    const { NODE_TEST_CONTEXT: _testContext, ...environment } = process.env;
+    const selected = spawnSync(process.execPath, ["--test", ...scopedArgv.slice(2)], {
+        cwd: workspace,
+        env: environment,
+        encoding: "utf8",
+        timeout: 10_000
+    });
+    assert.equal(selected.status, 0, selected.stdout + selected.stderr);
+    assert.match(selected.stdout, /parity/u);
+    assert.doesNotMatch(selected.stdout, /unexpected test/u);
     assert.deepEqual(resolveCommandInvocation(test_, {}, workspace).argv, ["test"]);
     assert.throws(() => resolveCommandInvocation(test_, { paths: ["tests/missing.test.ts"] }, workspace));
 });
+
+test("workspace validation isolation narrows the command and its freshness boundary without enabling coalescing", (t) => {
+    const scope = scopeFixture(t);
+    const manifest = path.join(scope.workspace, "autodev.jsonc");
+    const profile = resolveProfileCommands(shippedCatalogue, "pnpm-node");
+    const testCommand = profile.test!;
+    const build = profile.build!;
+    assert.equal(workspaceValidationCommand(testCommand, scope.workspace), testCommand);
+    writeFileSync(manifest, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { isolatedValidationPaths: [".claude/worktrees"] } }));
+    const selected = workspaceValidationCommand(testCommand, scope.workspace);
+    assert.equal(selected.coalescing, undefined);
+    assert.deepEqual(selected.isolatedPaths, [".claude/worktrees"]);
+    assert.deepEqual(commandInputCoverage(selected), { version: 1, roots: ["."], excluded: [{ path: ".claude/worktrees", kind: "isolated" }] });
+    assert.equal(workspaceValidationCommand(build, scope.workspace), build);
+    const runner = profileScriptRunner({ commandProfile: "pnpm-node", catalogue: shippedCatalogue })!;
+    const scoped = scopedCommandDefinition(testCommand, runner, "test", {
+        ...entries(vitestScript)["test:unit"]!,
+        scope: { command: "test", testNamePatternOption: null }
+    })!;
+    const nested = path.join(scope.workspace, ".claude", "worktrees");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(path.join(nested, "hidden.test.ts"), "");
+    assert.throws(
+        () =>
+            resolveCommandInvocation(
+                workspaceValidationCommand(scoped, scope.workspace),
+                { paths: [".claude/worktrees/hidden.test.ts"] },
+                scope.workspace
+            ),
+        /outside this command's readable validation inputs/u
+    );
+    assert.throws(
+        () =>
+            workspaceValidationCommand(
+                { ...testCommand, generatedOutputs: [{ path: ".claude/worktrees/out", kind: "directory" }], coalescing: "verified_inputs" },
+                scope.workspace
+            ),
+        /non-overlapping/u
+    );
+    writeFileSync(manifest, "invalid JSON");
+    assert.throws(() => workspaceValidationCommand(testCommand, scope.workspace), /configuration is invalid/u);
+});
+
+test(
+    "[host] a live declared validation boundary is enforced through the Commands MCP call and recorded in its freshness proof",
+    { skip: !isHost },
+    async (t) => {
+        const fixture = scopeFixture(t);
+        const node = realpathSync(process.execPath);
+        const scope = { ...fixture, toolchainRoots: [...fixture.toolchainRoots, path.dirname(node)], executables: { ...fixture.executables, node } };
+        const nested = path.join(scope.workspace, ".claude", "worktrees");
+        mkdirSync(nested, { recursive: true });
+        writeFileSync(path.join(nested, "private.txt"), "nested checkout");
+        writeFileSync(path.join(scope.workspace, "source.txt"), "source");
+        const manifest = path.join(scope.workspace, "autodev.jsonc");
+        const createdTasks = mkdtempSync(path.join(tmpdir(), "autodev-validation-isolation-tasks-"));
+        const taskDirectory = realpathSync(createdTasks);
+        t.after(() => rmSync(taskDirectory, { recursive: true, force: true }));
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: "owner/repo",
+            commandProfile: "p",
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: {},
+                profiles: {
+                    p: {
+                        test: {
+                            description: "Probe workspace validation",
+                            executable: "sh",
+                            args: [
+                                "-c",
+                                "if cat .claude/worktrees/private.txt >/dev/null 2>&1; then exit 2; fi; if (printf changed > .claude/worktrees/private.txt) 2>/dev/null; then exit 3; fi; cat source.txt"
+                            ],
+                            executionClass: "validation",
+                            concurrency: "exclusive",
+                            timeoutMs: 3000
+                        }
+                    }
+                }
+            }),
+            scope,
+            taskDirectory,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => ({ noteCommand: () => {}, release: () => {} }),
+            allowGoalObservation: () => true
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "validation-isolation-test", version: "1.0.0" });
+        t.after(async () => {
+            await client.close();
+            await created.close();
+        });
+        await created.server.connect(serverTransport);
+        await client.connect(clientTransport);
+        // The manifest can be added after the server is warm; the invocation uses the current boundary.
+        writeFileSync(manifest, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { isolatedValidationPaths: [".claude/worktrees"] } }));
+        const call = async () => {
+            const result = await client.callTool({ name: "test", arguments: {} });
+            assert.equal(result.isError, false, JSON.stringify(result));
+            const content = result.structuredContent as { inputFreshness?: string; inputRevision?: string; inputCoverage?: { excluded: unknown } };
+            assert.equal(content.inputFreshness, "unchanged", JSON.stringify(result));
+            assert.deepEqual(content.inputCoverage?.excluded, [{ path: ".claude/worktrees", kind: "isolated" }]);
+            assert.ok(content.inputRevision);
+            return content.inputRevision;
+        };
+        const before = await call();
+        assert.equal(readFileSync(path.join(nested, "private.txt"), "utf8"), "nested checkout");
+        writeFileSync(path.join(nested, "new-entry.txt"), "another worktree write");
+        assert.equal(await call(), before);
+        writeFileSync(path.join(scope.workspace, "source.txt"), "new source");
+        assert.notEqual(await call(), before);
+        rmSync(nested, { recursive: true, force: true });
+        symlinkSync(scope.workspace, nested);
+        const redirected = await client.callTool({ name: "test", arguments: {} });
+        assert.equal(redirected.isError, true, JSON.stringify(redirected));
+        const content = redirected.structuredContent as { status?: string; exitCode?: number | null };
+        assert.equal(content.status, "infrastructure_error");
+        assert.equal(content.exitCode, null);
+    }
+);
 
 test("a scoped script widens a command only where it matches the command's class and the profile has no selectors", () => {
     const grant = { role: "worker", workspaceId: "owner/repo", commandProfile: "pnpm-node", catalogue: shippedCatalogue };
@@ -289,7 +455,6 @@ test("[host] a host install writes only inside its declared roots, never a prote
     );
     assert.equal(ordinary.env.HOME, scope.scratch);
     assert.equal(ordinary.env.GIT_CONFIG_GLOBAL, "/dev/null");
-    const { spawnSync } = process.getBuiltinModule("node:child_process");
     const run = spawnSync(prepared.executable, prepared.args, { cwd: prepared.cwd, env: prepared.env });
     assert.equal(run.status, 0, String(run.stderr));
     assert.equal(readFileSync(path.join(home, "allowed", "x"), "utf8"), "in\n");

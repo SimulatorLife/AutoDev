@@ -30,7 +30,7 @@ import { commandInputObservation } from "./command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
+import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition, workspaceValidationCommand } from "./command-scripts.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
@@ -590,7 +590,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         const inputSchema = commandInputSchema(advertised);
         const prepareInput = (input: unknown): CommandOperationInvocation => {
             const options = inputSchema.parse(input) as Record<string, unknown>;
-            const definition = select(options);
+            const definition = workspaceValidationCommand(select(options), grant.scope.workspace);
             const { argv, selection } = resolveCommandInvocation(definition, options, grant.scope.workspace);
             return { definition, options, argv, selection };
         };

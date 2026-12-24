@@ -75,6 +75,11 @@ export interface WorkspaceScriptEntry {
 
 export interface WorkspaceCommandsSection {
     readonly scripts: Readonly<Record<string, WorkspaceScriptEntry>>;
+    /**
+    Paths outside canonical validation inputs, denied to both the command and
+    its input observer. Separate nested checkouts are a typical example.
+    */
+    readonly isolatedValidationPaths: readonly string[];
 }
 
 function assertOnlyKeys(value: Readonly<Record<string, unknown>>, keys: readonly string[], name: string): void {
@@ -96,6 +101,29 @@ export function isHomeRelativeRoot(value: unknown): value is string {
     if (value === ".") return true;
     const segments = value.split("/");
     return segments.every((segment) => segment !== "." && segment !== ".." && HOST_ROOT_SEGMENT_PATTERN.test(segment));
+}
+
+/**
+A literal workspace path for a command input boundary. No globs, paths outside
+that workspace, special components or shell characters are accepted.
+*/
+const COMMAND_INPUT_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/u;
+
+export function isCommandInputRelativePath(value: unknown): value is string {
+    if (typeof value !== "string" || value.length === 0 || value.length > 512) return false;
+    return value.split("/").every((segment) => segment !== "." && segment !== ".." && COMMAND_INPUT_SEGMENT_PATTERN.test(segment));
+}
+
+function parseIsolatedValidationPaths(value: unknown): readonly string[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > 16 || !value.every(isCommandInputRelativePath)) {
+        throw new TypeError("commands.isolatedValidationPaths must list at most 16 literal workspace-relative paths.");
+    }
+    const paths = (value as string[]).toSorted(compareStrings);
+    if (paths.some((entry, index) => paths.slice(0, index).some((other) => entry === other || entry.startsWith(`${other}/`)))) {
+        throw new TypeError("commands.isolatedValidationPaths must be unique and non-overlapping.");
+    }
+    return paths;
 }
 
 function parseFixedArguments(value: unknown, name: string): readonly string[] {
@@ -214,6 +242,9 @@ Validate and normalize the `commands` section of `autodev.jsonc`.
 */
 export function parseWorkspaceCommandsSection(value: unknown): WorkspaceCommandsSection {
     if (!isRecord(value)) throw new TypeError("commands must be an object.");
-    assertOnlyKeys(value, ["scripts"], "commands");
-    return { scripts: value.scripts === undefined ? {} : parseScripts(value.scripts, "commands.scripts") };
+    assertOnlyKeys(value, ["scripts", "isolatedValidationPaths"], "commands");
+    return {
+        scripts: value.scripts === undefined ? {} : parseScripts(value.scripts, "commands.scripts"),
+        isolatedValidationPaths: parseIsolatedValidationPaths(value.isolatedValidationPaths)
+    };
 }

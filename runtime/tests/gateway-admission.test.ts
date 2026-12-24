@@ -132,6 +132,147 @@ test("catalogue discovery reuses the reviewed workspace, not the gateway secret 
     assert.deepEqual(provisioned, [reviewed, adHoc]);
 });
 
+test("internal AutoDev workspace refusals preserve hosted JSON-RPC replies without provisioning", async () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-router-scope-"));
+    const home = realpathSync(temporary.path);
+    const repository = path.resolve(import.meta.dirname, "../..");
+    const otherWorkspace = path.join(home, "other-project");
+    const codexHome = path.join(home, ".codex");
+    mkdirSync(otherWorkspace);
+    ensureLocalAdmission(codexHome);
+    const script = path.join(home, "router-fixture.mjs");
+    writeFileSync(
+        script,
+        String.raw`import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", (line) => {
+    const request = JSON.parse(line);
+    const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\n");
+    if (request.method === "initialize") {
+        reply({ protocolVersion: request.params.protocolVersion, capabilities: { tools: {} },
+            serverInfo: { name: "router-fixture", version: "1" } });
+    } else if (request.method === "tools/list") {
+        reply({ tools: [{ name: "list-model-providers", inputSchema: { type: "object" } }] });
+    } else if (request.method === "tools/call") {
+        reply({ content: [{ type: "text", text: "fixture inventory" }] });
+    }
+});
+`
+    );
+    const provisioned: string[] = [];
+    const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: repository,
+        runtimeSource: path.resolve(import.meta.dirname, "../src"),
+        backend: (_server, _repository, workspace) => {
+            provisioned.push(workspace);
+            return { command: process.execPath, args: [script] };
+        }
+    });
+    const conversation = "router-scope-fixture";
+    const role = "orchestrator";
+    let workspace = otherWorkspace;
+    const bindingSession = newGrantSession();
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            servers: {
+                autodev: {
+                    kind: "external-admitted",
+                    role,
+                    server: "autodev",
+                    tools: ["list-model-providers", "update-provider-routing"]
+                }
+            }
+        },
+        {
+            gatewayEnv: {},
+            admission: {
+                ...admission,
+                // Supply the verified binding at the admission seam; exercise
+                // the real namespace policy and actual HTTP pool thereafter.
+                resolveExternal: (_conversation, requestedRole) =>
+                    requestedRole === role ? { workspace, role, session: bindingSession, expiresAt: Date.now() + 60_000 } : null
+            }
+        }
+    );
+    try {
+        const url = `http://127.0.0.1:${pool.port}/mcp/autodev`;
+        const headers = { authorization: `Bearer ${pool.token}`, "content-type": "application/json" };
+        const opened = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 0,
+                method: "initialize",
+                params: { protocolVersion: "2025-03-26", capabilities: {} }
+            })
+        });
+        assert.ok((await readJsonRpcReply(opened)).result);
+        const session = opened.headers.get("mcp-session-id");
+        assert.ok(session);
+        const call = (id: string | number, name = "list-model-providers") => ({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name, arguments: { role: "worker" }, _meta: { "openai/session": conversation } }
+        });
+        const post = (message: unknown) =>
+            fetch(url, {
+                method: "POST",
+                headers: { ...headers, "mcp-session-id": session },
+                body: JSON.stringify(message),
+                signal: AbortSignal.timeout(5000)
+            });
+        const initialCount = provisioned.length;
+        const denied = await post(call("router-inventory"));
+        assert.equal(denied.status, 200);
+        assert.deepEqual(await readJsonRpcReply(denied), {
+            jsonrpc: "2.0",
+            id: "router-inventory",
+            error: { code: -32_000, message: "The AutoDev MCP is restricted to the AutoDev repository workspace." }
+        });
+        const batch = await post([call(7), call("second", "update-provider-routing")]);
+        assert.equal(batch.status, 200);
+        assert.deepEqual(
+            await batch.json(),
+            [7, "second"].map((id) => ({
+                jsonrpc: "2.0",
+                id,
+                error: { code: -32_000, message: "The AutoDev MCP is restricted to the AutoDev repository workspace." }
+            }))
+        );
+        assert.equal(provisioned.length, initialCount, "refused calls did not provision a backend");
+        assert.throws(() => admission.provision("autodev", "worker", repository), /restricted to the orchestrator role/u);
+        assert.throws(() => admission.provision("autodev", role, otherWorkspace), /restricted to the AutoDev repository/u);
+        workspace = repository;
+        const allowed = await post(call(42));
+        assert.equal(allowed.status, 200);
+        const reply = await readJsonRpcReply(allowed);
+        assert.equal(reply.id, 42);
+        assert.deepEqual(reply.result.content, [{ type: "text", text: "fixture inventory" }]);
+        assert.equal(provisioned.length, initialCount + 1);
+        workspace = otherWorkspace;
+        const deniedAgain = await post(call("after-allowed", "update-provider-routing"));
+        assert.equal(deniedAgain.status, 200);
+        assertJsonRpcError(await readJsonRpcReply(deniedAgain), /restricted to the AutoDev repository/u);
+        workspace = path.join(home, "missing");
+        const unverifiable = await post(call(43));
+        assert.equal(unverifiable.status, 200);
+        assert.deepEqual(await readJsonRpcReply(unverifiable), {
+            jsonrpc: "2.0",
+            id: 43,
+            error: { code: -32_000, message: "The AutoDev MCP could not verify its repository scope." }
+        });
+        assert.equal(provisioned.length, initialCount + 1, "warm allowed backend cannot authorize a new scope");
+    } finally {
+        await pool.close();
+    }
+});
+
 test("lazy admission remains pinned to its Runtime source generation after installation swaps src", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-admission-generation-"));
     const home = realpathSync(root.path);

@@ -173,6 +173,20 @@ export interface GatewayAdmissionContext {
 }
 
 /**
+Namespace-specific scope policy, checked before backend allocation and again
+at the confined launcher. An unverifiable physical path is also refused.
+*/
+function backendScopeRefusal(server: string, role: string, workspace: string, repositoryRoot: string): string | null {
+    if (server !== MCP_SERVER_AUTODEV) return null;
+    if (role !== "orchestrator") return "The AutoDev MCP is restricted to the orchestrator role.";
+    try {
+        return realpathSync(workspace) === realpathSync(repositoryRoot) ? null : "The AutoDev MCP is restricted to the AutoDev repository workspace.";
+    } catch {
+        return "The AutoDev MCP could not verify its repository scope.";
+    }
+}
+
+/**
 The admission the backend pool enforces. A role's server in an admitted
 workspace runs confined to that workspace under the role's contract; a
 delegation backend acts as its own coordinator for the one session it serves.
@@ -308,18 +322,12 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 role
             });
         },
+        refuseBackendScope(server, role, workspace) {
+            return backendScopeRefusal(server, role, workspace, context.repositoryRoot);
+        },
         provision(server, role, workspace, session, surface = "local") {
-            if (server === MCP_SERVER_AUTODEV) {
-                if (role !== "orchestrator") throw new Error("The AutoDev MCP is restricted to the orchestrator role.");
-                try {
-                    if (realpathSync(workspace) !== realpathSync(context.repositoryRoot)) {
-                        throw new Error("The AutoDev MCP is restricted to the AutoDev repository workspace.");
-                    }
-                } catch (error) {
-                    if (error instanceof Error && error.message.startsWith("The AutoDev MCP")) throw error;
-                    throw new Error("The AutoDev MCP could not verify its repository scope.", { cause: error });
-                }
-            }
+            const refusal = backendScopeRefusal(server, role, workspace, context.repositoryRoot);
+            if (refusal) throw new Error(refusal);
             const isReadOnly = roleContract(role).readOnly === true;
             const backend = (context.backend ?? externalMcpBackend)(
                 server,

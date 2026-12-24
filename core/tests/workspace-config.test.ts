@@ -60,3 +60,12 @@ test("a script's scope is read from its declaration", () => {
     }).commands;
     assert.deepEqual(declared?.scripts["test:unit"]?.scope, { command: "test", testNamePatternOption: "--test-name-pattern=" });
 });
+
+test("validation isolation declares only literal, distinct workspace-relative paths", () => {
+    const parse = (paths: unknown) => parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { isolatedValidationPaths: paths } });
+    assert.deepEqual(config({}).commands?.isolatedValidationPaths, []);
+    assert.deepEqual(parse([".claude/worktrees", "tmp/branches"]).commands?.isolatedValidationPaths, [".claude/worktrees", "tmp/branches"]);
+    for (const invalid of [["."], ["../outside"], ["/outside"], ["tmp/*"], ["tmp//child"], ["tmp/../x"], ["tmp", "tmp/child"], ["tmp", "tmp"]]) {
+        assert.throws(() => parse(invalid), /isolatedValidationPaths/u);
+    }
+});

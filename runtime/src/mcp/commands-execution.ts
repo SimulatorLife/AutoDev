@@ -740,6 +740,15 @@ function hasInvalidCommandScopeRoots(scope: {
     );
 }
 
+function assertIsolatedPathsDoNotRedirect(workspace: string, isolatedPaths: readonly string[]): void {
+    for (const isolated of isolatedPaths) {
+        const target = path.join(workspace, isolated);
+        if (resolvePathWithExistingAncestor(target) !== target) {
+            throw new Error("A command's isolated validation path must not redirect through a symbolic link.");
+        }
+    }
+}
+
 export function prepareCommand(
     scope: CommandExecutionScope,
     definition: CommandDefinition,
@@ -751,6 +760,7 @@ export function prepareCommand(
     }
     accessSync(SANDBOX, constants.X_OK);
     const workspace = directory(scope.workspace);
+    assertIsolatedPathsDoNotRedirect(workspace, definition.isolatedPaths ?? []);
     const scratchRoot = directory(scope.scratch);
     const scratch = directory(executionScratch);
     const persistentCache = directory(scope.cache);

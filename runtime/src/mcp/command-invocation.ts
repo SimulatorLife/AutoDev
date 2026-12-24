@@ -231,6 +231,9 @@ export function resolveCommandInvocation(
             values.paths.map((value) => {
                 const normalized = normalizeWorkspaceRelativePath(value);
                 if (normalized === null) throw invalid("A selected path must be a safe workspace-relative path.", "INVALID_PATH");
+                if (definition.isolatedPaths?.some((isolated) => normalized === isolated || normalized.startsWith(`${isolated}/`))) {
+                    throw invalid("A selected path is outside this command's readable validation inputs.", "INVALID_PATH");
+                }
                 assertSelectablePath(root, normalized, rule);
                 return normalized;
             })

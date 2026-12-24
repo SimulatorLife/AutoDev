@@ -128,6 +128,7 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
+import { unboundCommandListing } from "./command-scripts.ts";
 import {
     type CommandResult,
     commandResultSchema,
@@ -674,6 +675,10 @@ export interface GatewayAdmission {
     } | null;
     delegatedCommandWorkspaces?(scope: ChatgptGoalScope): readonly string[] | null;
     readonly workspaceControl?: WorkspaceControl;
+    /**
+    Namespace-specific admission policy, before allocating a scoped backend.
+    */
+    refuseBackendScope?(server: string, role: string, workspace: string): string | null;
     selectExternalForPath?(conversationKey: string, role: string, paths: readonly string[]): SessionGrantClaims | null;
     /**
   The confined launch of one role's server in an admitted workspace. A
@@ -3557,7 +3562,7 @@ class ScopedController {
   local grant that is refused is refused, never answered with another
   workspace's tools.
   */
-    private listScopedTools(message: JsonRecord, sessionId: string | null, signal: AbortSignal | undefined): Promise<JsonRecord | null> {
+    private async listScopedTools(message: JsonRecord, sessionId: string | null, signal: AbortSignal | undefined): Promise<JsonRecord | null> {
         const parameters = isRecord(message.params) ? message.params : {};
         const meta = isRecord(parameters._meta) ? parameters._meta : {};
         const isLocallyAdmitted = Object.hasOwn(meta, SESSION_GRANT_META_KEY);
@@ -3566,14 +3571,12 @@ class ScopedController {
         const resolved = this.resolve(message);
         if (typeof resolved === "string" || "refusal" in resolved) {
             if (!isLocallyAdmitted || !this.name.startsWith("local."))
-                return this.catalogue.handleRequest(withoutAdmissionMeta(message), sessionId, signal);
-            return Promise.resolve(id === null ? null : errorResponse(id, typeof resolved === "string" ? resolved : resolved.refusal));
+                return unboundCommandListing(await this.catalogue.handleRequest(withoutAdmissionMeta(message), sessionId, signal));
+            return id === null ? null : errorResponse(id, typeof resolved === "string" ? resolved : resolved.refusal);
         }
         const controller = this.scope(resolved.key, resolved.spec);
         if (!controller)
-            return Promise.resolve(
-                id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`)
-            );
+            return id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`);
         return controller.handleRequest(resolved.message, sessionId, signal);
     }
 
@@ -4153,6 +4156,8 @@ function admitted(
             if (typeof admittedClaims === "string") return refuse(admittedClaims);
             const { claims, conversationKey } = admittedClaims;
             if (claims.role !== spec.role) return refuse(`This session's grant is for the ${claims.role} role, not ${spec.role}.`);
+            const scopeRefusal = admission.refuseBackendScope?.(spec.server, claims.role, claims.workspace);
+            if (scopeRefusal) return refuse(scopeRefusal);
             return admittedScope({
                 name,
                 spec,
