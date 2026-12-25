@@ -6097,8 +6097,8 @@ export interface operations {
                                     failureStreak?: number;
                                     probeFailureStreak?: number;
                                     lastFailure?: {
-                                        class?: string;
-                                        status?: number;
+                                        class?: string | null;
+                                        status?: number | null;
                                     } | null;
                                     cooldownRemainingMs?: number;
                                     cooldownResetsAt?: string | null;
@@ -6132,9 +6132,17 @@ export interface operations {
                                 denialsByReason?: {
                                     [key: string]: unknown;
                                 };
-                                lastDenial?: {
-                                    [key: string]: unknown;
-                                };
+                                lastDenial?:
+                                    | ({
+                                          requestId?: string;
+                                          role?: string;
+                                          requestedModel?: string;
+                                          reason?: string;
+                                          timestamp?: string;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
                                 processFallbackEnforcement?: unknown;
                                 processFallbackActiveThreads?: unknown;
                             };

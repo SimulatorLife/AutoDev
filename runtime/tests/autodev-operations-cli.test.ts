@@ -673,8 +673,11 @@ test("router status returns the same redacted status through generated HTTP and 
         routerInstanceId: "test-instance",
         startedAt: "2026-09-30T00:00:00.000Z",
         routing: { enabledOrchestratorProviders: ["openai"], enabledSubagentProviders: ["openai"] },
-        providers: { openai: { status: "ready", active: 1, attempts: 20 } },
-        concurrency: { effectivePerSessionLimit: 4, activeSessions: 1 },
+        providers: {
+            openai: { status: "ready", active: 1, attempts: 20, lastFailure: null },
+            transportFailure: { status: "timeout", lastFailure: { class: "timeout", status: null, timestamp: "private-timestamp" } }
+        },
+        concurrency: { effectivePerSessionLimit: 4, activeSessions: 1, lastDenial: null },
         usage: { byOrigin: { orchestrator: { attempts: 7 } } },
         recentEvents: [{ requestId: "private-request" }],
         liveFeed: [{ prompt: "private-prompt" }]
@@ -711,7 +714,10 @@ test("router status returns the same redacted status through generated HTTP and 
             routerInstanceId: payload.routerInstanceId,
             startedAt: payload.startedAt,
             routing: payload.routing,
-            providers: { openai: { status: "ready", active: 1 } },
+            providers: {
+                openai: { status: "ready", active: 1, lastFailure: null },
+                transportFailure: { status: "timeout", lastFailure: { class: "timeout", status: null } }
+            },
             concurrency: payload.concurrency
         });
 
@@ -728,7 +734,7 @@ test("router status returns the same redacted status through generated HTTP and 
         const textContent = mcpResult.result?.content?.find((content) => content.type === "text")?.text;
         assert.ok(textContent);
         assert.deepEqual(JSON.parse(textContent), httpResult.data);
-        assert.doesNotMatch(textContent, /private-request|private-prompt|attempts/u);
+        assert.doesNotMatch(textContent, /private-request|private-prompt|private-timestamp|attempts/u);
     } finally {
         await new Promise<void>((resolve, reject) => {
             server.close((error) => (error ? reject(error) : resolve()));

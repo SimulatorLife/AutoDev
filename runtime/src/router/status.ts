@@ -1,4 +1,4 @@
-import { asRecord } from "@simulatorlife/autodev-core";
+import { asRecord, controlApiConcurrencyStatusSchema, controlApiProviderLastFailureSchema } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 const stringSchema = z.string();
@@ -10,10 +10,14 @@ const optionalUnknown = unknownSchema.optional();
 const unknownRecord = z.record(stringSchema, unknownSchema);
 const numberRecord = z.record(stringSchema, numberSchema);
 
+// Reuse the canonical provider evidence and concurrency-denial field contracts.
+// This operational projection preserves null (known absence) and omits only
+// unobserved fields, without exposing the producer's historical metadata.
+const providerFailureFields = controlApiProviderLastFailureSchema.unwrap().shape;
 const routerLastFailureSchema = z
     .object({
-        class: z.string().optional(),
-        status: z.number().optional()
+        class: providerFailureFields.failureClass.optional(),
+        status: providerFailureFields.status.optional()
     })
     .strict()
     .nullable();
@@ -68,7 +72,7 @@ const routerConcurrencySchema = z
         activeSubagentThreads: optionalUnknown,
         denials: optionalUnknown,
         denialsByReason: unknownRecord.optional(),
-        lastDenial: unknownRecord.optional(),
+        lastDenial: controlApiConcurrencyStatusSchema.unwrap().shape.lastDenial,
         processFallbackEnforcement: optionalUnknown,
         processFallbackActiveThreads: optionalUnknown
     })
