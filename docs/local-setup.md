@@ -1125,6 +1125,10 @@ disturb the sandbox the roles run in.
   A provider failure without an HTTP response has a null status; a null
   concurrency denial means no denial has been recorded. Neither is a schema
   error, and an omitted field remains unobserved.
+  In the managed Router worker, diagnostics and the authenticated operation
+  read the same current in-process status source, withdrawn on retirement.
+  The standalone CLI uses the configured Router HTTP endpoint instead of
+  attempting to dial a worker's unassigned bind port.
 - Prefer `ensure-*` scripts for idempotent setup and the `diagnose-*` scripts for evidence before changing provider routing.
 - The retired router HTML dashboard is not an operational surface. Use the AutoDev/OpenLIT **Usage** console for historical/aggregate observability and `http://127.0.0.1:4100/status` for raw live router state. Inspect that state through the typed entrypoint with `pnpm autodev -- router status`; use `node runtime/src/cli/router-status.ts` for the detailed report (or add `--json` for machine-readable output). It reports observed session-limit, throttling, quota, capacity, timeout, and availability failures; it cannot query an upstream provider's private quota dashboard. Antigravity CLI turns allow up to 15 minutes by default (override
   with `AGY_PRINT_TIMEOUT` when needed). Router counters and recent events are

@@ -16,6 +16,9 @@ import { Cli, Openapi, z } from "incur";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import type { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { installControlApiSources, removeControlApiSources } from "../src/router/control-api-sources.ts";
+import { getRouterStatus } from "../src/router/http.ts";
+import { routerRuntimeStatusSchema } from "../src/router/status.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -111,6 +114,66 @@ function setControlApiEnvironment(): () => void {
         }
     };
 }
+
+test("worker-owned router status reaches authenticated HTTP and MCP without dialing its unassigned bind port", async (t) => {
+    const restoreEnvironment = setControlApiEnvironment();
+    const previousPort = process.env.CODEX_MODEL_ROUTER_PORT;
+    process.env.CODEX_MODEL_ROUTER_PORT = "0";
+    installControlApiSources({ modelDiscovery: null, modelDiscoveryRefresh: null, cliVersions: null, quotaReport: null });
+    t.after(() => {
+        removeControlApiSources();
+        if (previousPort === undefined) delete process.env.CODEX_MODEL_ROUTER_PORT;
+        else process.env.CODEX_MODEL_ROUTER_PORT = previousPort;
+        restoreEnvironment();
+    });
+    const server = await startLoopbackServer(async (request, response, pathname) =>
+        (await didHandleControlApiRequest(request, response, pathname, { repositoryRoot: REPOSITORY_ROOT })) ? "handled" : "unhandled"
+    );
+    const headers = { authorization: `Bearer ${SERVICE_TOKEN}`, "x-autodev-actor": VIEWER };
+    const transport = new StreamableHTTPClientTransport(new URL(`${server.url}${CONTROL_API_OPERATIONS_PATH}/mcp`), {
+        requestInit: { headers }
+    });
+    const client = new Client({ name: "worker-router-status-read", version: "1.0.0" });
+    t.after(async () => {
+        await closeQuietly(() => client.close());
+        await closeQuietly(() => transport.close());
+        await server.close(true);
+    });
+    const route = `${server.url}${CONTROL_API_OPERATIONS_PATH}/get-router-status`;
+    assert.equal((await fetch(route, { headers: { "x-autodev-actor": VIEWER } })).status, 401);
+    const raw = getRouterStatus();
+    const read = await fetch(route, { headers });
+    const body = (await read.json()) as { data?: unknown };
+    assert.equal(read.status, 200, JSON.stringify(body));
+    const observed = routerRuntimeStatusSchema.parse(body.data);
+    assert.equal(observed.schema, raw.schema);
+    assert.equal(observed.routerInstanceId, raw.routerInstanceId);
+    assert.equal(observed.concurrency?.lastDenial, raw.concurrency.lastDenial);
+    assert.equal(Object.hasOwn(observed, "usage"), false);
+    assert.equal(Object.hasOwn(observed, "recentEvents"), false);
+
+    await client.connect(transport);
+    assert.ok((await client.listTools()).tools.some((tool) => tool.name === "get-router-status"));
+    const mcp = await client.callTool({ name: "get-router-status", arguments: {} });
+    assert.notEqual(mcp.isError, true);
+    assert.ok(hasTextContent(mcp.content));
+    const text = (mcp.content as { type: string; text: string }[]).find((item) => item.type === "text")?.text;
+    assert.ok(text);
+    const mcpData = routerRuntimeStatusSchema.parse(JSON.parse(text));
+    assert.equal(mcpData.routerInstanceId, raw.routerInstanceId);
+    assert.equal(Object.hasOwn(mcpData, "liveFeed"), false);
+
+    // Once the worker has released ownership the same operation refuses to
+    // invent a status, even on an already connected authorized client.
+    removeControlApiSources();
+    const unavailable = await fetch(route, { headers });
+    assert.equal(unavailable.status, 500);
+    const failureBody = (await unavailable.json()) as { error?: { message?: string } };
+    assert.match(failureBody.error?.message ?? "", /no in-process source/u);
+    const failed = await client.callTool({ name: "get-router-status", arguments: {} });
+    assert.equal(failed.isError, true);
+    assert.match(JSON.stringify(failed.content), /no in-process source/u);
+});
 
 test("authenticated Incur operations traverse the Control API over loopback HTTP and Streamable HTTP MCP", async (t) => {
     const restoreEnvironment = setControlApiEnvironment();

@@ -16,8 +16,8 @@ import { setControlApiProviderModelDiscoverySource } from "../control-api/model-
 import { setControlApiProviderCliVersionSource, setControlApiProviderQuotaAxiSource } from "../control-api/provider-catalog.ts";
 import { setControlApiProviderHealthSource } from "../control-api/provider-health.ts";
 import { setControlApiProviderCheckSource } from "../control-api/provider-routing-mutations.ts";
-import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../operations/autodev-diagnostics.ts";
 import { checkProvider, controlApiLiveAgentCounts, controlApiProviderHealth, getRouterStatus } from "./http.ts";
+import { setRouterStatusSource } from "./status-client.ts";
 
 export interface ControlApiSourceBindings {
     readonly modelDiscovery: Parameters<typeof setControlApiProviderModelDiscoverySource>[0];
@@ -38,7 +38,7 @@ export function installControlApiSources(bindings: ControlApiSourceBindings): vo
     setControlApiProviderHealthSource(controlApiProviderHealth);
     setControlApiLiveAgentCountsSource(controlApiLiveAgentCounts);
     setControlApiLiveSessionsSource((now) => getDefaultUsageTracker().listLiveSessions(now, agentActivity)!);
-    setAutoDevelopmentDiagnosticsRouterStatusSource(getRouterStatus);
+    setRouterStatusSource(getRouterStatus);
 }
 
 /**
@@ -53,5 +53,5 @@ export function removeControlApiSources(): void {
     setControlApiProviderHealthSource(null);
     setControlApiLiveAgentCountsSource(null);
     setControlApiLiveSessionsSource(null);
-    setAutoDevelopmentDiagnosticsRouterStatusSource(null);
+    setRouterStatusSource(null);
 }

@@ -11,6 +11,7 @@ import {
     type TaskReportScope
 } from "@simulatorlife/autodev-data/diagnostics";
 
+import { getRouterStatusSource } from "../router/status-client.ts";
 import { coordinatorJournalDirectory, lookupRetainedTaskEvidence } from "../router/xacpx-journal.ts";
 import type { AutoDevelopmentDiagnosticsQuery } from "./autodev.ts";
 
@@ -29,18 +30,6 @@ export class AutoDevelopmentDiagnosticsError extends Error {
 }
 
 const DEFAULT_ROUTER_LOG = "codex-model-router.launchd.err.log";
-
-export type AutoDevelopmentDiagnosticsRouterStatusSource = () => unknown;
-
-const diagnosticsRouterStatusState: { source: AutoDevelopmentDiagnosticsRouterStatusSource | null } = { source: null };
-
-export function setAutoDevelopmentDiagnosticsRouterStatusSource(source: AutoDevelopmentDiagnosticsRouterStatusSource | null): void {
-    diagnosticsRouterStatusState.source = source;
-}
-
-function autoDevelopmentDiagnosticsRouterStatusSource(): AutoDevelopmentDiagnosticsRouterStatusSource | null {
-    return diagnosticsRouterStatusState.source;
-}
 
 export function diagnosticsRouterLog(codexHome: string): string {
     return path.join(codexHome, "run", DEFAULT_ROUTER_LOG);
@@ -118,7 +107,7 @@ function diagnosticsReport(
                 );
             const threadId = diagnosticsThreadId(query.threadId);
             const taskScope = taskReportScope(query.taskScope, sessionId, root);
-            const routerStatus = autoDevelopmentDiagnosticsRouterStatusSource();
+            const routerStatus = getRouterStatusSource();
             return Promise.resolve({
                 report: buildSessionDiagnosticsReport({
                     id: sessionId,

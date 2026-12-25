@@ -9,7 +9,7 @@ import test from "node:test";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
-import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../src/operations/autodev-diagnostics.ts";
+import { setRouterStatusSource } from "../src/router/status-client.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
@@ -336,7 +336,7 @@ test("ChatGPT lookup refuses malformed input, unauthorized requests and unavaila
 test("the live router status is read in-process, not over loopback", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        setAutoDevelopmentDiagnosticsRouterStatusSource(() => ({
+        setRouterStatusSource(() => ({
             agents: { canonicalLiveCount: 3, byState: { running: 3 } },
             providers: {}
         }));
@@ -348,7 +348,7 @@ test("the live router status is read in-process, not over loopback", async () =>
         assert.equal(live?.router.reachable, true);
         assert.equal(live?.router.canonicalLiveCount, 3);
     } finally {
-        setAutoDevelopmentDiagnosticsRouterStatusSource(null);
+        setRouterStatusSource(null);
         cleanup();
     }
 });
