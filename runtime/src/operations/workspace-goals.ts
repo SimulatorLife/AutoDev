@@ -12,6 +12,7 @@ import { Cli } from "incur";
 
 import {
     type BrowserEnrollmentStore,
+    browserGoalContinuationOwnership,
     type BrowserTabEnrollment,
     didAcknowledgeBrowserContinuation,
     type GoalEnrollmentRequest,
@@ -553,11 +554,13 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                               }
                             : await confirmConversationChallenge(active, conversationKey, enrollmentChallenge, metadata);
                     const binding = active.control.get(conversationKey, active.role);
+                    const browserOwnership = browserGoalContinuationOwnership(
+                        active.control.browserTabs?.verifiedFor(conversationKey, active.role) ?? null
+                    );
                     const transport = {
-                        continuationTransport: active.control.browserTabs?.verifiedFor(conversationKey, active.role)
-                            ? ("enrolled_browser_tab" as const)
-                            : ("unqualified" as const),
-                        userConfirmedContinuation: isContinuationWidget ? ("configured" as const) : ("unavailable" as const),
+                        continuationTransport:
+                            browserOwnership?.transportState === "qualified" ? ("enrolled_browser_tab" as const) : ("unqualified" as const),
+                        userConfirmedContinuation: isContinuationWidget && !browserOwnership ? ("configured" as const) : ("unavailable" as const),
                         ...(isIdentityVerified && { identityVerified: true }),
                         ...(goalEnrollment && { goalEnrollment })
                     };
@@ -783,37 +786,30 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                     assertWorkspaceStable(active, conversationKey);
                     const scope = resolveAssignedScope(active.control, active.role, conversationKey, {});
                     const initial = active.control.goals.get(scope);
-                    if (active.control.browserTabs?.verifiedFor(scope.conversationKey, scope.role)) {
-                        return {
-                            continuationReady: false,
-                            continuationTransport: "qualified" as const,
-                            expectedRevision: initial.revision,
-                            continuationsRemaining: initial.goal ? computeGoalRemainingBudget(initial.goal).continuationsRemaining : 0,
-                            stopped: false,
-                            waitReason: "automatic_browser_continuation",
-                            message:
-                                "AutoDev continues this goal automatically through the enrolled browser tab once this turn finishes and work settles. End this turn; do not request a confirmation widget."
-                        };
-                    }
-                    const { expectedRevision, mode, providerBlockedReason } = options;
-                    const shouldInspect = isContinuationActivityInspectable(
-                        mode,
-                        isContinuationWidget,
-                        initial.goal,
-                        initial.revision,
-                        expectedRevision
+                    const browserOwnership = browserGoalContinuationOwnership(
+                        active.control.browserTabs?.verifiedFor(scope.conversationKey, scope.role) ?? null
                     );
+                    const { expectedRevision, mode, providerBlockedReason } = options;
+                    const shouldInspect =
+                        !browserOwnership &&
+                        isContinuationActivityInspectable(mode, isContinuationWidget, initial.goal, initial.revision, expectedRevision);
                     const activity = shouldInspect ? await inspectCurrentScopeActivity(active, scope, metadata) : undefined;
                     const current = shouldInspect ? active.control.goals.get(scope) : initial;
                     const permits = active.control.goals.continuationPermits;
-                    const isPermitCapacityExhausted = mode === "user_confirmed" && isContinuationWidget && !permits.hasCapacity(scope);
-                    const transport = isContinuationWidget && !isPermitCapacityExhausted ? "user_confirmed_only" : "unavailable";
+                    const isPermitCapacityExhausted =
+                        !browserOwnership && mode === "user_confirmed" && isContinuationWidget && !permits.hasCapacity(scope);
+                    const transport =
+                        browserOwnership?.transportState ??
+                        (isContinuationWidget && !isPermitCapacityExhausted ? "user_confirmed_only" : "unavailable");
                     const attempt = current.goal?.inFlightDispatch;
-                    const unclaimableDispatchId = findUnclaimableDispatchId(mode, isContinuationWidget, attempt, scope, permits);
+                    const unclaimableDispatchId = browserOwnership
+                        ? null
+                        : findUnclaimableDispatchId(mode, isContinuationWidget, attempt, scope, permits);
                     const outcome = active.control.goals.beginContinuationDispatch(scope, {
                         mode,
                         expectedRevision,
                         transportState: transport,
+                        ...(browserOwnership && { browserOwnership }),
                         ...(isPermitCapacityExhausted && {
                             transportUnavailableReason: GOAL_CONTINUATION_PERMIT_LIMIT
                         }),

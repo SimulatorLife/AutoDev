@@ -867,7 +867,7 @@ test("only the conversation that received an enrollment challenge verifies its b
         const { challenge } = control.browserTabs.begin({
             browserConversationId: "6b119978-6f5c-83e8-950b-a11aa23bc2a2",
             openCliSession: "autodev-goal-0123456789ab",
-            contextId: null,
+            contextId: "verified-profile",
             pageId: "0123456789ABCDEF0123456789ABCDEF"
         });
         const getGoal = (input: Record<string, unknown>) => client.callTool({ name: "get_goal", arguments: input });
@@ -1027,6 +1027,181 @@ test("only the conversation that received an enrollment challenge verifies its b
         assert.notEqual((await getGoal({ enrollmentChallenge: recovered.challenge })).isError, true);
         assert.equal(control.browserTabs.verifiedFor(A, ROLE)?.recoveryTurn?.confirmedPromptId, "recovery-prompt");
         assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 1);
+    } finally {
+        await goalConnection.close();
+    }
+});
+
+test("browser-owned continuation applies canonical preflight and never issues a competing widget", async (t) => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-browser-owned-preflight-"));
+    const f = fixture(root.path);
+    const { workspaceControl: control } = createGatewayAdmission({
+        repositoryRoot: f.projectA,
+        home: f.home,
+        codexHome: f.codexHome,
+        node: process.execPath,
+        catalogueWorkspace: f.projectA,
+        runtimeSource: path.resolve(import.meta.dirname, "../src")
+    });
+    assert.ok(control?.browserTabs);
+    const browserTabs = control.browserTabs;
+    let conversation = A;
+    const setup = (key: string, page: string) => {
+        control.select(key, ROLE, f.projectA, false);
+        const enrollment = browserTabs.begin({
+            browserConversationId: "browser-" + page,
+            openCliSession: "autodev-goal-" + key.slice(0, 12),
+            contextId: "verified-profile",
+            pageId: page
+        });
+        const verified = browserTabs.confirm(enrollment.challenge, { conversationKey: key, conversationIdentity: "raw-" + key, role: ROLE });
+        assert.ok(verified);
+        const binding = control.get(key, ROLE);
+        assert.ok(binding);
+        return { enrollment: verified, scope: { ...binding, conversationKey: key, role: ROLE } };
+    };
+    const { enrollment, scope } = setup(A, "page-a");
+    const goalConnection = await connectGoalOperations({
+        role: ROLE,
+        control,
+        continuationWidget: true,
+        conversationKey: () => conversation,
+        conversationIdentity: () => "raw-" + conversation,
+        inspectScopeActivity: () => assert.fail("a browser-owned request must never inspect for a competing widget")
+    });
+    try {
+        const call = (name: string, arguments_: Record<string, unknown> = {}) => goalConnection.client.callTool({ name, arguments: arguments_ });
+        const request = (arguments_: Record<string, unknown>) => call("request_goal_continuation", arguments_);
+        assert.equal((await request({ expectedRevision: 0 })).isError, true, "enrollment alone is not an active goal");
+        control.goals.set(
+            scope,
+            chatgptGoalSetInputSchema.parse({ title: "Browser owns continuation", expectedRevision: 0, idempotencyKey: "browser-owned-goal" })
+        );
+        assert.partialDeepStrictEqual((await call("get_goal")).structuredContent, {
+            continuationTransport: "enrolled_browser_tab",
+            userConfirmedContinuation: "unavailable"
+        });
+        assert.equal((await request({ expectedRevision: 0 })).isError, true, "stale request must be refused");
+        assert.partialDeepStrictEqual((await request({ expectedRevision: 1, mode: "automatic" })).structuredContent, {
+            continuationReady: false,
+            continuationTransport: "qualified",
+            waitReason: "automatic_browser_continuation",
+            stopped: false
+        });
+        assert.equal(control.goals.get(scope).goal?.inFlightDispatch, null);
+
+        const nowIso = new Date().toISOString();
+        browserTabs.update(enrollment.id, (entry) => ({
+            ...entry,
+            recovery: { state: "transient_loss", reason: "Bridge reconnecting", since: nowIso, attempts: 1, nextAttemptAt: nowIso, lastError: null }
+        }));
+        assert.partialDeepStrictEqual((await request({ expectedRevision: 1 })).structuredContent, {
+            continuationReady: false,
+            continuationTransport: "unavailable",
+            stopCode: "transport_unavailable",
+            stopped: false
+        });
+        // A legacy binding never claims healthy transport, even before the
+        // browser coordinator has observed it and persisted suspension.
+        browserTabs.update(enrollment.id, (entry) => ({ ...entry, contextId: null, recovery: null }));
+        assert.partialDeepStrictEqual((await call("get_goal")).structuredContent, {
+            continuationTransport: "unqualified",
+            userConfirmedContinuation: "unavailable"
+        });
+        assert.partialDeepStrictEqual((await request({ expectedRevision: 1 })).structuredContent, {
+            continuationReady: false,
+            continuationTransport: "unavailable",
+            stopCode: "transport_unavailable",
+            stopped: false
+        });
+        browserTabs.update(enrollment.id, (entry) => ({
+            ...entry,
+            contextId: null,
+            recovery: {
+                state: "suspended",
+                reason: "Legacy enrollment has no verified browser profile",
+                since: nowIso,
+                attempts: 33_576,
+                nextAttemptAt: null,
+                lastError: "Legacy enrollment has no verified browser profile"
+            }
+        }));
+        assert.partialDeepStrictEqual((await call("get_goal")).structuredContent, {
+            continuationTransport: "unqualified",
+            userConfirmedContinuation: "unavailable"
+        });
+        const suspended = await request({ expectedRevision: 1 });
+        assert.partialDeepStrictEqual(suspended.structuredContent, {
+            continuationReady: false,
+            continuationTransport: "unavailable",
+            stopCode: "transport_unavailable",
+            stopped: false
+        });
+        assert.match(JSON.stringify(suspended.structuredContent), /re-enroll/u);
+        assert.equal(browserTabs.verifiedFor(A, ROLE)?.id, enrollment.id);
+        assert.equal(control.goals.get(scope).goal?.inFlightDispatch, null);
+        browserTabs.update(enrollment.id, (entry) => ({ ...entry, contextId: "verified-profile", recovery: null }));
+
+        // A real claimed browser dispatch with uncertain delivery must not be
+        // replaced by a manual reservation or hidden by a qualified advisory.
+        const now = Date.now();
+        const reserved = control.goals.beginContinuationDispatch(scope, {
+            mode: "automatic",
+            expectedRevision: 1,
+            transportState: "qualified",
+            automaticReadiness: { enrollmentId: enrollment.id, turnKey: "turn-1", observedAt: now },
+            now
+        });
+        assert.equal(reserved.dispatched, true);
+        const claim = control.goals.settleContinuationDispatch(scope, { dispatchId: reserved.dispatchId, outcome: "claimed", now });
+        assert.ok(claim.settlementToken);
+        assert.equal(
+            control.goals.settleContinuationDispatch(scope, {
+                dispatchId: reserved.dispatchId,
+                outcome: "ambiguous",
+                settlementToken: claim.settlementToken,
+                now
+            }).settled,
+            true
+        );
+        const revision = control.goals.get(scope).revision;
+        assert.partialDeepStrictEqual((await request({ expectedRevision: revision })).structuredContent, {
+            continuationReady: false,
+            requiresReconciliation: true
+        });
+        const stopped = await request({ expectedRevision: revision, providerBlockedReason: "Reported account quota exhausted" });
+        assert.partialDeepStrictEqual(stopped.structuredContent, {
+            continuationReady: false,
+            stopped: true,
+            stopCode: "provider_quota_or_rate_limit",
+            requiresReconciliation: true
+        });
+        assert.equal(control.goals.get(scope).goal?.status, "blocked");
+        assert.equal(control.goals.get(scope).goal?.inFlightDispatch?.dispatchId, reserved.dispatchId);
+
+        conversation = B;
+        const past = setup(B, "page-b");
+        t.mock.timers.enable({ apis: ["Date"], now: Date.now() - 2 * 60 * 60_000 });
+        try {
+            control.goals.set(
+                past.scope,
+                chatgptGoalSetInputSchema.parse({
+                    title: "Expired goal",
+                    expectedRevision: 0,
+                    idempotencyKey: "expired-browser-goal",
+                    budget: { maxContinuations: 20, maxNoProgressContinuations: 2, maxWallTimeMinutes: 1 }
+                })
+            );
+        } finally {
+            t.mock.timers.reset();
+        }
+        assert.partialDeepStrictEqual((await request({ expectedRevision: 1 })).structuredContent, {
+            continuationReady: false,
+            stopped: true,
+            stopCode: "budget_wall_time_exhausted"
+        });
+        assert.equal(control.goals.get(past.scope).goal?.inFlightDispatch, null);
+        assert.equal(control.goals.get(past.scope).goal?.status, "paused");
     } finally {
         await goalConnection.close();
     }

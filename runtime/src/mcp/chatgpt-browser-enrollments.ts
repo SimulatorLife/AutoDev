@@ -31,9 +31,10 @@ import { z } from "zod";
 
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
-import type { ChatgptTurnState } from "./chatgpt-browser-turns.ts";
+import { type ChatgptTurnState, UNVERIFIED_BROWSER_PROFILE_REASON } from "./chatgpt-browser-turns.ts";
 import {
     BROWSER_ENROLLMENT_CHALLENGE_PATTERN,
+    type ChatgptGoalBrowserOwnership,
     type ChatgptGoalScope,
     chatgptGoalSetInputSchema,
     type ChatgptGoalStore,
@@ -277,6 +278,27 @@ const revokedEnrollmentSchema = z.strictObject({
 });
 const enrollmentSchema = z.discriminatedUnion("status", [liveEnrollmentSchema, revokedEnrollmentSchema]);
 export type BrowserTabEnrollment = z.infer<typeof enrollmentSchema>;
+
+/**
+Verified identity does not imply usable transport while the tab is recovering.
+*/
+export function browserGoalContinuationOwnership(enrollment: BrowserTabEnrollment | null): ChatgptGoalBrowserOwnership | null {
+    if (enrollment?.status !== "verified") return null;
+    if (!enrollment.contextId) return { transportState: "unavailable", message: UNVERIFIED_BROWSER_PROFILE_REASON };
+    if (enrollment.recovery) {
+        const action = enrollment.recovery.state === "suspended" ? "suspended" : "recovering";
+        return {
+            transportState: "unavailable",
+            message: `The enrolled browser continuation is ${action}: ${enrollment.recovery.reason}. No competing confirmation widget is available.`
+        };
+    }
+    return {
+        transportState: "qualified",
+        message:
+            "AutoDev continues this goal automatically through the enrolled browser tab once this turn finishes and work settles. End this turn; do not request a confirmation widget."
+    };
+}
+
 type LiveBrowserTabEnrollment = z.infer<typeof liveEnrollmentSchema>;
 
 const fileSchema = z.strictObject({

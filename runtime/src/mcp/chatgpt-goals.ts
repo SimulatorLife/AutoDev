@@ -1184,11 +1184,23 @@ export interface ChatgptGoalProviderBlocker {
     readonly limitReached?: true;
 }
 
+/**
+The enrolled browser remains the sole continuation owner during recovery.
+*/
+export interface ChatgptGoalBrowserOwnership {
+    readonly transportState: "qualified" | "unavailable";
+    readonly message: string;
+}
+
 export interface ChatgptGoalContinuationContext {
     readonly mode: "user_confirmed" | "automatic";
     readonly expectedRevision: number;
     readonly transportState: "unqualified" | "user_confirmed_only" | "qualified" | "unavailable";
     readonly transportUnavailableReason?: string;
+    /**
+    MCP advisory only: never reserve a dispatch beside the browser owner.
+    */
+    readonly browserOwnership?: ChatgptGoalBrowserOwnership;
     readonly unclaimableDispatchId?: string;
     readonly hasActiveWork?: boolean;
     readonly activeWorkSummary?: string;
@@ -2628,11 +2640,32 @@ function continuationAvailability(
     { revision, remainingBudget, nowIso }: ContinuationWaitState,
     hasPendingCommand: () => boolean
 ): ChatgptGoalContinuationDispatchResult | null {
+    // A caller in a browser-owned conversation may only ask for an advisory.
+    // The canonical preflight has already checked the goal, revision, budget,
+    // reported provider blockers and unsettled delivery. Only the coordinator
+    // observing the actual tab can reserve an automatic dispatch.
+    const browser = context.browserOwnership;
+    if (browser?.transportState === "qualified") {
+        return {
+            dispatched: false,
+            stopped: false,
+            waitReason: "automatic_browser_continuation",
+            revision,
+            remainingBudget,
+            message: browser.message
+        };
+    }
     // Automatic dispatch needs per-turn evidence from a verified enrolled tab
     // (see chatgpt-browser-continuation.ts); a capability label proves nothing.
-    const automaticRefusal = context.mode === "automatic" ? automaticReadinessRefusal(context, Date.parse(nowIso)) : null;
-    if (automaticRefusal || context.transportState === "unavailable" || context.transportState === "unqualified") {
-        const message = automaticRefusal ?? context.transportUnavailableReason ?? "Continuation transport is currently unavailable.";
+    const automaticRefusal = !browser && context.mode === "automatic" ? automaticReadinessRefusal(context, Date.parse(nowIso)) : null;
+    if (
+        automaticRefusal ||
+        browser?.transportState === "unavailable" ||
+        context.transportState === "unavailable" ||
+        context.transportState === "unqualified"
+    ) {
+        const message =
+            browser?.message ?? automaticRefusal ?? context.transportUnavailableReason ?? "Continuation transport is currently unavailable.";
         return {
             dispatched: false,
             stopped: false,
