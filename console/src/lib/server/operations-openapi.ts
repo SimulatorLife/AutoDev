@@ -6338,6 +6338,7 @@ export interface operations {
                                               | "codex_exec"
                                               | "codex_vscode"
                                               | "claude_code"
+                                              | "copilot_cli"
                                               | "minimax_code"
                                               | "antigravity_ide"
                                               | "chatgpt"
@@ -6728,6 +6729,7 @@ export interface operations {
                                       | "codex_exec"
                                       | "codex_vscode"
                                       | "claude_code"
+                                      | "copilot_cli"
                                       | "minimax_code"
                                       | "antigravity_ide"
                                       | "chatgpt"
@@ -7119,6 +7121,7 @@ export interface operations {
                                           | "codex_exec"
                                           | "codex_vscode"
                                           | "claude_code"
+                                          | "copilot_cli"
                                           | "minimax_code"
                                           | "antigravity_ide"
                                           | "chatgpt"
@@ -7563,6 +7566,7 @@ export interface operations {
                                           | "codex_exec"
                                           | "codex_vscode"
                                           | "claude_code"
+                                          | "copilot_cli"
                                           | "minimax_code"
                                           | "antigravity_ide"
                                           | "chatgpt"
@@ -7674,6 +7678,7 @@ export interface operations {
                                           | "codex_exec"
                                           | "codex_vscode"
                                           | "claude_code"
+                                          | "copilot_cli"
                                           | "minimax_code"
                                           | "antigravity_ide"
                                           | "chatgpt"
@@ -7754,6 +7759,7 @@ export interface operations {
                                           | "codex_exec"
                                           | "codex_vscode"
                                           | "claude_code"
+                                          | "copilot_cli"
                                           | "minimax_code"
                                           | "antigravity_ide"
                                           | "chatgpt"
@@ -23744,6 +23750,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
+                    @description One-off root directory to scan; repeat to scan multiple roots, replacing configured and default roots for this run.
                     @default []
                     */
                     root?: string[];
