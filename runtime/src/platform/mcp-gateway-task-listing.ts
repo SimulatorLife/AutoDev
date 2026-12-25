@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ErrorCode, ListTasksResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, ListTasksResultSchema, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { CHATGPT_SURFACE_NAME, qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
@@ -17,7 +17,8 @@ import { resolveGatewayClient } from "../mcp/gateway-client.ts";
 import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import { closeToolDiscoverySession, listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
-import { isRecord } from "../shared/core-contract.ts";
+import { hasCanonicalRoutingConstraint } from "../mcp/xacpx-routing-tool-contract.ts";
+import { isRecord, roleEligibilitySnapshotSchema } from "../shared/core-contract.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
@@ -325,6 +326,9 @@ export const gatewayXacpxReportSchema = z
             "scoped-call-failed",
             "unexpected-task-list",
             "incomplete-tool-surface",
+            "routing-constraint-contract-mismatch",
+            "eligibility-capability-unavailable",
+            "invalid-eligibility-verdict",
             "peer-capability-unavailable",
             "unexpected-peer-list",
             "message-capability-unavailable",
@@ -401,15 +405,35 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
             return await callFailure();
         }
         try {
-            const discoveredTools: string[] = [];
+            const discoveredTools = new Map<string, Tool>();
             await listPaginatedMcpTools(client, (tool) => {
-                discoveredTools.push(tool.name);
+                discoveredTools.set(tool.name, tool);
             });
-            if (missingRequiredXacpxTools(discoveredTools).length > 0) {
+            if (missingRequiredXacpxTools(discoveredTools.keys().toArray()).length > 0) {
                 return [{ role, status: "incomplete-tool-surface" }];
+            }
+            if (
+                !hasCanonicalRoutingConstraint(discoveredTools.get("delegate_request")!, false) ||
+                !hasCanonicalRoutingConstraint(discoveredTools.get("delegate_batch")!, true)
+            ) {
+                return [{ role, status: "routing-constraint-contract-mismatch" }];
             }
         } catch {
             return [{ role, status: "incomplete-tool-surface" }];
+        }
+        try {
+            // Eligibility is an advisory read. A valid verdict with no
+            // available capacity (including exhausted quotas) is healthy.
+            const eligibility = await client.callTool(
+                { name: "provider_eligibility", arguments: { role: "explorer" }, _meta: { [SESSION_GRANT_META_KEY]: connection.grant() } },
+                undefined,
+                { timeout: 40_000 }
+            );
+            if (eligibility.isError) return [{ role, status: "eligibility-capability-unavailable" }];
+            const verdict = roleEligibilitySnapshotSchema.safeParse(eligibility.structuredContent);
+            if (!verdict.success || verdict.data.role !== "explorer") return [{ role, status: "invalid-eligibility-verdict" }];
+        } catch {
+            return [{ role, status: "eligibility-capability-unavailable" }];
         }
         const peerStatus = await probeEmptyXacpxPeerList(client, 40_000, () => ({
             [SESSION_GRANT_META_KEY]: connection.grant()

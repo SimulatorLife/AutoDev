@@ -89,6 +89,7 @@ import {
     renderGoalProbeOutputSchema,
     WORKSPACE_CONTROL_SERVER
 } from "./workspace-control.ts";
+import { hasCanonicalRoutingConstraint } from "./xacpx-routing-tool-contract.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
     const server = createServer();
@@ -110,6 +111,7 @@ type InventoryClient = Pick<Client, "getServerCapabilities" | "listTools" | "lis
 
 // Only locally constructed validation errors are safe to expose.
 type ApprovedMcpInventoryDiagnosticCode =
+    | "delegation_routing_constraint_mismatch"
     | "goal_input_schema_mismatch"
     | "goal_output_schema_mismatch"
     | "goal_ui_tool_metadata_mismatch"
@@ -329,6 +331,18 @@ function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidge
     verifyGoalToolSchemas(tool, shortName, prefix);
 }
 
+function verifyDelegationRoutingConstraints(tools: readonly Tool[]): void {
+    for (const tool of tools) {
+        const isBatch = tool.name === MCP_SERVER_XACPX + "__delegate_batch";
+        if ((isBatch || tool.name === MCP_SERVER_XACPX + "__delegate_request") && !hasCanonicalRoutingConstraint(tool, isBatch)) {
+            throw new ApprovedMcpInventoryError(
+                "delegation_routing_constraint_mismatch",
+                "Approved delegation routing constraint is missing or invalid for " + tool.name
+            );
+        }
+    }
+}
+
 async function verifyListedMcpInventory(
     client: Omit<InventoryClient, "listTools">,
     tools: readonly Tool[],
@@ -385,6 +399,7 @@ async function verifyListedMcpInventory(
         );
     }
 
+    verifyDelegationRoutingConstraints(tools);
     if (!approvedResource) return;
     await validateApprovedResource(client, reportPhase);
 }

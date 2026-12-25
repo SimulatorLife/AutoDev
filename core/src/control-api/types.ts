@@ -524,6 +524,8 @@ export {
     controlApiRoutingResponseSchema,
     type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
+    type RoleEligibilitySnapshot,
+    roleEligibilitySnapshotSchema,
     routerLifecycleStateSchema
 } from "./runtime.ts";
 export {

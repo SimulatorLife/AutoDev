@@ -16,6 +16,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
 import { z } from "incur";
 
 import {
@@ -143,6 +144,38 @@ function fixture(overrides: Partial<Parameters<typeof verifyApprovedMcpInventory
 
 test("installer inventory accepts exactly the approved static goal UI", async () => {
     await verifyApprovedMcpInventory(fixture(), expectedTools, workspacePrefix);
+});
+
+test("combined gateway inventory rejects stale exact delegation schemas without executing any task", async () => {
+    const contract = z.toJSONSchema(providerRoutingIntentSchema, { io: "input" });
+    delete contract.$schema;
+    const single: Tool = { name: "xacpx__delegate_request", inputSchema: { type: "object", properties: { routingConstraint: contract } } };
+    const batch: Tool = {
+        name: "xacpx__delegate_batch",
+        inputSchema: {
+            type: "object",
+            properties: { tasks: { type: "array", items: { type: "object", properties: { routingConstraint: contract } } } }
+        }
+    };
+    const expected = [single.name, batch.name];
+    const verify = (tools: Tool[]) =>
+        verifyApprovedMcpInventory(
+            fixture({
+                getServerCapabilities: () => ({ tools: {} }),
+                listTools: async () => ({ tools })
+            }),
+            expected
+        );
+    await verify([single, batch]);
+    await assert.rejects(verify([{ ...single, inputSchema: { type: "object", properties: {} } }, batch]), /delegation routing constraint/u);
+    await assert.rejects(
+        verify([{ ...single, inputSchema: { ...single.inputSchema, required: ["routingConstraint"] } }, batch]),
+        /delegation routing constraint/u
+    );
+    await assert.rejects(
+        verify([single, { ...batch, inputSchema: { type: "object", properties: { tasks: { type: "array", items: { type: "object" } } } } }]),
+        /delegation routing constraint/u
+    );
 });
 
 test("the live inventory probe rejects stale widget bytes and tool schemas", async () => {

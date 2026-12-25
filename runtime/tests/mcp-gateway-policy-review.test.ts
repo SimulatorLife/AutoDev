@@ -62,6 +62,8 @@ test("delegation requires the complete native XACPX task and peer lifecycle", ()
     assert.deepEqual(missingRequiredXacpxTools(undefined), REQUIRED_XACPX_TOOLS);
     assert.deepEqual(missingRequiredXacpxTools(["task_watch"]), [
         "delegate_request",
+        "delegate_batch",
+        "provider_eligibility",
         "task_get",
         "task_list",
         "task_cancel",

@@ -65,6 +65,9 @@ test("installation requires successful live XACPX admission, not only a reviewed
         "initialize-failed",
         "unexpected-task-list",
         "incomplete-tool-surface",
+        "routing-constraint-contract-mismatch",
+        "eligibility-capability-unavailable",
+        "invalid-eligibility-verdict",
         "peer-capability-unavailable",
         "unexpected-peer-list"
     ] as const) {

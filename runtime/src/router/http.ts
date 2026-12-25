@@ -15,6 +15,7 @@ import {
     isRecord,
     type ManagedTurnDenial,
     providerActiveFailure,
+    roleEligibilitySnapshotSchema,
     SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
@@ -86,7 +87,6 @@ import {
     UPSTREAM_TRANSPORT_MAX_ATTEMPTS
 } from "./proxy.ts";
 import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
-import { roleEligibilitySnapshotSchema } from "./routing.ts";
 import { SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
 import { withExtractedTraceContext } from "./telemetry.ts";
 import { getDefaultUsageTracker, type RecordUsageEventParameters, safeWorkspaceId, usageOrigin, type UsageTracker } from "./usage.ts";

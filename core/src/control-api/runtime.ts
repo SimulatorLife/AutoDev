@@ -227,6 +227,22 @@ export const controlApiAllocationSchema = z
     })
     .readonly();
 
+/**
+A fresh child's policy eligibility and instantaneous advisory capacity.
+*/
+export const roleEligibilitySnapshotSchema = z
+    .object({
+        observedAt: z.iso.datetime(),
+        role: z.string(),
+        tier: z.string().nullable(),
+        candidates: z.array(controlApiAllocationVerdictSchema).readonly(),
+        roleEnabled: z.boolean(),
+        capacityAvailable: z.boolean()
+    })
+    .strict();
+
+export type RoleEligibilitySnapshot = z.infer<typeof roleEligibilitySnapshotSchema>;
+
 export const controlApiRoutingResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_ROUTING_SCHEMA_ID),

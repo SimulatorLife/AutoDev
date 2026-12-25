@@ -7,7 +7,6 @@ import {
     type AgentLimitReason,
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
-    controlApiAllocationVerdictSchema,
     type ControlApiDiscoveredProviderModel,
     isHardLimitClass,
     isRecord,
@@ -20,6 +19,7 @@ import {
     type ProviderAgentLimits,
     type ProviderRole,
     type ProviderRoleAssignment,
+    type RoleEligibilitySnapshot,
     type RouterAllocationReason,
     type RoutingPolicyState
 } from "@simulatorlife/autodev-core";
@@ -44,7 +44,6 @@ import {
 import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { z } from "zod";
 
 import { readPublishedGatewayRoles } from "../shared/local-admission.ts";
 import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
@@ -253,22 +252,6 @@ export type ProviderCapability = "specialized_executor";
 Which of a provider's operator-set agent limits refuses a new agent.
 */
 export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev-core";
-
-/**
-The bounded role verdict and instantaneous capacity, from one policy owner.
-*/
-export const roleEligibilitySnapshotSchema = z
-    .object({
-        observedAt: z.iso.datetime(),
-        role: z.string(),
-        tier: z.string().nullable(),
-        candidates: z.array(controlApiAllocationVerdictSchema).readonly(),
-        roleEnabled: z.boolean(),
-        capacityAvailable: z.boolean()
-    })
-    .strict();
-
-export type RoleEligibilitySnapshot = z.infer<typeof roleEligibilitySnapshotSchema>;
 
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;

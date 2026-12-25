@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { roleEligibilitySnapshotSchema } from "@simulatorlife/autodev-core";
 
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
-import { roleEligibilitySnapshotSchema } from "../src/router/routing.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { isReadOnlyXacpxRpc, orchestrationCoordinatorSession } from "../src/shared/xacpx-coordinator-session.ts";

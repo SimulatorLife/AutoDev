@@ -10,12 +10,16 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH,
+    roleEligibilitySnapshotSchema
+} from "@simulatorlife/autodev-core";
 
 import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
-import { loadRoutingConfig, roleEligibilitySnapshotSchema } from "../src/router/routing.ts";
+import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";

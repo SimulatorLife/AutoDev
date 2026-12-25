@@ -17,6 +17,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
+import { z } from "zod";
 
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
@@ -926,7 +928,21 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
     mkdirSync(workspace, { recursive: true });
     ensureLocalAdmission(codexHome);
 
-    let mode: "ok" | "missing-peer-tools" | "peer-unsupported" | "unexpected-peer-list" | "message-unsupported" | "unexpected-message" = "ok";
+    let mode:
+        | "ok"
+        | "missing-peer-tools"
+        | "missing-eligibility"
+        | "missing-batch"
+        | "stale-single-constraint"
+        | "stale-batch-constraint"
+        | "eligibility-unsupported"
+        | "invalid-eligibility"
+        | "peer-unsupported"
+        | "unexpected-peer-list"
+        | "message-unsupported"
+        | "unexpected-message" = "ok";
+    const constraintSchema = z.toJSONSchema(providerRoutingIntentSchema, { io: "input" });
+    delete constraintSchema.$schema;
     const httpServer = createHttpServer(async (request, response) => {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -937,11 +953,31 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
             const tools =
                 mode === "missing-peer-tools"
                     ? ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel"]
-                    : [...REQUIRED_XACPX_TOOLS];
+                    : [...new Set([...REQUIRED_XACPX_TOOLS, "provider_eligibility", "delegate_batch"])]
+                          .filter((name) => mode !== "missing-eligibility" || name !== "provider_eligibility")
+                          .filter((name) => mode !== "missing-batch" || name !== "delegate_batch");
             return {
                 tools: tools.map((name) => ({
                     name,
-                    inputSchema: { type: "object", properties: {} }
+                    inputSchema: {
+                        type: "object",
+                        properties:
+                            name === "delegate_request" && mode !== "stale-single-constraint"
+                                ? { routingConstraint: constraintSchema }
+                                : name === "delegate_batch"
+                                  ? {
+                                        tasks: {
+                                            type: "array",
+                                            items: {
+                                                type: "object",
+                                                properties: {
+                                                    ...(mode !== "stale-batch-constraint" && { routingConstraint: constraintSchema })
+                                                }
+                                            }
+                                        }
+                                    }
+                                  : {}
+                    }
                 }))
             };
         });
@@ -950,6 +986,32 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
                 return {
                     content: [{ type: "text", text: "[]" }],
                     structuredContent: { tasks: [] }
+                };
+            }
+            if (request_.params.name === "provider_eligibility") {
+                if (mode === "eligibility-unsupported") return { isError: true, content: [{ type: "text", text: "unsupported" }] };
+                assert.deepEqual(request_.params.arguments, { role: "explorer" });
+                return {
+                    content: [{ type: "text", text: "eligibility" }],
+                    structuredContent:
+                        mode === "invalid-eligibility"
+                            ? { capacityAvailable: false }
+                            : {
+                                  observedAt: "2026-12-24T12:00:00.000Z",
+                                  role: "explorer",
+                                  tier: "subagent",
+                                  roleEnabled: true,
+                                  capacityAvailable: false,
+                                  candidates: [
+                                      {
+                                          provider: "codex",
+                                          model: "gpt-6-luna",
+                                          status: "excluded",
+                                          reason: "quota_exhausted",
+                                          detail: "quota exhausted"
+                                      }
+                                  ]
+                              }
                 };
             }
             if (request_.params.name === "agent_message_get") {
@@ -1053,6 +1115,19 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
 
         mode = "missing-peer-tools";
         assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "incomplete-tool-surface" }]);
+
+        mode = "missing-eligibility";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "incomplete-tool-surface" }]);
+        mode = "missing-batch";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "incomplete-tool-surface" }]);
+        mode = "stale-single-constraint";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "routing-constraint-contract-mismatch" }]);
+        mode = "stale-batch-constraint";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "routing-constraint-contract-mismatch" }]);
+        mode = "eligibility-unsupported";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "eligibility-capability-unavailable" }]);
+        mode = "invalid-eligibility";
+        assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "invalid-eligibility-verdict" }]);
 
         mode = "peer-unsupported";
         assert.deepEqual(await checkGatewayXacpx(codexHome, home), [{ role: "orchestrator", status: "peer-capability-unavailable" }]);

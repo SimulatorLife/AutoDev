@@ -35,5 +35,6 @@ export {
     type ControlApiProvidersResponse,
     controlApiProvidersResponseSchema,
     isRecord,
-    LOCAL_CONTROL_API_ACTOR
+    LOCAL_CONTROL_API_ACTOR,
+    roleEligibilitySnapshotSchema
 } from "@simulatorlife/autodev-core";

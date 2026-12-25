@@ -21,6 +21,8 @@ const REQUIRED_XACPX_MESSAGE_TOOLS = ["agent_list", "agent_send", "agent_message
 
 export const REQUIRED_XACPX_TOOLS = [
     "delegate_request",
+    "delegate_batch",
+    "provider_eligibility",
     "task_get",
     "task_list",
     "task_watch",
