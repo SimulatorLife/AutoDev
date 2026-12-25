@@ -94,8 +94,8 @@ test("gateway checks execute through the canonical command handlers and output c
                 {
                     role: "project",
                     status: "ok",
-                    expectedTools: ["workspace__get_goal"],
-                    actualTools: ["workspace__get_goal"],
+                    expectedTools: ["workspace_goals__get_goal"],
+                    actualTools: ["workspace_goals__get_goal"],
                     missingTools: [],
                     unexpectedTools: [],
                     unpublishedContractServers: [],

@@ -50,7 +50,6 @@ import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
-import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/operations/workspace-goals.ts";
 import {
     assertTunnelScope,
     type ChatgptTunnelDependencies,
@@ -85,7 +84,7 @@ import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
-import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
+import { MCP_SERVER_AUTODEV, WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";

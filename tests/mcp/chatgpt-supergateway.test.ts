@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
@@ -9,9 +11,13 @@ import {
     chatgptSupergatewayEnvironment,
     DEFAULT_CHATGPT_SESSION_TIMEOUT_MS,
     parseRulesyncExternalMcpPermissions,
+    qualifiedToolNames,
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig
 } from "../../runtime/src/config/render-chatgpt-supergateway.ts";
+import { browserEnrollmentPrompt } from "../../runtime/src/mcp/chatgpt-browser-continuation.ts";
+import { diagnosticsVerificationPrompt } from "../../runtime/src/mcp/chatgpt-conversation-aliases.ts";
+import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../../runtime/src/mcp/chatgpt-goals.ts";
 import { preflightFailureKind } from "../../runtime/src/mcp/chatgpt-supergateway-probe.ts";
 
 /**
@@ -128,6 +134,59 @@ const workspaceGoalsMember = {
     toolPrefix: "workspace_goals__",
     tools: workspaceGoalsTools
 };
+
+test("ChatGPT goal enrollment, identity verification, and continuation prompts target mounted canonical operations", () => {
+    const inventory = qualifiedToolNames(
+        JSON.parse(
+            renderChatgptSupergatewayConfig(
+                catalogue,
+                [{ role: "orchestrator", grants: { filesystem: ["read_text_file"] }, reviewed: { filesystem: ["read_text_file"] } }],
+                "/project",
+                http
+            )
+        )
+    );
+    const promptTool = (prompt: string) => /Call (\w+) with /u.exec(prompt)?.[1];
+    const now = Date.now();
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-mounted-goal-prompts-"));
+    const store = createChatgptGoalStore(root.path);
+    const dispatchPrompts: string[] = [];
+    for (const [conversationKey, mode] of [
+        ["1234567890abcdef12345678", "user_confirmed"],
+        ["abcdef1234567890abcdef12", "automatic"]
+    ] as const) {
+        const binding = { conversationKey, workspace: "/project", role: "orchestrator", session: "test-session" };
+        store.set(
+            binding,
+            chatgptGoalSetInputSchema.parse({
+                expectedRevision: 0,
+                idempotencyKey: "test-goal-key-000001",
+                title: "Continue documented objective",
+                acceptanceCriteria: ["Done"],
+                remainingWork: ["Step one"]
+            })
+        );
+        const dispatch = store.beginContinuationDispatch(binding, {
+            mode,
+            expectedRevision: 1,
+            ...(mode === "automatic"
+                ? {
+                      transportState: "qualified",
+                      automaticReadiness: { enrollmentId: "00000000-0000-4000-8000-0000000000e1", turnKey: "journal:1:prompt", observedAt: now }
+                  }
+                : { transportState: "user_confirmed_only" }),
+            now
+        });
+        assert.equal(dispatch.dispatched, true);
+        assert.ok(dispatch.prompt.includes('"dispatchId":'));
+        dispatchPrompts.push(dispatch.prompt);
+    }
+    for (const prompt of [browserEnrollmentPrompt("challenge"), diagnosticsVerificationPrompt("challenge"), ...dispatchPrompts]) {
+        const tool = promptTool(prompt);
+        assert.ok(tool && inventory.includes(tool), `Prompt tool ${tool} is not mounted`);
+        assert.equal(tool, "workspace_goals__get_goal");
+    }
+});
 
 test("Supergateway config is generated from the canonical catalogue with loopback stateful Streamable HTTP", () => {
     const result = JSON.parse(

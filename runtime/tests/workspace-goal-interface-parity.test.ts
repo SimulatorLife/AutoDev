@@ -8,7 +8,8 @@ import { isRecord } from "@simulatorlife/autodev-core";
 
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { createWorkspaceGoalOperations, WORKSPACE_GOAL_TOOL_NAMES, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
+import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
+import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 
 const CLI_CONVERSATION = "1234567890abcdef12345678";
 const MCP_CONVERSATION = "abcdef1234567890abcdef12";

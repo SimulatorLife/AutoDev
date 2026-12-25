@@ -33,6 +33,18 @@ export function normalizeToolName(name: string): string {
         .replaceAll(/[\s-]+/gu, "_");
 }
 
+// Canonical workspace-goals Incur operations expose bare names to direct
+// MCP clients; the ordinary ChatGPT gateway mounts them under this prefix.
+export const WORKSPACE_GOAL_SERVER = "workspace-goals";
+export const WORKSPACE_GOAL_TOOL_PREFIX = normalizeToolName(WORKSPACE_GOAL_SERVER) + "__";
+export const GET_GOAL_TOOL = "get_goal";
+export const SET_GOAL_TOOL = "set_goal";
+export const UPDATE_GOAL_TOOL = "update_goal";
+export const CLEAR_GOAL_TOOL = "clear_goal";
+export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
+export const WORKSPACE_GOAL_TOOL_NAMES = [GET_GOAL_TOOL, SET_GOAL_TOOL, UPDATE_GOAL_TOOL, CLEAR_GOAL_TOOL, GOAL_CONTINUE_TOOL] as const;
+export const MOUNTED_GET_GOAL_TOOL = WORKSPACE_GOAL_TOOL_PREFIX + GET_GOAL_TOOL;
+
 // ---------------------------------------------------------------------------
 // Codex code-mode meta-tool. The runtime delivers every other tool through
 // this one; the model writes raw JavaScript that runs in a V8 isolate where

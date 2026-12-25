@@ -14,7 +14,6 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "incur";
 
 import { localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
-import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
@@ -22,6 +21,7 @@ import { supergatewaySpawnCommand } from "../shared/executable-path.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import {
+    GOAL_CONTINUE_TOOL,
     MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODE_GRAPH,
@@ -35,7 +35,10 @@ import {
     MCP_SERVER_OPENAI_DEVELOPER_DOCS,
     MCP_SERVER_PLAYTEST,
     MCP_SERVER_PLAYWRIGHT,
-    MCP_SERVER_XACPX
+    MCP_SERVER_XACPX,
+    WORKSPACE_GOAL_SERVER,
+    WORKSPACE_GOAL_TOOL_NAMES,
+    WORKSPACE_GOAL_TOOL_PREFIX
 } from "../shared/tool-names.ts";
 import { type McpBackendStartupFailure, readMcpBackendStartupFailure } from "./backend-startup-diagnostics.ts";
 import {
@@ -67,7 +70,6 @@ import {
     chatgptGoalStartOutputSchema,
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateToolInputSchema,
-    GOAL_CONTINUE_TOOL,
     requestContinuationInputSchema,
     requestContinuationOutputSchema
 } from "./chatgpt-goals.ts";
@@ -289,7 +291,7 @@ const workspaceGoalOperationSchemas = {
     [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema]
 } satisfies Record<string, readonly [z.ZodObject, z.ZodObject]>;
 
-const workspaceGoalOperationsPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+const workspaceGoalOperationsPrefix = WORKSPACE_GOAL_TOOL_PREFIX;
 const workspaceGoalOperationToolSchemas = incurToolSchemaEntries(workspaceGoalOperationSchemas);
 
 function verifyGoalToolSchemas(tool: Tool, shortName: string, prefix: string): void {

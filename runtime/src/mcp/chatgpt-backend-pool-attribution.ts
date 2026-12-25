@@ -14,7 +14,7 @@ import { arePathsOverlapping, isPathWithin } from "@simulatorlife/autodev-data/f
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { GOAL_CONTINUE_TOOL, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import {
     abortFilesystemMutationSnapshot,
     type AuthenticatedAttributionContext,
@@ -31,13 +31,7 @@ import { TERMINAL_XACPX_TASK_STATES, type XacpxTaskRecord, xacpxTaskRecordSchema
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import { appendGoalMutationReceipt } from "./chatgpt-goal-progress.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL } from "./chatgpt-goal-ui.ts";
-import {
-    type ChatgptGoalProviderBlocker,
-    type ChatgptGoalScope,
-    formatCheckScope,
-    GOAL_CONTINUE_TOOL,
-    requestContinuationOutputSchema
-} from "./chatgpt-goals.ts";
+import { type ChatgptGoalProviderBlocker, type ChatgptGoalScope, formatCheckScope, requestContinuationOutputSchema } from "./chatgpt-goals.ts";
 import {
     type CommandInputCoverage,
     type CommandResult,

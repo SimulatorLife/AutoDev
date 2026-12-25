@@ -5,6 +5,7 @@ import { Cli, z } from "incur";
 import { defaultGatewayBackend, type GatewayCommandBackend } from "../../cli/gateway.ts";
 import { defaultQualifyBackend, type QualifyCommandBackend, type QualifyCommandOptions } from "../../cli/qualify.ts";
 import { formatQualificationRun } from "../../qualification/format.ts";
+import { MOUNTED_GET_GOAL_TOOL } from "../../shared/tool-names.ts";
 
 /**
 Build the gateway's local diagnostics commands. The backend is injectable so
@@ -57,7 +58,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                     ok: result.submitted,
                     ...result,
                     next: result.submitted
-                        ? "The challenge was submitted in the explicitly selected conversation; enrollment is verified when it calls workspace__get_goal (see goal-tabs list)."
+                        ? `The challenge was submitted in the explicitly selected conversation; enrollment is verified when it calls ${MOUNTED_GET_GOAL_TOOL} (see goal-tabs list).`
                         : "Submission was not confirmed. Inspect goal-tabs list before attempting any recovery; an uncertain challenge is never replayed."
                 };
             }

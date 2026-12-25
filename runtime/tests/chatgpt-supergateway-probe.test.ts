@@ -37,7 +37,6 @@ import {
     chatgptGoalStartOutputSchema,
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateToolInputSchema,
-    GOAL_CONTINUE_TOOL,
     requestContinuationInputSchema,
     requestContinuationOutputSchema
 } from "../src/mcp/chatgpt-goals.ts";
@@ -54,10 +53,10 @@ import {
     renderGoalProbeInputSchema,
     renderGoalProbeOutputSchema
 } from "../src/mcp/workspace-control.ts";
-import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../src/operations/workspace-goals.ts";
+import { GOAL_CONTINUE_TOOL, WORKSPACE_GOAL_TOOL_NAMES, WORKSPACE_GOAL_TOOL_PREFIX } from "../src/shared/tool-names.ts";
 
 const workspacePrefix = "workspace__";
-const goalOperationsPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+const goalOperationsPrefix = WORKSPACE_GOAL_TOOL_PREFIX;
 
 const TOOL_NAME_COLLATOR = new Intl.Collator("en");
 

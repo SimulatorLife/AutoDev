@@ -31,6 +31,7 @@ import { randomBytes } from "node:crypto";
 import { parseChatgptConversationReference } from "@simulatorlife/autodev-core";
 
 import { createSerialQueue } from "../shared/serial-queue.ts";
+import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
 import {
     type BrowserContinuationDecision,
     browserEnrollmentProofDigest,
@@ -117,7 +118,7 @@ export interface BrowserContinuationCoordinator {
 const ENROLLMENT_PROMPT_PREFIX = "[AutoDev browser enrollment]";
 
 export function browserEnrollmentPrompt(challenge: string): string {
-    return `${ENROLLMENT_PROMPT_PREFIX} Call workspace__get_goal with {"enrollmentChallenge":"${challenge}"} to confirm that this conversation is the enrolled AutoDev browser tab. Do not start or change any work. Then reply only with AUTODEV_TAB_ENROLLED.`;
+    return `${ENROLLMENT_PROMPT_PREFIX} Call ${MOUNTED_GET_GOAL_TOOL} with {"enrollmentChallenge":"${challenge}"} to confirm that this conversation is the enrolled AutoDev browser tab. Do not start or change any work. Then reply only with AUTODEV_TAB_ENROLLED.`;
 }
 
 function unconsumedPendingTurnKey(goal: ChatgptGoal | null, enrollment: BrowserTabEnrollment): string | null {
@@ -1124,7 +1125,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
     /**
   Drive a `/goal` request's candidate tab to verification: wait for its
   `/goal` turn to finish, then issue and type exactly one challenge. The
-  requesting conversation verifies it through `workspace__get_goal`; expiry,
+  requesting conversation verifies it through the mounted goal lookup operation; expiry,
   closure or a definite failure revoke the candidate and fail the request.
   */
     async function advanceGoalEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {

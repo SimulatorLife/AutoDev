@@ -21,6 +21,7 @@ import { z } from "zod";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
+import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
     canonicalCommandInputCoverage,
@@ -772,8 +773,6 @@ export const chatgptGoalLookupInputSchema = z.strictObject({
     dispatchId: z.string().uuid().optional(),
     enrollmentChallenge: z.string().regex(BROWSER_ENROLLMENT_CHALLENGE_PATTERN).optional()
 });
-
-export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
 
 export const requestContinuationInputSchema = z.strictObject({
     expectedRevision: z.number().int().nonnegative().safe(),
@@ -2719,7 +2718,7 @@ function operatorGoalTransition(
 }
 
 function buildGoalContinuationPrompt(dispatchId: string): string {
-    return `${CONTINUATION_PROMPT_PREFIX} Call workspace__get_goal with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, remaining work and observed evidence, then continue the work. Rejoin pending commands, investigate failures and decide whether they relate to this goal, remediate regressions, and run the checks the actual changes need. Do not stop on recoverable failures. If delegated allocation failed, work directly when possible; do not repeatedly delegate to unavailable providers. Continue until every acceptance criterion is met and reported, or a genuine external action is required.`;
+    return `${CONTINUATION_PROMPT_PREFIX} Call ${MOUNTED_GET_GOAL_TOOL} with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, remaining work and observed evidence, then continue the work. Rejoin pending commands, investigate failures and decide whether they relate to this goal, remediate regressions, and run the checks the actual changes need. Do not stop on recoverable failures. If delegated allocation failed, work directly when possible; do not repeatedly delegate to unavailable providers. Continue until every acceptance criterion is met and reported, or a genuine external action is required.`;
 }
 
 function replayReceipt(receipt: ReceiptV1 | ReceiptV2 | undefined, requestDigest: string): MutationResponse | null {

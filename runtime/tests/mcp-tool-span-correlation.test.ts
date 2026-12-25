@@ -5,7 +5,6 @@ import { MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import { GOAL_CONTINUE_BRIDGE_TOOL } from "../src/mcp/chatgpt-goal-ui.ts";
-import { GOAL_CONTINUE_TOOL } from "../src/mcp/chatgpt-goals.ts";
 import {
     configureCommandExecutionTelemetry,
     configureExternalMcpTelemetry,
@@ -20,6 +19,7 @@ import {
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 import { goalControlCallKind, goalControlCorrelationId } from "../src/mcp/workspace-control.ts";
+import { GOAL_CONTINUE_TOOL } from "../src/shared/tool-names.ts";
 
 class CollectingMetricReader extends MetricReader {
     protected async onForceFlush(): Promise<void> {}
@@ -115,7 +115,7 @@ test("correlation never changes the call's outcome or adds its content", async (
 test("goal mutation result links its exact incarnation without exposing arguments", async () => {
     const goalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
     await recordToolCallSpan(
-        "workspace__set_goal",
+        "workspace_goals__set_goal",
         async () => ({ status: "ok", resultGoalId: goalId }),
         { goalId: "caller-supplied", objective: "private-objective" },
         { server: "workspace", sessionId: "native:chatgpt:1234567890abcdef12345678" }

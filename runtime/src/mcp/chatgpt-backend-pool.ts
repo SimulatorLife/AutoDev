@@ -54,7 +54,6 @@ import {
 import { isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
@@ -63,13 +62,16 @@ import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { AUTODEV_DISABLE_KEYCHAIN_ENV, KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
+    GOAL_CONTINUE_TOOL,
     MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_PLAYWRIGHT,
-    MCP_SERVER_XACPX
+    MCP_SERVER_XACPX,
+    WORKSPACE_GOAL_SERVER,
+    WORKSPACE_GOAL_TOOL_NAMES
 } from "../shared/tool-names.ts";
 import {
     createCocoIndexDaemonSupervisor,
@@ -123,7 +125,7 @@ import {
 } from "./chatgpt-backend-pool-transport.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
-import { chatgptGoalMutationOutputSchema, type ChatgptGoalScope, GOAL_CONTINUE_TOOL, goalBindingDigests } from "./chatgpt-goals.ts";
+import { chatgptGoalMutationOutputSchema, type ChatgptGoalScope, goalBindingDigests } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
 import { commandResultContent } from "./command-result-content.ts";

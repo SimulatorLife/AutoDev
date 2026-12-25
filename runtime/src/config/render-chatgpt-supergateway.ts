@@ -13,7 +13,6 @@ import {
     type PooledBackendSpec
 } from "../mcp/chatgpt-backend-pool.ts";
 import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
-import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { pnpmHome } from "../shared/managed-toolchain.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -24,7 +23,10 @@ import {
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_LSP,
-    MCP_SERVER_XACPX
+    MCP_SERVER_XACPX,
+    WORKSPACE_GOAL_SERVER,
+    WORKSPACE_GOAL_TOOL_NAMES,
+    WORKSPACE_GOAL_TOOL_PREFIX
 } from "../shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 
@@ -220,7 +222,7 @@ function workspaceControlEntry(role: string, entries: readonly ValidatedExternal
 
 function workspaceGoalEntry(role: string, entries: readonly ValidatedExternalServer[]): ValidatedExternalServer | null {
     if (!hasWorkspaceDependentGrant(entries)) return null;
-    const toolPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+    const toolPrefix = WORKSPACE_GOAL_TOOL_PREFIX;
     if (entries.some((entry) => entry.name === WORKSPACE_GOAL_SERVER || entry.toolPrefix === toolPrefix)) {
         throw new Error("Reserved gateway workspace goal namespace");
     }

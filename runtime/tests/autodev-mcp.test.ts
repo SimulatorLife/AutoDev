@@ -43,7 +43,7 @@ import { createProviderRoutingRpcHandler } from "../src/control-api/provider-rou
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
-import { WORKSPACE_GOAL_TOOL_NAMES, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
+import { type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
 import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
@@ -51,6 +51,7 @@ import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/p
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";

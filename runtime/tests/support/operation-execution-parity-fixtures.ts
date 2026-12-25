@@ -12,7 +12,7 @@ import {
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME
 } from "@simulatorlife/autodev-core";
 
-import { WORKSPACE_GOAL_TOOL_NAMES } from "../../src/operations/workspace-goals.ts";
+import { WORKSPACE_GOAL_TOOL_NAMES } from "../../src/shared/tool-names.ts";
 
 export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly string[]>> = {
     "autodev-mcp read parity": [

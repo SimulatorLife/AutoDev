@@ -34,6 +34,7 @@ import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/nati
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
+import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { type ChatgptBrowserTabDriver, isChatgptTabGone, isChatgptTabUnavailable } from "./chatgpt-browser-turns.ts";
 import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN } from "./chatgpt-goals.ts";
@@ -307,7 +308,7 @@ ChatGPT browser conversation UUID and its authenticated MCP session without
 enrolling the tab for `/goal` continuation or granting workspace access.
 */
 export function diagnosticsVerificationPrompt(challenge: string): string {
-    return `${VERIFICATION_PROMPT_PREFIX} Call workspace__get_goal with {"enrollmentChallenge":"${challenge}"} to verify this conversation's read-only AutoDev diagnostics identity. Do not enroll this tab for goal continuation or change any workspace or work. Then reply only with AUTODEV_CONVERSATION_VERIFIED.`;
+    return `${VERIFICATION_PROMPT_PREFIX} Call ${MOUNTED_GET_GOAL_TOOL} with {"enrollmentChallenge":"${challenge}"} to verify this conversation's read-only AutoDev diagnostics identity. Do not enroll this tab for goal continuation or change any workspace or work. Then reply only with AUTODEV_CONVERSATION_VERIFIED.`;
 }
 
 /**

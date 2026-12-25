@@ -37,7 +37,6 @@ import {
     checkInputCoverageKey,
     computeGoalRemainingBudget,
     GOAL_CONTINUATION_PERMIT_LIMIT,
-    GOAL_CONTINUE_TOOL,
     goalChecksRequiringRevision,
     goalRevisionObservationSnapshot,
     requestContinuationInputSchema,
@@ -53,6 +52,7 @@ import {
     type WorkspaceScopeActivity
 } from "../mcp/workspace-control.ts";
 import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
+import { CLEAR_GOAL_TOOL, GET_GOAL_TOOL, GOAL_CONTINUE_TOOL, SET_GOAL_TOOL, UPDATE_GOAL_TOOL, WORKSPACE_GOAL_SERVER } from "../shared/tool-names.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 
 const READ_ONLY_MCP_ANNOTATIONS = {
@@ -71,13 +71,6 @@ const CLEAR_MCP_ANNOTATIONS = {
     idempotentHint: true,
     openWorldHint: false
 } as const;
-
-export const WORKSPACE_GOAL_SERVER = "workspace-goals";
-const GET_GOAL_TOOL = "get_goal";
-const SET_GOAL_TOOL = "set_goal";
-const UPDATE_GOAL_TOOL = "update_goal";
-const CLEAR_GOAL_TOOL = "clear_goal";
-export const WORKSPACE_GOAL_TOOL_NAMES = [GET_GOAL_TOOL, SET_GOAL_TOOL, UPDATE_GOAL_TOOL, CLEAR_GOAL_TOOL, GOAL_CONTINUE_TOOL] as const;
 
 export interface WorkspaceGoalOperationsContext {
     readonly role: string;

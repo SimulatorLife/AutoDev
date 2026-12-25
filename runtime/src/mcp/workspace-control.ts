@@ -10,7 +10,18 @@ import { Cli, z } from "incur";
 
 import { type ChatgptConversationRoleStore, ROLE_BINDING_CHALLENGE_PATTERN } from "../shared/chatgpt-conversation-roles.ts";
 import { errorMessage } from "../shared/error-message.ts";
-import { MCP_SERVER_CODE_GRAPH, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import {
+    CLEAR_GOAL_TOOL,
+    GET_GOAL_TOOL,
+    GOAL_CONTINUE_TOOL,
+    MCP_SERVER_CODE_GRAPH,
+    MCP_SERVER_FILESYSTEM,
+    MCP_SERVER_LSP,
+    MCP_SERVER_XACPX,
+    SET_GOAL_TOOL,
+    UPDATE_GOAL_TOOL,
+    WORKSPACE_GOAL_TOOL_PREFIX
+} from "../shared/tool-names.ts";
 import { prepareEnrollmentProof } from "./chatgpt-browser-continuation.ts";
 import { type BrowserEnrollmentStore, type HeldGoalEnrollmentResult } from "./chatgpt-browser-enrollments.ts";
 import type { BrowserTurnHistoryStore, ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
@@ -32,7 +43,6 @@ import {
     type ChatgptGoalProviderBlocker,
     type ChatgptGoalScope,
     type ChatgptGoalStore,
-    GOAL_CONTINUE_TOOL,
     goalProbeBridgeOutcomeSchema,
     type GoalProbeScope,
     requestContinuationInputSchema
@@ -56,8 +66,7 @@ export const WORKSPACE_CONTROL_TOOLS = [
 Self-contained server instructions forwarded via MCP `initialize`.
 Keep the opening 512 characters self-contained per ChatGPT plugin guidance.
 */
-const WORKSPACE_CONTROL_INSTRUCTIONS =
-    "AutoDev workspace tools discover and select an eligible project for this authenticated conversation. Use workspace__list_workspaces, workspace__get_workspace, workspace__set_workspace, and workspace__change_workspace for workspace selection; use workspace__bind_role only for its matching role-binding challenge. Conversation goals are provided by the canonical Incur workspace-goals operations: use workspace_goals__get_goal, workspace_goals__set_goal, workspace_goals__update_goal, workspace_goals__clear_goal, and workspace_goals__request_goal_continuation. For browser enrollment, pass enrollmentChallenge to workspace_goals__get_goal. The goal widget may call workspace__get_goal_enrollment_proof and workspace__goal_continuation_bridge; do not call these app-only tools directly.";
+const WORKSPACE_CONTROL_INSTRUCTIONS = `AutoDev workspace tools discover and select an eligible project for this authenticated conversation. Use workspace__list_workspaces, workspace__get_workspace, workspace__set_workspace, and workspace__change_workspace for workspace selection; use workspace__bind_role only for its matching role-binding challenge. Conversation goals are provided by the canonical Incur workspace-goals operations: use ${WORKSPACE_GOAL_TOOL_PREFIX}${GET_GOAL_TOOL}, ${WORKSPACE_GOAL_TOOL_PREFIX}${SET_GOAL_TOOL}, ${WORKSPACE_GOAL_TOOL_PREFIX}${UPDATE_GOAL_TOOL}, ${WORKSPACE_GOAL_TOOL_PREFIX}${CLEAR_GOAL_TOOL}, and ${WORKSPACE_GOAL_TOOL_PREFIX}${GOAL_CONTINUE_TOOL}. For browser enrollment, pass enrollmentChallenge to ${WORKSPACE_GOAL_TOOL_PREFIX}${GET_GOAL_TOOL}. The goal widget may call workspace__get_goal_enrollment_proof and workspace__goal_continuation_bridge; do not call these app-only tools directly.`;
 
 export interface WorkspaceControl {
     list(): readonly { id?: string; name: string; workspace: string }[];
