@@ -30,6 +30,8 @@ You may be running with elevated/unguarded permissions, so nothing will stop a d
 
 Other agents may be editing this workspace at the same time. Do not revert or discard changes you did not make; work around them.
 
+Keep mutable dependency installations independent across checkouts and worktrees. Never symlink another checkout's `node_modules`, virtual store, or package-manager install state into a temporary checkout, or manually hardlink its mutable installation. Sharing the package manager's content-addressed store through its normal installation mechanism is fine. Before running package-manager commands in a temporary checkout, verify that its mutable dependency directories resolve to that checkout or an independent location dedicated to it. If they are shared, stop and create an independent install using the repository's pinned package manager and frozen lockfile. Do not disable native dependency verification to work around installation mismatches.
+
 ## Reporting
 
 Report what you actually did, what you verified, and what you could not complete. Quote real command output for anything you claim passed. Missing or partial evidence is missing evidence, not success. If you were blocked, say so plainly and say why rather than presenting a partial result as finished.
