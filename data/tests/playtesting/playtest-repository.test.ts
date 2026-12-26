@@ -22,7 +22,7 @@ import {
     PLAYTESTS_VISUAL_STUCK_POLICY
 } from "@simulatorlife/autodev-core";
 
-import { PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS } from "../../src/playtesting/clickhouse-schema.ts";
+import { PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID } from "../../src/playtesting/clickhouse-schema.ts";
 import { encodePlaytestCursor } from "../../src/playtesting/cursor.ts";
 import {
     type PlaytestHumanAggregateRecord,
@@ -974,12 +974,16 @@ test("idempotent schema stores complete canonical payloads but no human-response
     });
     await repository.ensureSchema();
     await repository.ensureSchema();
-    assert.equal(queries.filter((query) => query.includes("CREATE TABLE IF NOT EXISTS")).length, 14);
+    assert.equal(queries.filter((query) => query.includes("CREATE TABLE IF NOT EXISTS")).length, 16);
     assert.equal(queries.filter((query) => query.includes("ADD COLUMN IF NOT EXISTS fingerprint")).length, 2);
     assert.equal(queries.filter((query) => query.includes("MODIFY COLUMN") && query.includes("Nullable(UInt32)")).length, 8);
     assert.equal(queries.filter((query) => query.includes("playtest_launch_intents") && query.includes("DateTime64(3, 'UTC')")).length, 4);
     const createStatements = queries.filter((query) => query.includes("CREATE TABLE IF NOT EXISTS"));
-    assert.ok(createStatements.filter((query) => !query.includes("playtest_launch_intents")).every((query) => query.includes("payload_json")));
+    assert.ok(
+        createStatements
+            .filter((query) => !query.includes("playtest_launch_intents") && !query.includes("playtest_schema_migrations"))
+            .every((query) => query.includes("payload_json"))
+    );
     assert.ok(
         createStatements.some(
             (query) =>
@@ -1329,6 +1333,10 @@ function makeWarmupClickHouseFetch(seed: Readonly<Record<string, readonly object
                 .filter(Boolean)
                 .map((line) => JSON.parse(line) as Record<string, unknown>);
             tables.set(table, [...rows, ...inserted]);
+        } else if (query.startsWith("SELECT migration_id FROM ")) {
+            const id = url.searchParams.get("param_migrationId");
+            const page = rows.filter((row) => row.migration_id === id).slice(0, 1);
+            return new Response(page.map((row) => JSON.stringify(row)).join("\n"), { status: 200 });
         } else if (query.startsWith("SELECT * FROM ")) {
             const offset = Number(url.searchParams.get("param_offset"));
             const limit = Number(url.searchParams.get("param_limit"));
@@ -1459,9 +1467,19 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
     for (const statement of PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS) {
         assert.ok(fake.statements.includes(statement), `missing cleanup statement: ${statement}`);
     }
+    assert.deepEqual(
+        (fake.tables.get("playtest_schema_migrations") ?? []).map((row) => row.migration_id),
+        [PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID]
+    );
     const afterFirstWarmup = new Map(Array.from(fake.tables, ([table, rows]) => [table, [...rows]]));
+    const statementsBeforeRerun = fake.statements.length;
     await repository.ensureSchema();
     assert.deepEqual(fake.tables, afterFirstWarmup, "a rerun changes nothing");
+    const rerun = fake.statements.slice(statementsBeforeRerun);
+    assert.ok(
+        PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS.every((statement) => !rerun.includes(statement)),
+        "a recorded migration is never reissued"
+    );
     return (table: string): readonly Record<string, unknown>[] => fake.tables.get(table) ?? [];
 }
 

@@ -6,6 +6,7 @@ import { PLAYTEST_EXECUTION_MODES } from "@simulatorlife/autodev-core";
 
 import { runParameterizedClickHouseStatement } from "../clickhouse/clickhouse-client.ts";
 import { PlaytestSourceUnavailableError } from "./errors.ts";
+import { toClickHouseDateTime } from "./row-codec.ts";
 
 export const PLAYTEST_DATA_SCHEMA_VERSION = 1 as const;
 export const PLAYTEST_BATCHES_TABLE = "playtest_batches";
@@ -15,6 +16,7 @@ export const PLAYTEST_FINDINGS_TABLE = "playtest_findings";
 export const PLAYTEST_REVIEWS_TABLE = "playtest_reviews";
 export const PLAYTEST_HUMAN_STUDIES_TABLE = "playtest_human_studies";
 export const PLAYTEST_HUMAN_SUMMARIES_TABLE = "playtest_human_summaries";
+export const PLAYTEST_SCHEMA_MIGRATIONS_TABLE = "playtest_schema_migrations";
 
 /* payload_json is the complete versioned Core artifact. The other columns are
  * bounded indexes only; traces and frames remain Runtime-owned artifacts. */
@@ -161,6 +163,20 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_HUMAN_SUMMARIES_TABLE} (
 ORDER BY (workspace_id, study_id, revision)
 `;
 
+/**
+The one-time migrations a Playtesting database has applied. A migration that
+deletes or rewrites rows runs only while its id is absent, and records it
+once it has applied, so a later start or a lazily initializing process never
+reissues it.
+*/
+const CREATE_PLAYTEST_SCHEMA_MIGRATIONS = `
+CREATE TABLE IF NOT EXISTS ${PLAYTEST_SCHEMA_MIGRATIONS_TABLE} (
+  migration_id String,
+  applied_at DateTime64(3, 'UTC')
+) ENGINE = MergeTree
+ORDER BY migration_id
+`;
+
 export const PLAYTEST_SCHEMA_STATEMENTS: readonly string[] = [
     CREATE_PLAYTEST_BATCHES,
     CREATE_PLAYTEST_LAUNCH_INTENTS,
@@ -168,7 +184,8 @@ export const PLAYTEST_SCHEMA_STATEMENTS: readonly string[] = [
     CREATE_PLAYTEST_FINDINGS,
     CREATE_PLAYTEST_REVIEWS,
     CREATE_PLAYTEST_HUMAN_STUDIES,
-    CREATE_PLAYTEST_HUMAN_SUMMARIES
+    CREATE_PLAYTEST_HUMAN_SUMMARIES,
+    CREATE_PLAYTEST_SCHEMA_MIGRATIONS
 ];
 
 /**
@@ -240,14 +257,20 @@ function schemaVersions(name: string, versions: readonly number[]): readonly str
 }
 
 /**
+The ledger id of {@link PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS}.
+*/
+export const PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID = "retire-unreadable-execution-evidence-v1" as const;
+
+/**
 One-time, idempotent retirement of evidence no product path can read.
 
 Each deletion names the exact retired schemas it applies to, so a current
 row, a visual row awaiting promotion and a row a later release wrote are
 never matched. Batch schemas before v4 and episode schemas before v5
 predate autonomous-visual runs and hold none. Each statement is a no-op once
-applied. The repository then promotes the surviving visual rows (see
-`PlaytestRepository.ensureSchema`).
+applied, and the set runs only until the migration ledger records
+{@link PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID}. The repository then promotes
+the surviving visual rows (see `PlaytestRepository.ensureSchema`).
 */
 export const PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS: readonly string[] = [
     "DROP TABLE IF EXISTS playtest_cross_session_syntheses",
@@ -337,13 +360,42 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
             }
         })
     );
-    // Sequential: the row deletions must land before the columns they read are dropped.
-    for (const statement of PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS) {
-        try {
-            // eslint-disable-next-line no-await-in-loop -- each retirement statement depends on the previous one having applied.
-            await runParameterizedClickHouseStatement(endpoint, statement, {}, { ...(fetchImpl && { fetchImpl }) });
-        } catch (error) {
-            throw new PlaytestSourceUnavailableError("failed to retire unreadable Playtesting rows", error);
+    await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, fetchImpl);
+}
+
+/**
+Apply one ledger-recorded migration unless the ledger already holds it.
+
+The statements run in order, because a row deletion must land before the
+columns it reads are dropped. The id is recorded only after every statement
+succeeded; concurrent first starts may both apply it, which the statements
+tolerate because each is idempotent.
+*/
+async function applyOneTimeMigration(endpoint: string, migrationId: string, statements: readonly string[], fetchImpl?: typeof fetch): Promise<void> {
+    const options = { ...(fetchImpl && { fetchImpl }) };
+    try {
+        const applied = await runParameterizedClickHouseStatement(
+            endpoint,
+            `SELECT migration_id FROM ${PLAYTEST_SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = {migrationId:String} LIMIT 1 FORMAT JSONEachRow`,
+            { migrationId },
+            options
+        );
+        if (applied.trim().length > 0) return;
+        for (const statement of statements) {
+            // eslint-disable-next-line no-await-in-loop -- each statement depends on the previous one having applied.
+            await runParameterizedClickHouseStatement(endpoint, statement, {}, options);
         }
+        const record = { migration_id: migrationId, applied_at: toClickHouseDateTime(new Date().toISOString()) };
+        await runParameterizedClickHouseStatement(
+            endpoint,
+            `INSERT INTO ${PLAYTEST_SCHEMA_MIGRATIONS_TABLE} FORMAT JSONEachRow`,
+            {},
+            {
+                ...options,
+                body: JSON.stringify(record) + "\n"
+            }
+        );
+    } catch (error) {
+        throw new PlaytestSourceUnavailableError(`failed to apply the Playtesting migration ${migrationId}`, error);
     }
 }

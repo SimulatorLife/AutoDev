@@ -74,7 +74,9 @@ What the grant records and nothing enforces yet:
 
 Episode count, wall time, inputs and evidence bytes per episode are enforced now. Core names the unenforced limits in `WORKSPACE_PLAYTESTING_UNENFORCED_LIMITS`, and the Console marks them. A gate that starts enforcing one removes it from that list.
 
-Live database (read-only check, 2026-12-26, after the 2026-12-24 install): the four retired tables and the episode `scenario`, `cohort` and `seed` columns are gone; all 246 stored episodes are `autodev-playtest-episode-v10`, the 68 stored batches are `autodev-playtest-batch-v6`, the 9 discovery reviews remain, and no findings are stored. Three empty `{}` batch rows in the `probe/workspace` test workspace from 2026-10-20 carry no schema; they are test pollution, not promoted evidence.
+Live database (read-only check, 2026-12-26, after the 2026-12-24 install): the four retired tables and the episode `scenario`, `cohort` and `seed` columns are gone; all 246 stored episodes are `autodev-playtest-episode-v10`, the 68 stored batches are `autodev-playtest-batch-v6`, the 9 discovery reviews remain, and no findings are stored. Three empty `{}` batch rows in the `probe/workspace` test workspace from 2026-10-20 carry no schema; they are test pollution, not promoted evidence. Every batch read is scoped to a catalogued workspace and `probe/workspace` is not one, so these rows cannot reach a read; removing them is an operator decision.
+
+The retirement statements were reissued on every Runtime start and by any lazily initializing process, including read-only operations. They now run only while the `playtest_schema_migrations` ledger lacks `retire-unreadable-execution-evidence-v1`, and the ledger records it once they have applied, so the next start applies them once more (deleting nothing) and never again.
 
 Not yet evidenced: no launch has been made against a real game or the installed Runtime.
 
