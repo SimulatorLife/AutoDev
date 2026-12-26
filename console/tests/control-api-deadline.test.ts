@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import { CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
-import { CONTROL_API_PATHS, fetchControlApi, postControlApi } from "../src/lib/server/control-api.ts";
+import { fetchIncurOperation, type IncurOperationRequest, updateAgentEnablement } from "../src/lib/server/control-api.ts";
 
-const AGENTS_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENTS_OPERATION_NAME}`;
-const AGENT_ENABLEMENT_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
+/**
+The one Control API read the deadline is exercised on: a typed operation of
+the surface every other read belongs to.
+*/
+const readAgents: IncurOperationRequest<unknown> = (client, signal) => client.GET(`/${CONTROL_API_AGENTS_OPERATION_NAME}`, { signal });
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
@@ -38,7 +41,7 @@ test("a caller-supplied signal does not remove the Console's own deadline", { ti
     // deadline belongs to the Console: it has to hold whatever the caller asked
     // for.
     const caller = new AbortController();
-    const result = await fetchControlApi<unknown>(AGENTS_PATH, CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl: hang(),
         maxRetries: 0,
         signal: caller.signal,
@@ -51,7 +54,7 @@ test("a caller-supplied signal does not remove the Console's own deadline", { ti
 
 test("a caller-supplied signal still ends a write that outlives the deadline", { timeout: 15_000 }, async () => {
     const caller = new AbortController();
-    const result = await postControlApi(AGENT_ENABLEMENT_PATH, { role: "default", enabled: true, expectedRevision: "a".repeat(64) }, CONFIG, {
+    const result = await updateAgentEnablement({ role: "default", enabled: true, expectedRevision: "a".repeat(64) }, CONFIG, {
         fetchImpl: hang(),
         maxRetries: 0,
         signal: caller.signal,
@@ -63,7 +66,7 @@ test("a caller-supplied signal still ends a write that outlives the deadline", {
 
 test("a caller's own abort still ends the read before the deadline does", { timeout: 15_000 }, async () => {
     const caller = new AbortController();
-    const read = fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const read = fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl: hang(),
         maxRetries: 0,
         signal: caller.signal,

@@ -24,7 +24,7 @@ import {
 } from "../src/mcp/gateway-observations.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { ensurePrivateDirectory, privateWrite } from "../src/shared/private-service-files.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "m".repeat(64);
 const OPERATOR_ACTOR = "mcp-evidence-operator";
@@ -57,18 +57,10 @@ function harness(codexHome?: string): {
     readonly restore: () => void;
     readonly call: Call;
 } {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR });
 
     return {
-        restore: () => {
-            if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-            else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-            if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-            else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-        },
+        restore: restoreCredential,
         call: async (method, pathname) => {
             const response = responseRecorder();
             await didHandleControlApiRequest(request(method, pathname), response, pathname, codexHome === undefined ? {} : { codexHome });

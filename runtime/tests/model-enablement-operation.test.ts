@@ -10,7 +10,7 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MODEL = "gpt-6-luna";
@@ -65,9 +65,6 @@ function normalizedResponse(result: Record<string, unknown>): Record<string, unk
 }
 
 test("model enablement is one operator operation across CLI, MCP, and the Control API", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     const previousDiscovery = getControlApiProviderModelDiscoverySnapshot();
     const previousDiscoveryStatus = ROUTING_POLICY.providerDiscoveryStatus("codex");
     const previousModels = ROUTING_POLICY.discoveredModels()
@@ -82,9 +79,7 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         }
     } as unknown as RouterPersistence);
 
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_VIEWERS = "viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "operator";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, viewers: "viewer", operators: "operator" });
 
     try {
         setControlApiProviderModelDiscoverySource(() => ({
@@ -222,11 +217,6 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         ROUTING_POLICY.setDiscoveredProviderModels("codex", previousModels, { status: previousDiscoveryStatus });
         setDefaultPersistenceManager(originalPersistence);
         resetOperationHistoryForTests();
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });

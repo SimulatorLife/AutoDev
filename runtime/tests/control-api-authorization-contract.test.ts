@@ -12,7 +12,7 @@ import {
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { getControlApiAvailability } from "../src/shared/control-api-authorization.ts";
-import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
 const HOST_ADMIN_ACTOR = "host-admin";
@@ -27,28 +27,15 @@ interface ControlApiAllowlists {
 }
 
 async function withControlApiAllowlists<T>(allowlists: ControlApiAllowlists, run: () => Promise<T>): Promise<T> {
-    const previous = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS,
-        hostAdmins: process.env.AUTODEV_CONTROL_HOST_ADMINS
-    };
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_VIEWERS = allowlists.viewers ?? "";
-    process.env.AUTODEV_CONTROL_OPERATORS = allowlists.operators ?? "";
-    process.env.AUTODEV_CONTROL_HOST_ADMINS = allowlists.hostAdmins ?? "";
-    try {
-        return await run();
-    } finally {
-        if (previous.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previous.token;
-        if (previous.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previous.viewers;
-        if (previous.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previous.operators;
-        if (previous.hostAdmins === undefined) delete process.env.AUTODEV_CONTROL_HOST_ADMINS;
-        else process.env.AUTODEV_CONTROL_HOST_ADMINS = previous.hostAdmins;
-    }
+    return withControlApiCredential(
+        {
+            token: SERVICE_TOKEN,
+            viewers: allowlists.viewers ?? "",
+            operators: allowlists.operators ?? "",
+            hostAdmins: allowlists.hostAdmins ?? ""
+        },
+        run
+    );
 }
 
 /**

@@ -18,7 +18,7 @@ import {
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 
@@ -54,21 +54,9 @@ function harness(
         serviceToken?: string | null
     ) => Promise<{ status: number; body: Record<string, unknown> | null }>;
 } {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR, viewers: VIEWER_ACTOR });
     return {
-        restore: () => {
-            if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-            else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-            if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-            else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-            if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-            else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-        },
+        restore: restoreCredential,
         call: async (method, url, actor = OPERATOR_ACTOR, serviceToken = SERVICE_TOKEN) => {
             const response = responseRecorder();
             const queryIndex = url.indexOf("?");

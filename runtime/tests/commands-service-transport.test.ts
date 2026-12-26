@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { rmSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
+import path from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+
+import { CommandsServiceClientTransport, CommandsServiceServerTransport } from "../src/mcp/commands-service-transport.ts";
+import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
+import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
+
+const SOCKET_FILE = "/commands.sock";
+const TOKEN = "client-authentication-token";
+const PING: JSONRPCMessage = { jsonrpc: "2.0", id: 1, method: "ping" };
+
+const sleep = (ms: number): Promise<void> => delay(ms);
+
+async function didObserve(isReady: () => boolean): Promise<boolean> {
+    return didWaitForProbe({ probe: async () => isReady(), sleep }, 5000);
+}
+
+/**
+A peer that speaks the transport's framing. It answers the first frame with a
+readiness frame and echoes every later frame back to the sender.
+*/
+interface Peer {
+    readonly socketPath: string;
+    readonly received: string[];
+    close(): Promise<void>;
+}
+
+async function startPeer(options: { readonly firstFrame?: unknown } = {}): Promise<Peer> {
+    const directory = createShortTemporaryDirectory("adcs-peer-", Buffer.byteLength(SOCKET_FILE));
+    const socketPath = path.join(directory, "commands.sock");
+    const received: string[] = [];
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+        let pending = "";
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk: string) => {
+            pending += chunk;
+            let delimiter = pending.indexOf("\n");
+            while (delimiter !== -1) {
+                const line = pending.slice(0, delimiter);
+                pending = pending.slice(delimiter + 1);
+                received.push(line);
+                const answer = received.length === 1 ? (options.firstFrame ?? { type: "autodev.commands.ready", version: 1 }) : line;
+                socket.write(JSON.stringify(answer) + "\n");
+                delimiter = pending.indexOf("\n");
+            }
+        });
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    return {
+        socketPath,
+        received,
+        close: async () => {
+            for (const socket of sockets) socket.destroy();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            rmSync(directory, { recursive: true, force: true });
+        }
+    };
+}
+
+/**
+A peer that connects to a transport the service owns.
+*/
+interface ConnectedPeer {
+    readonly received: string[];
+    send(value: unknown): void;
+    close(): void;
+}
+
+async function connectPeer(socketPath: string): Promise<ConnectedPeer> {
+    const socket = connect(socketPath);
+    await once(socket, "connect");
+    socket.setEncoding("utf8");
+    const received: string[] = [];
+    let pending = "";
+    socket.on("data", (chunk: string) => {
+        pending += chunk;
+        let delimiter = pending.indexOf("\n");
+        while (delimiter !== -1) {
+            const line = pending.slice(0, delimiter);
+            pending = pending.slice(delimiter + 1);
+            received.push(line);
+            delimiter = pending.indexOf("\n");
+        }
+    });
+    return {
+        received,
+        send: (value: unknown) => {
+            socket.write(JSON.stringify(value) + "\n");
+        },
+        close: () => socket.destroy()
+    };
+}
+
+interface ServerHarness {
+    readonly socketPath: string;
+    transport(): Promise<CommandsServiceServerTransport>;
+    close(): Promise<void>;
+}
+
+async function startServerHarness(isAuthorized: () => boolean): Promise<ServerHarness> {
+    const directory = createShortTemporaryDirectory("adcs-srv-", Buffer.byteLength(SOCKET_FILE));
+    const socketPath = path.join(directory, "commands.sock");
+    const sockets = new Set<Socket>();
+    let accepted: CommandsServiceServerTransport | undefined;
+    const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+        accepted = new CommandsServiceServerTransport(socket, "service-session-for-test", isAuthorized);
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    return {
+        socketPath,
+        transport: async () => {
+            const found = await didObserve(() => accepted !== undefined);
+            assert.ok(found, "the service accepted no connection");
+            if (!accepted) throw new Error("the service accepted no connection");
+            return accepted;
+        },
+        close: async () => {
+            for (const socket of sockets) socket.destroy();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            rmSync(directory, { recursive: true, force: true });
+        }
+    };
+}
+
+/**
+The contract both ends of the service honor: nothing is written before the
+transport is started, a frame reaches the peer as one newline-delimited JSON
+line, the peer is notified once, and a closed transport writes nothing more.
+*/
+async function assertSharedTransportContract(options: {
+    readonly transport: Transport;
+    readonly peer: { readonly received: string[] };
+    readonly start: () => Promise<void>;
+}): Promise<void> {
+    await assert.rejects(() => options.transport.send(PING), /not connected/);
+
+    await options.start();
+    await options.transport.send(PING);
+
+    const delivered = await didObserve(() => options.peer.received.includes(JSON.stringify(PING)));
+    assert.ok(delivered, "the peer received no frame");
+    for (const line of options.peer.received) {
+        assert.doesNotThrow(() => JSON.parse(line), "a frame arrived as more than one line");
+    }
+
+    let notifications = 0;
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- the MCP transport contract is a callback property, not an EventTarget.
+    options.transport.onclose = () => {
+        notifications += 1;
+    };
+    await options.transport.close();
+    await options.transport.close();
+    assert.equal(notifications, 1);
+
+    await assert.rejects(() => options.transport.send(PING), /not connected/);
+}
+
+test("the client end honors the shared transport contract", async (t) => {
+    const peer = await startPeer();
+    t.after(() => peer.close());
+    const transport = new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: TOKEN });
+    await assertSharedTransportContract({ transport, peer, start: () => transport.start() });
+});
+
+test("the server end honors the shared transport contract", async (t) => {
+    const isAuthorized = true;
+    const harness = await startServerHarness(() => isAuthorized);
+    const peer = await connectPeer(harness.socketPath);
+    t.after(async () => {
+        peer.close();
+        await harness.close();
+    });
+    const transport = await harness.transport();
+    await assertSharedTransportContract({ transport, peer, start: () => transport.start() });
+});
+
+test("the client end authenticates with its token before it is ready", async (t) => {
+    const peer = await startPeer();
+    t.after(() => peer.close());
+    const transport = new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: TOKEN });
+    await transport.start();
+    const authenticated = await didObserve(() => peer.received.length > 0);
+    assert.ok(authenticated, "the peer received no authentication frame");
+    assert.deepEqual(JSON.parse(peer.received[0] ?? ""), {
+        type: "autodev.commands.authenticate",
+        version: 1,
+        token: TOKEN
+    });
+});
+
+test("the client end refuses a first frame that is not the readiness frame", async (t) => {
+    const peer = await startPeer({ firstFrame: { type: "autodev.commands.other", version: 1 } });
+    t.after(() => peer.close());
+    const transport = new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: TOKEN });
+    await assert.rejects(() => transport.start());
+});
+
+test("the server end refuses a frame whose grant is no longer current", async (t) => {
+    let isAuthorized = true;
+    const harness = await startServerHarness(() => isAuthorized);
+    const peer = await connectPeer(harness.socketPath);
+    t.after(async () => {
+        peer.close();
+        await harness.close();
+    });
+    const transport = await harness.transport();
+    await transport.start();
+    let notifications = 0;
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- the MCP transport contract is a callback property, not an EventTarget.
+    transport.onclose = () => {
+        notifications += 1;
+    };
+    isAuthorized = false;
+    await assert.rejects(() => transport.send(PING), /grant expired or was revoked/);
+    assert.equal(notifications, 1);
+});
+
+test("the server end delivers no message that arrives after the grant was revoked", async (t) => {
+    let isAuthorized = true;
+    const harness = await startServerHarness(() => isAuthorized);
+    const peer = await connectPeer(harness.socketPath);
+    t.after(async () => {
+        peer.close();
+        await harness.close();
+    });
+    const transport = await harness.transport();
+    await transport.start();
+    const delivered: JSONRPCMessage[] = [];
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- the MCP transport contract is a callback property, not an EventTarget.
+    transport.onmessage = (message) => {
+        delivered.push(message);
+    };
+    let notifications = 0;
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- the MCP transport contract is a callback property, not an EventTarget.
+    transport.onclose = () => {
+        notifications += 1;
+    };
+    isAuthorized = false;
+    peer.send(PING);
+    const closed = await didObserve(() => notifications > 0);
+    assert.ok(closed, "the transport stayed open after the grant was revoked");
+    assert.deepEqual(delivered, []);
+});

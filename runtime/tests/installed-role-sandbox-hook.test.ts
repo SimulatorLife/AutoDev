@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { runtimeModules } from "../src/platform/install-materializer.ts";
 import { renderRuntimeMirrorPackage } from "../src/platform/runtime-mirror-package.ts";
 import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 /**
 The installed tree's own tests.
@@ -28,8 +28,8 @@ Materialize the Runtime into a temporary Codex home.
 The layout is the one the installer writes: the modules under `src`, the
 mirror manifest beside them, and the execution contract under `config`.
 */
-function installedCodexHome(): string {
-    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-installed-tree-"));
+function installedCodexHome(t: TestContext): string {
+    const codexHome = temporaryDirectory(t, "autodev-installed-tree-");
     const source = path.join(codexHome, "src");
     const modules = runtimeModules(repositoryRoot);
     for (const module of modules) {
@@ -102,8 +102,8 @@ function runInstalledHook(
     }
 }
 
-test("the installed hook refuses a write in a read-only role", () => {
-    const codexHome = installedCodexHome();
+test("the installed hook refuses a write in a read-only role", (t) => {
+    const codexHome = installedCodexHome(t);
     const outcome = runInstalledHook(codexHome, {
         agentType: "explorer",
         toolName: "apply_patch",
@@ -117,8 +117,8 @@ test("the installed hook refuses a write in a read-only role", () => {
     assert.match(outcome.output, /read-only sandbox/u);
 });
 
-test("the installed hook lets a read-only role read", () => {
-    const codexHome = installedCodexHome();
+test("the installed hook lets a read-only role read", (t) => {
+    const codexHome = installedCodexHome(t);
     const outcome = runInstalledHook(codexHome, {
         agentType: "explorer",
         toolName: "exec_command",
@@ -128,8 +128,8 @@ test("the installed hook lets a read-only role read", () => {
     assert.equal(outcome.output, "");
 });
 
-test("the installed hook leaves a write-capable role to the session's sandbox", () => {
-    const codexHome = installedCodexHome();
+test("the installed hook leaves a write-capable role to the session's sandbox", (t) => {
+    const codexHome = installedCodexHome(t);
     try {
         const outcome = runInstalledHook(codexHome, {
             agentType: "worker",
@@ -143,8 +143,8 @@ test("the installed hook leaves a write-capable role to the session's sandbox", 
     }
 });
 
-test("the installed hook logs structured PreToolUse denials to CODEX_HOME/hooks/hooks.log", () => {
-    const codexHome = installedCodexHome();
+test("the installed hook logs structured PreToolUse denials to CODEX_HOME/hooks/hooks.log", (t) => {
+    const codexHome = installedCodexHome(t);
     try {
         const outcome = runInstalledHook(codexHome, {
             agentType: "explorer",
@@ -166,7 +166,7 @@ test("the installed hook logs structured PreToolUse denials to CODEX_HOME/hooks/
 });
 
 test("the installed hook writes denial logs under AUTODEV_HOME when configured", (t) => {
-    const codexHome = installedCodexHome();
+    const codexHome = installedCodexHome(t);
     t.after(() => rmSync(codexHome, { recursive: true, force: true }));
     const runtimeHome = path.join(codexHome, "runtime-home");
     const outcome = runInstalledHook(

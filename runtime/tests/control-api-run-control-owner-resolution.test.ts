@@ -11,7 +11,7 @@ import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { type ControlApiRequestOptions, didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "run-control-owner-secret-token-0123456789abcdef0123";
 const OPERATOR_ACTOR = "run-control-operator";
@@ -57,12 +57,7 @@ function ownerReadCounter(): {
 }
 
 async function dispatch(method: string, pathname: string, options: ControlApiRequestOptions, body?: Record<string, unknown>): Promise<void> {
-    const previous = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS
-    };
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR });
     const originalPersistence = setDefaultPersistenceManager({
         async persistNow() {
             return true;
@@ -78,13 +73,7 @@ async function dispatch(method: string, pathname: string, options: ControlApiReq
         }
     } finally {
         setDefaultPersistenceManager(originalPersistence);
-        for (const [name, value] of [
-            ["AUTODEV_CONTROL_API_TOKEN", previous.token],
-            ["AUTODEV_CONTROL_OPERATORS", previous.operators]
-        ] as const) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
+        restoreCredential();
     }
 }
 

@@ -13,6 +13,7 @@ import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
 import type { SessionTurnResult } from "../src/xacpx/acp-errors.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
+import { installControlApiCredential } from "./support/control-api-harness.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -105,11 +106,11 @@ test(
             const constrained = { ...body, rootRoutingIntent: EXACT };
             assert.equal((await post("no-auth", constrained)).status, 401);
             assert.equal((await post("actor-missing", constrained, { authorization: owner.authorization })).status, 401);
-            delete process.env.AUTODEV_CONTROL_API_TOKEN;
+            const restoreWithoutCredential = installControlApiCredential({ token: "" });
             try {
                 assert.equal((await post("unconfigured-auth", constrained, owner)).status, 503);
             } finally {
-                process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
+                restoreWithoutCredential();
             }
             assert.equal((await post("bad-auth", constrained, { ...owner, authorization: "Bearer not-the-token" })).status, 401);
             assert.equal((await post("viewer", constrained, { ...owner, "x-autodev-actor": "viewer" })).status, 403);

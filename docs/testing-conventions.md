@@ -147,6 +147,12 @@ An entrypoint test runs the entrypoint from a repository root of its own. `tests
 
 The root suite reaches the network once: `tests/rulesync-skills.test.ts` installs the pinned skill sources from GitHub with `rulesync install --frozen`. An unauthenticated GitHub API allows 60 requests an hour per address, and the API serves one file at a time: the `react-best-practices` skill alone is 76 files, so a fresh checkout cannot satisfy the gate on that budget however long it waits, and the suite then fails on the quota rather than on the code. The gate passes where the pinned skills are already materialised under `.rulesync/skills/.curated/`, which is every machine that has run the install once. `GITHUB_TOKEN` (or `GH_TOKEN`) in the environment raises the limit, and the gates that run the suites pass the automatic read-only token.
 
+## The Control API credential in a test
+
+A test that reaches the Control API needs the service credential and the actor allowlists the Runtime reads from the environment. `runtime/tests/support/control-api-harness.ts` owns that contract: `installControlApiCredential` publishes the credential and returns the function that restores the environment it replaced, `withControlApiCredential` wraps a run in it, and `makeAuthorizedRequest` builds the request that carries the credential and the actor claim. A test states which actor it acts as and lets the owner carry the variables; it does not write `AUTODEV_CONTROL_API_TOKEN`, `AUTODEV_CONTROL_VIEWERS`, `AUTODEV_CONTROL_OPERATORS` or `AUTODEV_CONTROL_HOST_ADMINS` itself. The only place that writes those variables is the owner's own test, which sets an ambient value to prove that the restore puts it back. The credential is a contract, and a contract that every test restates is a contract that drifts: a variable the Runtime renames would leave dozens of copies of the old name behind.
+
+The root and Console packages reach the Control API through their own surfaces -- the root package starts the Router and the Console package reads the token from its server-side client -- and the Runtime's package exports do not carry its test support, so neither reaches for this owner. They are separate contracts, not copies of it.
+
 ## Changing the canonical source
 
 1. Edit the source under `.rulesync/`.

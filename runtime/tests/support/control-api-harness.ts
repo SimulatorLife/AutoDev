@@ -83,3 +83,88 @@ export function makeRequest(method: string, url: string, body?: Record<string, u
         headers: body ? { "content-type": "application/json" } : {}
     }) as IncomingMessage;
 }
+
+/**
+The credential and actor allowlists the Control API reads from the
+environment.
+*/
+export interface ControlApiCredential {
+    readonly token: string;
+    readonly viewers?: string;
+    readonly operators?: string;
+    readonly hostAdmins?: string;
+}
+
+/**
+The parts of an authenticated Control API request a test chooses.
+*/
+export interface AuthorizedRequestOptions {
+    readonly body?: unknown;
+    readonly actor?: string | null;
+    readonly token?: string | null;
+}
+
+/**
+Install the Control API credential and return the function that restores the
+environment it replaced.
+
+The credential is the Runtime's contract for who may act: the service token
+proves the caller is the Console, and the allowlists decide which actor the
+request may act as. One installer owns both, so a test cannot grant an actor
+by remembering one variable and forgetting the other.
+*/
+export function installControlApiCredential(credential: ControlApiCredential): () => void {
+    const installed: { readonly name: string; readonly previous: string | undefined }[] = [];
+    const assign = (name: string, value: string | undefined): void => {
+        if (value === undefined) return;
+        installed.push({ name, previous: process.env[name] });
+        process.env[name] = value;
+    };
+    assign("AUTODEV_CONTROL_API_TOKEN", credential.token);
+    assign("AUTODEV_CONTROL_VIEWERS", credential.viewers);
+    assign("AUTODEV_CONTROL_OPERATORS", credential.operators);
+    assign("AUTODEV_CONTROL_HOST_ADMINS", credential.hostAdmins);
+    return () => {
+        for (const { name, previous } of installed.reverse()) {
+            if (previous === undefined) delete process.env[name];
+            else process.env[name] = previous;
+        }
+        installed.length = 0;
+    };
+}
+
+/**
+Run `run` with the Control API credential installed, and remove it again
+afterwards, so a grant one test makes cannot reach the next one.
+*/
+export async function withControlApiCredential<T>(credential: ControlApiCredential, run: () => Promise<T> | T): Promise<T> {
+    const restore = installControlApiCredential(credential);
+    try {
+        return await run();
+    } finally {
+        restore();
+    }
+}
+
+/**
+An authenticated Control API request: the service credential and the actor
+claim the Control API authorizes, without a socket.
+
+A mutation route requires the JSON media type, so the request carries it
+whether or not it has a body.
+*/
+export function makeAuthorizedRequest(method: string, url: string, options: AuthorizedRequestOptions = {}): IncomingMessage {
+    const payload = options.body === undefined ? "" : JSON.stringify(options.body);
+    const headers: Record<string, string> = {
+        host: "127.0.0.1",
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(payload))
+    };
+    if (options.token !== null && options.token !== undefined) headers.authorization = `Bearer ${options.token}`;
+    if (options.actor !== null && options.actor !== undefined) headers["x-autodev-actor"] = options.actor;
+    return Object.assign(Readable.from([payload]), {
+        method,
+        url,
+        headers
+    }) as unknown as IncomingMessage;
+}

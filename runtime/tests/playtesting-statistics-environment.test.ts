@@ -7,10 +7,9 @@ worker; the worker behavior is exercised by `playtesting-statistics.test.ts`.
 */
 
 import assert from "node:assert/strict";
-import { accessSync, chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, chmodSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import {
     assertDeclaredPinsMatchContract,
@@ -22,16 +21,11 @@ import {
     uvLockPath
 } from "@simulatorlife/autodev-runtime/playtesting/statistics";
 
-function withTemporaryProjectRoot<T>(factory: (projectRoot: string, cleanup: () => void) => T): T {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-playtest-statenv-"));
-    try {
-        return factory(realpathSync(root), () => {
-            rmSync(root, { recursive: true, force: true });
-        });
-    } catch (error) {
-        rmSync(root, { recursive: true, force: true });
-        throw error;
-    }
+import { temporaryDirectory } from "./support/temporary-directory.ts";
+
+function withTemporaryProjectRoot<T>(t: TestContext, factory: (projectRoot: string) => T): T {
+    const root = temporaryDirectory(t, "autodev-playtest-statenv-");
+    return factory(realpathSync(root));
 }
 
 function writePyProject(root: string): void {
@@ -106,8 +100,8 @@ test("assertDeclaredPinsMatchContract accepts the in-tree pyproject", () => {
     });
 });
 
-test("assertDeclaredPinsMatchContract rejects drifted pins", () => {
-    withTemporaryProjectRoot((_projectRoot) => {
+test("assertDeclaredPinsMatchContract rejects drifted pins", (t) => {
+    withTemporaryProjectRoot(t, (_projectRoot) => {
         const drifted = [
             "[project]",
             `name = "autodev-playtest-statistics"`,
@@ -165,8 +159,8 @@ test("PlaytestStatEnvironmentError is the contract error type", () => {
     assert.ok(error instanceof Error);
 });
 
-test("permission denial surfaces a clear refusal", () => {
-    withTemporaryProjectRoot((projectRoot, cleanup) => {
+test("permission denial surfaces a clear refusal", (t) => {
+    withTemporaryProjectRoot(t, (projectRoot) => {
         writePyProject(projectRoot);
         writeUvLock(projectRoot);
         chmodSync(path.join(projectRoot, "uv.lock"), 0o000);
@@ -178,7 +172,6 @@ test("permission denial surfaces a clear refusal", () => {
             assert.throws(() => accessSync(path.join(projectRoot, "uv.lock")), /EACCES|EACCES/u);
         } finally {
             chmodSync(path.join(projectRoot, "uv.lock"), 0o600);
-            cleanup();
         }
     });
 });

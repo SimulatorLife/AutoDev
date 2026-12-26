@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +17,7 @@ import {
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeAuthorizedRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "m".repeat(64);
@@ -35,21 +33,6 @@ one of them out would fail to render. A comment is added so the write has a
 comment to preserve.
 */
 const DECLARATION = readFileSync(path.join(REPOSITORY_ROOT, ".rulesync", "mcp.jsonc"), "utf8").replace(/^\{/u, "{\n  // The shared declaration.");
-
-function request(method: string, url: string, body?: unknown, actor = OPERATOR_ACTOR): IncomingMessage {
-    const payload = body === undefined ? "" : JSON.stringify(body);
-    return Object.assign(Readable.from([payload]), {
-        method,
-        url,
-        headers: {
-            host: "127.0.0.1",
-            authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": actor,
-            "content-type": "application/json",
-            "content-length": String(Buffer.byteLength(payload))
-        }
-    }) as unknown as IncomingMessage;
-}
 
 /**
 A repository root and a Codex home.
@@ -91,29 +74,6 @@ function fixture(declaration: string = DECLARATION): {
     return { repositoryRoot, codexHome };
 }
 
-/**
-The credential the Control API requires, installed for the duration of the
-request and removed again afterwards.
-*/
-async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
-    try {
-        return await run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-    }
-}
-
 async function call(
     method: string,
     url: string,
@@ -122,8 +82,8 @@ async function call(
     actor = OPERATOR_ACTOR
 ): Promise<{ statusCode: number; body: Record<string, unknown> | null }> {
     const response = responseRecorder();
-    await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request(method, url, body, actor), response, url, options);
+    await withControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR, viewers: VIEWER_ACTOR }, async () => {
+        await didHandleControlApiRequest(makeAuthorizedRequest(method, url, { body, actor, token: SERVICE_TOKEN }), response, url, options);
     });
     return {
         statusCode: response.statusCode,

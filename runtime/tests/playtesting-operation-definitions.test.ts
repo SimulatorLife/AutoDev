@@ -32,7 +32,7 @@ import {
     PlaytestMcpUnavailableError,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
@@ -1161,12 +1161,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         }
     };
 
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_VIEWERS = "";
-    process.env.AUTODEV_CONTROL_OPERATORS = TRUSTED_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, viewers: "", operators: TRUSTED_ACTOR });
     try {
         for (const operation of [...requiredInputOperations, ...optionalInputOperations]) {
             await runParityOperation(operation);
@@ -1371,12 +1366,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             playtestRunControl.listAnalystReviewRuns = originalListAnalystReviewRuns;
         }
     } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 
     assert.deepEqual(

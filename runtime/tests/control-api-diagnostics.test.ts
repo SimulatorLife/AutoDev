@@ -12,7 +12,7 @@ import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversa
 import { setRouterStatusSource } from "../src/router/status-client.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
 const SESSION_ID = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
@@ -80,20 +80,7 @@ async function call(url: string, codexHome: string, method = "GET"): Promise<Ret
     return response;
 }
 
-function withToken<T>(run: () => T): T {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "diagnostics-test";
-    try {
-        return run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    }
-}
+const CREDENTIAL = { token: SERVICE_TOKEN, operators: "diagnostics-test" };
 
 test("the generated operation route requires the Control API credential", async () => {
     const { codexHome, cleanup } = fixture();
@@ -106,7 +93,9 @@ test("the generated operation route requires the Control API credential", async 
                 "x-autodev-actor": "diagnostics-test"
             }
         });
-        await withToken(() => didHandleControlApiRequest(unauthenticated, response, "/control/operations/list-recent-sessions", { codexHome }));
+        await withControlApiCredential(CREDENTIAL, () =>
+            didHandleControlApiRequest(unauthenticated, response, "/control/operations/list-recent-sessions", { codexHome })
+        );
         assert.equal(response.statusCode, 401);
     } finally {
         cleanup();
@@ -116,7 +105,7 @@ test("the generated operation route requires the Control API credential", async 
 test("the Incur recent-sessions operation publishes the canonical schema and default", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/operations/list-recent-sessions", codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/list-recent-sessions", codexHome));
         assert.equal(response.statusCode, 200);
         const body = responseBody(response);
         assert.equal(body?.schema, "autodev-session-recent-v1");
@@ -131,7 +120,9 @@ test("the Incur recent-sessions operation publishes the canonical schema and def
 test("the Incur session-diagnostics operation publishes one session's report", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true`, codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () =>
+            call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true`, codexHome)
+        );
         assert.equal(response.statusCode, 200);
         const body = responseBody(response);
         assert.equal(body?.schema, "autodev-session-diagnostics-v3");
@@ -146,7 +137,7 @@ test("the Incur session-diagnostics operation publishes one session's report", a
 test("recovery diagnostics is available through the canonical operation with a default and strict options", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/operations/get-recovery-diagnostics", codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/get-recovery-diagnostics", codexHome));
         assert.equal(response.statusCode, 200);
         const report = responseBody(response);
         assert.ok(report?.summary);
@@ -154,9 +145,13 @@ test("recovery diagnostics is available through the canonical operation with a d
         assert.ok(Array.isArray(report?.commandLeases));
         assert.ok(report?.specializedTurns);
 
-        const invalidBoolean = await withToken(() => call("/control/operations/get-recovery-diagnostics?dirtyOnly=maybe", codexHome));
+        const invalidBoolean = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-recovery-diagnostics?dirtyOnly=maybe", codexHome)
+        );
         assert.equal(invalidBoolean.statusCode, 400);
-        const unknownParameter = await withToken(() => call("/control/operations/get-recovery-diagnostics?unexpected=1", codexHome));
+        const unknownParameter = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-recovery-diagnostics?unexpected=1", codexHome)
+        );
         assert.equal(unknownParameter.statusCode, 400);
     } finally {
         cleanup();
@@ -166,11 +161,15 @@ test("recovery diagnostics is available through the canonical operation with a d
 test("delegated task lookup validates its ID and returns an unresolved outcome for missing evidence", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const unresolved = await withToken(() => call("/control/operations/get-delegated-task-lookup?taskId=task-fc1d24ba-803", codexHome));
+        const unresolved = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-delegated-task-lookup?taskId=task-fc1d24ba-803", codexHome)
+        );
         assert.equal(unresolved.statusCode, 200);
         assert.deepEqual(responseBody(unresolved), { status: "unresolved" });
 
-        const invalid = await withToken(() => call("/control/operations/get-delegated-task-lookup?taskId=not-a-task", codexHome));
+        const invalid = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-delegated-task-lookup?taskId=not-a-task", codexHome)
+        );
         assert.equal(invalid.statusCode, 400);
     } finally {
         cleanup();
@@ -180,7 +179,7 @@ test("delegated task lookup validates its ID and returns an unresolved outcome f
 test("an id that matched no rollout is a found:false report, not a 404", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() =>
+        const response = await withControlApiCredential(CREDENTIAL, () =>
             call("/control/operations/get-session-diagnostics?sessionId=01a0b6ff-0000-7000-8000-000000000009&offline=true", codexHome)
         );
         assert.equal(response.statusCode, 200);
@@ -193,7 +192,9 @@ test("an id that matched no rollout is a found:false report, not a 404", async (
 test("an invalid session identity is a 400", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/operations/get-session-diagnostics?sessionId=bad%2Fsession", codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-session-diagnostics?sessionId=bad%2Fsession", codexHome)
+        );
         assert.equal(response.statusCode, 400);
     } finally {
         cleanup();
@@ -203,7 +204,7 @@ test("an invalid session identity is a 400", async () => {
 test("an unknown query parameter is a 400, not a silently ignored one", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/operations/list-recent-sessions?unexpected=1", codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/list-recent-sessions?unexpected=1", codexHome));
         assert.equal(response.statusCode, 400);
     } finally {
         cleanup();
@@ -213,7 +214,7 @@ test("an unknown query parameter is a 400, not a silently ignored one", async ()
 test("an out-of-range parameter is a 400", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/operations/list-recent-sessions?limit=9999", codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/list-recent-sessions?limit=9999", codexHome));
         assert.equal(response.statusCode, 400);
     } finally {
         cleanup();
@@ -223,7 +224,7 @@ test("an out-of-range parameter is a 400", async () => {
 test("the events and items pages are bounded and paginated", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() =>
+        const response = await withControlApiCredential(CREDENTIAL, () =>
             call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true&includeEvents=true&eventsLimit=1`, codexHome)
         );
         assert.equal(response.statusCode, 200);
@@ -244,11 +245,11 @@ test("the events and items pages are bounded and paginated", async () => {
 test("the hook denials and the fleet scan are available as Incur operations", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const hooks = await withToken(() => call("/control/operations/list-hook-denials?sinceDays=7", codexHome));
+        const hooks = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/list-hook-denials?sinceDays=7", codexHome));
         assert.equal(hooks.statusCode, 200);
         assert.equal(responseBody(hooks)?.schema, "autodev-session-hook-denials-v1");
 
-        const scan = await withToken(() => call("/control/operations/get-recent-session-scan?limit=5", codexHome));
+        const scan = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/get-recent-session-scan?limit=5", codexHome));
         assert.equal(scan.statusCode, 200);
         assert.equal(responseBody(scan)?.schema, "autodev-session-fleet-scan-v1");
     } finally {
@@ -265,7 +266,8 @@ test("ChatGPT lookup uses only retained challenge-verified identity and rejects 
     try {
         const root = path.join(mcpGatewayDirectory(codexHome), "goals");
         const store = createBrowserEnrollmentStore(root);
-        const lookup = (conversationId: string) => withToken(() => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId })}`, codexHome));
+        const lookup = (conversationId: string) =>
+            withControlApiCredential(CREDENTIAL, () => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId })}`, codexHome));
         const begin = (browserConversationId: string) =>
             store.begin({
                 browserConversationId,
@@ -297,7 +299,8 @@ test("ChatGPT lookup uses only retained challenge-verified identity and rejects 
 test("ChatGPT lookup refuses malformed input, unauthorized requests and unavailable or inconsistent evidence", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const lookup = (conversationId: string) => withToken(() => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId })}`, codexHome));
+        const lookup = (conversationId: string) =>
+            withControlApiCredential(CREDENTIAL, () => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId })}`, codexHome));
         assert.equal((await lookup("-".repeat(36))).statusCode, 400);
         assert.equal(
             (await lookup(`https://chatgpt.com/c/${BROWSER_A}`)).statusCode,
@@ -305,13 +308,16 @@ test("ChatGPT lookup refuses malformed input, unauthorized requests and unavaila
             "the canonical operation accepts supported ChatGPT conversation URLs"
         );
         assert.ok(
-            (await withToken(() => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId: BROWSER_A })}`, codexHome, "POST"))).statusCode >=
-                400
+            (
+                await withControlApiCredential(CREDENTIAL, () =>
+                    call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId: BROWSER_A })}`, codexHome, "POST")
+                )
+            ).statusCode >= 400
         );
         const denied = responseRecorder();
         const unauthorized = request(`${CHATGPT_LOOKUP}?conversationId=${BROWSER_A}`);
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => didHandleControlApiRequest(unauthorized, denied, CHATGPT_LOOKUP, { codexHome }));
+        await withControlApiCredential(CREDENTIAL, () => didHandleControlApiRequest(unauthorized, denied, CHATGPT_LOOKUP, { codexHome }));
         assert.equal(denied.statusCode, 401);
         const root = path.join(mcpGatewayDirectory(codexHome), "goals");
         const store = createBrowserEnrollmentStore(root);
@@ -340,7 +346,9 @@ test("the live router status is read in-process, not over loopback", async () =>
             agents: { canonicalLiveCount: 3, byState: { running: 3 } },
             providers: {}
         }));
-        const response = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}`, codexHome));
+        const response = await withControlApiCredential(CREDENTIAL, () =>
+            call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}`, codexHome)
+        );
         assert.equal(response.statusCode, 200);
         const live = responseBody(response)?.live as {
             router: { reachable: boolean; canonicalLiveCount: number | null };
@@ -356,7 +364,7 @@ test("the live router status is read in-process, not over loopback", async () =>
 test("ChatGPT lookup uses durable verified aliases independently of goal-tab enrollments and supports managed OpenCLI mappings", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
+        const lookup = (uuid: string) => withControlApiCredential(CREDENTIAL, () => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
         const gatewayDirectory = mcpGatewayDirectory(codexHome);
         const aliases = createChatgptConversationAliasStore(gatewayDirectory);
         const key = chatgptConversationDigest("ordinary-chatgpt-session-identity");
@@ -398,7 +406,9 @@ test("delegated task lookup requires the Control API credential", async () => {
         const denied = responseRecorder();
         const unauthorized = request("/control/operations/get-delegated-task-lookup?taskId=task-fc1d24ba-803");
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => didHandleControlApiRequest(unauthorized, denied, "/control/operations/get-delegated-task-lookup", { codexHome }));
+        await withControlApiCredential(CREDENTIAL, () =>
+            didHandleControlApiRequest(unauthorized, denied, "/control/operations/get-delegated-task-lookup", { codexHome })
+        );
         assert.equal(denied.statusCode, 401);
     } finally {
         cleanup();
@@ -451,14 +461,16 @@ test("a session route scoped to a delegated task answers for the task's window",
             { mode: 0o600 }
         );
 
-        const taskLookup = await withToken(() => call(`/control/operations/get-delegated-task-lookup?taskId=${taskId}`, codexHome));
+        const taskLookup = await withControlApiCredential(CREDENTIAL, () =>
+            call(`/control/operations/get-delegated-task-lookup?taskId=${taskId}`, codexHome)
+        );
         assert.equal(taskLookup.statusCode, 200);
         const taskLookupBody = responseBody(taskLookup) as { status: string; task?: { taskId: string } };
         assert.equal(taskLookupBody.status, "resolved");
         assert.equal(taskLookupBody.task?.taskId, taskId);
         assert.doesNotMatch(taskLookup.body, /PRIVATE/u);
 
-        const response = await withToken(() =>
+        const response = await withControlApiCredential(CREDENTIAL, () =>
             call(`/control/operations/get-session-diagnostics?sessionId=${worker}&offline=true&taskScope=${taskId}`, codexHome)
         );
         assert.equal(response.statusCode, 200);
@@ -468,15 +480,15 @@ test("a session route scoped to a delegated task answers for the task's window",
         // The task's scope never carries the delegation's own content.
         assert.doesNotMatch(response.body, /PRIVATE/u);
 
-        const unknown = await withToken(() =>
+        const unknown = await withControlApiCredential(CREDENTIAL, () =>
             call(`/control/operations/get-session-diagnostics?sessionId=${worker}&offline=true&taskScope=task-unknown-01`, codexHome)
         );
         assert.ok(unknown.statusCode >= 400);
-        const mismatched = await withToken(() =>
+        const mismatched = await withControlApiCredential(CREDENTIAL, () =>
             call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true&taskScope=${taskId}`, codexHome)
         );
         assert.ok(mismatched.statusCode >= 400);
-        const invalid = await withToken(() =>
+        const invalid = await withControlApiCredential(CREDENTIAL, () =>
             call(`/control/operations/get-session-diagnostics?sessionId=${worker}&offline=true&taskScope=not-a-task`, codexHome)
         );
         assert.equal(invalid.statusCode, 400);
@@ -526,11 +538,11 @@ test("the canonical change-attribution operation supports date bounds, CSV filte
         const denied = responseRecorder();
         const unauthorized = request(attributionPath);
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => didHandleControlApiRequest(unauthorized, denied, attributionPath, { codexHome }));
+        await withControlApiCredential(CREDENTIAL, () => didHandleControlApiRequest(unauthorized, denied, attributionPath, { codexHome }));
         assert.equal(denied.statusCode, 401);
 
         // Date-only `until=2026-12-08` includes that whole day; CSV workspace filters preserve both requested workspaces.
-        const filtered = await withToken(() =>
+        const filtered = await withControlApiCredential(CREDENTIAL, () =>
             call("/control/operations/get-change-attribution?since=2026-12-08&until=2026-12-08&workspace=Alpha%2CBeta&limit=1&offset=1", codexHome)
         );
         assert.equal(filtered.statusCode, 200);
@@ -545,14 +557,18 @@ test("the canonical change-attribution operation supports date bounds, CSV filte
         assert.equal(body.eventsPage.hasMore, false);
         assert.equal(body.eventsPage.items[0]?.eventId, "evt-ws-alpha");
 
-        const alpha = await withToken(() => call("/control/operations/get-change-attribution?workspace=Alpha", codexHome));
+        const alpha = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/get-change-attribution?workspace=Alpha", codexHome));
         assert.equal(alpha.statusCode, 200);
         assert.equal((responseBody(alpha) as { inclusive: { distinctFilesTouched: number } }).inclusive.distinctFilesTouched, 1);
 
-        const inverted = await withToken(() => call("/control/operations/get-change-attribution?since=2026-12-09&until=2026-12-08", codexHome));
+        const inverted = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-change-attribution?since=2026-12-09&until=2026-12-08", codexHome)
+        );
         assert.equal(inverted.statusCode, 400);
 
-        const unknownParameter = await withToken(() => call("/control/operations/get-change-attribution?bogus=1", codexHome));
+        const unknownParameter = await withControlApiCredential(CREDENTIAL, () =>
+            call("/control/operations/get-change-attribution?bogus=1", codexHome)
+        );
         assert.equal(unknownParameter.statusCode, 400);
     } finally {
         cleanup();

@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { CodexDecisionError, type CodexDecisionRequest, parseCodexDecisionEvents, runCodexDecision } from "../src/playtesting/codex-decision.ts";
 import { ACP_EXECUTOR_SETTLED } from "../src/xacpx/executor-supervisor.ts";
+import { installControlApiCredential } from "./support/control-api-harness.ts";
 
 const NAME_ORDER = new Intl.Collator("en");
 
@@ -82,18 +83,18 @@ function fixture(options: { readonly login?: boolean } = {}): Fixture {
     }
     const ambient = {
         CODEX_HOME: process.env.CODEX_HOME,
-        CODEX_BIN: process.env.CODEX_BIN,
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN
+        CODEX_BIN: process.env.CODEX_BIN
     };
     process.env.CODEX_HOME = codexHome;
     // Runtime credentials present in the Runtime's own environment.
-    process.env.AUTODEV_CONTROL_API_TOKEN = "control-secret";
+    const restoreCredential = installControlApiCredential({ token: "control-secret" });
     return {
         root,
         codexHome,
         workspace,
         record: () => JSON.parse(readFileSync(path.join(root, "record.json"), "utf8")) as Record<string, unknown>,
         restore: () => {
+            restoreCredential();
             for (const [name, value] of Object.entries(ambient)) {
                 if (value === undefined) delete process.env[name];
                 else process.env[name] = value;

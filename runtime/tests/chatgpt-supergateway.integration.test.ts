@@ -64,6 +64,7 @@ import {
     validateRuntimeKey
 } from "../src/platform/chatgpt-tunnel-install.ts";
 import { runMcpGatewayDaemon, superviseChild } from "../src/platform/mcp-gateway-daemon.ts";
+import { REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
 import {
     dependencyEnvironment,
     ensureMcpGateway,
@@ -160,23 +161,10 @@ function fixtureToolNamesForServer(server: string, role: string): string[] {
             return ["lsp_find_symbol", "lsp_workspace_diagnostics"];
         }
         case "xacpx": {
-            return [
-                "delegate_request",
-                "task_get",
-                "task_list",
-                "task_watch",
-                "task_cancel",
-                "peer_delegate",
-                "peer_approve",
-                "peer_watch",
-                "peer_confirm",
-                "peer_cancel",
-                "peer_list",
-                "peer_get",
-                "agent_list",
-                "agent_send",
-                "agent_message_get"
-            ];
+            // The gateway refuses to publish a delegation surface that does not
+            // expose the canonical required inventory, so the fixture offers
+            // that inventory rather than a copy of it that can drift.
+            return [...REQUIRED_XACPX_TOOLS];
         }
         case "openaiDeveloperDocs": {
             return ["search_openai_docs", "list_openai_docs"];
@@ -1932,23 +1920,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         assert.equal(readMcpGatewayState(codexHome), undefined);
         assert.equal(events.length, 0);
 
-        const completeLifecycle = [
-            "delegate_request",
-            "task_get",
-            "task_list",
-            "task_watch",
-            "task_cancel",
-            "peer_delegate",
-            "peer_approve",
-            "peer_watch",
-            "peer_confirm",
-            "peer_cancel",
-            "peer_list",
-            "peer_get",
-            "agent_list",
-            "agent_send",
-            "agent_message_get"
-        ];
+        const completeLifecycle = [...REQUIRED_XACPX_TOOLS];
         setXacpxTools([...completeLifecycle, "provider_list"]);
         const initial = await reconcile();
         assert.deepEqual(initial.reviewed.xacpx, xacpxTools);
@@ -3043,12 +3015,24 @@ test(
                 return items[0]?.text ?? "";
             };
 
-            // 1. LSP lazy startup is initially empty, then initializes and survives >4s (past the 3s watchdog).
-            const initialStatus = await callClient({
-                name: "lsp__lsp_server_status",
-                arguments: {}
-            });
-            assert.deepEqual(JSON.parse(firstText(initialStatus)), { servers: [] });
+            // 1. LSP status reports the configured servers before one starts, then the started one.
+            const initialStatus = JSON.parse(
+                firstText(
+                    await callClient({
+                        name: "lsp__lsp_server_status",
+                        arguments: {}
+                    })
+                )
+            ) as { servers: Array<{ id: string; status: string }> };
+            assert.ok(
+                initialStatus.servers.some((entry) => entry.id === "typescript" && entry.status === "available"),
+                "the configured language servers must be reported before one of them starts"
+            );
+            assert.equal(
+                initialStatus.servers.some((entry) => entry.status === "running"),
+                false,
+                "no language server has started yet"
+            );
 
             const readResult = await callClient({
                 name: "filesystem__read_text_file",
@@ -3074,11 +3058,18 @@ test(
             try {
                 await isolatedClient.connect(new StreamableHTTPClientTransport(mcpEndpoint, { requestInit }), { timeout: 45_000 });
                 const callIsolated = inConversation(isolatedClient, "code-tools-e2e-conv");
-                const isolatedStatus = await callIsolated({
-                    name: "lsp__lsp_server_status",
-                    arguments: {}
-                });
-                assert.equal((JSON.parse(firstText(isolatedStatus)) as { servers: unknown[] }).servers.length, 1);
+                const isolatedStatus = JSON.parse(
+                    firstText(
+                        await callIsolated({
+                            name: "lsp__lsp_server_status",
+                            arguments: {}
+                        })
+                    )
+                ) as { servers: Array<{ id: string; status: string }> };
+                assert.ok(
+                    isolatedStatus.servers.some((entry) => entry.id === "typescript" && entry.status === "running"),
+                    "the language server the first session started is already warm for this session"
+                );
             } finally {
                 await closeClient(isolatedClient);
             }
@@ -3136,9 +3127,8 @@ test(
                     })
                 )
             ) as { servers: Array<{ id: string; status: string }> };
-            assert.equal(activeStatus.servers.length, 1);
-            assert.equal(activeStatus.servers[0]?.id, "typescript");
-            assert.equal(activeStatus.servers[0]?.status, "running");
+            const running = activeStatus.servers.find((entry) => entry.id === "typescript" && entry.status === "running");
+            assert.ok(running, "the started language server must be reported as running");
 
             // 2. CocoIndex cold-starts daemon inside Seatbelt, initializes env, indexes, and searches.
             if (isIncludeCocoindex) {

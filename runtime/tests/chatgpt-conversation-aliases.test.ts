@@ -25,7 +25,7 @@ import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import type { WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -386,14 +386,11 @@ test("workspace switch and revocation archive prior bindings in external-workspa
 test("conversation verification returns one canonical result through CLI, MCP, and authenticated HTTP", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-api-verify-"));
     const codexHome = root.path;
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousViewer = process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     const operatorToken = "o".repeat(64);
     const viewerToken = "v".repeat(64);
-    process.env.AUTODEV_CONTROL_API_TOKEN = operatorToken;
     process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN = viewerToken;
-    process.env.AUTODEV_CONTROL_OPERATORS = "autodev-local";
+    const restoreCredential = installControlApiCredential({ token: operatorToken, operators: "autodev-local" });
     try {
         const uuid = uuidForIndex(505);
         const operationPath = `${CONTROL_API_OPERATIONS_PATH}/begin-chatgpt-conversation-verification`;
@@ -531,12 +528,9 @@ test("conversation verification returns one canonical result through CLI, MCP, a
             "authenticated HTTP returns the same canonical verification result as CLI"
         );
     } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        restoreCredential();
         if (previousViewer === undefined) delete process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN;
         else process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN = previousViewer;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
     }
 });
 test("browser turn history store deduplicates by turnKey and computes inter-turn timing cleanly", () => {

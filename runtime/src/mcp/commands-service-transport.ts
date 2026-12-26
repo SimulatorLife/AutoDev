@@ -76,12 +76,6 @@ class JsonLineDecoder {
     }
 }
 
-function notifyTransportClosed(isNotified: boolean, markNotified: () => void, onclose?: () => void): void {
-    if (isNotified) return;
-    markNotified();
-    onclose?.();
-}
-
 function parseJsonRpcMessage(line: string): JSONRPCMessage {
     return JSONRPCMessageSchema.parse(JSON.parse(line));
 }
@@ -156,27 +150,97 @@ export function sendCommandsServiceReady(socket: Socket): Promise<void> {
 }
 
 /**
-The gateway-facing MCP client transport. It authenticates the local socket
-before allowing the SDK to initialize the MCP session.
+The shared lifecycle of one Commands service MCP transport.
+
+Both ends of the service speak the same JSON-line framing over the same
+socket contract, so the framing, the send guard and the rule that a closed
+transport notifies `onclose` exactly once have one owner. The ends differ in
+how they obtain their socket and in what they check before a frame is
+written, so those stay with the ends.
 */
-export class CommandsServiceClientTransport implements Transport {
-    private readonly socketPath: string;
-    private readonly token: string;
-    private readonly decoder = new JsonLineDecoder();
-    private socket: Socket | undefined;
-    private startPromise: Promise<void> | undefined;
-    private started = false;
-    private closed = false;
-    private ready = false;
+abstract class CommandsServiceTransport implements Transport {
     private closeNotified = false;
+
+    protected readonly decoder = new JsonLineDecoder();
+    protected socket: Socket | undefined;
+    protected started = false;
+    protected closed = false;
 
     onclose?: () => void;
     onerror?: (error: Error) => void;
     onmessage?: <T extends JSONRPCMessage>(message: T) => void;
-    sessionId?: string;
     setProtocolVersion?: (version: string) => void;
 
+    private notifyClose(): void {
+        if (this.closeNotified) return;
+        this.closeNotified = true;
+        this.onclose?.();
+    }
+
+    /**
+    The reason this transport may not write a frame, or null when it may.
+    */
+    protected sendRefusal(): Error | null {
+        return null;
+    }
+
+    /**
+    Decode one socket chunk and hand every complete line to this transport.
+    */
+    protected handleChunk(chunk: string | Buffer): void {
+        const receivedText = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        const lines = this.decoder.append(receivedText);
+        for (const line of lines) this.handleLine(line);
+    }
+
+    protected handleLine(line: string): void {
+        this.onmessage?.(parseJsonRpcMessage(line));
+    }
+
+    /**
+    The peer closed the connection. The transport is closed and `onclose` is
+    notified once.
+    */
+    protected markClosed(): void {
+        this.closed = true;
+        this.notifyClose();
+    }
+
+    abstract start(): Promise<void>;
+
+    async send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
+        const socket = this.socket;
+        if (!socket || !this.started || this.closed) throw new Error("Commands service transport is not connected.");
+        const refusal = this.sendRefusal();
+        if (refusal) throw refusal;
+        await writeLine(socket, message);
+    }
+
+    close(): Promise<void> {
+        if (!this.closed) {
+            this.closed = true;
+            this.socket?.destroy();
+        }
+        this.notifyClose();
+        return Promise.resolve();
+    }
+}
+
+/**
+The gateway-facing MCP client transport. It authenticates the local socket
+before allowing the SDK to initialize the MCP session.
+*/
+export class CommandsServiceClientTransport extends CommandsServiceTransport {
+    private readonly socketPath: string;
+    private readonly token: string;
+    private startPromise: Promise<void> | undefined;
+    private settleStart: ((error?: Error) => void) | undefined;
+    private ready = false;
+
+    sessionId?: string;
+
     constructor(options: { readonly socketPath: string; readonly token: string; readonly sessionId?: string }) {
+        super();
         if (!options.socketPath || !options.token) throw new Error("Commands service transport requires a socket and authentication token.");
         this.socketPath = options.socketPath;
         this.token = options.token;
@@ -189,7 +253,7 @@ export class CommandsServiceClientTransport implements Transport {
         const startCompletion = Promise.withResolvers<void>();
         this.startPromise = startCompletion.promise;
         let isStartSettled = false;
-        const settleStart = (error?: Error): void => {
+        this.settleStart = (error?: Error): void => {
             if (isStartSettled) return;
             isStartSettled = true;
             if (error) {
@@ -205,38 +269,17 @@ export class CommandsServiceClientTransport implements Transport {
 
             const fail = (error: Error): void => {
                 this.onerror?.(error);
-                if (!this.ready) settleStart(error);
+                if (!this.ready) this.settleStart?.(error);
                 socket.destroy();
             };
             socket.on("error", fail);
             socket.on("close", () => {
-                this.closed = true;
-                if (!this.ready) settleStart(new Error("Commands service rejected the internal connection."));
-                notifyTransportClosed(
-                    this.closeNotified,
-                    () => {
-                        this.closeNotified = true;
-                    },
-                    this.onclose
-                );
+                if (!this.ready) this.settleStart?.(new Error("Commands service rejected the internal connection."));
+                this.markClosed();
             });
             socket.on("data", (chunk: string | Buffer) => {
                 try {
-                    const receivedText = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-                    const lines = this.decoder.append(receivedText);
-                    for (const line of lines) {
-                        if (!this.ready) {
-                            const frame = readyFrameSchema.parse(JSON.parse(line));
-                            if (frame.type !== "autodev.commands.ready") {
-                                throw new Error("Commands service rejected the internal connection.");
-                            }
-                            this.ready = true;
-                            this.started = true;
-                            settleStart();
-                            continue;
-                        }
-                        this.onmessage?.(parseJsonRpcMessage(line));
-                    }
+                    this.handleChunk(chunk);
                 } catch (error) {
                     fail(error instanceof Error ? error : new Error("Invalid Commands service response."));
                 }
@@ -256,32 +299,20 @@ export class CommandsServiceClientTransport implements Transport {
         return this.startPromise;
     }
 
-    async send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
-        if (!this.started || this.closed || !this.socket) throw new Error("Commands service transport is not connected.");
-        await writeLine(this.socket, message);
-    }
-
-    close(): Promise<void> {
-        if (this.closed) {
-            notifyTransportClosed(
-                this.closeNotified,
-                () => {
-                    this.closeNotified = true;
-                },
-                this.onclose
-            );
-            return Promise.resolve();
+    /**
+    The first frame is the readiness frame; every frame after it is a
+    JSON-RPC message.
+    */
+    protected override handleLine(line: string): void {
+        if (this.ready) {
+            super.handleLine(line);
+            return;
         }
-        this.closed = true;
-        this.socket?.destroy();
-        notifyTransportClosed(
-            this.closeNotified,
-            () => {
-                this.closeNotified = true;
-            },
-            this.onclose
-        );
-        return Promise.resolve();
+        const frame = readyFrameSchema.parse(JSON.parse(line));
+        if (frame.type !== "autodev.commands.ready") throw new Error("Commands service rejected the internal connection.");
+        this.ready = true;
+        this.started = true;
+        this.settleStart?.();
     }
 }
 
@@ -289,21 +320,15 @@ export class CommandsServiceClientTransport implements Transport {
 The authenticated server side of one MCP connection. The service creates it
 only after validating the scoped grant token.
 */
-export class CommandsServiceServerTransport implements Transport {
-    private readonly socket: Socket;
+export class CommandsServiceServerTransport extends CommandsServiceTransport {
+    private readonly ownedSocket: Socket;
     private readonly isAuthorized: () => boolean;
-    private readonly decoder = new JsonLineDecoder();
-    private started = false;
-    private closed = false;
-    private closeNotified = false;
 
     readonly sessionId: string;
-    onclose?: () => void;
-    onerror?: (error: Error) => void;
-    onmessage?: <T extends JSONRPCMessage>(message: T) => void;
-    setProtocolVersion?: (version: string) => void;
 
     constructor(socket: Socket, sessionId: string, isAuthorized: () => boolean) {
+        super();
+        this.ownedSocket = socket;
         this.socket = socket;
         this.sessionId = sessionId;
         this.isAuthorized = isAuthorized;
@@ -313,67 +338,39 @@ export class CommandsServiceServerTransport implements Transport {
         if (this.started) return Promise.resolve();
         if (this.closed) return Promise.reject(new Error("Commands service transport is closed."));
         this.started = true;
-        this.socket.setEncoding("utf8");
-        this.socket.on("error", (error) => this.onerror?.(error));
-        this.socket.on("close", () => {
-            this.closed = true;
-            notifyTransportClosed(
-                this.closeNotified,
-                () => {
-                    this.closeNotified = true;
-                },
-                this.onclose
-            );
-        });
-        this.socket.on("data", (chunk: string | Buffer) => {
+        const socket = this.ownedSocket;
+        socket.setEncoding("utf8");
+        socket.on("error", (error) => this.onerror?.(error));
+        socket.on("close", () => this.markClosed());
+        socket.on("data", (chunk: string | Buffer) => {
             try {
-                if (!this.isAuthorized()) {
-                    this.close();
-                    return;
-                }
-                const receivedText = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-                const lines = this.decoder.append(receivedText);
-                for (const line of lines) {
-                    this.onmessage?.(parseJsonRpcMessage(line));
-                }
+                this.handleChunk(chunk);
             } catch (error) {
                 this.onerror?.(error instanceof Error ? error : new Error("Invalid Commands service request."));
                 this.close();
             }
         });
-        this.socket.resume();
+        socket.resume();
         return Promise.resolve();
     }
 
-    async send(message: JSONRPCMessage, _options?: TransportSendOptions): Promise<void> {
-        if (!this.started || this.closed) throw new Error("Commands service transport is not connected.");
+    /**
+    A grant that is no longer current stops the frame and the connection.
+    */
+    protected override sendRefusal(): Error | null {
+        if (this.isAuthorized()) return null;
+        this.close();
+        return new Error("Commands service grant expired or was revoked.");
+    }
+
+    /**
+    A connection whose grant is no longer current carries no message.
+    */
+    protected override handleChunk(chunk: string | Buffer): void {
         if (!this.isAuthorized()) {
             this.close();
-            throw new Error("Commands service grant expired or was revoked.");
+            return;
         }
-        await writeLine(this.socket, message);
-    }
-
-    close(): Promise<void> {
-        if (this.closed) {
-            notifyTransportClosed(
-                this.closeNotified,
-                () => {
-                    this.closeNotified = true;
-                },
-                this.onclose
-            );
-            return Promise.resolve();
-        }
-        this.closed = true;
-        this.socket.destroy();
-        notifyTransportClosed(
-            this.closeNotified,
-            () => {
-                this.closeNotified = true;
-            },
-            this.onclose
-        );
-        return Promise.resolve();
+        super.handleChunk(chunk);
     }
 }

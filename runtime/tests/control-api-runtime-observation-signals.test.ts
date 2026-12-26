@@ -6,7 +6,7 @@ import test from "node:test";
 import { RUNTIME_OBSERVATION_SIGNAL_INVENTORY } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "t".repeat(64);
 const RUNTIME_STATUS_OPERATION_PATH = "/control/operations/get-runtime-status";
@@ -24,10 +24,7 @@ function authenticatedRequest(): IncomingMessage {
 }
 
 test("the runtime projection declares what its telemetry observes, and what it cannot", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-signal-test";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "runtime-signal-test" });
     try {
         const response = responseRecorder();
         await didHandleControlApiRequest(authenticatedRequest(), response, RUNTIME_STATUS_OPERATION_PATH);
@@ -51,9 +48,6 @@ test("the runtime projection declares what its telemetry observes, and what it c
         const logicalRequest = signals.find((signal) => signal.id === "logical-request");
         assert.equal(logicalRequest?.availability, "published");
     } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });

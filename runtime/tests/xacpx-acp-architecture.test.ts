@@ -54,6 +54,7 @@ import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
 import { delegatedFailureKind } from "../src/xacpx/task-failure-kind.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -2015,8 +2016,8 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     );
 });
 
-test("a two-turn ACP conversation negotiates one session for every provider the worker role can reach", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-xacpx-per-provider-"));
+test("a two-turn ACP conversation negotiates one session for every provider the worker role can reach", async (t) => {
+    const root = temporaryDirectory(t, "autodev-xacpx-per-provider-");
     const workspace = path.join(root, "workspace");
     mkdirSync(workspace, { recursive: true });
     // The Router spreads a priority band across its providers, so the

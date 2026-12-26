@@ -183,7 +183,6 @@ import {
     fetchAgentDetail,
     fetchAgents,
     fetchChatgptTunnel,
-    fetchControlApi,
     fetchControlApiBinary,
     fetchEvaluations,
     fetchGithubWorkflows,
@@ -203,8 +202,8 @@ import {
     fetchSkills,
     fetchTools,
     fetchWorkspaces,
-    postControlApi,
-    readControlApiConfig
+    readControlApiConfig,
+    updateProviderRouting
 } from "../src/lib/server/control-api.ts";
 import { activeSessionsFromRuntime } from "../src/lib/server/usage-active-sessions.ts";
 import { usageSelectionFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
@@ -3798,7 +3797,7 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
     assert.equal(unreadable.kind, "invalid-response");
 });
 
-test("fetchControlApi extracts code and message from Control API error envelope", async () => {
+test("the Control API reader extracts code and message from the error envelope", async () => {
     const fetchImpl: typeof fetch = async () =>
         Response.json(
             {
@@ -3810,8 +3809,7 @@ test("fetchControlApi extracts code and message from Control API error envelope"
             },
             { status: 401 }
         );
-    const result = await fetchControlApi(
-        "/control/operations/get-skills",
+    const result = await fetchSkills(
         {
             baseUrl: "http://127.0.0.1:4101",
             serviceToken: "test"
@@ -3828,21 +3826,28 @@ test("fetchControlApi extracts code and message from Control API error envelope"
     assert.equal(result.message, "Control API requires the AutoDev server-side service credential.");
 });
 
-test("fetchControlApi transparently retries transient connection errors like ECONNREFUSED", async () => {
+test("a Control API read transparently retries transient connection errors like ECONNREFUSED", async () => {
     let callCount = 0;
     const fetchImpl: typeof fetch = async () => {
         callCount += 1;
         if (callCount === 1) {
             throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
         }
-        return Response.json({
+        return incurOperationResponse({
             schema: "autodev-control-skills-v2",
             source: "rulesync",
-            skills: []
+            readOnly: true,
+            valid: true,
+            issues: [],
+            executionContractObserved: true,
+            executionContractRevision: "b".repeat(64),
+            assignmentRoles: [],
+            telemetryObserved: false,
+            skills: [],
+            unresolvedAssignments: []
         });
     };
-    const result = await fetchControlApi<{ schema: string; skills: unknown[] }>(
-        "/control/operations/get-skills",
+    const result = await fetchSkills(
         {
             baseUrl: "http://127.0.0.1:4101",
             serviceToken: "test"
@@ -6518,20 +6523,20 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "post-classifier-test-token"
     };
-    type PostResult = Awaited<ReturnType<typeof postControlApi>>;
+    type PostResult = Awaited<ReturnType<typeof updateProviderRouting>>;
     function assertUnreachable(result: PostResult): asserts result is Extract<PostResult, { readonly kind: "unreachable" }> {
         assert.equal(result.kind, "unreachable", "expected a transport failure, got " + JSON.stringify(result));
     }
 
     try {
         hang();
-        const writeTimedOut = await postControlApi("/control/operations/update-provider-routing", { anything: true }, config, { timeoutMs: 60 });
+        const writeTimedOut = await updateProviderRouting({ provider: "codex" }, config, { timeoutMs: 60 });
         assertUnreachable(writeTimedOut);
         assert.equal(writeTimedOut.timedOut, true, "a write abandoned at the deadline is a timeout too: " + JSON.stringify(writeTimedOut));
         assert.match(writeTimedOut.message, /did not answer within/, "and names the deadline rather than the platform's abort text");
 
         refuse();
-        const writeRefused = await postControlApi("/control/operations/update-provider-routing", { anything: true }, config);
+        const writeRefused = await updateProviderRouting({ provider: "codex" }, config);
         assertUnreachable(writeRefused);
         assert.equal(writeRefused.timedOut, undefined, "a refused write is not a timeout: " + JSON.stringify(writeRefused));
         assert.match(

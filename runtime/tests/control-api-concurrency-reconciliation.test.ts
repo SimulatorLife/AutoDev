@@ -12,7 +12,7 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/concurrency/index.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 
 /**
@@ -75,10 +75,7 @@ function harness(shouldPersistNow: () => Promise<boolean> = async () => true): {
         body?: Record<string, unknown>
     ) => Promise<{ status: number; body: Record<string, unknown> | null }>;
 } {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR });
 
     // Persistence is injected so the test can exercise both successful
     // writes and rollback after a storage failure without touching disk.
@@ -97,18 +94,12 @@ function harness(shouldPersistNow: () => Promise<boolean> = async () => true): {
     });
     setDefaultConcurrencyManager(manager);
 
-    const restoreEnvironment = (name: string, previous: string | undefined): void => {
-        if (previous === undefined) delete process.env[name];
-        else process.env[name] = previous;
-    };
-
     return {
         manager,
         restore: () => {
             setDefaultConcurrencyManager(null);
             setDefaultPersistenceManager(originalPersistence);
-            restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
-            restoreEnvironment("AUTODEV_CONTROL_OPERATORS", previousOperators);
+            restoreCredential();
         },
         call: async (method, pathname, body) => {
             const response = responseRecorder();
@@ -227,21 +218,14 @@ test("a refused concurrency write is not an apply", async () => {
         });
         assert.equal(denied.status, 200);
 
-        const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-        const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-        process.env.AUTODEV_CONTROL_OPERATORS = "";
+        const restoreEmptyOperators = installControlApiCredential({ token: SERVICE_TOKEN, operators: "" });
         try {
             const refused = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
                 maxConcurrentThreadsPerSession: 4
             });
             assert.equal(refused.status, 403);
         } finally {
-            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-            if (previousOperators === undefined) {
-                delete process.env.AUTODEV_CONTROL_OPERATORS;
-            } else {
-                process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-            }
+            restoreEmptyOperators();
         }
     } finally {
         h.restore();

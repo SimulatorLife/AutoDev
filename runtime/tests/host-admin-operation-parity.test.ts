@@ -17,7 +17,7 @@ import { createHostAdminOperationsCli } from "../src/operations/host/index.ts";
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
 import { coordinatorJournalDirectory } from "../src/router/xacpx-journal.ts";
 import { compareStrings } from "../src/shared/sorting.ts";
-import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { errorCode, makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 
 const SCHEMA_KEY_COLLATOR = new Intl.Collator("en");
 
@@ -39,28 +39,15 @@ type ActorAllowlist = {
 };
 
 async function withControlApiActors<T>(run: () => Promise<T>, actors: ActorAllowlist = {}): Promise<T> {
-    const previous = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS,
-        hostAdmins: process.env.AUTODEV_CONTROL_HOST_ADMINS
-    };
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_VIEWERS = actors.viewers ?? "viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = actors.operators ?? "operator";
-    process.env.AUTODEV_CONTROL_HOST_ADMINS = actors.hostAdmins ?? "";
-    try {
-        return await run();
-    } finally {
-        if (previous.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previous.token;
-        if (previous.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previous.viewers;
-        if (previous.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previous.operators;
-        if (previous.hostAdmins === undefined) delete process.env.AUTODEV_CONTROL_HOST_ADMINS;
-        else process.env.AUTODEV_CONTROL_HOST_ADMINS = previous.hostAdmins;
-    }
+    return withControlApiCredential(
+        {
+            token: SERVICE_TOKEN,
+            viewers: actors.viewers ?? "viewer",
+            operators: actors.operators ?? "operator",
+            hostAdmins: actors.hostAdmins ?? ""
+        },
+        run
+    );
 }
 
 function commandEntries(

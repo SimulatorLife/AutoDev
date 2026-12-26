@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeAuthorizedRequest, makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "m".repeat(64);
 const OPERATOR_ACTOR = "mcp-applied-operator";
@@ -59,18 +57,6 @@ const APPLIED = {
     }
 };
 
-function request(method: string, url: string): IncomingMessage {
-    return Object.assign(Readable.from([]), {
-        method,
-        url,
-        headers: {
-            host: "127.0.0.1",
-            authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": OPERATOR_ACTOR
-        }
-    }) as unknown as IncomingMessage;
-}
-
 /**
 The temporary roots this file created, removed when the file's tests end.
 
@@ -111,30 +97,16 @@ function fixture(catalogue: unknown): {
     return { repositoryRoot, codexHome };
 }
 
-/**
-The credential the Control API requires, installed for the duration of the
-read and removed again afterwards.
-*/
-async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    try {
-        return await run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    }
-}
-
 async function readApplied(options: { readonly repositoryRoot: string; readonly codexHome: string }): Promise<Record<string, unknown>> {
     const response = responseRecorder();
     const route = "/control/operations/get-mcp-applied";
-    await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request("GET", route), response, route, options);
+    await withControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR }, async () => {
+        await didHandleControlApiRequest(
+            makeAuthorizedRequest("GET", route, { actor: OPERATOR_ACTOR, token: SERVICE_TOKEN }),
+            response,
+            route,
+            options
+        );
     });
     assert.equal(response.statusCode, 200);
     const envelope = responseBody(response);

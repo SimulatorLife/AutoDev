@@ -40,7 +40,7 @@ import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { XacpxOrchestrationError } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
 const OPERATOR_ACTOR = "provider-operator";
@@ -129,12 +129,7 @@ async function harness(): Promise<{
     });
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
     process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR, viewers: VIEWER_ACTOR });
 
     // The provider's routing state is persisted to the router's state file. The
     // test exercises what the runtime reports, not where it stores it, so the
@@ -153,9 +148,7 @@ async function harness(): Promise<{
             rmSync(directory, { recursive: true, force: true });
             restoreEnvironment("XACPX_ORCHESTRATION_SOCKET", previousSocket);
             setDefaultPersistenceManager(originalPersistence);
-            restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
-            restoreEnvironment("AUTODEV_CONTROL_OPERATORS", previousOperators);
-            restoreEnvironment("AUTODEV_CONTROL_VIEWERS", previousViewers);
+            restoreCredential();
         },
         call: async (method, pathname, body, actor) => {
             const response = responseRecorder();

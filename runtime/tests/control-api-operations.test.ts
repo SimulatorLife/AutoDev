@@ -49,7 +49,7 @@ import { type RouterPersistence, setDefaultPersistenceManager } from "../src/rou
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { createScriptedAcpManager } from "./support/xacpx-ipc.ts";
 
@@ -113,24 +113,7 @@ function canonicalOperationHttpLocation(operationName: string): { readonly metho
     throw new Error(`Operation ${operationName} has no generated HTTP route.`);
 }
 
-async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_VIEWERS = "viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "operator";
-    try {
-        return await run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    }
-}
+const CREDENTIAL = { token: SERVICE_TOKEN, viewers: "viewer", operators: "operator" };
 
 test("the Control API requires its bearer credential before admitting the Incur operations surface", async () => {
     const request = makeRequest("GET", CONTROL_API_OPERATIONS_PATH + "/openapi.json");
@@ -140,13 +123,13 @@ test("the Control API requires its bearer credential before admitting the Incur 
     });
     const response = responseRecorder();
 
-    await withControlApiConfig(() => didHandleControlApiRequest(request, response, CONTROL_API_OPERATIONS_PATH + "/openapi.json"));
+    await withControlApiCredential(CREDENTIAL, () => didHandleControlApiRequest(request, response, CONTROL_API_OPERATIONS_PATH + "/openapi.json"));
 
     assert.equal(response.statusCode, 401);
 });
 
 test("viewers receive the generated OpenAPI document but cannot mutate through the Control API", async () => {
-    await withControlApiConfig(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         const specificationRequest = makeRequest("GET", CONTROL_API_OPERATIONS_PATH + "/openapi.json");
         Object.assign(specificationRequest.headers, {
             authorization: "Bearer " + SERVICE_TOKEN,
@@ -338,7 +321,7 @@ test("evaluations return the same canonical data through CLI, MCP, and the authe
         "x-autodev-actor": "viewer"
     });
     const gatewayResponse = responseRecorder();
-    await withControlApiConfig(() =>
+    await withControlApiCredential(CREDENTIAL, () =>
         didHandleControlApiRequest(incoming, gatewayResponse, EVALUATIONS_OPERATION_PATH, {
             repositoryRoot: REPOSITORY_ROOT,
             evaluationRepository
@@ -476,7 +459,7 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
         readRoutingView: () => readControlApiRoutingView(Date.now())
     });
     try {
-        await withControlApiConfig(async () => {
+        await withControlApiCredential(CREDENTIAL, async () => {
             const environment: NodeJS.ProcessEnv = {
                 ...process.env,
                 CODEX_HOME: codexHome,
@@ -712,7 +695,7 @@ test("agent enablement returns the same canonical mutation through CLI, MCP, and
                 "x-autodev-actor": "operator"
             });
             const response = responseRecorder();
-            await withControlApiConfig(() =>
+            await withControlApiCredential(CREDENTIAL, () =>
                 didHandleControlApiRequest(incoming, response, AGENT_ENABLEMENT_OPERATION_PATH, { repositoryRoot: REPOSITORY_ROOT })
             );
             assert.equal(response.statusCode, 200);
@@ -757,7 +740,7 @@ test("an unavailable evaluation source keeps its sanitized 503 through the Incur
         }
     };
 
-    await withControlApiConfig(() =>
+    await withControlApiCredential(CREDENTIAL, () =>
         didHandleControlApiRequest(incoming, response, EVALUATIONS_OPERATION_PATH, {
             repositoryRoot: REPOSITORY_ROOT,
             evaluationRepository
@@ -1569,7 +1552,7 @@ test("provider catalogs use authenticated Incur operations", async () => {
     process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
 
     try {
-        await withControlApiConfig(async () => {
+        await withControlApiCredential(CREDENTIAL, async () => {
             const operations = [
                 [CONTROL_API_PROVIDERS_OPERATION_NAME, "autodev-control-providers-v5"],
                 [CONTROL_API_PROVIDER_MODELS_OPERATION_NAME, "autodev-control-provider-model-discovery-v2"],

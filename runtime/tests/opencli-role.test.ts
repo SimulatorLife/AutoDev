@@ -25,6 +25,7 @@ import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
+import { installControlApiCredential } from "./support/control-api-harness.ts";
 
 /**
 A stand-in for a Node child process. A real ChildProcess reports its lifecycle
@@ -670,9 +671,8 @@ const bridgeReady = async (): Promise<OpencliBrowserBridgeReadiness> => ({
 
 test("processRunner uses the native bridge and sanitizes child environment", async () => {
     const previousToken = process.env[OPENCLI_ROUTER_AUTH_VARIABLE];
-    const previousCustomSecret = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = "super-secret-opencli-key";
-    process.env.AUTODEV_CONTROL_API_TOKEN = "super-secret-control-token";
+    const restoreCredential = installControlApiCredential({ token: "super-secret-control-token" });
     let seenEnvironment: NodeJS.ProcessEnv | undefined;
     try {
         const runner = processRunner(() => ({ command: "opencli", args: [] }), { chatgpt: 1, gemini: 1 }, new Set(), bridgeReady, ((
@@ -705,8 +705,7 @@ test("processRunner uses the native bridge and sanitizes child environment", asy
     } finally {
         if (previousToken === undefined) delete process.env[OPENCLI_ROUTER_AUTH_VARIABLE];
         else process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = previousToken;
-        if (previousCustomSecret === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousCustomSecret;
+        restoreCredential();
     }
 });
 

@@ -249,7 +249,7 @@ patchedDependencies:
   '@ganglion/xacpx@0.24.10': a69e444a18a9c36b570240f2b22fc9c9d16a7114062aa35a9d486f7f32467e5f
   '@jackwener/opencli@2.1.0': ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
-  lsp-mcp-server@1.1.28: 51f0c93a58e95398e7a418c17ec75d533db66f94ef3e04c41bb746000b3ae532
+  lsp-mcp-server@1.1.28: 35cdd6154a09f1a00dfa399375d08587ff717f95df2f9805a7b789d4b527fb3e
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
   supergateway@4.5.0: 6570459152dee7e2e1a40dcf5cfa0fe9a91fe13c4ea27711d83d3adc043b4be0
 
@@ -586,7 +586,7 @@ importers:
         version: 0.12.1(patch_hash=851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30)
       lsp-mcp-server:
         specifier: ^1.1.28
-        version: 1.1.28(patch_hash=51f0c93a58e95398e7a418c17ec75d533db66f94ef3e04c41bb746000b3ae532)(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)
+        version: 1.1.28(patch_hash=35cdd6154a09f1a00dfa399375d08587ff717f95df2f9805a7b789d4b527fb3e)(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)
       p-queue:
         specifier: ^10.0.0
         version: 10.0.0
@@ -10543,7 +10543,7 @@ snapshots:
 
   lru-cache@11.6.3: {}
 
-  lsp-mcp-server@1.1.28(patch_hash=51f0c93a58e95398e7a418c17ec75d533db66f94ef3e04c41bb746000b3ae532)(@cfworker/json-schema@4.1.9)(supports-color@7.2.0):
+  lsp-mcp-server@1.1.28(patch_hash=35cdd6154a09f1a00dfa399375d08587ff717f95df2f9805a7b789d4b527fb3e)(@cfworker/json-schema@4.1.9)(supports-color@7.2.0):
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7)
       vscode-languageserver-protocol: 3.18.7

@@ -16,7 +16,7 @@ import {
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { MCP_GATEWAY_LABEL } from "../src/platform/mcp-gateway-service.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 /**
 The temporary roots this file created, removed when the file's tests end.
@@ -48,10 +48,7 @@ function request(method: string, url: string): IncomingMessage {
 }
 
 async function call(method: string, codexHome: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR });
     try {
         const response = responseRecorder();
         await didHandleControlApiRequest(request(method, MCP_CATALOG_OPERATION_PATH), response, MCP_CATALOG_OPERATION_PATH, {
@@ -62,10 +59,7 @@ async function call(method: string, codexHome: string): Promise<{ status: number
         const body = (envelope?.data as Record<string, unknown> | undefined) ?? envelope;
         return { status: response.statusCode, body };
     } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 }
 

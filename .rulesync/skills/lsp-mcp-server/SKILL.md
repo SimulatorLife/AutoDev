@@ -14,7 +14,7 @@ This MCP server exposes a Language Server (LSP) to you as ~30 tools. LSP servers
 2. **Plain text search is still right** for strings, comments, config files, docs, log lines, and matching across non-code files.
 3. **All file paths must be absolute.** Relative paths are rejected by Zod validation.
 4. **All line / column numbers are 1-indexed** (what an editor shows). Internal conversion to LSP 0-indexed happens for you.
-5. **First-touch wakes the server.** Auto-start is on by default — you do not need `lsp_start_server`. The first tool call that takes a `file_path` will spawn the right language server and open the file. There is no need to ping `lsp_server_status` before each call. A successful status response with an empty `servers` array means no language-server child has started yet, not that the MCP connection failed. For a health check, use a semantic operation on a known source file and then inspect status; do not eagerly start every language or workspace.
+5. **First-touch wakes the server.** Auto-start is on by default — you do not need `lsp_start_server`. The first tool call that takes a `file_path` will spawn the right language server and open the file. There is no need to ping `lsp_server_status` before each call. The status tool reports every configured language server: `available` (configured, not started yet, with the command a start would spawn), `running` or `starting` (a started language server) and `unavailable_servers` (configured, but its command is not installed). An empty `servers` array now means no language server is configured at all, which is a broken setup. For a health check, read the status directly; do not eagerly start every language or workspace.
 6. **Position points at the symbol, not whitespace.** When you pass `line`/`column`, point at any character of the identifier itself. Pointing at a space, the `(` after a function name, or a comma will give empty or surprising results.
 7. **The names below are the server's own operation names.** Discover the actual callable names and schemas in your active tool interface; prefixes and invocation syntax vary by harness.
 8. **Tool availability varies with authorization and configuration.** Tools marked `†` may be restricted. Check the current inventory; use authorized alternatives (such as targeted source inspection or available structural analysis) when an optional operation is missing. For exact single-hop relationships, use `lsp_find_symbol` or `lsp_smart_search` with the supported `include` options when exposed.
@@ -253,7 +253,7 @@ The LSP tools speak code, not text. If your question is "find every place that m
 If an exposed tool returns nothing, **before falling back to text search**, check:
 - Is the cursor on the identifier (not on a space, dot, or bracket)?
 - Did you pass an absolute path?
-- Is the language server actually installed? (`lsp_server_status` will tell you.)
+- Is the language server actually installed? (`lsp_server_status` lists the installed servers under `servers` and the configured ones that are not installed under `unavailable_servers`.)
 - For workspace-wide queries: are you assuming files are opened that aren't?
 
 Use text search for literal strings, comments, logs, and documentation. For unknown code concepts or implementation locations, consider semantic search. For broad structural relationships, consider a code context graph or equivalent tooling when available. Neither is required to use LSP.

@@ -55,7 +55,7 @@ import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
@@ -1826,24 +1826,11 @@ test("Incur operations refuse non-orchestrator or non-repository scopes before c
     }
 });
 
-async function withOperationParityGatewayAuthorization<T>(run: () => Promise<T>): Promise<T> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = "operation-parity-test-token";
-    process.env.AUTODEV_CONTROL_VIEWERS = "operation-parity-viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "operation-parity-operator";
-    try {
-        return await run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    }
-}
+const CREDENTIAL = {
+    token: "operation-parity-test-token",
+    viewers: "operation-parity-viewer",
+    operators: "operation-parity-operator"
+};
 
 test("get-usage executes and validates through CLI, MCP, and the authenticated gateway", async (t) => {
     assert.deepEqual(EXECUTION_PARITY_FIXTURE_GROUPS["Usage operation parity"], ["get-usage"]);
@@ -1914,7 +1901,7 @@ test("get-usage executes and validates through CLI, MCP, and the authenticated g
     assert.equal(invalidCli.exitCode, 1, "CLI rejects the same invalid Usage scope");
     assert.match(invalidCli.output, /VALIDATION_ERROR/u);
 
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         const operationPath = CONTROL_API_OPERATIONS_PATH + "/get-usage";
         const request = makeRequest("GET", operationPath + "?scope=workspace-requests");
         Object.assign(request.headers, {
@@ -2032,7 +2019,7 @@ test("get-usage detail scopes have CLI, MCP, and authenticated HTTP parity", asy
         return operationPath + "?" + queryParameters.toString();
     };
 
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         for (const input of scopeInputs) {
             const expected = objectResult(await mcpToolCall(client, "get-usage", input));
             assert.equal(expected.scope, input.scope);
@@ -2177,7 +2164,7 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
             operationInputSchemas(mapping.command, mapping.mcpName, globalSchema).every((schema) => schema.safeParse({}).success)
     );
     assert.ok(executableReadOperations.length > 0, "the canonical registry has defaultable read-only operations");
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         for (const mapping of executableReadOperations) {
             const mcpResult = await mcpToolCall(client, mapping.mcpName, {});
             assert.notEqual(mcpResult?.isError, true, mapping.mcpName + " MCP handler execution succeeds: " + JSON.stringify(mcpResult));
@@ -2584,7 +2571,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
     const executionOrder = [...executionMappings].sort(
         (left, right) => Number(deferredReadMappings.has(left.mcpName)) - Number(deferredReadMappings.has(right.mcpName))
     );
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         for (const mapping of executionOrder) {
             const input = operationInputs[mapping.mcpName];
             assert.ok(input, mapping.mcpName + " has a canonical execution fixture");
@@ -2732,7 +2719,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
     const expectedUpsert = comparable(CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, objectResult(upsertMcpResult));
 
     const upsertHttpFixture = await createFixture();
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         const response = await callGateway(upsertHttpFixture, upsertHttpFixture.upsert, upsertInput, "operation-parity-operator");
         assert.equal(response.status, 200, "an authenticated operator can upsert a workspace catalog entry");
         assert.ok(response.body);
@@ -2759,7 +2746,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
     );
 
     const upsertViewerFixture = await createFixture();
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         const response = await callGateway(upsertViewerFixture, upsertViewerFixture.upsert, upsertInput, "operation-parity-viewer");
         assert.equal(response.status, 403, "the authenticated gateway rejects workspace catalog upsert from a viewer");
     });
@@ -2794,7 +2781,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
             assert.notEqual(result?.isError, true, "MCP executes the canonical workspace catalog removal");
             observed = objectResult(result);
         } else {
-            await withOperationParityGatewayAuthorization(async () => {
+            await withControlApiCredential(CREDENTIAL, async () => {
                 const response = await callGateway(fixture, fixture.remove, input, "operation-parity-operator");
                 assert.equal(
                     response.status,
@@ -2824,7 +2811,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
     assert.notEqual(removeSeed?.isError, true);
     const removeSeedResult = objectResult(removeSeed);
     assert.equal(typeof removeSeedResult.revision, "string");
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         const response = await callGateway(
             removeViewerFixture,
             removeViewerFixture.remove,
@@ -2870,7 +2857,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
             assert.notEqual(result?.isError, true, "MCP executes the canonical workspace catalog update");
             observed = objectResult(result);
         } else {
-            await withOperationParityGatewayAuthorization(async () => {
+            await withControlApiCredential(CREDENTIAL, async () => {
                 const response = await callGateway(fixture, fixture.update, input, "operation-parity-operator");
                 assert.equal(response.status, 200, "an authenticated operator can update a workspace catalog entry");
                 assert.ok(response.body);
@@ -3551,7 +3538,7 @@ test("session investigation comparison executes its canonical handler through CL
     const query = new URLSearchParams(Object.fromEntries(Object.entries(input).map(([name, value]) => [name, String(value)]))).toString();
     const requestUrl = route + (isUsesQuery && query.length > 0 ? "?" + query : "");
     let httpData: unknown;
-    await withOperationParityGatewayAuthorization(async () => {
+    await withControlApiCredential(CREDENTIAL, async () => {
         const incoming = makeRequest(method.toUpperCase(), requestUrl, isUsesQuery ? undefined : input);
         Object.assign(incoming.headers, {
             authorization: "Bearer operation-parity-test-token",

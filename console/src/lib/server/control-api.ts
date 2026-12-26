@@ -402,47 +402,6 @@ async function executeControlApiRequest<T>(
     }
 }
 
-/**
-A Control API response as a result: the parsed body, or the service's refusal.
-*/
-async function readControlApiJsonResponse<T>(response: Response): Promise<ControlApiResult<T>> {
-    if (!response.ok) return readControlApiFailure(response);
-    try {
-        const data = (await response.json()) as T;
-        return { kind: "ok", data };
-    } catch {
-        return {
-            kind: "unreachable",
-            message: "AutoDev Control API returned a non-JSON body."
-        };
-    }
-}
-
-export function fetchControlApi<T>(path: string, config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<T>> {
-    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-    return executeControlApiRequest<T>(
-        async (signal) => {
-            const response = await fetchImpl(`${config.baseUrl}${path}`, {
-                method: "GET",
-                headers: {
-                    Authorization: `Bearer ${config.serviceToken}`,
-                    "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
-                    Accept: "application/json"
-                },
-                // The Control API reads live runtime state, so a read is never a
-                // cached one: a page that re-reads after a write has to see what
-                // the write produced.
-                cache: "no-store",
-                signal
-            });
-
-            return readControlApiJsonResponse<T>(response);
-        },
-        options,
-        options.maxRetries ?? 2
-    );
-}
-
 export interface ControlApiBinaryData {
     readonly bytes: Uint8Array;
     readonly mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
@@ -638,51 +597,6 @@ async function readControlApiFailure<T>(response: Response): Promise<ControlApiR
     return controlApiFailureFromBody(response.status, body);
 }
 
-/**
-Sends a typed server-side Control API mutation using the shared credential,
-actor, timeout, and error-envelope handling.
-*/
-function mutateControlApi<T>(
-    method: "POST" | "PATCH",
-    path: string,
-    payload: unknown,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<T>> {
-    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-    // A write is never retried: it runs under the Console's deadline alone.
-    return executeControlApiRequest<T>(
-        async (signal) => {
-            const response = await fetchImpl(config.baseUrl + path, {
-                method,
-                headers: {
-                    Authorization: "Bearer " + config.serviceToken,
-                    "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
-                    Accept: "application/json",
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(payload),
-                signal
-            });
-            return readControlApiJsonResponse<T>(response);
-        },
-        options,
-        0
-    );
-}
-
-/**
-Issues an authenticated POST against the AutoDev Control API.
-*/
-export function postControlApi<T>(
-    path: string,
-    payload: unknown,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<T>> {
-    return mutateControlApi("POST", path, payload, config, options);
-}
-
 export const CONTROL_API_PATHS = {
     playtesting: "/control/playtesting",
     operations: "/control/operations"
@@ -701,7 +615,7 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
     });
 }
 
-type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
+export type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
 type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestingListEpisodes"];
 type PlaytestingListHumanStudiesOperation = AutoDevelopmentOperations["getPlaytestingListHumanStudies"];
 type PlaytestingListReviewsOperation = AutoDevelopmentOperations["getPlaytestingListReviews"];
@@ -794,14 +708,14 @@ export type ChatgptGoalOperationMutation =
 export type BeginChatgptConversationVerificationResult =
     BeginChatgptConversationVerificationOperation["responses"][200]["content"]["application/json"]["data"];
 
-type IncurOperationResponse<T = unknown> = {
+export type IncurOperationResponse<T = unknown> = {
     readonly response: Response;
     readonly data?: { readonly ok: true; readonly data: T } | undefined;
     readonly error?: unknown;
 };
-type IncurOperationRequest<T = unknown> = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse<T>>;
+export type IncurOperationRequest<T = unknown> = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse<T>>;
 
-function fetchIncurOperation<T = unknown>(
+export function fetchIncurOperation<T = unknown>(
     request: IncurOperationRequest<T>,
     config: ControlApiConfig,
     options: FetchControlApiOptions

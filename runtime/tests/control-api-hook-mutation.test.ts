@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, CONTROL_API_HOOKS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 
 import { hooksAppliedView, readHooksCatalog } from "../src/control-api/hooks-applied.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 const SERVICE_TOKEN = "h".repeat(64);
 const OPERATOR_ACTOR = "hook-mutation-operator";
@@ -50,12 +50,12 @@ const DECLARATION = `{
 /**
 Isolated repository and applied-state directories. No generation is required.
 */
-function fixture(): {
+function fixture(t: TestContext): {
     readonly repositoryRoot: string;
     readonly codexHome: string;
     readonly root: string;
 } {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-hook-mutation-"));
+    const root = temporaryDirectory(t, "autodev-hook-mutation-");
     const repositoryRoot = path.join(root, "repo");
     const codexHome = path.join(root, "codex");
     mkdirSync(path.join(repositoryRoot, ".rulesync"), { recursive: true });
@@ -64,31 +64,8 @@ function fixture(): {
     return { repositoryRoot, codexHome, root };
 }
 
-/**
-The credential the Control API requires, installed for the duration of the
-request and removed again afterwards.
-*/
-async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
-    try {
-        return await run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-    }
-}
-
 test("the hook declaration publishes the target's effective events and observed revision", async (t) => {
-    const options = fixture();
+    const options = fixture(t);
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const result = readHooksCatalog(options.repositoryRoot);
     assert.equal(result.schema, "autodev-control-hooks-v2");
@@ -108,7 +85,7 @@ test("the hook declaration publishes the target's effective events and observed 
 });
 
 test("the hook declaration publishes the canonical source beside the events", async (t) => {
-    const options = fixture();
+    const options = fixture(t);
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const result = readHooksCatalog(options.repositoryRoot);
     // The source is published as the repository holds it, comments included: a
@@ -122,7 +99,7 @@ test("the hook declaration publishes the canonical source beside the events", as
 });
 
 test("external hook changes update the declared side without generating a projection", async (t) => {
-    const options = fixture();
+    const options = fixture(t);
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const before = readHooksCatalog(options.repositoryRoot);
     const changed = DECLARATION.replace("node session-start.ts", "node changed.ts");
@@ -136,7 +113,7 @@ test("external hook changes update the declared side without generating a projec
 });
 
 test("an applied projection written by the installer reads as converged with its apply time", async (t) => {
-    const options = fixture();
+    const options = fixture(t);
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     // The installer projects each declared command with the Codex host
     // argument appended; the reconciliation compares the declaration in that
@@ -161,9 +138,9 @@ test("an applied projection written by the installer reads as converged with its
 });
 
 test("canonical hook operation reads still require authentication", async (t) => {
-    const options = fixture();
+    const options = fixture(t);
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    await withControlApiCredential(async () => {
+    await withControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR, viewers: VIEWER_ACTOR }, async () => {
         for (const [method, resource] of [
             ["GET", `/control/operations/${CONTROL_API_HOOKS_OPERATION_NAME}`],
             ["GET", `/control/operations/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`],
@@ -176,8 +153,8 @@ test("canonical hook operation reads still require authentication", async (t) =>
     });
 });
 
-test("the applied hook reader publishes the projection beside the declared side", async () => {
-    const options = fixture();
+test("the applied hook reader publishes the projection beside the declared side", async (t) => {
+    const options = fixture(t);
     const result = hooksAppliedView(options.repositoryRoot, options.codexHome);
     assert.equal(result.schema, "autodev-control-hooks-applied-v1");
     assert.equal(result.target, "codexcli");

@@ -18,7 +18,7 @@ import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data
 
 import { PLAYTEST_PROCESS_SESSION_HEADER } from "../src/control-api/playtesting-session-context.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 import {
     callMcpOperation,
     callMcpOperationFailure,
@@ -90,24 +90,14 @@ function environment(root: string, workspaceIds: readonly string[] = [WORKSPACE_
         "utf8"
     );
     const previous = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS,
         codexHome: process.env.CODEX_HOME
     };
-    process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
     process.env.CODEX_HOME = root;
-    process.env.AUTODEV_CONTROL_VIEWERS = "workspace-viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "workspace-operator";
+    const restoreCredential = installControlApiCredential({ token: TOKEN, viewers: "workspace-viewer", operators: "workspace-operator" });
     return {
         catalogPath,
         restore: () => {
-            if (previous.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-            else process.env.AUTODEV_CONTROL_API_TOKEN = previous.token;
-            if (previous.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-            else process.env.AUTODEV_CONTROL_VIEWERS = previous.viewers;
-            if (previous.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-            else process.env.AUTODEV_CONTROL_OPERATORS = previous.operators;
+            restoreCredential();
             if (previous.codexHome === undefined) delete process.env.CODEX_HOME;
             else process.env.CODEX_HOME = previous.codexHome;
         }

@@ -7,7 +7,7 @@ import type { ControlApiLiveAgentCounts } from "@simulatorlife/autodev-core";
 
 import { setControlApiLiveAgentCountsSource } from "../src/control-api/live-agent-source.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "t".repeat(64);
 
@@ -34,10 +34,7 @@ async function readRuntime(): Promise<Record<string, unknown> | null> {
 }
 
 test("runtime distinguishes unobserved live activity from an observed zero", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-count-test";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "runtime-count-test" });
     setControlApiLiveAgentCountsSource(null);
     try {
         const unobserved = await readRuntime();
@@ -68,18 +65,12 @@ test("runtime distinguishes unobserved live activity from an observed zero", asy
         });
     } finally {
         setControlApiLiveAgentCountsSource(null);
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });
 
 test("runtime publishes provider, model, and role live counts from its source", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-count-test";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "runtime-count-test" });
     const provider = "provider-fixture";
     const model = `${provider}/model-fixture`;
     const expected: ControlApiLiveAgentCounts = {
@@ -99,9 +90,6 @@ test("runtime publishes provider, model, and role live counts from its source", 
         assert.deepEqual(runtime?.liveAgents, expected);
     } finally {
         setControlApiLiveAgentCountsSource(null);
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });

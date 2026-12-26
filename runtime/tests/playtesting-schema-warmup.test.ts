@@ -12,7 +12,7 @@ import {
 } from "../src/control-api/playtesting.ts";
 import { warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { startRouterServer } from "../src/router/server-api.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 test("GET-only Playtesting routes drain rejected request bodies", async () => {
     for (const pathname of ["/control/playtesting/episodes/episode-1/media/frame-1"]) {
@@ -33,9 +33,6 @@ test("GET-only Playtesting routes drain rejected request bodies", async () => {
 test("router startup warms the shared Playtesting schema without blocking other routes", { timeout: 10_000 }, async (t) => {
     const environment = {
         CLICKHOUSE_URL: process.env.CLICKHOUSE_URL,
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
-        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
-        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
         AUTODEV_CONTROL_API_LISTEN_HOST: process.env.AUTODEV_CONTROL_API_LISTEN_HOST,
         AUTODEV_CONTROL_API_LISTEN_PORT: process.env.AUTODEV_CONTROL_API_LISTEN_PORT
     };
@@ -49,9 +46,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
     let router: Server | undefined;
 
     process.env.CLICKHOUSE_URL = "http://clickhouse.test:8123";
-    process.env.AUTODEV_CONTROL_API_TOKEN = "";
-    process.env.AUTODEV_CONTROL_VIEWERS = "";
-    process.env.AUTODEV_CONTROL_OPERATORS = "warmup-operator";
+    const restoreDisabledCredential = installControlApiCredential({ token: "", viewers: "", operators: "warmup-operator" });
     delete process.env.AUTODEV_CONTROL_API_LISTEN_HOST;
     delete process.env.AUTODEV_CONTROL_API_LISTEN_PORT;
     t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -88,6 +83,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         })
     };
 
+    let restoreCredential: (() => void) | undefined;
     try {
         router = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(router, "listening");
@@ -99,9 +95,12 @@ test("router startup warms the shared Playtesting schema without blocking other 
         await disabledRouterClosed;
         router = undefined;
 
-        process.env.AUTODEV_CONTROL_API_TOKEN = "playtesting-warmup-control-token-0123456789";
-        process.env.AUTODEV_CONTROL_VIEWERS = "warmup-viewer";
-        process.env.AUTODEV_CONTROL_OPERATORS = "warmup-operator";
+        restoreDisabledCredential();
+        restoreCredential = installControlApiCredential({
+            token: "playtesting-warmup-control-token-0123456789",
+            viewers: "warmup-viewer",
+            operators: "warmup-operator"
+        });
         router = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(router, "listening");
         await firstQueryStarted;
@@ -214,6 +213,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
             await closed;
         }
         process.stderr.write = nativeStderrWrite;
+        restoreCredential?.();
         for (const [key, value] of Object.entries(environment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;

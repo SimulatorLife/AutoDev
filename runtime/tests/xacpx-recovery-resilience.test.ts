@@ -58,7 +58,7 @@ import {
 import { ACP_EXECUTOR_SETTLED, ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -1420,11 +1420,8 @@ test("the Incur recovery operation and CLI xacpx list expose actionable recovery
     assert.match(cliOutput.join(""), /diag-coord/u);
 
     // Authenticated Control API request through the canonical Incur route
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     const token = "r".repeat(64);
-    process.env.AUTODEV_CONTROL_API_TOKEN = token;
-    process.env.AUTODEV_CONTROL_OPERATORS = "recovery-test";
+    const restoreCredential = installControlApiCredential({ token, operators: "recovery-test" });
     try {
         const route = `${CONTROL_API_OPERATIONS_PATH}/get-recovery-diagnostics`;
         const request = makeRequest("GET", `${route}?dirtyOnly=true`);
@@ -1449,10 +1446,7 @@ test("the Incur recovery operation and CLI xacpx list expose actionable recovery
         assert.equal(body.xacpxCoordinators[0]?.recoveryState, "failed_process_observation");
         assert.equal(body.xacpxCoordinators[0]?.blockingScopes[0]?.failureReason, "observation_failed");
     } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });
 
@@ -1901,8 +1895,9 @@ rl.on("line", (line) => {
     assert.match(activeBody.result?.content?.[0]?.text ?? "", /ORCHESTRATION_UNAVAILABLE/u);
 });
 
-test("missing ACP executable settles its pre-spawn recovery ticket without blocking the coordinator", async () => {
+test("missing ACP executable settles its pre-spawn recovery ticket without blocking the coordinator", async (t) => {
     const root = makeTemporaryRoot("autodev-missing-acp-bin-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const journalDirectory = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const policy = makeSubagentPolicy(["copilot"]);

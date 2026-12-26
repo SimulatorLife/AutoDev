@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { errorCode, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { errorCode, makeAuthorizedRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
 
 const SERVICE_TOKEN = "w".repeat(64);
@@ -71,47 +69,6 @@ function fixture(): Fixture {
     return { repositoryRoot, catalogPath };
 }
 
-async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
-    try {
-        return await run();
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-    }
-}
-
-function request(
-    method: string,
-    url: string,
-    body?: unknown,
-    actor: string | null = OPERATOR_ACTOR,
-    token: string | null = SERVICE_TOKEN
-): IncomingMessage {
-    const payload = body === undefined ? "" : JSON.stringify(body);
-    const headers: Record<string, string> = {
-        host: "127.0.0.1",
-        "content-type": "application/json",
-        "content-length": String(Buffer.byteLength(payload))
-    };
-    if (token !== null) headers.authorization = `Bearer ${token}`;
-    if (actor !== null) headers["x-autodev-actor"] = actor;
-    return Object.assign(Readable.from([payload]), {
-        method,
-        url,
-        headers
-    }) as unknown as IncomingMessage;
-}
-
 async function call(
     method: string,
     url: string,
@@ -121,8 +78,8 @@ async function call(
     token: string | null = SERVICE_TOKEN
 ): Promise<{ statusCode: number; body: Record<string, unknown> | null }> {
     const response = responseRecorder();
-    await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request(method, url, body, actor, token), response, url, options);
+    await withControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR, viewers: VIEWER_ACTOR }, async () => {
+        await didHandleControlApiRequest(makeAuthorizedRequest(method, url, { body, actor, token }), response, url, options);
     });
     const envelope = responseBody(response);
     const data = envelope?.data;

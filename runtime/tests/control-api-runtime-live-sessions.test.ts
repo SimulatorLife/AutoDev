@@ -9,7 +9,7 @@ import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { setControlApiLiveSessionsSource } from "../src/control-api/live-agent-source.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { UsageTracker } from "../src/router/usage.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
 
@@ -35,10 +35,7 @@ async function readRuntime(): Promise<Record<string, unknown> | null> {
 }
 
 test("runtime distinguishes unavailable session evidence from an observed empty list", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-session-test";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "runtime-session-test" });
     setControlApiLiveSessionsSource(null);
     try {
         const unavailable = await readRuntime();
@@ -62,18 +59,12 @@ test("runtime distinguishes unavailable session evidence from an observed empty 
         assert.ok(CONTROL_API_CONTRACT.version >= 37);
     } finally {
         setControlApiLiveSessionsSource(null);
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });
 
 test("runtime publishes explicit distinct tracker session identities and unattributed activity", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-session-test";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "runtime-session-test" });
     const tracker = createAgentActivityTracker({ now: () => 10 });
     const usage = new UsageTracker({ activityTracker: tracker });
     usage.noteSessionClientSurface("session-a", "codex_desktop");
@@ -131,9 +122,6 @@ test("runtime publishes explicit distinct tracker session identities and unattri
         });
     } finally {
         setControlApiLiveSessionsSource(null);
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 });

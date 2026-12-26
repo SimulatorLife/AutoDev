@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
-import { CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import { CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
-import { CONTROL_API_PATHS, fetchControlApi, fetchControlApiBinary, postControlApi } from "../src/lib/server/control-api.ts";
+import { fetchControlApiBinary, fetchIncurOperation, type IncurOperationRequest, updateAgentEnablement } from "../src/lib/server/control-api.ts";
 
-const AGENTS_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENTS_OPERATION_NAME}`;
-const AGENT_ENABLEMENT_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
+/**
+The one Control API read the transport policy is exercised on: a typed
+operation of the surface every other read belongs to.
+*/
+const readAgents: IncurOperationRequest<unknown> = (client, signal) => client.GET(`/${CONTROL_API_AGENTS_OPERATION_NAME}`, { signal });
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
@@ -23,7 +26,7 @@ A fetch that fails with each scripted error, then answers with the response.
 */
 function scripted(
     failures: readonly Error[],
-    response: () => Response = () => Response.json({ ok: true })
+    response: () => Response = () => Response.json({ ok: true, data: {} })
 ): { readonly fetchImpl: typeof fetch; readonly times: number[] } {
     const times: number[] = [];
     const fetchImpl = ((_input: RequestInfo | URL, _init?: RequestInit) => {
@@ -36,7 +39,7 @@ function scripted(
 
 test("a read retries a transport failure and then succeeds", async () => {
     const { fetchImpl, times } = scripted([transportError("ECONNRESET")]);
-    const result = await fetchControlApi<unknown>(AGENTS_PATH, CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         retryDelayMs: 1
     });
@@ -47,7 +50,7 @@ test("a read retries a transport failure and then succeeds", async () => {
 test("maxRetries counts retries after the first attempt", async () => {
     const failures = Array.from({ length: 10 }, () => transportError("ECONNREFUSED"));
     const { fetchImpl, times } = scripted(failures);
-    const result = await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         maxRetries: 3,
         retryDelayMs: 1
@@ -62,7 +65,7 @@ test("maxRetries counts retries after the first attempt", async () => {
 test("the default is two retries, three attempts in total", async () => {
     const failures = Array.from({ length: 10 }, () => transportError("ETIMEDOUT"));
     const { fetchImpl, times } = scripted(failures);
-    await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         retryDelayMs: 1
     });
@@ -73,7 +76,7 @@ test("retry delay grows linearly with the retry number", async (t) => {
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
     const retryDelays = [40, 80, 120];
     const { fetchImpl, times } = scripted(retryDelays.map(() => transportError("ECONNRESET")));
-    const result = fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         maxRetries: retryDelays.length,
         retryDelayMs: 40
@@ -96,7 +99,7 @@ test("retry delay grows linearly with the retry number", async (t) => {
 
 test("a failure that is not a retryable transport code is not retried", async () => {
     const { fetchImpl, times } = scripted([transportError("ENOTFOUND")]);
-    const result = await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         retryDelayMs: 1
     });
@@ -106,7 +109,7 @@ test("a failure that is not a retryable transport code is not retried", async ()
 
 test("a service error answer is a result, never a retry", async () => {
     const { fetchImpl, times } = scripted([], () => Response.json({ error: { code: "boom", message: "no" } }, { status: 503 }));
-    const result = await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         retryDelayMs: 1
     });
@@ -116,7 +119,7 @@ test("a service error answer is a result, never a retry", async () => {
 
 test("a mutation is never retried", async () => {
     const { fetchImpl, times } = scripted([transportError("ECONNRESET")]);
-    const result = await postControlApi(AGENT_ENABLEMENT_PATH, { role: "x", enabled: true, expectedRevision: "a".repeat(64) }, CONFIG, {
+    const result = await updateAgentEnablement({ role: "x", enabled: true, expectedRevision: "a".repeat(64) }, CONFIG, {
         fetchImpl,
         maxRetries: 5,
         retryDelayMs: 1
@@ -129,7 +132,7 @@ test("the deadline covers the whole retry sequence", async () => {
     const failures = Array.from({ length: 50 }, () => transportError("ECONNRESET"));
     const { fetchImpl, times } = scripted(failures);
     const started = Date.now();
-    const result = await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         maxRetries: 50,
         retryDelayMs: 50,
@@ -145,7 +148,7 @@ test("a caller abort during the retry delay stops further attempts", async () =>
     const failures = Array.from({ length: 5 }, () => transportError("ECONNRESET"));
     const { fetchImpl, times } = scripted(failures);
     const caller = new AbortController();
-    const read = fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const read = fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         retryDelayMs: 200,
         signal: caller.signal,
@@ -162,7 +165,7 @@ test("an already-aborted caller signal is not reported as the deadline", async (
     const { fetchImpl } = scripted([]);
     const caller = new AbortController();
     caller.abort();
-    const result = await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = await fetchIncurOperation<unknown>(readAgents, CONFIG, {
         fetchImpl,
         signal: caller.signal
     });

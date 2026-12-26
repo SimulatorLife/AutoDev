@@ -9,7 +9,7 @@ import test from "node:test";
 import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_SKILLS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
 const VIEWER_ACTOR = "get-skills-operation-viewer";
@@ -43,6 +43,7 @@ test("get-skills returns the declared skill through its canonical operation", as
     const name = "canonical-operation-fixture";
     const description = "A skill declared for the canonical operation test.";
 
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, viewers: VIEWER_ACTOR, operators: "" });
     try {
         const skillDirectory = join(repositoryRoot, ".rulesync", "skills", name);
         mkdirSync(skillDirectory, { recursive: true });
@@ -52,10 +53,6 @@ test("get-skills returns the declared skill through its canonical operation", as
 
         process.env.HOME = home;
         process.env.CODEX_HOME = codexHome;
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
-        process.env.AUTODEV_CONTROL_OPERATORS = "";
-
         const response = responseRecorder();
         const handled = await didHandleControlApiRequest(request(), response, GET_SKILLS_PATH, {
             repositoryRoot,
@@ -85,9 +82,7 @@ test("get-skills returns the declared skill through its canonical operation", as
             else process.env[key] = value;
         };
         restore("HOME", previous.home);
-        restore("AUTODEV_CONTROL_API_TOKEN", previous.token);
-        restore("AUTODEV_CONTROL_VIEWERS", previous.viewers);
-        restore("AUTODEV_CONTROL_OPERATORS", previous.operators);
+        restoreCredential();
         restore("CODEX_HOME", previous.codexHome);
         rmSync(root, { recursive: true, force: true });
     }

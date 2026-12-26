@@ -25,7 +25,7 @@ import {
     type PlaytestRunCapabilities,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 
@@ -322,15 +322,10 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
         "utf8"
     );
     const environmentBefore = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS,
         repositoryRoot: process.env.AUTODEV_REPO_ROOT
     };
     const token = "p".repeat(64);
-    process.env.AUTODEV_CONTROL_API_TOKEN = token;
-    process.env.AUTODEV_CONTROL_VIEWERS = "canonical-viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "canonical-operator";
+    const restoreCredential = installControlApiCredential({ token, viewers: "canonical-viewer", operators: "canonical-operator" });
     process.env.AUTODEV_REPO_ROOT = path.join(root, "repo");
 
     const calls: Array<{ readonly operation: string; readonly actor: string; readonly role: string; readonly workspaceId: string }> = [];
@@ -427,12 +422,7 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
         assert.equal(mutation.status, 403);
         assert.equal(cancelCalls, 0, "canonical read-only gateway policy blocks viewer mutation before the handler");
     } finally {
-        if (environmentBefore.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = environmentBefore.token;
-        if (environmentBefore.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = environmentBefore.viewers;
-        if (environmentBefore.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = environmentBefore.operators;
+        restoreCredential();
         if (environmentBefore.repositoryRoot === undefined) delete process.env.AUTODEV_REPO_ROOT;
         else process.env.AUTODEV_REPO_ROOT = environmentBefore.repositoryRoot;
         rmSync(root, { recursive: true, force: true });
@@ -452,11 +442,8 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
         "utf8"
     );
     const environmentKeys = [
-        "AUTODEV_CONTROL_API_TOKEN",
         "AUTODEV_CONTROL_API_VIEWERS",
         "AUTODEV_CONTROL_API_OPERATORS",
-        "AUTODEV_CONTROL_VIEWERS",
-        "AUTODEV_CONTROL_OPERATORS",
         "AUTODEV_PLAYTEST_CONTROL_API_TOKEN",
         "AUTODEV_PLAYTEST_CONTROL_API_ACTOR",
         "AUTODEV_PLAYTEST_CONTROL_API_ROLE",
@@ -464,10 +451,8 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
         "AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN"
     ] as const;
     const previous = new Map(environmentKeys.map((key) => [key, process.env[key]]));
+    const restoreCredential = installControlApiCredential({ token: "console-control-secret", viewers: "", operators: "console-operator" });
     try {
-        process.env.AUTODEV_CONTROL_API_TOKEN = "console-control-secret";
-        process.env.AUTODEV_CONTROL_VIEWERS = "";
-        process.env.AUTODEV_CONTROL_OPERATORS = "console-operator";
         const runnerSecretFile = path.join(root, "openlit-secrets.env");
         writeFileSync(runnerSecretFile, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN=scoped-playtest-secret\n", { mode: 0o600 });
         process.env.AUTODEV_OPENLIT_SECRET_FILE = runnerSecretFile;
@@ -654,6 +639,7 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
             "autodev_control_api_unauthorized"
         );
     } finally {
+        restoreCredential();
         for (const key of environmentKeys) {
             const value = previous.get(key);
             if (value === undefined) delete process.env[key];

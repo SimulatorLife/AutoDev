@@ -16,7 +16,7 @@ import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsR
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { isTunnelProfileCurrent, withTunnelProfileChannels } from "../src/platform/chatgpt-tunnel-install.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
 const HOME_DIRECTORY = "/tmp/autodev-chatgpt-tunnel-home";
@@ -126,27 +126,15 @@ async function runMcp(cli: Cli.Cli, operation: string, arguments_: Record<string
 }
 
 async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
-    const previous = {
-        home: process.env.HOME,
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS
-    };
+    const previousHome = process.env.HOME;
     process.env.HOME = HOME_DIRECTORY;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_VIEWERS = "viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "operator";
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, viewers: "viewer", operators: "operator" });
     try {
         return await run();
     } finally {
-        if (previous.home === undefined) delete process.env.HOME;
-        else process.env.HOME = previous.home;
-        if (previous.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previous.token;
-        if (previous.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previous.viewers;
-        if (previous.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previous.operators;
+        if (previousHome === undefined) delete process.env.HOME;
+        else process.env.HOME = previousHome;
+        restoreCredential();
     }
 }
 

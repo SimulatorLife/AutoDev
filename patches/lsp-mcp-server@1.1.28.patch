@@ -8,3 +8,192 @@ diff --git a/package.json b/package.json
 -    "zod": "^3.25.0"
 +    "vscode-languageserver-protocol": "^3.18.0"
    },
+
+diff --git a/dist/index.js b/dist/index.js
+index f3b2d99..4200211 100755
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -512,7 +512,7 @@ const TOOLS = [
+     },
+     {
+         name: 'lsp_server_status',
+-        description: 'Check which language servers are running and their state. Use to verify LSP is available before analysis or to debug connection issues.',
++        description: 'Check which language servers are available and their state. Use to verify LSP is available before analysis or to debug connection issues.',
+         inputSchema: {
+             type: 'object',
+             properties: {
+diff --git a/dist/tools/server.js b/dist/tools/server.js
+index 431b7ac..98055c8 100644
+--- a/dist/tools/server.js
++++ b/dist/tools/server.js
+@@ -19,6 +19,9 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++import { accessSync, constants as fsConstants, statSync } from 'node:fs';
++import path from 'node:path';
++import { resolveServerConfig } from '../services/typescript-server.js';
+ import { getToolContext } from './context.js';
+ /**
+  * Get capability names from server capabilities.
+@@ -51,12 +54,97 @@ function getCapabilityNames(capabilities) {
+         names.push('formatting');
+     return names;
+ }
++/**
++ * True when the file exists and the process may execute it.
++ */
++function isExecutableFile(file) {
++    try {
++        accessSync(file, fsConstants.X_OK);
++        return statSync(file).isFile();
++    }
++    catch {
++        return false;
++    }
++}
++
++/**
++ * True when the file exists as a regular file.
++ */
++function isExistingFile(file) {
++    try {
++        return statSync(file).isFile();
++    }
++    catch {
++        return false;
++    }
++}
++
++/**
++ * True when the configured command resolves to an executable on PATH.
++ */
++function isCommandAvailable(command) {
++    if (!command) {
++        return false;
++    }
++    if (command.includes('/') || command.includes(path.sep)) {
++        return isExecutableFile(command);
++    }
++    const extensions = [''];
++    if (process.platform === 'win32') {
++        for (const extension of (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')) {
++            if (extension) {
++                extensions.push(extension);
++            }
++        }
++    }
++    const directories = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
++    for (const directory of directories) {
++        for (const extension of extensions) {
++            if (isExecutableFile(path.join(directory, command + extension))) {
++                return true;
++            }
++        }
++    }
++    return false;
++}
++
++/**
++ * True when the resolved server can actually be started: its executable must
++ * resolve and every script argument it names must exist. The resolved command
++ * is the one a start would spawn, not the configured one, because the concrete
++ * command can depend on the workspace.
++ */
++function isServerAvailable(config) {
++    if (!isCommandAvailable(config.command)) {
++        return false;
++    }
++    const args = Array.isArray(config.args) ? config.args : [];
++    for (const arg of args) {
++        if (typeof arg !== 'string' || arg.startsWith('-')) {
++            continue;
++        }
++        if (!arg.includes('/') && !arg.includes(path.sep)) {
++            continue;
++        }
++        if (!isExistingFile(arg)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ /**
+  * Handle lsp_server_status tool call.
++ *
++ * Reports every configured language server, not only the ones that already
++ * started: language servers start lazily on the first file-scoped call, so a
++ * healthy server would otherwise always report an empty list.
+  */
+ export async function handleServerStatus(input) {
+     const { server_id } = input;
+     const ctx = getToolContext();
++    const configured = ctx.connectionManager.config?.servers ?? [];
++    const configuredById = new Map(configured.map(server => [server.id, server]));
+     const instances = ctx.connectionManager.listActiveServers();
+     // Filter by server_id if specified
+     const filtered = server_id
+@@ -85,9 +173,61 @@ export async function handleServerStatus(input) {
+         if (inst.lastError !== null) {
+             result.last_error = inst.lastError;
+         }
++        if (inst.workspaceRoot) {
++            const resolved = resolveServerConfig(configuredById.get(inst.id) ?? inst, inst.workspaceRoot);
++            result.command = resolved.command;
++            if (Array.isArray(resolved.args) && resolved.args.length > 0) {
++                result.args = resolved.args;
++            }
++        }
+         return result;
+     });
+-    return { servers };
++    // A running instance already reports its server. The remaining configured
++    // servers have not started yet and are reported with the command a start
++    // would use for a workspace this server already serves.
++    const workspaceRoots = [...new Set([...filtered.map(inst => inst.workspaceRoot).filter(Boolean), process.cwd()])];
++    const available = [];
++    const unavailable = [];
++    for (const server of configured) {
++        if (server_id && server.id !== server_id) {
++            continue;
++        }
++        if (servers.some(entry => entry.id === server.id)) {
++            continue;
++        }
++        let resolved = null;
++        for (const workspaceRoot of workspaceRoots) {
++            const candidate = resolveServerConfig(server, workspaceRoot);
++            if (isServerAvailable(candidate)) {
++                resolved = candidate;
++                break;
++            }
++        }
++        if (!resolved) {
++            unavailable.push({ id: server.id, command: server.command });
++            continue;
++        }
++        const entry = {
++            id: server.id,
++            status: 'available',
++            command: resolved.command,
++        };
++        if (Array.isArray(resolved.args) && resolved.args.length > 0) {
++            entry.args = resolved.args;
++        }
++        if (Array.isArray(server.languageIds)) {
++            entry.language_ids = server.languageIds;
++        }
++        if (Array.isArray(server.extensions)) {
++            entry.extensions = server.extensions;
++        }
++        available.push(entry);
++    }
++    const result = { servers: [...available, ...servers] };
++    if (unavailable.length > 0) {
++        result.unavailable_servers = unavailable;
++    }
++    return result;
+ }
+ /**
+  * Handle lsp_start_server tool call.

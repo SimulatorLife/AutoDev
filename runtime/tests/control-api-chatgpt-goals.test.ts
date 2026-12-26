@@ -26,6 +26,7 @@ import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+import { installControlApiCredential } from "./support/control-api-harness.ts";
 
 const GOAL_TITLE_COLLATOR = new Intl.Collator();
 
@@ -36,12 +37,7 @@ async function operationData<T>(response: Response): Promise<T> {
 }
 
 async function withControlServer(codexHome: string, token: string, run: (baseUrl: string) => Promise<void>): Promise<void> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = token;
-    process.env.AUTODEV_CONTROL_VIEWERS = "viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = LOCAL_CONTROL_API_ACTOR;
+    const restoreCredential = installControlApiCredential({ token, viewers: "viewer", operators: LOCAL_CONTROL_API_ACTOR });
     const server = http.createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
         void (async () => {
@@ -58,12 +54,7 @@ async function withControlServer(codexHome: string, token: string, run: (baseUrl
         await run(`http://127.0.0.1:${String(address.port)}`);
     } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        restoreCredential();
     }
 }
 

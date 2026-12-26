@@ -8,7 +8,7 @@ import { CONTROL_API_OPERATIONS_PATH, delegatedTaskLookupSchema } from "@simulat
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { lookupCoordinatorTask, openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const collator = new Intl.Collator("en");
 const TOKEN = "s".repeat(64);
@@ -78,9 +78,7 @@ function saveJournal(
 }
 
 async function route(codexHome: string, query: string, method = "GET"): Promise<ReturnType<typeof responseRecorder>> {
-    const previous = [process.env.AUTODEV_CONTROL_API_TOKEN, process.env.AUTODEV_CONTROL_OPERATORS];
-    process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "lookup-test";
+    const restoreCredential = installControlApiCredential({ token: TOKEN, operators: "lookup-test" });
     try {
         const incoming = makeRequest(method, `${LOOKUP}?${query}`);
         Object.assign(incoming.headers, { host: "127.0.0.1", authorization: `Bearer ${TOKEN}`, "x-autodev-actor": "lookup-test" });
@@ -88,11 +86,7 @@ async function route(codexHome: string, query: string, method = "GET"): Promise<
         await didHandleControlApiRequest(incoming, response, LOOKUP, { codexHome });
         return response;
     } finally {
-        for (const [index, name] of ["AUTODEV_CONTROL_API_TOKEN", "AUTODEV_CONTROL_OPERATORS"].entries()) {
-            const value = previous[index];
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
+        restoreCredential();
     }
 }
 

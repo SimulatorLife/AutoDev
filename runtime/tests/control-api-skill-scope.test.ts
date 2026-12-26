@@ -12,7 +12,7 @@ import { executionContractRevision } from "@simulatorlife/autodev-data";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { getDefaultUsageTracker } from "../src/router/usage.ts";
 import { contractRoleSkills, type ExecutionContract, reloadExecutionContract, workspaceIdFromKey } from "../src/shared/execution-contract.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 
 /**
 A skill's reachability comes from where it is installed, and the assignment
@@ -134,14 +134,11 @@ function harness(): Harness {
 
     const previous = {
         contract: process.env.CODEX_EXECUTION_CONTRACT_FILE,
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS,
         home: process.env.HOME,
         codexHome: process.env.CODEX_HOME
     };
     process.env.CODEX_EXECUTION_CONTRACT_FILE = contractPath;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR });
     // The scope read looks at the operator's own skills as well as the
     // repository's, so a test that left the real home in place would read the
     // machine's installation rather than the fixture's.
@@ -169,8 +166,7 @@ function harness(): Harness {
             },
         restore: () => {
             restoreEnvironment("CODEX_EXECUTION_CONTRACT_FILE", previous.contract);
-            restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previous.token);
-            restoreEnvironment("AUTODEV_CONTROL_OPERATORS", previous.operators);
+            restoreCredential();
             restoreEnvironment("HOME", previous.home);
             restoreEnvironment("CODEX_HOME", previous.codexHome);
             reloadExecutionContract();

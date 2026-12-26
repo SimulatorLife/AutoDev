@@ -18,7 +18,7 @@ import { GITHUB_CONTROL_AUDIT_RESOURCE, setGithubActionsAdapterForTests } from "
 import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 
 const SERVICE_TOKEN = "test-control-service-token";
@@ -219,9 +219,6 @@ function isManagedJobEnabled(root: string): boolean {
 
 test("Control API GitHub workflow and managed job enablement enforces auth, CAS, and post-write re-read", async () => {
     const savedEnvironment = {
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
-        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
-        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN,
         AUTODEV_DISABLE_KEYCHAIN: process.env.AUTODEV_DISABLE_KEYCHAIN,
@@ -277,10 +274,8 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         return new Response("Not Found", { status: 404 });
     };
 
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a", viewers: "viewer-a" });
     try {
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
-        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
@@ -502,24 +497,20 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        restoreCredential();
         rmSync(root, { recursive: true, force: true });
     }
 });
 
 test("GitHub workflow catalog operation has the same CLI, MCP, and HTTP result", async () => {
     const savedEnvironment = {
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
-        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
-        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
     };
     const root = createFixtureRepository();
 
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a", viewers: "viewer-a" });
     try {
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
-        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(createGithubActionsAdapter());
@@ -543,15 +534,13 @@ test("GitHub workflow catalog operation has the same CLI, MCP, and HTTP result",
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        restoreCredential();
         rmSync(root, { recursive: true, force: true });
     }
 });
 
 test("GitHub workflow enablement has the same CLI, MCP, and HTTP mutation result", async () => {
     const savedEnvironment = {
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
-        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
-        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
     };
@@ -585,10 +574,8 @@ test("GitHub workflow enablement has the same CLI, MCP, and HTTP mutation result
         return new Response("Not Found", { status: 404 });
     };
 
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a", viewers: "viewer-a" });
     try {
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
-        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
@@ -642,15 +629,13 @@ test("GitHub workflow enablement has the same CLI, MCP, and HTTP mutation result
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        restoreCredential();
         for (const root of [cliRoot, mcpRoot, httpRoot]) rmSync(root, { recursive: true, force: true });
     }
 });
 
 test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation result", async () => {
     const savedEnvironment = {
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
-        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
-        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
     };
@@ -661,10 +646,8 @@ test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation res
         createFixtureRepository()
     ];
 
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a", viewers: "viewer-a" });
     try {
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
-        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(createGithubActionsAdapter());
@@ -763,6 +746,7 @@ test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation res
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        restoreCredential();
         for (const root of [cliRoot, mcpRoot, httpRoot, viewerMcpRoot]) {
             rmSync(root, { recursive: true, force: true });
         }
@@ -771,8 +755,6 @@ test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation res
 
 test("Workflow enablement rejects basename-only matches, rejects ambiguous paths, and invalidates cache on failed writes", async () => {
     const savedEnvironment = {
-        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
-        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
     };
@@ -866,9 +848,8 @@ test("Workflow enablement rejects basename-only matches, rejects ambiguous paths
         return new Response("Not Found", { status: 404 });
     };
 
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a" });
     try {
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
@@ -921,6 +902,7 @@ test("Workflow enablement rejects basename-only matches, rejects ambiguous paths
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        restoreCredential();
         rmSync(root, { recursive: true, force: true });
     }
 });

@@ -136,9 +136,18 @@ test("RouterPersistence persistNow writes atomically with mode 0o600", async () 
     }
 });
 
-test("RouterPersistence reports failed writes to state-changing callers", async () => {
+test("RouterPersistence reports failed writes to state-changing callers", async (t) => {
     const blocker = join(tmpdir(), "autodev-persistence-failure-" + Date.now() + "-" + Math.random().toString(36).slice(2));
     await writeFile(blocker, "a file, so nothing can be written beneath it");
+    t.after(async () => {
+        try {
+            await unlink(blocker);
+        } catch {
+            /*
+      ignore
+            */
+        }
+    });
     const persistence = new RouterPersistence({
         stateFile: join(blocker, "state.json"),
         getSnapshot: () => ({ control: true })

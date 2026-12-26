@@ -85,6 +85,7 @@ import { roleContract } from "../src/shared/execution-contract.ts";
 import { pnpmHome } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import { requestThroughRegistryProxy } from "./support/registry-proxy-request.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 /**
 A lease that records no command and does nothing when it is released.
@@ -410,7 +411,7 @@ test("a role's grant decides the effective command set, and a read-only role get
                 workspaceId: null,
                 catalogue: parseCommandCatalogue(catalogue),
                 scope: scopeFixture(root),
-                taskDirectory: taskDirectoryFixture(),
+                taskDirectory: taskDirectoryFixture(t),
                 isAuthorized: () => true,
                 tryAcquireWorkspace: () => null
             }),
@@ -424,7 +425,7 @@ test("a role's grant decides the effective command set, and a read-only role get
                 workspaceId: null,
                 catalogue: parseCommandCatalogue(catalogue),
                 scope: scopeFixture(root),
-                taskDirectory: taskDirectoryFixture(),
+                taskDirectory: taskDirectoryFixture(t),
                 isAuthorized: () => false,
                 tryAcquireWorkspace: () => null
             }),
@@ -434,8 +435,8 @@ test("a role's grant decides the effective command set, and a read-only role get
 
 test("git_push is not advertised without its broker identity and runtime secret", async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "push-authorization-"));
-    const taskDirectory = taskDirectoryFixture();
-    const secretTaskDirectory = taskDirectoryFixture();
+    const taskDirectory = taskDirectoryFixture(t);
+    const secretTaskDirectory = taskDirectoryFixture(t);
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
     const installed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
     const pushCatalogue = parseCommandCatalogue({ version: 1, commands: { git_push: installed.commands.git_push! } });
@@ -483,7 +484,7 @@ test(
     { skip: process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec") },
     async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "unqualified-confinement-"));
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const scheduler = new CommandScheduler();
         const submit = t.mock.method(scheduler, "submit", () => {
             throw new Error("Unqualified confinement must not reach the scheduler.");
@@ -520,7 +521,7 @@ test(
 
 test("a grant with no launchable command still serves an empty tools/list", async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "empty-grant-"));
-    const taskDirectory = taskDirectoryFixture();
+    const taskDirectory = taskDirectoryFixture(t);
     // `test` is not launchable (unapproved executable), and the catalogue
     // has nothing else the worker role is granted.
     const created = createCommandsMcpServer({
@@ -554,7 +555,7 @@ test(
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-deletion-admission-"));
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const base = scopeFixture(root);
         const scheduler = new CommandScheduler();
         mkdirSync(path.join(base.workspace, "tmp"));
@@ -622,7 +623,7 @@ test(
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 10_000 },
     async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "ad-detached-task-"));
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const scheduler = new CommandScheduler();
         const entered = Promise.withResolvers<AbortSignal>();
         let launches = 0;
@@ -705,10 +706,10 @@ test(
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-incur-parity-"));
         const scope = scopeFixture(root);
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const operation: CommandDefinition = {
             ...fixture,
             description: "Print an approved message.",
@@ -879,8 +880,8 @@ test(
 /**
 A private directory for one scope's durable task records.
 */
-function taskDirectoryFixture(): string {
-    return mkdtempSync(path.join(tmpdir(), "autodev-command-tasks-"));
+function taskDirectoryFixture(t: TestContext): string {
+    return temporaryDirectory(t, "autodev-command-tasks-");
 }
 
 /**
@@ -894,10 +895,10 @@ test(
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
         timeout: 20_000
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-progress-"));
         const scope = scopeFixture(root);
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const progressValues: number[] = [];
         const firstOutcome = Promise.withResolvers<{ readonly kind: "progress"; readonly message: string } | { readonly kind: "terminal" }>();
         const terminalStatus = Promise.withResolvers<void>();
@@ -1029,10 +1030,10 @@ test(
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-interrupted-"));
         const scope = scopeFixture(root);
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const created = createCommandsMcpServer({
             role: "worker",
             workspaceId: null,
@@ -1097,10 +1098,10 @@ test(
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoked-task-"));
         const scope = scopeFixture(root);
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         let isAuthorized = true;
         const created = createCommandsMcpServer({
             role: "worker",
@@ -1170,7 +1171,7 @@ test(
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoke-active-"));
         const scope = scopeFixture(root);
         let isAuthorized = true;
@@ -1191,7 +1192,7 @@ test(
                 }
             }),
             scope,
-            taskDirectory: taskDirectoryFixture(),
+            taskDirectory: taskDirectoryFixture(t),
             isAuthorized: () => isAuthorized,
             tryAcquireWorkspace: () => {
                 if (isHeld) return null;
@@ -1265,7 +1266,7 @@ test(
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
         timeout: 20_000
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-failed-task-"));
         const scope = scopeFixture(root);
         const binding = {
@@ -1309,7 +1310,7 @@ test(
                 }
             }),
             scope,
-            taskDirectory: taskDirectoryFixture(),
+            taskDirectory: taskDirectoryFixture(t),
             isAuthorized: () => true,
             beginWorkspaceCommand: goals.beginWorkspaceCommand,
             tryAcquireWorkspace: () =>
@@ -1361,7 +1362,7 @@ test(
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
         timeout: 20_000
     },
-    async () => {
+    async (t) => {
         const directory = path.join(tmpdir(), "autodev-command-goal-build-");
         const root = realpathSync(mkdtempSync(directory));
         const base = scopeFixture(root);
@@ -1385,7 +1386,7 @@ test(
                 }
             }),
             scope,
-            taskDirectory: taskDirectoryFixture(),
+            taskDirectory: taskDirectoryFixture(t),
             scheduler,
             allowGoalObservation: (commandId) => hasGoal && commandId === "build",
             isAuthorized: () => true,
@@ -3341,10 +3342,10 @@ test(
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
-    async () => {
+    async (t) => {
         const root = mkdtempSync(path.join(tmpdir(), "autodev-read-only-git-"));
         const scope = scopeFixture(root);
-        const taskDirectory = taskDirectoryFixture();
+        const taskDirectory = taskDirectoryFixture(t);
         const git = resolveTrustedExecutables(["git"]);
         const gitPath = git.executables.git!;
         const preparedScope = {
