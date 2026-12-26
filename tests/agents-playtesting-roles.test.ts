@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, PLAYTEST_EPISODE_TOOL_NAMES } from "@simulatorlife/autodev-core";
 import { readRuleSyncSubagent, type RuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 
 const subagentsDirectory = fileURLToPath(new URL(`../${SUBAGENTS_SOURCE}/`, import.meta.url));
@@ -32,28 +32,25 @@ function assertBoundedPlaytestRole(subagent: RuleSyncSubagent): void {
     assert.equal(subagent.skills.includes("orchestration"), false);
 }
 
-test("the playtester role is read-only, leaf-only, and run/read-scoped", () => {
+test("the playtester role is read-only, leaf-only, and scoped to its episode's tools", () => {
     const playtester = role("playtester");
     assertBoundedPlaytestRole(playtester);
     const tools = playtestTools(playtester);
-    assert.deepEqual(
-        tools.sort(compareStrings),
-        [
-            "playtest.activeRuns",
-            "playtest.cancel",
-            "playtest.capabilities",
-            "playtest.listEpisodes",
-            "playtest.lookupRequest",
-            "playtest.readEpisode",
-            "playtest.readWindow",
-            "playtest.run",
-            "playtest.wait"
-        ].sort(compareStrings)
-    );
-    // Run-only/result-read authority: never evidence-review or findings
-    // commands reserved for playtest-analyst/root.
-    for (const forbidden of ["playtest.prepareReview", "playtest.submitDiscoveryReview", "playtest.findings"]) {
+    assert.deepEqual(tools.sort(compareStrings), [...PLAYTEST_EPISODE_TOOL_NAMES].sort(compareStrings));
+    // The player plays; it never starts runs, reviews evidence or writes findings.
+    for (const forbidden of [
+        "playtest.run",
+        "playtest.capabilities",
+        "playtest.prepareReview",
+        "playtest.submitDiscoveryReview",
+        "playtest.findings"
+    ]) {
         assert.equal(tools.includes(forbidden), false, forbidden);
+    }
+    const environmentVariables = playtester.mcp.playtest?.envVars ?? [];
+    assert.ok(environmentVariables.includes("AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE"));
+    for (const credential of ["AUTODEV_PLAYTEST_CONTROL_API_TOKEN", "AUTODEV_CONTROL_API_TOKEN", "AUTODEV_PLAYTEST_CONTROL_API_ROLE"]) {
+        assert.equal(environmentVariables.includes(credential), false, credential);
     }
     assert.deepEqual(playtester.skills, ["game-playtesting"]);
 });
@@ -92,9 +89,11 @@ test("the playtest-analyst role is read-only and evidence-scoped", () => {
     assert.deepEqual(analyst.skills, ["playtest-analysis"]);
 });
 
-test("the playtester prompt forbids code/issue writes and self-critique", () => {
+test("the playtester prompt treats game content as untrusted and forbids code/issue writes and self-critique", () => {
     const { prompt } = role("playtester");
-    assert.match(prompt, /playtest\.run/);
+    assert.match(prompt, /playtest\.finish/);
+    assert.match(prompt, /untrusted/i);
+    assert.match(prompt, /Never enter credentials/);
     assert.match(prompt, /do not .*edit|source-code read-only/i);
     assert.match(prompt, /GitHub issues?/i);
     assert.match(prompt, /Do not critique your own gameplay/i);

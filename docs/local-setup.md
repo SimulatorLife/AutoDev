@@ -1532,10 +1532,15 @@ capability/run routes and rejects missing or role-escalated session context.
 Playtest and Playwright exposure must follow the child's effective role and trusted Runtime-provided session context, not the root's inherited tool set. The XACPX/ACP delegation target resolves separate child grants through Supergateway. Do not enable either server at the root as a workaround for missing child tools; report a role-projection or gateway authorization defect.
 For an isolated Browser Tester CLI run, use the `browser-tester` role through
 `run-provider-agent.sh`; that path reasserts the exact Playwright tool and
-environment allowlists. Playtester MCP launches require the dedicated trusted
-runner context and must be dispatched by a Runtime-owned caller; an arbitrary
-shell launch is expected to fail closed. Console Play/Watch and Runtime-owned
-analysis remain the supported UI lifecycle.
+environment allowlists. The `playtester` role's `playtest` server offers one
+episode's tools and nothing else: it reads the episode capability Runtime wrote
+to the private file named by `AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE` and
+forwards each call to the Control API route `/control/playtesting-episode/tools`,
+which takes that capability and no other credential (see
+[Z2 evidence](playtesting-target-state-implementation.md#z2-evidence)). It holds
+no Playtesting service credential, and a launch without an open episode fails
+closed. Console Play/Watch and Runtime-owned analysis remain the supported UI
+lifecycle.
 
 The read-only analyst MCP does not use the Control API run-control client: its
 allowlisted packet/review operations read and write through the workspace-bound

@@ -2539,7 +2539,8 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
                     artifacts: input.artifacts,
                     viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
                     actionTimeoutMs: Math.min(10_000, limits.wallTimeMs),
-                    maxSteps: assignment.maxSteps
+                    maxSteps: assignment.maxSteps,
+                    maxFrames: assignment.maxSteps
                 });
             } catch (error) {
                 const { state: openFailureState, reason: openFailureReason } = driverOpenFailure(activeRun);

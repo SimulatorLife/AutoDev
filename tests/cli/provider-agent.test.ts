@@ -77,15 +77,38 @@ const BROWSER_TESTER_MCP_ENV_ALLOWLIST = [
 ] as const;
 
 const PLAYTESTER_TOOL_ALLOWLIST = [
-    "playtest.capabilities",
-    "playtest.run",
-    "playtest.lookupRequest",
-    "playtest.wait",
-    "playtest.activeRuns",
-    "playtest.cancel",
-    "playtest.listEpisodes",
-    "playtest.readEpisode",
-    "playtest.readWindow"
+    "playtest.listFiles",
+    "playtest.readFile",
+    "playtest.searchFiles",
+    "playtest.listScripts",
+    "playtest.launchGame",
+    "playtest.concludeLaunch",
+    "playtest.stopGame",
+    "playtest.readGameLog",
+    "playtest.navigate",
+    "playtest.goBack",
+    "playtest.reload",
+    "playtest.snapshot",
+    "playtest.screenshot",
+    "playtest.click",
+    "playtest.doubleClick",
+    "playtest.hover",
+    "playtest.drag",
+    "playtest.wheel",
+    "playtest.typeText",
+    "playtest.pressKey",
+    "playtest.holdKey",
+    "playtest.releaseKey",
+    "playtest.waitFor",
+    "playtest.resizeViewport",
+    "playtest.consoleMessages",
+    "playtest.pageErrors",
+    "playtest.networkRequests",
+    "playtest.dismissDialog",
+    "playtest.note",
+    "playtest.finish",
+    "playtest.readTimeline",
+    "playtest.readFrame"
 ] as const;
 const PLAYTESTER_MCP_ENV_ALLOWLIST = [
     "PATH",
@@ -96,23 +119,13 @@ const PLAYTESTER_MCP_ENV_ALLOWLIST = [
     "LANG",
     "LC_ALL",
     "AUTODEV_NODE_BIN",
-    "AUTODEV_PLAYTEST_WORKSPACE_ID",
     "AUTODEV_PLAYTEST_ROLE",
-    "AUTODEV_PLAYTEST_ACTOR_ID",
-    "AUTODEV_PLAYTEST_TASK_ID",
-    "AUTODEV_PLAYTEST_RUN_ID",
-    "AUTODEV_PLAYTEST_REPOSITORY_ROOT",
+    "AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE",
     "AUTODEV_REPO_ROOT",
     "CODEX_HOME",
-    "AUTODEV_OPENLIT_SECRET_FILE",
-    "CLICKHOUSE_URL",
-    "OPENLIT_DB_USER",
-    "OPENLIT_DB_NAME",
     "AUTODEV_CONTROL_API_BASE_URL",
     "AUTODEV_CONTROL_API_LISTEN_HOST",
-    "AUTODEV_CONTROL_API_LISTEN_PORT",
-    "AUTODEV_PLAYTEST_CONTROL_API_ACTOR",
-    "AUTODEV_PLAYTEST_CONTROL_API_ROLE"
+    "AUTODEV_CONTROL_API_LISTEN_PORT"
 ] as const;
 
 function fixture(): {
@@ -158,27 +171,16 @@ function fixture(): {
 }
 
 function playtesterEnvironment(f: ReturnType<typeof fixture>): NodeJS.ProcessEnv {
-    const secretFile = join(f.root, "openlit-secrets.env");
-    writeFileSync(secretFile, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN=runner-scoped-token\n", {
-        mode: 0o600
-    });
+    const capabilityFile = join(f.root, "episode-capability");
+    writeFileSync(capabilityFile, "episode-capability-fixture\n", { mode: 0o600 });
     return {
         ...f.env,
-        AUTODEV_OPENLIT_SECRET_FILE: secretFile,
         AUTODEV_CONTROL_API_BASE_URL: "http://127.0.0.1:4101",
         AUTODEV_CONTROL_API_TOKEN: "general-console-secret",
-        CLICKHOUSE_URL: "http://127.0.0.1:8123",
-        OPENLIT_DB_USER: "fixture-user",
-        OPENLIT_DB_NAME: "fixture-db",
+        AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "service-secret",
         OPENAI_API_KEY: "runtime-provider-secret",
-        AUTODEV_PLAYTEST_WORKSPACE_ID: "owner/game",
         AUTODEV_PLAYTEST_ROLE: "playtester",
-        AUTODEV_PLAYTEST_ACTOR_ID: "control-api:actor",
-        AUTODEV_PLAYTEST_TASK_ID: "playtest-task",
-        AUTODEV_PLAYTEST_RUN_ID: "playtest-run",
-        AUTODEV_PLAYTEST_REPOSITORY_ROOT: repositoryRoot,
-        AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
-        AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtester"
+        AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE: capabilityFile
     };
 }
 
@@ -919,7 +921,7 @@ test("the playtester role subagent declares its exact read-only MCP contract", (
     assert.equal(runnerEnvironment.has("OPENAI_API_KEY"), false);
 });
 
-test("playtester provider run enables only the exact read-only runner Playtesting MCP override and disables unrelated servers", async () => {
+test("playtester provider run enables only the exact episode-tool Playtesting MCP override and disables unrelated servers", async () => {
     const f = fixture();
     try {
         writeFileSync(
@@ -970,64 +972,28 @@ test("playtester provider run enables only the exact read-only runner Playtestin
         const enabledTools = parseToml(enabledToolsArgument) as {
             mcp_servers: { playtest: { enabled_tools: string[] } };
         };
-        assert.deepEqual(enabledTools.mcp_servers.playtest.enabled_tools, [
-            "playtest.capabilities",
-            "playtest.run",
-            "playtest.lookupRequest",
-            "playtest.wait",
-            "playtest.activeRuns",
-            "playtest.cancel",
-            "playtest.listEpisodes",
-            "playtest.readEpisode",
-            "playtest.readWindow"
-        ]);
+        assert.deepEqual(enabledTools.mcp_servers.playtest.enabled_tools, PLAYTESTER_TOOL_ALLOWLIST);
         assert.ok(
             ["playtest.prepareReview", "playtest.submitDiscoveryReview"].every(
                 (analystOnlyTool) => !enabledTools.mcp_servers.playtest.enabled_tools.includes(analystOnlyTool)
             ),
-            "the runner must never receive analyst-only review/write tools"
+            "the player must never receive analyst-only review/write tools"
         );
         const environmentVariablesArgument = call.args.find((argument) => argument.startsWith("mcp_servers.playtest.env_vars="));
         assert.ok(environmentVariablesArgument);
         const environmentVariables = parseToml(environmentVariablesArgument) as {
             mcp_servers: { playtest: { env_vars: string[] } };
         };
-        assert.deepEqual(environmentVariables.mcp_servers.playtest.env_vars, [
-            "PATH",
-            "HOME",
-            "TMPDIR",
-            "TMP",
-            "TEMP",
-            "LANG",
-            "LC_ALL",
-            "AUTODEV_NODE_BIN",
-            "AUTODEV_PLAYTEST_WORKSPACE_ID",
-            "AUTODEV_PLAYTEST_ROLE",
-            "AUTODEV_PLAYTEST_ACTOR_ID",
-            "AUTODEV_PLAYTEST_TASK_ID",
-            "AUTODEV_PLAYTEST_RUN_ID",
-            "AUTODEV_PLAYTEST_REPOSITORY_ROOT",
-            "AUTODEV_REPO_ROOT",
-            "CODEX_HOME",
-            "AUTODEV_OPENLIT_SECRET_FILE",
-            "CLICKHOUSE_URL",
-            "OPENLIT_DB_USER",
-            "OPENLIT_DB_NAME",
-            "AUTODEV_CONTROL_API_BASE_URL",
-            "AUTODEV_CONTROL_API_LISTEN_HOST",
-            "AUTODEV_CONTROL_API_LISTEN_PORT",
-            "AUTODEV_PLAYTEST_CONTROL_API_ACTOR",
-            "AUTODEV_PLAYTEST_CONTROL_API_ROLE"
-        ]);
+        assert.deepEqual(environmentVariables.mcp_servers.playtest.env_vars, PLAYTESTER_MCP_ENV_ALLOWLIST);
         assert.equal(
             environmentVariables.mcp_servers.playtest.env_vars.includes("AUTODEV_CONTROL_API_TOKEN"),
             false,
-            "the runner must never receive the general Control API token"
+            "the player must never receive the general Control API token"
         );
         assert.equal(
             environmentVariables.mcp_servers.playtest.env_vars.includes("OPENAI_API_KEY"),
             false,
-            "the runner must never receive provider API keys"
+            "the player must never receive provider API keys"
         );
         assert.equal(call.environment.AUTODEV_CONTROL_API_TOKEN, undefined);
         assert.equal(call.environment.AUTODEV_MEMORY_DATABASE_URL, undefined);
@@ -1036,13 +1002,14 @@ test("playtester provider run enables only the exact read-only runner Playtestin
             false,
             "the playtester must not receive the source-writing Memory MCP"
         );
-        assert.equal(call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN, undefined, "the runner token must remain in the protected CODEX_HOME file");
+        assert.equal(call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN, undefined, "the player never holds a Playtesting service credential");
+        assert.equal(call.environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE, environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE);
     } finally {
         rmSync(f.root, { recursive: true, force: true });
     }
 });
 
-test("playtester dispatch fails closed when trusted session credentials are absent", async () => {
+test("playtester dispatch fails closed without the episode capability Runtime opened", async () => {
     const f = fixture();
     try {
         writeFileSync(join(f.root, ".codex", "config.toml"), "");
@@ -1055,7 +1022,7 @@ test("playtester dispatch fails closed when trusted session credentials are abse
                         return 0;
                     }
                 }),
-            /trusted workspace\/session context/u
+            /episode capability Runtime opened/u
         );
         assert.equal(calls.length, 0);
     } finally {

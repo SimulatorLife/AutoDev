@@ -586,10 +586,29 @@ export async function pruneGameSnapshots(root: string, keep: number = UNUSED_SNA
 }
 
 /**
+One snapshot file read as text.
+*/
+export type SnapshotTextRead =
+    | { readonly status: "read"; readonly text: string; readonly bytes: number }
+    | { readonly status: "missing" }
+    | { readonly status: "too-large"; readonly bytes: number };
+
+/**
 Read one snapshot file as text, refusing anything larger than `maxBytes`.
 */
-export async function readSnapshotText(snapshot: Pick<GameSnapshot, "tree">, relativePath: string, maxBytes: number): Promise<string | null> {
+export async function readSnapshotFile(snapshot: Pick<GameSnapshot, "tree">, relativePath: string, maxBytes: number): Promise<SnapshotTextRead> {
     const target = path.join(snapshot.tree, relativePath);
     const stat = await lstatOrNull(target);
-    return stat?.isFile() && stat.size <= maxBytes ? readFile(target, "utf8") : null;
+    if (!stat?.isFile()) return { status: "missing" };
+    if (stat.size > maxBytes) return { status: "too-large", bytes: stat.size };
+    return { status: "read", text: await readFile(target, "utf8"), bytes: stat.size };
+}
+
+/**
+Read one snapshot file as text, or null when it is missing or larger than
+`maxBytes`.
+*/
+export async function readSnapshotText(snapshot: Pick<GameSnapshot, "tree">, relativePath: string, maxBytes: number): Promise<string | null> {
+    const read = await readSnapshotFile(snapshot, relativePath, maxBytes);
+    return read.status === "read" ? read.text : null;
 }

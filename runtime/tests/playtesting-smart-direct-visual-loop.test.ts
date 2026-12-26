@@ -59,7 +59,8 @@ test("[host] a Smart-direct response drives one admitted action through the isol
             artifacts,
             viewport: { width: 640, height: 480, deviceScaleFactor: 1 },
             actionTimeoutMs: 3000,
-            maxSteps: 2
+            maxSteps: 2,
+            maxFrames: 2
         });
         const first = await driver.observe();
         assert.equal(first.status, "observed");

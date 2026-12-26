@@ -4,6 +4,8 @@ versioned nested evidence records.
 */
 import { z } from "zod";
 
+import { isRecord } from "../shared/object-guards.ts";
+import { isBoundedText } from "../shared/text-guards.ts";
 import {
     assertPlaytestHighlightClips,
     PLAYTEST_HIGHLIGHT_MEDIA_TYPE,
@@ -279,3 +281,225 @@ export const playtestEpisodeSchema = playtestEpisodeShapeSchema.superRefine((epi
         context.addIssue({ code: "custom", message: "Episode fields must satisfy the canonical Playtesting contract." });
     }
 }) as unknown as z.ZodType<PlaytestEpisode>;
+
+/**
+The tools a playtester agent plays one episode with, and the record Runtime
+keeps of every call.
+
+The playtester holds these tools and nothing else: no shell, no general
+browser automation, no write to the game, no other episode. Every tool is
+bound by Runtime to one episode; what the agent asks for is checked against
+that episode's grant, origin, budgets and current page, and a refusal is
+typed so the agent can tell a moved target from a revoked grant. A refusal
+never widens access.
+
+See docs/playtesting-target-state.md section 4.
+*/
+
+export const PLAYTEST_EPISODE_TOOL_CATEGORIES = ["discover", "launch", "browser", "record", "evidence"] as const;
+export type PlaytestEpisodeToolCategory = (typeof PLAYTEST_EPISODE_TOOL_CATEGORIES)[number];
+
+/**
+Every episode tool, with the category it belongs to and the input kind the
+grant must allow for it (null when it sends the game no input).
+*/
+export const PLAYTEST_EPISODE_TOOLS = {
+    "playtest.listFiles": { category: "discover", input: null },
+    "playtest.readFile": { category: "discover", input: null },
+    "playtest.searchFiles": { category: "discover", input: null },
+    "playtest.listScripts": { category: "launch", input: null },
+    "playtest.launchGame": { category: "launch", input: null },
+    "playtest.concludeLaunch": { category: "launch", input: null },
+    "playtest.stopGame": { category: "launch", input: null },
+    "playtest.readGameLog": { category: "launch", input: null },
+    "playtest.navigate": { category: "browser", input: null },
+    "playtest.goBack": { category: "browser", input: null },
+    "playtest.reload": { category: "browser", input: null },
+    "playtest.snapshot": { category: "browser", input: null },
+    "playtest.screenshot": { category: "browser", input: null },
+    "playtest.click": { category: "browser", input: "pointer" },
+    "playtest.doubleClick": { category: "browser", input: "pointer" },
+    "playtest.hover": { category: "browser", input: "pointer" },
+    "playtest.drag": { category: "browser", input: "pointer" },
+    "playtest.wheel": { category: "browser", input: "pointer" },
+    "playtest.typeText": { category: "browser", input: "keyboard" },
+    "playtest.pressKey": { category: "browser", input: "keyboard" },
+    "playtest.holdKey": { category: "browser", input: "keyboard" },
+    "playtest.releaseKey": { category: "browser", input: "keyboard" },
+    "playtest.waitFor": { category: "browser", input: null },
+    "playtest.resizeViewport": { category: "browser", input: null },
+    "playtest.consoleMessages": { category: "browser", input: null },
+    "playtest.pageErrors": { category: "browser", input: null },
+    "playtest.networkRequests": { category: "browser", input: null },
+    "playtest.dismissDialog": { category: "browser", input: null },
+    "playtest.note": { category: "record", input: null },
+    "playtest.finish": { category: "record", input: null },
+    "playtest.readTimeline": { category: "evidence", input: null },
+    "playtest.readFrame": { category: "evidence", input: null }
+} as const satisfies Record<string, { readonly category: PlaytestEpisodeToolCategory; readonly input: "keyboard" | "pointer" | null }>;
+
+export type PlaytestEpisodeToolName = keyof typeof PLAYTEST_EPISODE_TOOLS;
+
+export const PLAYTEST_EPISODE_TOOL_NAMES = Object.keys(PLAYTEST_EPISODE_TOOLS) as readonly PlaytestEpisodeToolName[];
+
+export function isPlaytestEpisodeToolName(value: unknown): value is PlaytestEpisodeToolName {
+    return typeof value === "string" && Object.hasOwn(PLAYTEST_EPISODE_TOOLS, value);
+}
+
+/**
+Why a call was not carried out. Every refusal is final for that call and
+leaves the episode's access exactly as it was.
+*/
+export const PLAYTEST_EPISODE_TOOL_REFUSALS = [
+    "unknown-tool",
+    "invalid-arguments",
+    "grant-revoked",
+    "episode-ended",
+    "episode-finished",
+    "tool-call-budget-exhausted",
+    "rate-limited",
+    "input-kind-not-granted",
+    "input-budget-exhausted",
+    "wall-time-limit",
+    "capture-budget-exhausted",
+    "snapshot-unavailable",
+    "snapshot-reads-withdrawn",
+    "path-outside-snapshot",
+    "file-not-found",
+    "file-too-large",
+    "launch-not-permitted",
+    "launch-attempts-exhausted",
+    "launch-refused",
+    "game-not-ready",
+    "origin-not-approved",
+    "ref-not-current",
+    "frame-not-current",
+    "target-moved",
+    "frame-not-in-episode",
+    "key-not-permitted",
+    "text-entry-refused",
+    "dialog-open",
+    "no-dialog",
+    "auth-or-setup-required",
+    "sensitive-content-visible",
+    "browser-unavailable",
+    "citation-not-in-episode"
+] as const;
+export type PlaytestEpisodeToolRefusal = (typeof PLAYTEST_EPISODE_TOOL_REFUSALS)[number];
+
+export function isPlaytestEpisodeToolRefusal(value: unknown): value is PlaytestEpisodeToolRefusal {
+    return (PLAYTEST_EPISODE_TOOL_REFUSALS as readonly unknown[]).includes(value);
+}
+
+/**
+What the player wrote down while playing. A note is the player's own claim,
+never a verified fact about the game.
+*/
+export const PLAYTEST_EPISODE_NOTE_KINDS = ["intention", "expectation", "observation", "suspected-issue"] as const;
+export type PlaytestEpisodeNoteKind = (typeof PLAYTEST_EPISODE_NOTE_KINDS)[number];
+
+export const PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA = "autodev-playtest-episode-tool-event-v1" as const;
+
+export const PLAYTEST_EPISODE_TOOL_OUTCOMES = ["completed", "refused", "failed"] as const;
+export type PlaytestEpisodeToolOutcome = (typeof PLAYTEST_EPISODE_TOOL_OUTCOMES)[number];
+
+/**
+One call, in the order Runtime received it, with Runtime's own clock.
+
+`arguments` is the call's input with every free-text value bounded and
+redacted. An input that reached the game cites the frame Runtime captured
+directly before it and directly after it; a frame Runtime could not record
+safely is null.
+*/
+export interface PlaytestEpisodeToolEvent {
+    readonly schema: typeof PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA;
+    readonly sequence: number;
+    readonly tool: PlaytestEpisodeToolName | null;
+    /**
+  The name the caller asked for, kept when it is not an episode tool.
+  */
+    readonly requestedTool: string;
+    readonly category: PlaytestEpisodeToolCategory | null;
+    readonly arguments: unknown;
+    readonly outcome: PlaytestEpisodeToolOutcome;
+    readonly refusal: PlaytestEpisodeToolRefusal | null;
+    readonly summary: string;
+    readonly receivedAt: string;
+    readonly completedAt: string;
+    readonly frameBefore: string | null;
+    readonly frameAfter: string | null;
+    /**
+  Frames this call captured for the player, in capture order.
+  */
+    readonly frames: readonly string[];
+}
+
+const EVENT_KEYS = [
+    "schema",
+    "sequence",
+    "tool",
+    "requestedTool",
+    "category",
+    "arguments",
+    "outcome",
+    "refusal",
+    "summary",
+    "receivedAt",
+    "completedAt",
+    "frameBefore",
+    "frameAfter",
+    "frames"
+] as const;
+
+function isTimestamp(value: unknown): value is string {
+    return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+function isFrameId(value: unknown): value is string {
+    return isBoundedText(value, 256);
+}
+
+export function assertPlaytestEpisodeToolEvent(value: unknown, expectedSequence: number): asserts value is PlaytestEpisodeToolEvent {
+    if (
+        !isRecord(value) ||
+        Object.keys(value).length !== EVENT_KEYS.length ||
+        EVENT_KEYS.some((key) => !Object.hasOwn(value, key)) ||
+        value.schema !== PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA ||
+        value.sequence !== expectedSequence ||
+        (value.tool !== null && !isPlaytestEpisodeToolName(value.tool)) ||
+        !isBoundedText(value.requestedTool, 128) ||
+        (value.tool !== null && value.requestedTool !== value.tool) ||
+        value.category !== (value.tool === null ? null : PLAYTEST_EPISODE_TOOLS[value.tool].category) ||
+        !(PLAYTEST_EPISODE_TOOL_OUTCOMES as readonly unknown[]).includes(value.outcome) ||
+        (value.outcome === "refused") !== isPlaytestEpisodeToolRefusal(value.refusal) ||
+        (value.outcome !== "refused" && value.refusal !== null) ||
+        !isBoundedText(value.summary, 2000) ||
+        !isTimestamp(value.receivedAt) ||
+        !isTimestamp(value.completedAt) ||
+        Date.parse(value.completedAt) < Date.parse(value.receivedAt) ||
+        (value.frameBefore !== null && !isFrameId(value.frameBefore)) ||
+        (value.frameAfter !== null && !isFrameId(value.frameAfter)) ||
+        !Array.isArray(value.frames) ||
+        !value.frames.every(isFrameId)
+    ) {
+        throw new TypeError("Playtest episode tool event is invalid.");
+    }
+}
+
+/**
+A note the player cites evidence for: a frame it saw, or an earlier call.
+*/
+export type PlaytestEpisodeNoteCitation = { readonly frame: string } | { readonly sequence: number };
+
+export interface PlaytestEpisodeNote {
+    readonly kind: PlaytestEpisodeNoteKind;
+    readonly text: string;
+    readonly cites: PlaytestEpisodeNoteCitation;
+    /**
+  The sequence of the call that recorded the note. A note that cites an
+  earlier call than the one it was written after is visibly late: an
+  expectation written after the outcome cannot pass as a prediction.
+  */
+    readonly sequence: number;
+    readonly recordedAt: string;
+}

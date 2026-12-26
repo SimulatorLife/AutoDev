@@ -1,3 +1,4 @@
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "@simulatorlife/autodev-core";
 import { ConfigRepository, type WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
@@ -8,6 +9,7 @@ import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { PlaytestArtifactStore } from "./artifact-store.ts";
 import { playtestControlApiRunClientFromEnvironment } from "./control-api-run-control-client.ts";
+import { episodeToolEndpointFromEnvironment, startEpisodeMcpServer } from "./episode-tools/episode-mcp-server.ts";
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions, type PlaytestMcpSessionProvider } from "./mcp.ts";
 import { type PlaytestMcpSession } from "./run-control.ts";
 
@@ -219,7 +221,17 @@ export function createAutoDevelopmentPlaytestingOperations({
     );
 }
 
+/**
+The role that plays an episode. Its server offers that episode's tools and
+nothing else.
+*/
+const PLAYER_ROLE = "playtester";
+
 export async function main(environment: NodeJS.ProcessEnv = process.env): Promise<void> {
+    if (environment.AUTODEV_PLAYTEST_ROLE?.trim() === PLAYER_ROLE) {
+        await startEpisodeMcpServer(episodeToolEndpointFromEnvironment(environment), new StdioServerTransport());
+        return;
+    }
     const config = playtestStdioConfig(environment);
     const sessionProvider = playtestMcpSessionProvider(config);
     // `repositoryRoot` is the game checkout, not AutoDev's canonical workspace

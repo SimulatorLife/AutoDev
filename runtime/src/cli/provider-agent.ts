@@ -19,7 +19,6 @@ import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/sha
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { roleSubagent, roleSubagents } from "@simulatorlife/autodev-runtime/shared/role-subagents";
-import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
@@ -479,41 +478,37 @@ function analystCodexEnvironment(environment: NodeJS.ProcessEnv, options: Provid
     return result;
 }
 
+/**
+Bind the playtester's MCP server to the one episode Runtime opened for it.
+
+The episode capability is a private file Runtime wrote; the server reads it
+and the model never sees it. No Playtesting service credential reaches the
+playtester: the capability opens that episode's tools and nothing else.
+*/
 function bindPlaytesterMcpContext(environment: NodeJS.ProcessEnv, options: ProviderAgentOptions): NodeJS.ProcessEnv {
     const existingRole = environment.AUTODEV_PLAYTEST_ROLE?.trim();
-    const existingControlRole = environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim();
-    if ((existingRole && existingRole !== PLAYTESTER_ROLE) || (existingControlRole && existingControlRole !== PLAYTESTER_ROLE)) {
+    if (existingRole && existingRole !== PLAYTESTER_ROLE) {
         throw new Error("Playtester MCP context is bound to another role.");
     }
-    const required = [
-        "AUTODEV_PLAYTEST_WORKSPACE_ID",
-        "AUTODEV_PLAYTEST_ACTOR_ID",
-        "AUTODEV_PLAYTEST_TASK_ID",
-        "AUTODEV_PLAYTEST_RUN_ID",
-        "AUTODEV_PLAYTEST_CONTROL_API_ACTOR"
-    ] as const;
-    const missing = required.filter((name) => !environment[name]?.trim());
-    const secretFileEnvironment = { ...environment };
-    delete secretFileEnvironment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
-    const runnerToken = readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN", secretFileEnvironment);
+    const capabilityFile = environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE?.trim();
     if (
-        !runnerToken ||
-        missing.length > 0 ||
+        !capabilityFile ||
+        !path.isAbsolute(capabilityFile) ||
+        !existsSync(capabilityFile) ||
         (!environment.AUTODEV_CONTROL_API_BASE_URL?.trim() && !environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim())
     ) {
-        throw new Error("Playtester dispatch requires trusted workspace/session context and the dedicated Control API runner credential.");
+        throw new Error("Playtester dispatch requires the episode capability Runtime opened and the private Control API URL.");
     }
     const boundEnvironment: NodeJS.ProcessEnv = {
         ...environment,
         AUTODEV_PLAYTEST_ROLE: PLAYTESTER_ROLE,
-        AUTODEV_PLAYTEST_CONTROL_API_ROLE: PLAYTESTER_ROLE,
+        AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE: capabilityFile,
         CODEX_HOME: options.codexHome,
-        AUTODEV_REPO_ROOT: options.repositoryRoot,
-        AUTODEV_PLAYTEST_REPOSITORY_ROOT: environment.AUTODEV_PLAYTEST_REPOSITORY_ROOT?.trim() || options.workspace
+        AUTODEV_REPO_ROOT: options.repositoryRoot
     };
-    // The MCP child reads the separate runner token from CODEX_HOME's protected
-    // secret file. Do not put that credential into the model process environment.
     delete boundEnvironment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
+    delete boundEnvironment.AUTODEV_PLAYTEST_CONTROL_API_ROLE;
+    delete boundEnvironment.AUTODEV_PLAYTEST_CONTROL_API_ACTOR;
     return boundEnvironment;
 }
 

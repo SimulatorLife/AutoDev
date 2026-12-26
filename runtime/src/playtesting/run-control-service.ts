@@ -8,6 +8,7 @@ import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data
 import { setPlaytestingShutdown } from "../router/playtesting-shutdown.ts";
 import { launchPlaytestAnalystProcess } from "./analyst-process.ts";
 import { PlaytestArtifactStore } from "./artifact-store.ts";
+import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-registry.ts";
 import { createPlaytestRunControl, type PlaytestRunOwner } from "./run-control.ts";
 
 /**
@@ -15,6 +16,16 @@ The lazily-created default run owner. The state lives in an object so that
 creating the owner is a property write rather than a module-level rebinding.
 */
 const runControlHolder: { owner: PlaytestRunOwner | null } = { owner: null };
+
+/**
+The episodes whose tools are open in this Runtime process. The run owner
+opens and closes them; the Control API resolves a playtester's calls here.
+*/
+const episodeTools = new PlaytestEpisodeToolRegistry();
+
+export function getDefaultPlaytestEpisodeToolRegistry(): PlaytestEpisodeToolRegistry {
+    return episodeTools;
+}
 
 /**
 The authenticated Control API and any in-process Runtime facade share this

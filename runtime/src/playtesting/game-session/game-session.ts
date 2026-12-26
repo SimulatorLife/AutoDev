@@ -44,7 +44,7 @@ import type { GameLaunchDeclarations, GamePackageDeclaration } from "./launch-de
 import { cloneWritableTree, removePrivateTree } from "./private-tree.ts";
 import { announcedAddresses, type GameAddress, gameAddressCandidates, probeHtml } from "./readiness.ts";
 import type { SessionListener, SessionProcesses } from "./session-processes.ts";
-import { type GameSnapshot, readSnapshotText } from "./snapshot.ts";
+import { type GameSnapshot, readSnapshotFile, readSnapshotText, type SnapshotTextRead } from "./snapshot.ts";
 import { type GameFileServer, openContainedFile, openGameFileServer } from "./static-server.ts";
 
 export interface GameSessionBounds extends GameResourceBounds {
@@ -217,6 +217,7 @@ export class GameSession {
     private fileServer: GameFileServer | null = null;
     private closing: Promise<boolean> | null = null;
     private endedMs: number | null = null;
+    private pathSet: ReadonlySet<string> | null = null;
     private readonly onAbort = (): void => {
         void this.close();
     };
@@ -560,6 +561,17 @@ export class GameSession {
 
     get isEnded(): boolean {
         return this.closing !== null;
+    }
+
+    /**
+    Read one file of the snapshot as text. Only a path the snapshot lists is
+    read: the tree is read-only, and a path outside it is never resolved.
+    */
+    readSnapshotFile(relativePath: string, maxBytes: number): Promise<SnapshotTextRead> {
+        this.assertOpen();
+        this.pathSet ??= new Set(this.parts.snapshot.paths);
+        if (!this.pathSet.has(relativePath)) return Promise.resolve({ status: "missing" });
+        return readSnapshotFile(this.parts.snapshot, relativePath, maxBytes);
     }
 
     /**

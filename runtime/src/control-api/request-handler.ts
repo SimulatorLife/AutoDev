@@ -7,9 +7,10 @@ import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { createAutoDevelopmentControlCli } from "../operations/control-api.ts";
+import { PLAYTEST_EPISODE_TOOLS_PATH, type PlaytestEpisodeToolRegistry } from "../playtesting/episode-tools/episode-tool-registry.ts";
 import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
 import { type PlaytestRunControl, PlaytestSessionContextError } from "../playtesting/run-control.ts";
-import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
+import { getDefaultPlaytestEpisodeToolRegistry, getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import {
     authorizeControlApiRequest,
@@ -22,6 +23,7 @@ import {
 import { auditMutation } from "./operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
+import { handlePlaytestEpisodeToolRequest } from "./playtesting-episode-tools.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER, resolvePlaytestingSessionContext } from "./playtesting-session-context.ts";
 import { readControlApiRoutingView } from "./routing-view.ts";
 
@@ -59,6 +61,10 @@ export interface ControlApiRequestOptions {
   Must be the same Runtime run-control instance exposed by the MCP facade.
   */
     readonly playtestingRunControl?: PlaytestRunControl;
+    /**
+  Must be the same registry the run owner opens episodes in.
+  */
+    readonly playtestEpisodeTools?: PlaytestEpisodeToolRegistry;
     /**
   In-process seam for authenticated dispatcher tests; requests cannot provide
   or override this factory.
@@ -270,6 +276,12 @@ export async function didHandleControlApiRequest(
     options: ControlApiRequestOptions = {}
 ): Promise<boolean> {
     if (!pathname.startsWith(CONTROL_API_BASE + "/")) return false;
+    if (pathname === PLAYTEST_EPISODE_TOOLS_PATH) {
+        // An episode capability is the only credential this route takes, and
+        // it opens no other route.
+        await handlePlaytestEpisodeToolRequest(request, response, options.playtestEpisodeTools ?? getDefaultPlaytestEpisodeToolRegistry());
+        return true;
+    }
     const method = request.method ?? "GET";
     const actor = actorForControlRequest(request, response, method, pathname);
     if (!actor) return true;

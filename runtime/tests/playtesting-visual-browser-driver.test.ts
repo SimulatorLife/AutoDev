@@ -105,6 +105,7 @@ async function openDriver(input: {
         viewport: { width: 640, height: 480, deviceScaleFactor: 1 },
         actionTimeoutMs: input.actionTimeoutMs ?? 3000,
         maxSteps: 8,
+        maxFrames: 8,
         ...(input.now !== undefined && { now: input.now }),
         ...(input.browserType !== undefined && { browserType: input.browserType })
     });

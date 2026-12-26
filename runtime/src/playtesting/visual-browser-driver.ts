@@ -12,6 +12,7 @@ import {
     assertPlaytestVisualScope,
     PLAYTEST_VISUAL_CONTROL_ROLES,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
+    type PlaytestEpisodeToolRefusal,
     playtestLaunchUrlOrigin,
     PLAYTESTS_CONTROL_CHANGED_REFUSAL,
     PLAYTESTS_GRANT_REVOKED_REFUSAL,
@@ -25,10 +26,12 @@ import {
     type PlaytestVisualScope,
     type PlaytestVisualViewport
 } from "@simulatorlife/autodev-core";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
+import { type Browser, type BrowserContext, chromium, type Dialog, type ElementHandle, type Page, type Request } from "playwright-core";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_MAX_BYTES } from "./artifact-store.ts";
+import { relocalizePoint } from "./episode-tools/relocalize.ts";
+import { decodePngRgba } from "./highlight-gif.ts";
 import {
     hasPageRenderedInBrowser,
     isElementReachableInBrowser,
@@ -159,6 +162,7 @@ interface RawPageRead extends RawPageReport<PlaytestVisualControlRole> {
 
 export type PlaytestVisualObservationBlockReason =
     | "auth-or-setup-required"
+    | "dialog-open"
     | "sensitive-visual-unredactable"
     | "capture-budget-exhausted"
     | "event-budget-exhausted"
@@ -186,6 +190,17 @@ const SENSITIVE_VISUAL_UNREDACTABLE = "sensitive-visual-unredactable";
 The action would take the game outside the bound origin.
 */
 const ORIGIN_NOT_APPROVED = "origin-not-approved";
+/**
+The reasons an episode input or observation is refused, named once.
+*/
+const REASON = {
+    grantRevoked: "grant-revoked",
+    authOrSetupRequired: "auth-or-setup-required",
+    captureBudgetExhausted: "capture-budget-exhausted",
+    refNotCurrent: "ref-not-current",
+    frameNotCurrent: "frame-not-current",
+    invalidArguments: "invalid-arguments"
+} as const;
 
 export type PlaytestVisualObservationResult =
     | {
@@ -216,6 +231,193 @@ export type PlaytestVisualActionReceipt =
           readonly reason: PlaytestVisualActionRefusalReason;
       };
 
+/**
+Where an input lands: a control from the latest snapshot, by its ref, or a
+point on a frame the player saw, in CSS pixels of that frame.
+*/
+export type PlaytestEpisodeInputTarget = { readonly ref: string } | { readonly frame: string; readonly x: number; readonly y: number };
+
+/**
+One input an episode tool sends the game.
+*/
+export type PlaytestEpisodeInput =
+    | { readonly kind: "click" | "double-click" | "hover"; readonly target: PlaytestEpisodeInputTarget }
+    | { readonly kind: "drag"; readonly from: PlaytestEpisodeInputTarget; readonly to: PlaytestEpisodeInputTarget }
+    | { readonly kind: "wheel"; readonly at: PlaytestEpisodeInputTarget | null; readonly deltaX: number; readonly deltaY: number }
+    | { readonly kind: "type"; readonly text: string }
+    | { readonly kind: "key"; readonly action: "press" | "down" | "up"; readonly key: string };
+
+export type PlaytestEpisodeInputReceipt =
+    | {
+          readonly status: "dispatched";
+          readonly frameBefore: string | null;
+          readonly frameAfter: string | null;
+          /**
+      How far a point chosen on an earlier frame was moved to land on the
+      same thing; null when no point was re-localised.
+      */
+          readonly moved: { readonly dx: number; readonly dy: number } | null;
+      }
+    | { readonly status: "refused"; readonly reason: PlaytestEpisodeToolRefusal; readonly frameBefore: string | null };
+
+export type PlaytestEpisodeBrowserResult<T> =
+    ({ readonly status: "completed" } & T) | { readonly status: "refused"; readonly reason: PlaytestEpisodeToolRefusal };
+
+/**
+One console message or uncaught page error, redacted and bounded.
+*/
+export interface PlaytestEpisodePageEntry {
+    readonly index: number;
+    readonly at: string;
+    readonly type: string;
+    readonly text: string;
+}
+
+/**
+What a finished or failed request was, without its query or body.
+*/
+export interface PlaytestEpisodeRequestEntry {
+    readonly index: number;
+    readonly at: string;
+    readonly method: string;
+    readonly url: string;
+    readonly resourceType: string;
+    readonly status: number | null;
+    readonly outcome: "finished" | "failed";
+}
+
+interface RecentFrame {
+    readonly png: Uint8Array;
+    readonly viewport: PlaytestVisualViewport;
+}
+
+/**
+The most page entries of one kind the driver keeps.
+*/
+const MAX_PAGE_ENTRIES = 200;
+/**
+The most frames a point may be cited against.
+*/
+const MAX_RECENT_FRAMES = 16;
+/**
+The longest one wait may last.
+*/
+export const MAX_EPISODE_WAIT_MS = 10_000;
+/**
+How often a wait for a visible change looks at the screen.
+*/
+const CHANGE_POLL_MS = 250;
+/**
+How long the driver lets the game answer an input before it captures the
+frame after it.
+*/
+const INPUT_SETTLE_MS = 150;
+/**
+The most keys held down at once.
+*/
+const MAX_HELD_KEYS = 4;
+/**
+The longest text one call may type.
+*/
+export const MAX_TYPED_TEXT_LENGTH = 200;
+const PAGE_ENTRY_TEXT_LENGTH = 500;
+
+/**
+The keys a player may press. Printable characters are one character; named
+keys are the ones a game is played with.
+*/
+const NAMED_KEYS = new Set([
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Enter",
+    "Space",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Shift",
+    "Control",
+    "Alt",
+    ...Array.from({ length: 12 }, (_, index) => `F${String(index + 1)}`),
+    ...Array.from({ length: 26 }, (_, index) => `Key${String.fromCodePoint(65 + index)}`),
+    ...Array.from({ length: 10 }, (_, index) => `Digit${String(index)}`)
+]);
+
+/**
+One printable ASCII character other than space (space is the named key `Space`).
+*/
+/**
+Why the page as it is now, or the input itself, refuses the input; null when
+neither does.
+*/
+function inputContentRefusal(request: PlaytestEpisodeInput, page: RawPageRead, heldKeys: ReadonlySet<string>): PlaytestEpisodeToolRefusal | null {
+    if (page.passwordVisible) return REASON.authOrSetupRequired;
+    if (page.sensitiveTextVisible) return "sensitive-content-visible";
+    if (request.kind === "type") {
+        const focused = page.controls.find((control) => control.focused);
+        return focused?.inputKind === "password" || doesContainSensitiveText(request.text) ? "text-entry-refused" : null;
+    }
+    if (request.kind !== "key") return null;
+    const isHeld = heldKeys.has(request.key);
+    if (!isPermittedEpisodeKey(request.key)) return "key-not-permitted";
+    if (!isHeld && request.action === "down" && heldKeys.size >= MAX_HELD_KEYS) return "key-not-permitted";
+    if (!isHeld && request.action === "up") return REASON.invalidArguments;
+    return null;
+}
+
+function keyDispatch(keyboard: Page["keyboard"], request: Extract<PlaytestEpisodeInput, { readonly kind: "key" }>): () => Promise<void> {
+    const key = keyForBrowser(request.key === "Space" ? " " : request.key);
+    if (request.action === "press") return () => keyboard.press(key);
+    if (request.action === "down") return () => keyboard.down(key);
+    return () => keyboard.up(key);
+}
+
+/**
+Wait for a browser call whose failure changes nothing: the page may have
+closed or navigated under it.
+*/
+async function ignoreFailure(call: Promise<unknown>): Promise<void> {
+    try {
+        await call;
+    } catch {
+        // Nothing depends on the call succeeding.
+    }
+}
+
+const PRINTABLE_ASCII = /^[!-~]$/u;
+
+export function isPermittedEpisodeKey(key: string): boolean {
+    return NAMED_KEYS.has(key) || PRINTABLE_ASCII.test(key);
+}
+
+function pageEntryText(value: string): string {
+    return redactName(value.replaceAll(/\s+/gu, " ")).slice(0, PAGE_ENTRY_TEXT_LENGTH);
+}
+
+/**
+A request URL as the episode may see it: origin and path, never the query,
+the fragment or credentials.
+*/
+function requestUrlForEvidence(value: string): string {
+    try {
+        const url = new URL(value);
+        return pageEntryText(url.origin + url.pathname);
+    } catch {
+        return "unreadable-url";
+    }
+}
+
+function pushBounded<T>(entries: T[], entry: T): void {
+    if (entries.length >= MAX_PAGE_ENTRIES) entries.shift();
+    entries.push(entry);
+}
+
 export interface PlaytestVisualBrowserDriverOptions {
     readonly scope: PlaytestVisualScope;
     /**
@@ -234,7 +436,14 @@ export interface PlaytestVisualBrowserDriverOptions {
   Workload-selected; no implicit or magic action timeout.
   */
     readonly actionTimeoutMs: number;
+    /**
+  The most inputs the episode may send the game.
+  */
     readonly maxSteps: number;
+    /**
+  The most frames the episode may capture.
+  */
+    readonly maxFrames: number;
     /**
   Bound on how long the driver waits for the game to paint.
   */
@@ -520,10 +729,18 @@ function doesContainSensitiveText(text: string): boolean {
     return SENSITIVE_EMAIL_PATTERN.test(text) || cardNumberSpans(text).length > 0;
 }
 
-function redactName(value: string): string {
+/**
+Text the player can see, as Runtime may record it: addresses and card-like
+numbers redacted, control characters removed, bounded.
+*/
+export function redactPlayerVisibleText(value: string, maxLength: number): string {
     return withoutControlCharacters(redactCardNumbers(value.replaceAll(EMAIL_PATTERN, "[redacted]")))
         .trim()
-        .slice(0, 256);
+        .slice(0, maxLength);
+}
+
+function redactName(value: string): string {
+    return redactPlayerVisibleText(value, 256);
 }
 
 function sha256(bytes: Uint8Array): string {
@@ -625,7 +842,9 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             options.actionTimeoutMs < 1 ||
             options.actionTimeoutMs > options.scope.wallTimeMs ||
             !Number.isSafeInteger(options.maxSteps) ||
-            options.maxSteps < 1
+            options.maxSteps < 1 ||
+            !Number.isSafeInteger(options.maxFrames) ||
+            options.maxFrames < 1
         ) {
             throw new PlaytestVisualBrowserDriverError("visual-step-budget-invalid", "Visual browser action limits are invalid.");
         }
@@ -747,6 +966,11 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                 driver?.recordEvent({ type: "popup-blocked" });
                 void popup.close().catch(() => undefined);
             });
+            mainPage.on("console", (message) => driver?.recordConsole(message.type(), message.text()));
+            mainPage.on("pageerror", (error) => driver?.recordPageError(error));
+            mainPage.on("dialog", (dialog) => driver?.holdDialog(dialog));
+            context.on("requestfinished", (request) => driver?.recordRequest(request, "finished"));
+            context.on("requestfailed", (request) => driver?.recordRequest(request, "failed"));
             mainPage.on("framenavigated", (frame) => {
                 if (!driver?.entryLoaded || frame !== mainPage.mainFrame()) return;
                 const origin = safeOrigin(frame.url());
@@ -812,9 +1036,17 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
     private readonly isGrantLive: () => boolean;
     private readonly episodeId: string;
     private readonly artifacts: PlaytestArtifactStore;
-    private readonly viewport: PlaytestVisualViewport;
+    private viewport: PlaytestVisualViewport;
     private readonly actionTimeoutMs: number;
     private readonly maxSteps: number;
+    private readonly maxFrames: number;
+    private readonly recentFrames = new Map<string, RecentFrame>();
+    private readonly consoleEntries: PlaytestEpisodePageEntry[] = [];
+    private readonly pageErrorEntries: PlaytestEpisodePageEntry[] = [];
+    private readonly requestEntries: PlaytestEpisodeRequestEntry[] = [];
+    private readonly heldKeys = new Set<string>();
+    private pendingDialog: { readonly dialog: Dialog; readonly type: string; readonly message: string } | null = null;
+    private readonly dialogWaiters = new Set<() => void>();
     private readonly renderWaitMs: number;
     private readonly now: () => number;
     private readonly id: () => string;
@@ -868,6 +1100,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         this.viewport = input.options.viewport;
         this.actionTimeoutMs = input.options.actionTimeoutMs;
         this.maxSteps = input.options.maxSteps;
+        this.maxFrames = input.options.maxFrames;
         this.renderWaitMs = input.options.renderWaitMs ?? DEFAULT_RENDER_WAIT_MS;
         this.now = input.options.now ?? Date.now;
         this.id = input.options.id ?? randomUUID;
@@ -1148,6 +1381,258 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         return Math.max(0, this.now() - this.startedAt);
     }
 
+    private recordConsole(type: string, text: string): void {
+        pushBounded(this.consoleEntries, {
+            index: this.consoleEntries.at(-1) === undefined ? 0 : (this.consoleEntries.at(-1)?.index ?? 0) + 1,
+            at: new Date(this.now()).toISOString(),
+            type: pageEntryText(type),
+            text: pageEntryText(text)
+        });
+    }
+
+    private recordPageError(error: Error): void {
+        pushBounded(this.pageErrorEntries, {
+            index: this.pageErrorEntries.at(-1) === undefined ? 0 : (this.pageErrorEntries.at(-1)?.index ?? 0) + 1,
+            at: new Date(this.now()).toISOString(),
+            type: pageEntryText(error.name || "Error"),
+            text: pageEntryText(error.message)
+        });
+    }
+
+    private recordRequest(request: Request, outcome: "finished" | "failed"): void {
+        const previous = this.requestEntries.at(-1);
+        pushBounded(this.requestEntries, {
+            index: previous === undefined ? 0 : previous.index + 1,
+            at: new Date(this.now()).toISOString(),
+            method: pageEntryText(request.method()),
+            url: requestUrlForEvidence(request.url()),
+            resourceType: pageEntryText(request.resourceType()),
+            status: null,
+            outcome
+        });
+        if (outcome === "failed") return;
+        const index = this.requestEntries.length - 1;
+        void this.recordResponseStatus(request, index, previous === undefined ? 0 : previous.index + 1);
+    }
+
+    /**
+  A dialog stays open until the player dismisses it, and nothing else is sent
+  to the page while it is: the player has to see it first.
+  */
+    private async recordResponseStatus(request: Request, index: number, entryIndex: number): Promise<void> {
+        let response: Awaited<ReturnType<Request["response"]>>;
+        try {
+            response = await request.response();
+        } catch {
+            return;
+        }
+        const entry = this.requestEntries[index];
+        if (response !== null && entry?.index === entryIndex) this.requestEntries[index] = { ...entry, status: response.status() };
+    }
+
+    private holdDialog(dialog: Dialog): void {
+        if (this.pendingDialog !== null || this.closed) {
+            void dialog.dismiss().catch(() => undefined);
+            return;
+        }
+        this.pendingDialog = { dialog, type: dialog.type(), message: pageEntryText(dialog.message()) };
+        for (const wake of this.dialogWaiters) wake();
+    }
+
+    /**
+  Run an input until it is delivered or the dialog it opened is showing.
+  
+  An input whose handler opens a dialog is not answered by the page until the
+  dialog is dismissed, and only the player may dismiss it: the input counts as
+  delivered once the dialog shows.
+  */
+    private async deliver(dispatch: () => Promise<void>): Promise<void> {
+        let wake: (() => void) | null = null;
+        const opened = new Promise<void>((resolve) => {
+            wake = resolve;
+            this.dialogWaiters.add(resolve);
+        });
+        const delivered = dispatch();
+        try {
+            await Promise.race([delivered, opened]);
+        } finally {
+            if (wake !== null) this.dialogWaiters.delete(wake);
+            void ignoreFailure(delivered);
+        }
+    }
+
+    private rememberFrame(artifactId: string, png: Uint8Array): void {
+        this.recentFrames.set(artifactId, { png, viewport: this.viewport });
+        while (this.recentFrames.size > MAX_RECENT_FRAMES) {
+            const oldest = this.recentFrames.keys().next().value;
+            if (oldest === undefined) break;
+            this.recentFrames.delete(oldest);
+        }
+    }
+
+    /**
+  Why nothing may be sent to the page now, or null when it may.
+  */
+    private episodeBlock(): PlaytestEpisodeToolRefusal | null {
+        if (this.terminalBlock === PLAYTESTS_GRANT_REVOKED_REFUSAL || !this.isGrantLive()) return REASON.grantRevoked;
+        if (this.terminalBlock === WALL_TIME_LIMIT || this.elapsedMs() >= this.scope.wallTimeMs) return "wall-time-limit";
+        if (this.terminalBlock === ORIGIN_ESCAPE || this.originEscape) return ORIGIN_NOT_APPROVED;
+        if (this.terminalBlock === REASON.authOrSetupRequired) return REASON.authOrSetupRequired;
+        if (this.terminalBlock === SENSITIVE_VISUAL_UNREDACTABLE) return "sensitive-content-visible";
+        if (this.terminalBlock !== null) return REASON.captureBudgetExhausted;
+        if (this.closed) return "browser-unavailable";
+        if (this.pendingDialog !== null) return "dialog-open";
+        if (this.currentOrigin() !== this.scope.origin) return ORIGIN_NOT_APPROVED;
+        return null;
+    }
+
+    /**
+  Capture the frame an input is recorded against. Null when the screen
+  cannot be recorded safely or the frame budget is spent; the input is still
+  judged on the page itself.
+  */
+    private async captureEvidenceFrame(): Promise<{ readonly artifactId: string; readonly png: Uint8Array } | null> {
+        if (this.captureCount >= this.maxFrames) return null;
+        let png: Uint8Array;
+        try {
+            const read = await this.readPage();
+            if (read.passwordVisible || read.sensitiveTextVisible) return null;
+            png = await this.capturePng();
+        } catch {
+            return null;
+        }
+        if (png.byteLength > PLAYTESTS_ARTIFACT_MAX_BYTES || this.capturedBytes + png.byteLength > this.scope.artifactBytes) return null;
+        try {
+            const { reference } = this.artifacts.writeArtifact({ mediaType: "image/png", bytes: png });
+            this.captureCount += 1;
+            this.capturedBytes += png.byteLength;
+            this.rememberFrame(reference.artifactId, png);
+            this.recordEvent({ type: "frame-captured", step: this.inputDispatched, frameArtifactId: reference.artifactId });
+            return { artifactId: reference.artifactId, png };
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+  The element a ref from the latest snapshot names, as the page has it now.
+  */
+    private async elementForRef(reference: string, latest: RawPageRead): Promise<ElementHandle | PlaytestEpisodeToolRefusal> {
+        const promised = this.controlIndexes.get(reference);
+        if (promised === undefined) return REASON.refNotCurrent;
+        const current = latest.controls.filter((control) => controlIdentity(control) === promised.identity)[promised.ordinal];
+        if (!current?.enabled) return REASON.refNotCurrent;
+        if (
+            current.role === "link" &&
+            (current.navigationOrigin !== this.controlNavigationOrigins.get(reference) || current.navigationOrigin !== this.scope.origin)
+        ) {
+            return ORIGIN_NOT_APPROVED;
+        }
+        const target = await this.page.locator(CONTROL_SELECTOR).nth(current.index).elementHandle({ timeout: this.actionTimeoutMs });
+        if (target === null) return REASON.refNotCurrent;
+        await target.scrollIntoViewIfNeeded({ timeout: this.actionTimeoutMs });
+        await this.page.waitForFunction(isElementReachableInBrowser, target, { timeout: this.actionTimeoutMs });
+        return target;
+    }
+
+    /**
+  The point in CSS pixels where a target is now.
+  */
+    private async pointFor(
+        target: PlaytestEpisodeInputTarget,
+        latest: RawPageRead,
+        current: Uint8Array | null
+    ): Promise<
+        PlaytestEpisodeToolRefusal | { readonly x: number; readonly y: number; readonly moved: { readonly dx: number; readonly dy: number } | null }
+    > {
+        if ("ref" in target) {
+            const element = await this.elementForRef(target.ref, latest);
+            if (typeof element === "string") return element;
+            const box = await element.boundingBox();
+            if (box === null) return REASON.refNotCurrent;
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2, moved: null };
+        }
+        const cited = this.recentFrames.get(target.frame);
+        if (cited === undefined) return REASON.frameNotCurrent;
+        const { viewport } = cited;
+        if (
+            viewport.width !== this.viewport.width ||
+            viewport.height !== this.viewport.height ||
+            viewport.deviceScaleFactor !== this.viewport.deviceScaleFactor
+        ) {
+            return REASON.frameNotCurrent;
+        }
+        if (target.x < 0 || target.y < 0 || target.x >= viewport.width || target.y >= viewport.height) return REASON.invalidArguments;
+        if (current === null) return REASON.frameNotCurrent;
+        const before = decodePngRgba(cited.png);
+        const now = decodePngRgba(current);
+        if (before === null || now === null) return REASON.frameNotCurrent;
+        const scale = this.viewport.deviceScaleFactor;
+        const found = relocalizePoint(before, now, target.x * scale, target.y * scale);
+        if (found.status === "moved") return "target-moved";
+        const moved = found.dx === 0 && found.dy === 0 ? null : { dx: found.dx / scale, dy: found.dy / scale };
+        return { x: found.x / scale, y: found.y / scale, moved };
+    }
+
+    private async resolveDispatch(
+        request: PlaytestEpisodeInput,
+        resolve: (target: PlaytestEpisodeInputTarget) => Promise<PlaytestEpisodeToolRefusal | { readonly x: number; readonly y: number }>
+    ): Promise<(() => Promise<void>) | PlaytestEpisodeToolRefusal> {
+        const { mouse, keyboard } = this.page;
+        if (request.kind === "type") return () => keyboard.type(request.text);
+        if (request.kind === "key") return keyDispatch(keyboard, request);
+        if (request.kind === "drag") {
+            const from = await resolve(request.from);
+            if (typeof from === "string") return from;
+            const to = await resolve(request.to);
+            if (typeof to === "string") return to;
+            return async () => {
+                await mouse.move(from.x, from.y);
+                await mouse.down();
+                await mouse.move(to.x, to.y, { steps: 8 });
+                await mouse.up();
+            };
+        }
+        if (request.kind === "wheel") {
+            const at = request.at === null ? null : await resolve(request.at);
+            if (typeof at === "string") return at;
+            return async () => {
+                if (at !== null) await mouse.move(at.x, at.y);
+                await mouse.wheel(request.deltaX, request.deltaY);
+            };
+        }
+        const point = await resolve(request.target);
+        if (typeof point === "string") return point;
+        if (request.kind === "hover") return () => mouse.move(point.x, point.y);
+        const clickCount = request.kind === "click" ? 1 : 2;
+        return () => mouse.click(point.x, point.y, { clickCount });
+    }
+
+    private refuseInput(
+        request: PlaytestEpisodeInput,
+        step: number,
+        reason: PlaytestEpisodeToolRefusal,
+        frameBefore: string | null
+    ): PlaytestEpisodeInputReceipt {
+        this.inputRejected += 1;
+        this.recordEvent({ type: "input-refused", step, refusalReason: reason + ":" + request.kind });
+        return { status: "refused", reason, frameBefore };
+    }
+
+    private async navigation(go: () => Promise<unknown>): Promise<PlaytestEpisodeBrowserResult<{ readonly url: string }>> {
+        if (!this.isGrantLive()) return { status: "refused", reason: REASON.grantRevoked };
+        try {
+            await go();
+        } catch {
+            if (this.originEscape) return { status: "refused", reason: ORIGIN_NOT_APPROVED };
+        }
+        this.rendered = false;
+        this.controlIndexes.clear();
+        if (this.currentOrigin() !== this.scope.origin) return { status: "refused", reason: ORIGIN_NOT_APPROVED };
+        const url = new URL(this.page.url());
+        return { status: "completed", url: url.pathname + url.search };
+    }
+
     /**
   Milliseconds left in the per-episode wall-time budget.
   
@@ -1177,8 +1662,11 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         if (this.events.length >= PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS - 1) {
             return this.blockObservation(EVENT_BUDGET_EXHAUSTED);
         }
-        if (this.captureCount >= this.maxSteps) {
-            return this.blockObservation("capture-budget-exhausted");
+        if (this.captureCount >= this.maxFrames) {
+            return this.blockObservation(REASON.captureBudgetExhausted);
+        }
+        if (this.pendingDialog !== null) {
+            return { status: "blocked", reason: "dialog-open" };
         }
         const origin = this.currentOrigin();
         if (origin !== this.scope.origin) {
@@ -1191,7 +1679,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             await this.waitForRenderedGame();
             pageRead = await this.readPage();
             if (pageRead.passwordVisible) {
-                return this.blockObservation("auth-or-setup-required");
+                return this.blockObservation(REASON.authOrSetupRequired);
             }
             if (pageRead.sensitiveTextVisible) {
                 return this.blockObservation(SENSITIVE_VISUAL_UNREDACTABLE);
@@ -1201,7 +1689,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             return this.blockObservation(SENSITIVE_VISUAL_UNREDACTABLE);
         }
         if (png.byteLength > PLAYTESTS_ARTIFACT_MAX_BYTES || this.capturedBytes + png.byteLength > this.scope.artifactBytes) {
-            return this.blockObservation("capture-budget-exhausted");
+            return this.blockObservation(REASON.captureBudgetExhausted);
         }
         let frame: PlaytestVisualObservation["frame"];
         try {
@@ -1210,7 +1698,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                 bytes: png
             }).reference;
         } catch {
-            return this.blockObservation("capture-budget-exhausted");
+            return this.blockObservation(REASON.captureBudgetExhausted);
         }
         this.captureCount += 1;
         this.capturedBytes += png.byteLength;
@@ -1266,6 +1754,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             return this.blockObservation(SENSITIVE_VISUAL_UNREDACTABLE);
         }
         this.lastObservation = observation;
+        this.rememberFrame(frame.artifactId, png);
         this.recordEvent({
             type: "frame-captured",
             step: this.inputDispatched,
@@ -1331,9 +1820,9 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             return this.refuseAction(action, step, SENSITIVE_VISUAL_UNREDACTABLE);
         }
         if (latest.passwordVisible) {
-            this.terminalBlock = "auth-or-setup-required";
+            this.terminalBlock = REASON.authOrSetupRequired;
             this.captureIncomplete = true;
-            return this.refuseAction(action, step, "auth-or-setup-required");
+            return this.refuseAction(action, step, REASON.authOrSetupRequired);
         }
         if (latest.sensitiveTextVisible) {
             this.terminalBlock = SENSITIVE_VISUAL_UNREDACTABLE;
@@ -1362,6 +1851,195 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             actionKind: action.kind
         });
         return receipt;
+    }
+
+    /**
+  Send the game one input the player chose, against the page as it is now.
+  
+  The grant, the origin, the budgets and the page are checked first; the
+  frame before the input is captured, a point chosen on an earlier frame is
+  re-localised on it, the grant is read again directly before dispatch, and
+  the frame after the input is captured once the game had a moment to answer.
+  */
+    async input(request: PlaytestEpisodeInput): Promise<PlaytestEpisodeInputReceipt> {
+        const blocked = this.episodeBlock();
+        if (blocked !== null) return { status: "refused", reason: blocked, frameBefore: null };
+        if (this.inputAttempts >= this.maxSteps) return { status: "refused", reason: "input-budget-exhausted", frameBefore: null };
+        if (this.events.length >= PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS - 1)
+            return { status: "refused", reason: REASON.captureBudgetExhausted, frameBefore: null };
+        this.inputAttempts += 1;
+        const step = this.inputAttempts - 1;
+        let latest: RawPageRead;
+        try {
+            latest = await this.readPage();
+        } catch {
+            return this.refuseInput(request, step, "browser-unavailable", null);
+        }
+        const refusal = inputContentRefusal(request, latest, this.heldKeys);
+        if (refusal !== null) return this.refuseInput(request, step, refusal, null);
+        const before = await this.captureEvidenceFrame();
+        const frameBefore = before?.artifactId ?? null;
+        let moved: { readonly dx: number; readonly dy: number } | null = null;
+        try {
+            const resolve = async (
+                target: PlaytestEpisodeInputTarget
+            ): Promise<PlaytestEpisodeToolRefusal | { readonly x: number; readonly y: number }> => {
+                const point = await this.pointFor(target, latest, before?.png ?? null);
+                if (typeof point === "string") return point;
+                if (point.moved !== null) moved = point.moved;
+                return point;
+            };
+            const dispatch = await this.resolveDispatch(request, resolve);
+            if (typeof dispatch === "string") return this.refuseInput(request, step, dispatch, frameBefore);
+            if (!this.isGrantLive()) {
+                this.terminalBlock = PLAYTESTS_GRANT_REVOKED_REFUSAL;
+                this.captureIncomplete = true;
+                return this.refuseInput(request, step, REASON.grantRevoked, frameBefore);
+            }
+            await this.deliver(dispatch);
+        } catch {
+            return this.refuseInput(request, step, this.originEscape ? ORIGIN_NOT_APPROVED : REASON.refNotCurrent, frameBefore);
+        }
+        if (request.kind === "key") {
+            if (request.action === "down") this.heldKeys.add(request.key);
+            else if (request.action === "up") this.heldKeys.delete(request.key);
+        }
+        this.inputDispatched += 1;
+        this.recordEvent({ type: "input-dispatched", step, ...(frameBefore !== null && { frameArtifactId: frameBefore }) });
+        await ignoreFailure(this.page.waitForTimeout(INPUT_SETTLE_MS));
+        // A dialog the input opened holds the page: the frame after the input is
+        // the one the player sees once it is dismissed.
+        const after = this.episodeBlock() === null ? await this.captureEvidenceFrame() : null;
+        return { status: "dispatched", frameBefore, frameAfter: after?.artifactId ?? null, moved };
+    }
+
+    /**
+  Open a page of the game at a path on its own origin.
+  */
+    navigate(target: string): Promise<PlaytestEpisodeBrowserResult<{ readonly url: string }>> {
+        const blocked = this.episodeBlock();
+        if (blocked !== null) return Promise.resolve({ status: "refused", reason: blocked });
+        const url = URL.parse(target, this.scope.origin);
+        if (url === null) return Promise.resolve({ status: "refused", reason: REASON.invalidArguments });
+        if (url.origin !== this.scope.origin || url.username || url.password)
+            return Promise.resolve({ status: "refused", reason: ORIGIN_NOT_APPROVED });
+        return this.navigation(() => this.page.goto(url.href, { waitUntil: "domcontentloaded", timeout: this.actionTimeoutMs }));
+    }
+
+    async goBack(): Promise<PlaytestEpisodeBrowserResult<{ readonly url: string }>> {
+        const blocked = this.episodeBlock();
+        if (blocked !== null) return { status: "refused", reason: blocked };
+        // The history the player may walk back through is the game's own: the
+        // navigation API lists only entries of the current origin, so the first
+        // blank page the browser opened is never one of them.
+        let canGoBack: boolean;
+        try {
+            canGoBack = await this.page.evaluate(
+                () => (globalThis as { readonly navigation?: { readonly canGoBack?: boolean } }).navigation?.canGoBack === true
+            );
+        } catch {
+            canGoBack = false;
+        }
+        if (!canGoBack) return { status: "refused", reason: ORIGIN_NOT_APPROVED };
+        return this.navigation(() => this.page.goBack({ waitUntil: "domcontentloaded", timeout: this.actionTimeoutMs }));
+    }
+
+    reload(): Promise<PlaytestEpisodeBrowserResult<{ readonly url: string }>> {
+        const blocked = this.episodeBlock();
+        if (blocked !== null) return Promise.resolve({ status: "refused", reason: blocked });
+        return this.navigation(() => this.page.reload({ waitUntil: "domcontentloaded", timeout: this.actionTimeoutMs }));
+    }
+
+    async resizeViewport(size: {
+        readonly width: number;
+        readonly height: number;
+    }): Promise<PlaytestEpisodeBrowserResult<{ readonly viewport: PlaytestVisualViewport }>> {
+        const blocked = this.episodeBlock();
+        if (blocked !== null) return { status: "refused", reason: blocked };
+        const viewport = { ...this.viewport, width: size.width, height: size.height };
+        if (!isValidViewport(viewport)) {
+            return { status: "refused", reason: REASON.invalidArguments };
+        }
+        try {
+            await this.page.setViewportSize({ width: viewport.width, height: viewport.height });
+        } catch {
+            return { status: "refused", reason: "browser-unavailable" };
+        }
+        this.viewport = viewport;
+        this.controlIndexes.clear();
+        return { status: "completed", viewport };
+    }
+
+    /**
+  Wait a bounded time, or until the screen differs from the latest frame.
+  */
+    async waitFor(request: {
+        readonly ms: number;
+        readonly untilChange: boolean;
+    }): Promise<PlaytestEpisodeBrowserResult<{ readonly changed: boolean | null; readonly waitedMs: number }>> {
+        const blocked = this.episodeBlock();
+        if (blocked !== null) return { status: "refused", reason: blocked };
+        const limit = Math.min(request.ms, MAX_EPISODE_WAIT_MS, this.remainingWallTimeMs());
+        const started = this.now();
+        if (!request.untilChange) {
+            await ignoreFailure(this.page.waitForTimeout(limit));
+            return { status: "completed", changed: null, waitedMs: Math.max(0, this.now() - started) };
+        }
+        const baseline = this.lastObservation?.frame.sha256 ?? null;
+        if (baseline === null) return { status: "refused", reason: REASON.frameNotCurrent };
+        for (;;) {
+            let current: string | null;
+            try {
+                // eslint-disable-next-line no-await-in-loop -- the screen is polled until it changes
+                current = sha256(await this.capturePng());
+            } catch {
+                current = null;
+            }
+            if (current !== null && current !== baseline) return { status: "completed", changed: true, waitedMs: Math.max(0, this.now() - started) };
+            if (this.now() - started >= limit || this.pendingDialog !== null) break;
+            // eslint-disable-next-line no-await-in-loop -- the screen is polled until it changes
+            await ignoreFailure(this.page.waitForTimeout(Math.min(CHANGE_POLL_MS, limit)));
+        }
+        return { status: "completed", changed: false, waitedMs: Math.max(0, this.now() - started) };
+    }
+
+    async dismissDialog(): Promise<PlaytestEpisodeBrowserResult<{ readonly type: string; readonly message: string }>> {
+        const pending = this.pendingDialog;
+        if (pending === null) return { status: "refused", reason: "no-dialog" };
+        if (!this.isGrantLive()) return { status: "refused", reason: REASON.grantRevoked };
+        this.pendingDialog = null;
+        await ignoreFailure(pending.dialog.dismiss());
+        return { status: "completed", type: pending.type, message: pending.message };
+    }
+
+    /**
+  The dialog waiting for the player, if any.
+  */
+    openDialog(): { readonly type: string; readonly message: string } | null {
+        return this.pendingDialog === null ? null : { type: this.pendingDialog.type, message: this.pendingDialog.message };
+    }
+
+    consoleMessages(since: number): readonly PlaytestEpisodePageEntry[] {
+        return this.consoleEntries.filter((entry) => entry.index >= since);
+    }
+
+    pageErrors(since: number): readonly PlaytestEpisodePageEntry[] {
+        return this.pageErrorEntries.filter((entry) => entry.index >= since);
+    }
+
+    networkRequests(since: number): readonly PlaytestEpisodeRequestEntry[] {
+        return this.requestEntries.filter((entry) => entry.index >= since);
+    }
+
+    /**
+  The frame bytes of a frame this driver captured and still holds.
+  */
+    heldFrame(artifactId: string): Uint8Array | null {
+        return this.recentFrames.get(artifactId)?.png ?? null;
+    }
+
+    currentViewport(): PlaytestVisualViewport {
+        return this.viewport;
     }
 
     telemetry(): PlaytestVisualBrowserTelemetry {
@@ -1395,6 +2073,14 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
     }> {
         if (this.closeResult) return this.closeResult;
         this.closed = true;
+        const pending = this.pendingDialog;
+        this.pendingDialog = null;
+        if (pending !== null) await ignoreFailure(pending.dialog.dismiss());
+        for (const key of this.heldKeys) {
+            // eslint-disable-next-line no-await-in-loop -- held keys are released in order before the browser closes
+            await ignoreFailure(this.page.keyboard.up(keyForBrowser(key)));
+        }
+        this.heldKeys.clear();
         this.recordEvent({ type: "browser-closed" });
         let events: ReturnType<PlaytestArtifactStore["writeWindow"]>["reference"] | null = null;
         let eventMissingReason: "event-window-unavailable" | null = null;

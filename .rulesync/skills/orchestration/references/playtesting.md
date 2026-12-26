@@ -4,9 +4,9 @@ Read this when a task asks to run, review, or verify a game playtest.
 
 Keep execution, interpretation, verification and publication separate:
 
-- Delegate an explicitly requested, operator-authorized run to `playtester`;
-  require the exact approval for the workspace and launch source, and a bounded
-  budget, first.
+- Do not delegate a run to `playtester`. An operator starts a run in Console
+  Play under the workspace's Playtesting grant, and Runtime dispatches
+  `playtester` itself, one per episode, bound to that episode's tools.
   Workspace enablement alone is not run approval. If there is no exact
   approval, do not run a game or substitute a fixture; report the missing gate.
 - Delegate review of completed, workspace-scoped evidence to
@@ -29,6 +29,6 @@ for the supported end-to-end workflow.
 
 Delegate through the canonical xacpx MCP and the configured execution contract. Playtest and browser operations must be exposed only to authorized roles through their scoped execution interface. The parent or root tool inventory is not proof of child exposure; verify an actual role-scoped invocation rather than relying on configuration or telemetry alone. Never enable the servers globally or use a parent or unrelated tool interface to compensate for missing access.
 
-Playtester MCP requires the trusted workspace/session identity and dedicated runner credential supplied by Runtime. An arbitrary tool launch or shell invocation without that binding must stop. Report missing required capabilities or authorization without substituting another role's tools.
+Playtester MCP requires the episode capability Runtime opens for one episode; a `playtester` started without one has no tools and stops. Report missing required capabilities or authorization without substituting another role's tools.
 
 These handoffs reuse the existing orchestrator and roles; they do not create another scheduler or grant a role capabilities it does not already have.

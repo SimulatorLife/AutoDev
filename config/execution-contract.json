@@ -1,682 +1,558 @@
 {
-  "version": 1,
-  "roles": {
-    "browser-tester": {
-      "kind": "leaf",
-      "readOnly": true,
-      "shell": false,
-      "hooks": false,
-      "mcp": [
-        "filesystem",
-        "playwright"
-      ],
-      "skills": [],
-      "mcpTools": {
-        "playwright": [
-          "browser_navigate",
-          "browser_tabs",
-          "browser_snapshot",
-          "browser_evaluate",
-          "browser_take_screenshot",
-          "browser_click",
-          "browser_type",
-          "browser_fill_form",
-          "browser_press_key",
-          "browser_wait_for",
-          "browser_console_messages",
-          "browser_network_requests",
-          "browser_find",
-          "browser_hover",
-          "browser_select_option",
-          "browser_drag",
-          "browser_handle_dialog",
-          "browser_resize",
-          "browser_close"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "playwright": "approve"
-      },
-      "mcpEnvVars": {
-        "playwright": [
-          "PATH",
-          "HOME",
-          "TMPDIR",
-          "TMP",
-          "TEMP",
-          "LANG",
-          "LC_ALL",
-          "CODEX_HOME",
-          "AUTODEV_REPO_ROOT",
-          "AUTODEV_NODE_BIN",
-          "PLAYWRIGHT_BROWSERS_PATH"
-        ]
-      },
-      "skillsPolicy": {
-        "includeInstructions": false,
-        "bundledEnabled": false
-      }
+    "version": 1,
+    "roles": {
+        "browser-tester": {
+            "kind": "leaf",
+            "readOnly": true,
+            "shell": false,
+            "hooks": false,
+            "mcp": ["filesystem", "playwright"],
+            "skills": [],
+            "mcpTools": {
+                "playwright": [
+                    "browser_navigate",
+                    "browser_tabs",
+                    "browser_snapshot",
+                    "browser_evaluate",
+                    "browser_take_screenshot",
+                    "browser_click",
+                    "browser_type",
+                    "browser_fill_form",
+                    "browser_press_key",
+                    "browser_wait_for",
+                    "browser_console_messages",
+                    "browser_network_requests",
+                    "browser_find",
+                    "browser_hover",
+                    "browser_select_option",
+                    "browser_drag",
+                    "browser_handle_dialog",
+                    "browser_resize",
+                    "browser_close"
+                ]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "playwright": "approve"
+            },
+            "mcpEnvVars": {
+                "playwright": [
+                    "PATH",
+                    "HOME",
+                    "TMPDIR",
+                    "TMP",
+                    "TEMP",
+                    "LANG",
+                    "LC_ALL",
+                    "CODEX_HOME",
+                    "AUTODEV_REPO_ROOT",
+                    "AUTODEV_NODE_BIN",
+                    "PLAYWRIGHT_BROWSERS_PATH"
+                ]
+            },
+            "skillsPolicy": {
+                "includeInstructions": false,
+                "bundledEnabled": false
+            }
+        },
+        "default": {
+            "kind": "leaf",
+            "readOnly": false,
+            "shell": true,
+            "hooks": true,
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "commands"],
+            "skills": [
+                "ccc",
+                "lsp-mcp-server",
+                "code-simplification",
+                "diagnosing-bugs",
+                "improve-codebase-architecture",
+                "remove-legacy-shims",
+                "resolve-merge-conflicts",
+                "impeccable"
+            ],
+            "mcpTools": {
+                "lsp": [
+                    "lsp_find_symbol",
+                    "lsp_smart_search",
+                    "lsp_goto_definition",
+                    "lsp_goto_type_definition",
+                    "lsp_find_references",
+                    "lsp_find_implementations",
+                    "lsp_type_hierarchy",
+                    "lsp_hover",
+                    "lsp_signature_help",
+                    "lsp_document_symbols",
+                    "lsp_diagnostics",
+                    "lsp_index_files",
+                    "lsp_workspace_diagnostics",
+                    "lsp_rename",
+                    "lsp_code_actions",
+                    "lsp_format_document"
+                ],
+                "commands": ["delete_directory", "delete_file"],
+                "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "commands": "approve",
+                "cocoindex-code": "approve",
+                "code-graph": "approve"
+            },
+            "mcpEnvVars": {
+                "cocoindex-code": ["HOME"],
+                "code-graph": ["HOME"]
+            }
+        },
+        "docs-researcher": {
+            "kind": "leaf",
+            "readOnly": true,
+            "shell": true,
+            "hooks": true,
+            "mcp": ["filesystem", "openaiDeveloperDocs", "context7", "googleDeveloperKnowledge", "exa"],
+            "skills": ["retrieving-developer-knowledge", "source-driven-development"],
+            "mcpApprovalMode": {
+                "filesystem": "approve"
+            }
+        },
+        "explorer": {
+            "kind": "leaf",
+            "readOnly": true,
+            "shell": true,
+            "hooks": true,
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "context7"],
+            "skills": ["ccc", "lsp-mcp-server"],
+            "mcpTools": {
+                "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "cocoindex-code": "approve",
+                "code-graph": "approve"
+            },
+            "mcpEnvVars": {
+                "cocoindex-code": ["HOME"],
+                "code-graph": ["HOME"]
+            },
+            "reasoning": {
+                "summary": "none"
+            }
+        },
+        "github-worker": {
+            "kind": "leaf",
+            "readOnly": false,
+            "shell": false,
+            "hooks": false,
+            "mcp": ["github"],
+            "skills": [],
+            "mcpApprovalMode": {
+                "github": "approve"
+            }
+        },
+        "orchestrator": {
+            "kind": "orchestrator",
+            "readOnly": false,
+            "shell": true,
+            "hooks": true,
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands"],
+            "skills": ["orchestration", "ccc", "lsp-mcp-server", "autodev-router-mcp"],
+            "mcpTools": {
+                "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"],
+                "autodev": ["list-model-providers", "update-provider-routing"],
+                "commands": [
+                    "install_dependencies",
+                    "typecheck",
+                    "test",
+                    "lint_fix",
+                    "git_status",
+                    "git_diff",
+                    "git_add",
+                    "git_log",
+                    "git_show",
+                    "git_branches",
+                    "git_head",
+                    "git_blame",
+                    "git_ls_files",
+                    "git_merge_base",
+                    "git_unstage",
+                    "lint",
+                    "format_check",
+                    "knip",
+                    "duplicates",
+                    "format_fix",
+                    "build",
+                    "git_commit",
+                    "git_push",
+                    "run_script",
+                    "delete_directory",
+                    "delete_file"
+                ]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "code-graph": "approve",
+                "xacpx": "approve",
+                "autodev": "approve",
+                "commands": "approve"
+            },
+            "mcpEnvVars": {
+                "cocoindex-code": ["HOME"],
+                "code-graph": ["HOME"]
+            }
+        },
+        "playtest-analyst": {
+            "kind": "leaf",
+            "readOnly": true,
+            "shell": false,
+            "hooks": false,
+            "mcp": ["playtest"],
+            "skills": ["playtest-analysis"],
+            "mcpTools": {
+                "playtest": [
+                    "playtest.listEpisodes",
+                    "playtest.readEpisode",
+                    "playtest.readWindow",
+                    "playtest.prepareReview",
+                    "playtest.submitDiscoveryReview"
+                ]
+            },
+            "mcpApprovalMode": {
+                "playtest": "approve"
+            },
+            "mcpEnvVars": {
+                "playtest": [
+                    "CLICKHOUSE_URL",
+                    "OPENLIT_DB_USER",
+                    "OPENLIT_DB_NAME",
+                    "CODEX_HOME",
+                    "AUTODEV_PLAYTEST_ROLE",
+                    "AUTODEV_PLAYTEST_WORKSPACE_ID",
+                    "AUTODEV_PLAYTEST_ACTOR_ID",
+                    "AUTODEV_PLAYTEST_TASK_ID",
+                    "AUTODEV_PLAYTEST_RUN_ID",
+                    "AUTODEV_PLAYTEST_ANALYSIS_ID",
+                    "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS",
+                    "AUTODEV_PLAYTEST_REPOSITORY_ROOT",
+                    "AUTODEV_REPO_ROOT",
+                    "AUTODEV_NODE_BIN"
+                ]
+            },
+            "skillsPolicy": {
+                "includeInstructions": false,
+                "bundledEnabled": false
+            },
+            "reasoning": {
+                "summary": "none"
+            }
+        },
+        "playtester": {
+            "kind": "leaf",
+            "readOnly": true,
+            "shell": false,
+            "hooks": false,
+            "mcp": ["playtest"],
+            "skills": ["game-playtesting"],
+            "mcpTools": {
+                "playtest": [
+                    "playtest.listFiles",
+                    "playtest.readFile",
+                    "playtest.searchFiles",
+                    "playtest.listScripts",
+                    "playtest.launchGame",
+                    "playtest.concludeLaunch",
+                    "playtest.stopGame",
+                    "playtest.readGameLog",
+                    "playtest.navigate",
+                    "playtest.goBack",
+                    "playtest.reload",
+                    "playtest.snapshot",
+                    "playtest.screenshot",
+                    "playtest.click",
+                    "playtest.doubleClick",
+                    "playtest.hover",
+                    "playtest.drag",
+                    "playtest.wheel",
+                    "playtest.typeText",
+                    "playtest.pressKey",
+                    "playtest.holdKey",
+                    "playtest.releaseKey",
+                    "playtest.waitFor",
+                    "playtest.resizeViewport",
+                    "playtest.consoleMessages",
+                    "playtest.pageErrors",
+                    "playtest.networkRequests",
+                    "playtest.dismissDialog",
+                    "playtest.note",
+                    "playtest.finish",
+                    "playtest.readTimeline",
+                    "playtest.readFrame"
+                ]
+            },
+            "mcpApprovalMode": {
+                "playtest": "approve"
+            },
+            "mcpEnvVars": {
+                "playtest": [
+                    "PATH",
+                    "HOME",
+                    "TMPDIR",
+                    "TMP",
+                    "TEMP",
+                    "LANG",
+                    "LC_ALL",
+                    "AUTODEV_NODE_BIN",
+                    "AUTODEV_PLAYTEST_ROLE",
+                    "AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE",
+                    "AUTODEV_REPO_ROOT",
+                    "CODEX_HOME",
+                    "AUTODEV_CONTROL_API_BASE_URL",
+                    "AUTODEV_CONTROL_API_LISTEN_HOST",
+                    "AUTODEV_CONTROL_API_LISTEN_PORT"
+                ]
+            },
+            "skillsPolicy": {
+                "includeInstructions": false,
+                "bundledEnabled": false
+            }
+        },
+        "smart": {
+            "kind": "leaf",
+            "readOnly": false,
+            "shell": true,
+            "hooks": true,
+            "mcp": [
+                "filesystem",
+                "lsp",
+                "cocoindex-code",
+                "code-graph",
+                "playwright",
+                "openaiDeveloperDocs",
+                "googleDeveloperKnowledge",
+                "exa",
+                "commands"
+            ],
+            "skills": [
+                "ccc",
+                "lsp-mcp-server",
+                "code-simplification",
+                "improve-codebase-architecture",
+                "remove-legacy-shims",
+                "resolve-merge-conflicts",
+                "doubt-driven-development",
+                "impeccable",
+                "retrieving-developer-knowledge"
+            ],
+            "mcpTools": {
+                "playwright": [
+                    "browser_navigate",
+                    "browser_tabs",
+                    "browser_snapshot",
+                    "browser_evaluate",
+                    "browser_take_screenshot",
+                    "browser_click",
+                    "browser_type",
+                    "browser_fill_form",
+                    "browser_press_key",
+                    "browser_wait_for",
+                    "browser_console_messages",
+                    "browser_network_requests",
+                    "browser_find",
+                    "browser_hover",
+                    "browser_select_option",
+                    "browser_drag",
+                    "browser_handle_dialog",
+                    "browser_resize",
+                    "browser_close"
+                ],
+                "commands": ["delete_directory", "delete_file"],
+                "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "playwright": "approve",
+                "commands": "approve",
+                "cocoindex-code": "approve",
+                "code-graph": "approve"
+            },
+            "mcpEnvVars": {
+                "cocoindex-code": ["HOME"],
+                "code-graph": ["HOME"]
+            },
+            "reasoning": {
+                "summary": "none"
+            }
+        },
+        "validator": {
+            "kind": "leaf",
+            "readOnly": false,
+            "shell": true,
+            "hooks": true,
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "commands"],
+            "skills": ["ccc", "lsp-mcp-server", "diagnosing-bugs", "doubt-driven-development", "impeccable"],
+            "mcpTools": {
+                "commands": [
+                    "typecheck",
+                    "test",
+                    "git_status",
+                    "git_diff",
+                    "git_log",
+                    "git_show",
+                    "git_branches",
+                    "git_head",
+                    "git_blame",
+                    "git_ls_files",
+                    "git_merge_base",
+                    "lint",
+                    "format_check",
+                    "knip",
+                    "duplicates"
+                ],
+                "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "commands": "approve",
+                "cocoindex-code": "approve",
+                "code-graph": "approve"
+            },
+            "mcpEnvVars": {
+                "cocoindex-code": ["HOME"],
+                "code-graph": ["HOME"]
+            },
+            "reasoning": {
+                "summary": "none"
+            }
+        },
+        "worker": {
+            "kind": "leaf",
+            "readOnly": false,
+            "shell": true,
+            "hooks": true,
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "commands"],
+            "skills": [
+                "ccc",
+                "lsp-mcp-server",
+                "code-simplification",
+                "diagnosing-bugs",
+                "improve-codebase-architecture",
+                "remove-legacy-shims",
+                "resolve-merge-conflicts",
+                "doubt-driven-development",
+                "impeccable"
+            ],
+            "mcpTools": {
+                "lsp": [
+                    "lsp_find_symbol",
+                    "lsp_smart_search",
+                    "lsp_goto_definition",
+                    "lsp_goto_type_definition",
+                    "lsp_find_references",
+                    "lsp_find_implementations",
+                    "lsp_type_hierarchy",
+                    "lsp_hover",
+                    "lsp_signature_help",
+                    "lsp_document_symbols",
+                    "lsp_diagnostics",
+                    "lsp_index_files",
+                    "lsp_workspace_diagnostics",
+                    "lsp_rename",
+                    "lsp_code_actions",
+                    "lsp_format_document"
+                ],
+                "commands": [
+                    "install_dependencies",
+                    "typecheck",
+                    "test",
+                    "lint_fix",
+                    "git_status",
+                    "git_diff",
+                    "git_add",
+                    "git_log",
+                    "git_show",
+                    "git_branches",
+                    "git_head",
+                    "git_blame",
+                    "git_ls_files",
+                    "git_merge_base",
+                    "git_unstage",
+                    "lint",
+                    "format_check",
+                    "knip",
+                    "duplicates",
+                    "format_fix",
+                    "build",
+                    "git_commit",
+                    "delete_directory",
+                    "delete_file"
+                ],
+                "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
+            },
+            "mcpApprovalMode": {
+                "filesystem": "approve",
+                "commands": "approve",
+                "cocoindex-code": "approve",
+                "code-graph": "approve"
+            },
+            "mcpEnvVars": {
+                "cocoindex-code": ["HOME"],
+                "code-graph": ["HOME"]
+            },
+            "reasoning": {
+                "summary": "none"
+            }
+        }
     },
-    "default": {
-      "kind": "leaf",
-      "readOnly": false,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "lsp",
-        "cocoindex-code",
-        "code-graph",
-        "commands"
-      ],
-      "skills": [
-        "ccc",
-        "lsp-mcp-server",
-        "code-simplification",
-        "diagnosing-bugs",
-        "improve-codebase-architecture",
-        "remove-legacy-shims",
-        "resolve-merge-conflicts",
-        "impeccable"
-      ],
-      "mcpTools": {
-        "lsp": [
-          "lsp_find_symbol",
-          "lsp_smart_search",
-          "lsp_goto_definition",
-          "lsp_goto_type_definition",
-          "lsp_find_references",
-          "lsp_find_implementations",
-          "lsp_type_hierarchy",
-          "lsp_hover",
-          "lsp_signature_help",
-          "lsp_document_symbols",
-          "lsp_diagnostics",
-          "lsp_index_files",
-          "lsp_workspace_diagnostics",
-          "lsp_rename",
-          "lsp_code_actions",
-          "lsp_format_document"
-        ],
-        "commands": [
-          "delete_directory",
-          "delete_file"
-        ],
-        "code-graph": [
-          "graph_status",
-          "find_symbols",
-          "find_callers",
-          "find_callees",
-          "file_dependencies"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "commands": "approve",
-        "cocoindex-code": "approve",
-        "code-graph": "approve"
-      },
-      "mcpEnvVars": {
-        "cocoindex-code": [
-          "HOME"
-        ],
-        "code-graph": [
-          "HOME"
-        ]
-      }
-    },
-    "docs-researcher": {
-      "kind": "leaf",
-      "readOnly": true,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "openaiDeveloperDocs",
-        "context7",
-        "googleDeveloperKnowledge",
-        "exa"
-      ],
-      "skills": [
-        "retrieving-developer-knowledge",
-        "source-driven-development"
-      ],
-      "mcpApprovalMode": {
-        "filesystem": "approve"
-      }
-    },
-    "explorer": {
-      "kind": "leaf",
-      "readOnly": true,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "lsp",
-        "cocoindex-code",
-        "code-graph",
-        "context7"
-      ],
-      "skills": [
-        "ccc",
-        "lsp-mcp-server"
-      ],
-      "mcpTools": {
-        "code-graph": [
-          "graph_status",
-          "find_symbols",
-          "find_callers",
-          "find_callees",
-          "file_dependencies"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "cocoindex-code": "approve",
-        "code-graph": "approve"
-      },
-      "mcpEnvVars": {
-        "cocoindex-code": [
-          "HOME"
-        ],
-        "code-graph": [
-          "HOME"
-        ]
-      },
-      "reasoning": {
-        "summary": "none"
-      }
-    },
-    "github-worker": {
-      "kind": "leaf",
-      "readOnly": false,
-      "shell": false,
-      "hooks": false,
-      "mcp": [
-        "github"
-      ],
-      "skills": [],
-      "mcpApprovalMode": {
-        "github": "approve"
-      }
-    },
-    "orchestrator": {
-      "kind": "orchestrator",
-      "readOnly": false,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "lsp",
-        "cocoindex-code",
-        "code-graph",
-        "xacpx",
-        "autodev",
-        "commands"
-      ],
-      "skills": [
-        "orchestration",
-        "ccc",
-        "lsp-mcp-server",
-        "autodev-router-mcp"
-      ],
-      "mcpTools": {
-        "code-graph": [
-          "graph_status",
-          "find_symbols",
-          "find_callers",
-          "find_callees",
-          "file_dependencies"
-        ],
-        "autodev": [
-          "list-model-providers",
-          "update-provider-routing"
-        ],
-        "commands": [
-          "install_dependencies",
-          "typecheck",
-          "test",
-          "lint_fix",
-          "git_status",
-          "git_diff",
-          "git_add",
-          "git_log",
-          "git_show",
-          "git_branches",
-          "git_head",
-          "git_blame",
-          "git_ls_files",
-          "git_merge_base",
-          "git_unstage",
-          "lint",
-          "format_check",
-          "knip",
-          "duplicates",
-          "format_fix",
-          "build",
-          "git_commit",
-          "git_push",
-          "run_script",
-          "delete_directory",
-          "delete_file"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "code-graph": "approve",
-        "xacpx": "approve",
-        "autodev": "approve",
-        "commands": "approve"
-      },
-      "mcpEnvVars": {
-        "cocoindex-code": [
-          "HOME"
-        ],
-        "code-graph": [
-          "HOME"
-        ]
-      }
-    },
-    "playtest-analyst": {
-      "kind": "leaf",
-      "readOnly": true,
-      "shell": false,
-      "hooks": false,
-      "mcp": [
-        "playtest"
-      ],
-      "skills": [
-        "playtest-analysis"
-      ],
-      "mcpTools": {
-        "playtest": [
-          "playtest.listEpisodes",
-          "playtest.readEpisode",
-          "playtest.readWindow",
-          "playtest.prepareReview",
-          "playtest.submitDiscoveryReview"
-        ]
-      },
-      "mcpApprovalMode": {
-        "playtest": "approve"
-      },
-      "mcpEnvVars": {
-        "playtest": [
-          "CLICKHOUSE_URL",
-          "OPENLIT_DB_USER",
-          "OPENLIT_DB_NAME",
-          "CODEX_HOME",
-          "AUTODEV_PLAYTEST_ROLE",
-          "AUTODEV_PLAYTEST_WORKSPACE_ID",
-          "AUTODEV_PLAYTEST_ACTOR_ID",
-          "AUTODEV_PLAYTEST_TASK_ID",
-          "AUTODEV_PLAYTEST_RUN_ID",
-          "AUTODEV_PLAYTEST_ANALYSIS_ID",
-          "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS",
-          "AUTODEV_PLAYTEST_REPOSITORY_ROOT",
-          "AUTODEV_REPO_ROOT",
-          "AUTODEV_NODE_BIN"
-        ]
-      },
-      "skillsPolicy": {
-        "includeInstructions": false,
-        "bundledEnabled": false
-      },
-      "reasoning": {
-        "summary": "none"
-      }
-    },
-    "playtester": {
-      "kind": "leaf",
-      "readOnly": true,
-      "shell": false,
-      "hooks": false,
-      "mcp": [
-        "playtest"
-      ],
-      "skills": [
-        "game-playtesting"
-      ],
-      "mcpTools": {
-        "playtest": [
-          "playtest.capabilities",
-          "playtest.run",
-          "playtest.lookupRequest",
-          "playtest.wait",
-          "playtest.activeRuns",
-          "playtest.cancel",
-          "playtest.listEpisodes",
-          "playtest.readEpisode",
-          "playtest.readWindow"
-        ]
-      },
-      "mcpApprovalMode": {
-        "playtest": "approve"
-      },
-      "mcpEnvVars": {
-        "playtest": [
-          "PATH",
-          "HOME",
-          "TMPDIR",
-          "TMP",
-          "TEMP",
-          "LANG",
-          "LC_ALL",
-          "AUTODEV_NODE_BIN",
-          "AUTODEV_PLAYTEST_WORKSPACE_ID",
-          "AUTODEV_PLAYTEST_ROLE",
-          "AUTODEV_PLAYTEST_ACTOR_ID",
-          "AUTODEV_PLAYTEST_TASK_ID",
-          "AUTODEV_PLAYTEST_RUN_ID",
-          "AUTODEV_PLAYTEST_REPOSITORY_ROOT",
-          "AUTODEV_REPO_ROOT",
-          "CODEX_HOME",
-          "AUTODEV_OPENLIT_SECRET_FILE",
-          "CLICKHOUSE_URL",
-          "OPENLIT_DB_USER",
-          "OPENLIT_DB_NAME",
-          "AUTODEV_CONTROL_API_BASE_URL",
-          "AUTODEV_CONTROL_API_LISTEN_HOST",
-          "AUTODEV_CONTROL_API_LISTEN_PORT",
-          "AUTODEV_PLAYTEST_CONTROL_API_ACTOR",
-          "AUTODEV_PLAYTEST_CONTROL_API_ROLE"
-        ]
-      },
-      "skillsPolicy": {
-        "includeInstructions": false,
-        "bundledEnabled": false
-      }
-    },
-    "smart": {
-      "kind": "leaf",
-      "readOnly": false,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "lsp",
-        "cocoindex-code",
-        "code-graph",
-        "playwright",
-        "openaiDeveloperDocs",
-        "googleDeveloperKnowledge",
-        "exa",
-        "commands"
-      ],
-      "skills": [
-        "ccc",
-        "lsp-mcp-server",
-        "code-simplification",
-        "improve-codebase-architecture",
-        "remove-legacy-shims",
-        "resolve-merge-conflicts",
-        "doubt-driven-development",
-        "impeccable",
-        "retrieving-developer-knowledge"
-      ],
-      "mcpTools": {
-        "playwright": [
-          "browser_navigate",
-          "browser_tabs",
-          "browser_snapshot",
-          "browser_evaluate",
-          "browser_take_screenshot",
-          "browser_click",
-          "browser_type",
-          "browser_fill_form",
-          "browser_press_key",
-          "browser_wait_for",
-          "browser_console_messages",
-          "browser_network_requests",
-          "browser_find",
-          "browser_hover",
-          "browser_select_option",
-          "browser_drag",
-          "browser_handle_dialog",
-          "browser_resize",
-          "browser_close"
-        ],
-        "commands": [
-          "delete_directory",
-          "delete_file"
-        ],
-        "code-graph": [
-          "graph_status",
-          "find_symbols",
-          "find_callers",
-          "find_callees",
-          "file_dependencies"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "playwright": "approve",
-        "commands": "approve",
-        "cocoindex-code": "approve",
-        "code-graph": "approve"
-      },
-      "mcpEnvVars": {
-        "cocoindex-code": [
-          "HOME"
-        ],
-        "code-graph": [
-          "HOME"
-        ]
-      },
-      "reasoning": {
-        "summary": "none"
-      }
-    },
-    "validator": {
-      "kind": "leaf",
-      "readOnly": false,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "lsp",
-        "cocoindex-code",
-        "code-graph",
-        "commands"
-      ],
-      "skills": [
-        "ccc",
-        "lsp-mcp-server",
-        "diagnosing-bugs",
-        "doubt-driven-development",
-        "impeccable"
-      ],
-      "mcpTools": {
-        "commands": [
-          "typecheck",
-          "test",
-          "git_status",
-          "git_diff",
-          "git_log",
-          "git_show",
-          "git_branches",
-          "git_head",
-          "git_blame",
-          "git_ls_files",
-          "git_merge_base",
-          "lint",
-          "format_check",
-          "knip",
-          "duplicates"
-        ],
-        "code-graph": [
-          "graph_status",
-          "find_symbols",
-          "find_callers",
-          "find_callees",
-          "file_dependencies"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "commands": "approve",
-        "cocoindex-code": "approve",
-        "code-graph": "approve"
-      },
-      "mcpEnvVars": {
-        "cocoindex-code": [
-          "HOME"
-        ],
-        "code-graph": [
-          "HOME"
-        ]
-      },
-      "reasoning": {
-        "summary": "none"
-      }
-    },
-    "worker": {
-      "kind": "leaf",
-      "readOnly": false,
-      "shell": true,
-      "hooks": true,
-      "mcp": [
-        "filesystem",
-        "lsp",
-        "cocoindex-code",
-        "code-graph",
-        "commands"
-      ],
-      "skills": [
-        "ccc",
-        "lsp-mcp-server",
-        "code-simplification",
-        "diagnosing-bugs",
-        "improve-codebase-architecture",
-        "remove-legacy-shims",
-        "resolve-merge-conflicts",
-        "doubt-driven-development",
-        "impeccable"
-      ],
-      "mcpTools": {
-        "lsp": [
-          "lsp_find_symbol",
-          "lsp_smart_search",
-          "lsp_goto_definition",
-          "lsp_goto_type_definition",
-          "lsp_find_references",
-          "lsp_find_implementations",
-          "lsp_type_hierarchy",
-          "lsp_hover",
-          "lsp_signature_help",
-          "lsp_document_symbols",
-          "lsp_diagnostics",
-          "lsp_index_files",
-          "lsp_workspace_diagnostics",
-          "lsp_rename",
-          "lsp_code_actions",
-          "lsp_format_document"
-        ],
-        "commands": [
-          "install_dependencies",
-          "typecheck",
-          "test",
-          "lint_fix",
-          "git_status",
-          "git_diff",
-          "git_add",
-          "git_log",
-          "git_show",
-          "git_branches",
-          "git_head",
-          "git_blame",
-          "git_ls_files",
-          "git_merge_base",
-          "git_unstage",
-          "lint",
-          "format_check",
-          "knip",
-          "duplicates",
-          "format_fix",
-          "build",
-          "git_commit",
-          "delete_directory",
-          "delete_file"
-        ],
-        "code-graph": [
-          "graph_status",
-          "find_symbols",
-          "find_callers",
-          "find_callees",
-          "file_dependencies"
-        ]
-      },
-      "mcpApprovalMode": {
-        "filesystem": "approve",
-        "commands": "approve",
-        "cocoindex-code": "approve",
-        "code-graph": "approve"
-      },
-      "mcpEnvVars": {
-        "cocoindex-code": [
-          "HOME"
-        ],
-        "code-graph": [
-          "HOME"
-        ]
-      },
-      "reasoning": {
-        "summary": "none"
-      }
+    "providers": {
+        "claude": {
+            "permissionMode": "native",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "antigravity-gemini": {
+            "permissionMode": "configured",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "antigravity-claude-gpt": {
+            "permissionMode": "configured",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "minimax": {
+            "permissionMode": "upstream",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "lattice": {
+            "permissionMode": "upstream",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "mcode": {
+            "permissionMode": "configured",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "opencli-chatgpt": {
+            "permissionMode": "upstream",
+            "delegation": "xacpx",
+            "mcpIngress": "gateway"
+        },
+        "opencli-gemini": {
+            "permissionMode": "upstream",
+            "delegation": "none",
+            "mcpIngress": "site-native"
+        },
+        "copilot": {
+            "permissionMode": "configured",
+            "delegation": "xacpx",
+            "mcpIngress": "local"
+        },
+        "codex": {
+            "permissionMode": "native",
+            "delegation": "xacpx",
+            "mcpIngress": "local",
+            "specializedExecutor": true
+        }
     }
-  },
-  "providers": {
-    "claude": {
-      "permissionMode": "native",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "antigravity-gemini": {
-      "permissionMode": "configured",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "antigravity-claude-gpt": {
-      "permissionMode": "configured",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "minimax": {
-      "permissionMode": "upstream",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "lattice": {
-      "permissionMode": "upstream",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "mcode": {
-      "permissionMode": "configured",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "opencli-chatgpt": {
-      "permissionMode": "upstream",
-      "delegation": "xacpx",
-      "mcpIngress": "gateway"
-    },
-    "opencli-gemini": {
-      "permissionMode": "upstream",
-      "delegation": "none",
-      "mcpIngress": "site-native"
-    },
-    "copilot": {
-      "permissionMode": "configured",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
-    "codex": {
-      "permissionMode": "native",
-      "delegation": "xacpx",
-      "mcpIngress": "local",
-      "specializedExecutor": true
-    }
-  }
 }

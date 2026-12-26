@@ -4,6 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { PLAYTEST_EPISODE_TOOL_NAMES } from "@simulatorlife/autodev-core";
+
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { declaredDelegatedRoleNames } from "../src/shared/execution-contract.ts";
@@ -59,17 +61,7 @@ test("execution contract defines read-only playtest roles with scoped tools", ()
     assert.equal(playtester.readOnly, true);
     assert.deepEqual(playtester.mcp, ["playtest"]);
     assert.deepEqual(playtester.skills, ["game-playtesting"]);
-    assert.deepEqual(playtester.mcpTools?.playtest, [
-        "playtest.capabilities",
-        "playtest.run",
-        "playtest.lookupRequest",
-        "playtest.wait",
-        "playtest.activeRuns",
-        "playtest.cancel",
-        "playtest.listEpisodes",
-        "playtest.readEpisode",
-        "playtest.readWindow"
-    ]);
+    assert.deepEqual(playtester.mcpTools?.playtest, PLAYTEST_EPISODE_TOOL_NAMES);
 
     const analyst = contract.roles["playtest-analyst"];
     assert.ok(analyst, "playtest-analyst must be declared in execution contract");
