@@ -294,6 +294,9 @@ function recentList(): SessionRecentListResponse {
 function fleetTotals(): FleetScanTotals {
     return {
         sessions: 1,
+        rolloutSessionsObserved: 1,
+        tokenSessionsObserved: 1,
+        routerSessionsObserved: 1,
         threads: 2,
         totalTokens: 1000,
         inputTokens: 800,
@@ -329,6 +332,7 @@ function fleetScan(): SessionFleetScanResponse {
                 lastWrite: "2026-11-10T12:00:10.000Z",
                 cwd: "/repo",
                 clientSurface: "codex_desktop",
+                rolloutCoverage: "observed",
                 threads: 2,
                 totalTokens: 1000,
                 inputTokens: 800,
@@ -649,6 +653,55 @@ test("the fleet scan text carries the totals and the per-session row", () => {
     assert.match(text, /client=codex_desktop/u);
     assert.match(text, /tokens=/u);
     assert.match(text, /pretooluse-hook/u);
+});
+
+test("fleet diagnostics expose one covered/uncovered cohort without fabricated metrics", () => {
+    const observed = fleetScan();
+    const uncovered = {
+        ...observed.sessions[0]!,
+        id: "native:claude_code:recent",
+        clientSurface: "claude_code" as const,
+        rolloutCoverage: "not_covered" as const,
+        threads: null,
+        totalTokens: null,
+        inputTokens: null,
+        cachedInputTokens: null,
+        cacheHitPct: null,
+        cacheDrops: null,
+        compactions: null,
+        maxSkillsLoaded: null,
+        toolFailures: null,
+        preToolUseBlocks: null,
+        topFailureCategory: null,
+        // Native child pins can carry real Router evidence without a root rollout.
+        routerRequests: 1,
+        routerFailures: 0,
+        routerSkipped: {},
+        providers: { claude: 1 },
+        delegation: {
+            ...observed.sessions[0]!.delegation,
+            coverage: "not_covered" as const,
+            delegationCalls: null,
+            delegationCallsByTool: {},
+            taskWatchCalls: null,
+            orchestratorMcpCalls: null,
+            inlineMcpCalls: null
+        }
+    };
+    const fleet = {
+        ...observed,
+        sessions: [uncovered, ...observed.sessions],
+        totals: { ...observed.totals, sessions: 2, routerSessionsObserved: 2 }
+    };
+    assert.ok(isSessionFleetScanResponse(fleet));
+    const text = renderFleetScanReport(fleet);
+    assert.match(text, /coverage: rollouts=1\/2 tokens=1\/2 router=2\/2/u);
+    assert.match(text, /native:claude_code:recent.*rollout=not_covered th=- tok=-/u);
+    assert.match(text, /fail=- hooks=- skip=0 req=1 providers=claude:1/u);
+    assert.equal(isSessionFleetScanResponse({ ...fleet, sessions: [{ ...uncovered, toolFailures: 0 }, ...observed.sessions] }), false);
+    assert.equal(isSessionFleetScanResponse({ ...fleet, totals: { ...fleet.totals, rolloutSessionsObserved: 2 } }), false);
+    assert.equal(isSessionFleetScanResponse({ ...fleet, sessions: [uncovered, uncovered] }), false);
+    assert.equal(isSessionFleetScanResponse({ ...fleet, limit: 1 }), false);
 });
 
 test("diagnostics guards reject unrecognised clientSurface values and accept null", () => {

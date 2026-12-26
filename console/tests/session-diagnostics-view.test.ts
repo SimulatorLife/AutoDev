@@ -383,14 +383,39 @@ test("UsageFleetDiagnosticsView recent sessions table renders a Client column", 
     assert.ok(isSessionFleetScanResponse(scan));
     const unobservedRow = {
         ...scan.sessions[0]!,
-        id: "01a0ba20-d54c-78f2-9367-3f80e9a8f75f",
-        clientSurface: null
+        id: "native:chatgpt:recent-session",
+        clientSurface: null,
+        rolloutCoverage: "not_covered" as const,
+        threads: null,
+        totalTokens: null,
+        inputTokens: null,
+        cachedInputTokens: null,
+        cacheHitPct: null,
+        cacheDrops: null,
+        compactions: null,
+        maxSkillsLoaded: null,
+        toolFailures: null,
+        preToolUseBlocks: null,
+        topFailureCategory: null,
+        routerRequests: 1,
+        routerFailures: 0,
+        routerSkipped: {},
+        providers: { claude: 1 },
+        delegation: {
+            ...scan.sessions[0]!.delegation,
+            coverage: "not_covered" as const,
+            delegationCalls: null,
+            delegationCallsByTool: {},
+            taskWatchCalls: null,
+            orchestratorMcpCalls: null,
+            inlineMcpCalls: null
+        }
     };
     const markup = renderToStaticMarkup(
         UsageFleetDiagnosticsView({
             view: "sessions",
             range: "24H",
-            scan: { ...scan, sessions: [scan.sessions[0]!, unobservedRow] },
+            scan: { ...scan, sessions: [scan.sessions[0]!, unobservedRow], totals: { ...scan.totals, sessions: 2, routerSessionsObserved: 2 } },
             scanFailure: null,
             hooks: null,
             hooksFailure: null,
@@ -400,6 +425,8 @@ test("UsageFleetDiagnosticsView recent sessions table renders a Client column", 
     assert.match(markup, />Client</);
     assert.match(markup, />Codex app</);
     assert.match(markup, />Not observed</);
+    assert.match(markup, /1\/2 with rollouts/u);
+    assert.match(markup, />Recorded tasks</u);
 });
 
 test("SessionDiagnosticsView renders ACP pin provider/model attribution directly and lists ACP session pins", () => {

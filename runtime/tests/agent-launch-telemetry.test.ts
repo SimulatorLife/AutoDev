@@ -10,6 +10,7 @@ import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION, RequestError } from "@agentc
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import {
@@ -23,6 +24,7 @@ import { AcpSessionCleanupFailure } from "../src/xacpx/acp-errors.ts";
 import { ExecutorCleanupFailure, ExecutorStartFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -73,15 +75,18 @@ async function launchStagesDuring(body: () => Promise<void>): Promise<Record<str
     return added;
 }
 
-function answeringAgent(): AgentApp {
+function answeringAgent(launch: AcpProviderLaunchSpec): AgentApp {
+    const config = acpAdapterSessionConfig(launch);
     return new AgentApp({ name: "answering-agent" })
         .onRequest(AGENT_METHODS.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
             agentCapabilities: { loadSession: false }
         }))
         .onRequest(AGENT_METHODS.session_new, async () => ({
-            sessionId: "acp-answering-agent"
+            sessionId: "acp-answering-agent",
+            configOptions: config.options()
         }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
         .onRequest(AGENT_METHODS.session_prompt, async () => ({
             stopReason: "end_turn"
         }))
@@ -118,7 +123,7 @@ test("a root launch reaches each stage once, and a follow-up turn on its live ex
     await withIsolatedAdmissionHome(async () => {
         const manager = new XacpxSessionManager({
             policy: createSeededRoutingPolicy(),
-            acpTransportFactory: () => ({ target: answeringAgent() })
+            acpTransportFactory: (launch) => ({ target: answeringAgent(launch) })
         });
         try {
             const stages = await launchStagesDuring(async () => {
@@ -186,7 +191,7 @@ for (const settled of [true, false]) {
                         if (settled) throw new ExecutorStartFailure("private provider diagnostic");
                         throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure("supervisor_exit_unknown"));
                     }
-                    return { target: answeringAgent() };
+                    return { target: answeringAgent(launch) };
                 }
             });
             try {

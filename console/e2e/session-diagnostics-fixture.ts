@@ -416,7 +416,7 @@ The fleet scan.
 */
 export function fleetScanResponse(): Record<string, unknown> {
     return {
-        schema: "autodev-session-fleet-scan-v1",
+        schema: "autodev-session-fleet-scan-v2",
         limit: 20,
         sessions: [
             {
@@ -425,6 +425,7 @@ export function fleetScanResponse(): Record<string, unknown> {
                 lastWrite: SESSION_END,
                 cwd: "/repo",
                 clientSurface: "codex_desktop",
+                rolloutCoverage: "observed",
                 threads: 2,
                 totalTokens: 13_300,
                 inputTokens: 10_000,
@@ -463,6 +464,9 @@ export function fleetScanResponse(): Record<string, unknown> {
         ],
         totals: {
             sessions: 1,
+            rolloutSessionsObserved: 1,
+            tokenSessionsObserved: 1,
+            routerSessionsObserved: 1,
             threads: 2,
             totalTokens: 13_300,
             inputTokens: 10_000,

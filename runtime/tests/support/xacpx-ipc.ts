@@ -17,6 +17,7 @@ import { ROUTING_POLICY } from "../../src/router/routing-state.ts";
 import { type GoalIncarnation, issueDelegationContext } from "../../src/shared/execution-context.ts";
 import { readLocalAdmission } from "../../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../../src/xacpx/manager.ts";
+import { acpAdapterSessionConfig } from "./acp-session-config.ts";
 
 /**
 Isolated RoutingPolicy seeded with observed test models so scripted ACP
@@ -124,32 +125,36 @@ export function createScriptedAcpManager(
     return new XacpxSessionManager({
         policy: options.policy ?? createSeededRoutingPolicy(),
         ...(options.opencliRunner && { opencliRunner: options.opencliRunner }),
-        acpTransportFactory: () => ({
-            target: new AgentApp({ name: "peer-fixture-acp" })
-                .onRequest(AGENT_METHODS.initialize, async () => ({
-                    protocolVersion: PROTOCOL_VERSION,
-                    agentCapabilities: { loadSession: false }
-                }))
-                .onRequest(AGENT_METHODS.session_new, async () => {
-                    counter += 1;
-                    return { sessionId: `acp-peer-${counter}` };
-                })
-                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                    const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
-                    const reply = await onPrompt(text, params.sessionId);
-                    await client.notify("session/update", {
-                        sessionId: params.sessionId,
-                        update: {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { type: "text", text: reply }
-                        }
-                    });
-                    return { stopReason: options.stopReason ?? "end_turn" };
-                })
-                .onRequest(AGENT_METHODS.session_close, async ({ params }) => {
-                    await options.onClose?.(params.sessionId);
-                    return {};
-                })
-        })
+        acpTransportFactory: (launch) => {
+            const config = acpAdapterSessionConfig(launch);
+            return {
+                target: new AgentApp({ name: "peer-fixture-acp" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION,
+                        agentCapabilities: { loadSession: false }
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async () => {
+                        counter += 1;
+                        return { sessionId: `acp-peer-${counter}`, configOptions: config.options() };
+                    })
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
+                    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                        const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
+                        const reply = await onPrompt(text, params.sessionId);
+                        await client.notify("session/update", {
+                            sessionId: params.sessionId,
+                            update: {
+                                sessionUpdate: "agent_message_chunk",
+                                content: { type: "text", text: reply }
+                            }
+                        });
+                        return { stopReason: options.stopReason ?? "end_turn" };
+                    })
+                    .onRequest(AGENT_METHODS.session_close, async ({ params }) => {
+                        await options.onClose?.(params.sessionId);
+                        return {};
+                    })
+            };
+        }
     });
 }

@@ -242,6 +242,15 @@ function RoleModelSelect({
     });
 }
 
+/**
+Whether the assigned model is known to have no reasoning-effort control. The
+Runtime omits the levels of a model no catalog describes, so an empty list is
+an observation and an absent one is not.
+*/
+function hasNoEffortControl(assignment: ControlApiProviderRoleAssignment): boolean {
+    return assignment.supportedReasoningLevels?.length === 0 && assignment.model !== null;
+}
+
 function RoleEffortSelect({
     provider,
     role,
@@ -256,6 +265,18 @@ function RoleEffortSelect({
     const supportedLevels = assignment.supportedReasoningLevels ?? [];
     const hasLevels = supportedLevels.length > 0;
     const isAgyFixed = isAntigravityProvider(provider) && assignment.model !== null && MODEL_EFFORT_SUFFIX.test(assignment.model);
+
+    if (!isAgyFixed && hasNoEffortControl(assignment)) {
+        return React.createElement(
+            "span",
+            {
+                className: "min-w-0 w-28 text-center text-xs " + MUTED_META_CLASS,
+                title: `${assignment.model ?? "This model"} has no reasoning-effort control.`,
+                "data-role-effort-unsupported": `${provider}-${role}`
+            },
+            "None"
+        );
+    }
 
     if (!hasLevels && !isAgyFixed) {
         // The effort in force is known even when the model's supported levels are
@@ -511,7 +532,8 @@ function RoleRow({
                       // effort that has no model to check it against, so a role with no
                       // model carries no effort. The role then keeps the effort its
                       // configured model resolves, which is the effort this cell shows.
-                      value: assignment.model === null ? "" : (assignment.reasoningEffort ?? "")
+                      // A model without an effort control accepts none either.
+                      value: assignment.model === null || hasNoEffortControl(assignment) ? "" : (assignment.reasoningEffort ?? "")
                   })
               ])
     );

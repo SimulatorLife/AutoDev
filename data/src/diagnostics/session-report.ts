@@ -29,7 +29,7 @@ import {
     type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
-import { linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
+import { isExactThreadAcpPin, linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
 import { queryChangeAttribution } from "./change-attribution.ts";
 import {
     bindingTimestampsForNativeChatgpt,
@@ -44,8 +44,8 @@ import { buildEfficiencySummary, collectLiveDiagnostics, readLogSummaries } from
 import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
 import { findSessionRollouts, readHeadMeta, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
-import { traceThread } from "./thread-tracer.ts";
 import { type ResolvedLineageSeeds, resolveLineageSeeds } from "./session-lineage.ts";
+import { traceThread } from "./thread-tracer.ts";
 import { createCoordinatorEvidenceReader, readLinkedChatgptGoals, readObservedChatgptTurns, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
 
 /**
@@ -424,6 +424,7 @@ The router events of the whole session, de-duplicated and in order.
 function sessionRouterEvents(
     threads: readonly SessionThreadTrace[],
     standalonePins: readonly AcpPinRecord[],
+    acpPins: readonly AcpPinRecord[],
     rows: readonly SessionRouterEventRow[]
 ): SessionRouterEventRow[] {
     const seen = new Set<string>();
@@ -436,11 +437,10 @@ function sessionRouterEvents(
             events.push(event);
         }
     };
-    for (const thread of threads) addEvents(routerEventsForThread(thread, rows));
+    for (const thread of threads) addEvents(routerEventsForThread(thread, rows, matchThreadAcpPin(thread, acpPins)));
     for (const pin of standalonePins) addEvents(routerEventsForPin(pin, rows));
     return events.sort((a, b) => COLLATOR.compare(a.at, b.at));
 }
-
 
 interface ResolvedNativeContext {
     readonly native: (ObservedNativeSession & { readonly observedTurns?: readonly NativeObservedTurn[] }) | undefined;
@@ -670,7 +670,7 @@ function resolveSessionThreads(input: {
     const matchedPinIds = new Set<string>();
     for (const thread of threads) {
         const matchedPin = matchThreadAcpPin(thread, acpPins);
-        if (matchedPin) matchedPinIds.add(matchedPin.sessionId);
+        if (matchedPin !== null && isExactThreadAcpPin(thread, matchedPin)) matchedPinIds.add(matchedPin.sessionId);
     }
     const standalonePins = acpPins.filter((pin) => !matchedPinIds.has(pin.sessionId));
     return { threads, acpPins, standalonePins };
@@ -859,8 +859,15 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         .sort(compareStrings);
     const routerRange = resolveRouterRange(stamps, taskScope);
     const rows = routerRange === null ? [] : readRouterEvents(options.routerLog, routerRange.start, routerRange.end);
+    const claimedRouterPins = new Set<string>();
     const router = [
-        ...threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins))),
+        ...threads.map((thread) => {
+            const pin = matchThreadAcpPin(thread, acpPins);
+            if (pin === null || !isExactThreadAcpPin(thread, pin)) return summarizeRouter(thread, rows, options.includeEvents, pin);
+            const isAlreadyClaimed = claimedRouterPins.has(pin.sessionId);
+            claimedRouterPins.add(pin.sessionId);
+            return summarizeRouter(thread, isAlreadyClaimed ? [] : rows, options.includeEvents, pin);
+        }),
         ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
     ];
     const { liveResult, efficiency } = await resolveMachineContext(options, taskScope);
@@ -884,7 +891,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     });
     const nativeSession = serializeNativeSession(native);
 
-    const allEvents = sessionRouterEvents(threads, standalonePins, rows);
+    const allEvents = sessionRouterEvents(threads, standalonePins, acpPins, rows);
     const events = options.threadId ? allEvents.filter((event) => event.thread === options.threadId) : allEvents;
     const allItems: SessionThreadItem[] = threads.flatMap((thread) => (thread.items ?? []).map((item) => ({ ...item, threadId: thread.id })));
     const items = options.threadId ? allItems.filter((item) => item.threadId === options.threadId) : allItems;

@@ -14,6 +14,7 @@ import {
     type FleetDelegationTotals,
     type FleetScanTotals,
     type FleetSessionRow,
+    type RecentSessionSummary,
     SESSION_FLEET_SCAN_SCHEMA,
     type SessionDelegationSummary,
     type SessionDelegationTask,
@@ -23,7 +24,7 @@ import {
     type ToolFailureCategory
 } from "@simulatorlife/autodev-core";
 
-import { matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
+import { isExactThreadAcpPin, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
 import { readChatgptWorkspaceBindings } from "./chatgpt-bindings.ts";
 import { coordinatorDelegationRecords, observedDelegationIds, summarizeDelegation } from "./delegation.ts";
 import type { MutableFleetRow } from "./mutable-session-types.ts";
@@ -154,11 +155,7 @@ function accumulateFleetThread(
     }
 }
 
-function accumulateFleetRouter(
-    router: SessionRouterSummary,
-    accumulator: SessionFleetAccumulator,
-    skippedReasons: Map<string, number>
-): void {
+function accumulateFleetRouter(router: SessionRouterSummary, accumulator: SessionFleetAccumulator, skippedReasons: Map<string, number>): void {
     if (!router.events?.length) return;
     accumulator.hasRouterEvidence = true;
     accumulator.row.routerRequests += router.requests;
@@ -208,19 +205,18 @@ function publishDelegationTotals(totals: MutableDelegationCounts, knownTasks: Re
     for (const task of knownTasks.values()) {
         const status = task.status ?? "unknown";
         tasksByStatus[status] = (tasksByStatus[status] ?? 0) + 1;
-        if (status === "failed") {
-            const kind = task.failureKind ?? "unknown";
-            failedTasksByKind[kind] = (failedTasksByKind[kind] ?? 0) + 1;
-        }
+        if (status !== "failed") continue;
+        const kind = task.failureKind ?? "unknown";
+        failedTasksByKind[kind] = (failedTasksByKind[kind] ?? 0) + 1;
     }
-    const observed = totals.sessionsObserved > 0;
+    const hasObserved = totals.sessionsObserved > 0;
     return {
         sessionsObserved: totals.sessionsObserved,
-        sessionsDelegating: observed ? totals.sessionsDelegating : null,
-        delegationCalls: observed ? totals.delegationCalls : null,
-        taskWatchCalls: observed ? totals.taskWatchCalls : null,
-        orchestratorMcpCalls: observed ? totals.orchestratorMcpCalls : null,
-        inlineMcpCalls: observed ? totals.inlineMcpCalls : null,
+        sessionsDelegating: hasObserved ? totals.sessionsDelegating : null,
+        delegationCalls: hasObserved ? totals.delegationCalls : null,
+        taskWatchCalls: hasObserved ? totals.taskWatchCalls : null,
+        orchestratorMcpCalls: hasObserved ? totals.orchestratorMcpCalls : null,
+        inlineMcpCalls: hasObserved ? totals.inlineMcpCalls : null,
         delegatedTasks: knownTasks.size,
         tasksByStatus,
         failedTasksByKind
@@ -229,7 +225,10 @@ function publishDelegationTotals(totals: MutableDelegationCounts, knownTasks: Re
 
 function publishSessionRow({ row, failureCounts, hasTokenEvidence, hasRouterEvidence }: SessionFleetAccumulator): FleetSessionRow {
     const hasRollout = row.rolloutCoverage === "observed";
-    const topFailure = [...failureCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+    const topFailure = failureCounts
+        .entries()
+        .toArray()
+        .sort((a, b) => b[1] - a[1])[0];
     return {
         ...row,
         threads: hasRollout ? row.threads : null,
@@ -259,11 +258,18 @@ export interface FleetScanOptions {
     readonly limit: number;
 }
 
+function lineageStamps(lineage: ReturnType<typeof resolveLineageSeeds>): string[] {
+    return [
+        ...lineage.initialPins.flatMap((pin) => [pin.createdAt, pin.updatedAt, pin.closedAt]),
+        ...lineage.xacpxEvidence.delegatedTasks.flatMap((task) => [task.createdAt, task.updatedAt])
+    ].filter((stamp): stamp is string => stamp !== null);
+}
+
 /**
-Summarize efficiency, failures, `PreToolUse` blocks, and router skips across
-the newest sessions.
+Read only the selected cohort's rollouts, and collect authoritative native
+lineage before opening the common Router-event time window.
 */
-export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanResponse {
+function prepareFleetEvidence(options: FleetScanOptions) {
     const recent = listRecentSessionsResponse(rolloutRoots(options.codexHome), options.limit, options.routerLog, options.codexHome).sessions;
     const ledgerPins = readAcpPinLedger(options.codexHome);
     const coordinatorEvidence = createCoordinatorEvidenceReader(options.codexHome);
@@ -272,6 +278,7 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
     const tracedBySession = new Map<string, SessionThreadTrace[]>();
     const nativeLineages = new Map<string, ReturnType<typeof resolveLineageSeeds>>();
     const matchedPinIds = new Set<string>();
+    const claimedRouterPins = new Set<string>();
     const stamps: string[] = [];
     let totalThreads = 0;
 
@@ -283,23 +290,32 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
             if (trace.start) stamps.push(trace.start);
             if (trace.end) stamps.push(trace.end);
             const matched = matchThreadAcpPin(trace, ledgerPins);
-            if (matched) matchedPinIds.add(matched.sessionId);
+            if (matched !== null && isExactThreadAcpPin(trace, matched)) matchedPinIds.add(matched.sessionId);
         }
-        if (session.id.startsWith("native:")) {
-            const lineage = resolveLineageSeeds(coordinatorEvidence, session.id, ledgerPins, chatgptBindings, observedDelegationIds(traces));
-            nativeLineages.set(session.id, lineage);
-            for (const pin of lineage.initialPins) {
-                stamps.push(pin.createdAt, pin.updatedAt);
-                if (pin.closedAt) stamps.push(pin.closedAt);
-            }
-            for (const task of lineage.xacpxEvidence.delegatedTasks) stamps.push(task.createdAt, task.updatedAt);
-        }
+        if (!session.id.startsWith("native:")) continue;
+        const lineage = resolveLineageSeeds(coordinatorEvidence, session.id, ledgerPins, chatgptBindings, observedDelegationIds(traces));
+        nativeLineages.set(session.id, lineage);
+        stamps.push(...lineageStamps(lineage));
     }
     // The stamps are fixed-width ISO instants, so code-unit order is
     // chronological order.
-    stamps.sort(compareStrings);
-    const rows = stamps.length > 0 ? readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
+    const instants = stamps.filter((stamp) => Number.isFinite(Date.parse(stamp))).sort(compareStrings);
+    const rows = instants.length > 0 ? readRouterEvents(options.routerLog, shift(instants[0]!, -5), shift(instants.at(-1)!, 60)) : [];
 
+    return { recent, ledgerPins, coordinatorEvidence, tracedBySession, nativeLineages, matchedPinIds, claimedRouterPins, rows, totalThreads };
+}
+
+type FleetEvidence = ReturnType<typeof prepareFleetEvidence>;
+
+interface FleetAggregation {
+    readonly totals: MutableFleetTotals;
+    readonly preToolReasons: Map<string, number>;
+    readonly skippedReasons: Map<string, number>;
+    readonly delegationTotals: MutableDelegationCounts;
+    readonly knownTasks: Map<string, SessionDelegationTask>;
+}
+
+function createFleetAggregation({ recent, totalThreads }: FleetEvidence): FleetAggregation {
     const totals: MutableFleetTotals = {
         sessions: recent.length,
         rolloutSessionsObserved: 0,
@@ -324,64 +340,76 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
         inlineMcpCalls: 0
     };
     const knownTasks = new Map<string, SessionDelegationTask>();
-    const sessionRows: FleetSessionRow[] = [];
+    return { totals, preToolReasons, skippedReasons, delegationTotals, knownTasks };
+}
 
-    for (const session of recent) {
-        const traces = tracedBySession.get(session.id) ?? [];
-        const rootTrace = traces.find((trace) => trace.parentId === null);
-        const lineage = nativeLineages.get(session.id);
-        const joined = lineage?.xacpxEvidence ?? coordinatorEvidence.byIds(observedDelegationIds(traces));
-        const delegation = summarizeDelegation(traces, coordinatorDelegationRecords(joined.delegatedTasks, joined.peerRequests));
-        accumulateFleetDelegation(delegationTotals, knownTasks, delegation);
-        const accumulator: SessionFleetAccumulator = {
-            failureCounts: new Map(),
-            hasTokenEvidence: false,
-            hasRouterEvidence: false,
-            row: {
-                id: session.id,
-                started: session.started,
-                lastWrite: session.lastWrite,
-                cwd: session.cwd,
-                clientSurface: rootTrace?.clientSurface ?? session.clientSurface,
-                rolloutCoverage: traces.length > 0 ? "observed" : "not_covered",
-                threads: traces.length,
-                totalTokens: 0,
-                inputTokens: 0,
-                cachedInputTokens: 0,
-                cacheHitPct: null,
-                cacheDrops: 0,
-                compactions: 0,
-                maxSkillsLoaded: 0,
-                toolFailures: 0,
-                preToolUseBlocks: 0,
-                topFailureCategory: null,
-                routerRequests: 0,
-                routerFailures: 0,
-                routerSkipped: {},
-                providers: {},
-                delegation
-            }
-        };
-        for (const trace of traces) {
-            accumulateFleetThread(trace, accumulator, totals, preToolReasons);
-            accumulateFleetRouter(summarizeRouter(trace, rows, true, matchThreadAcpPin(trace, ledgerPins)), accumulator, skippedReasons);
+function scanFleetSession(
+    session: RecentSessionSummary,
+    { ledgerPins, coordinatorEvidence, tracedBySession, nativeLineages, matchedPinIds, claimedRouterPins, rows }: FleetEvidence,
+    { totals, preToolReasons, skippedReasons, delegationTotals, knownTasks }: FleetAggregation
+): FleetSessionRow {
+    const traces = tracedBySession.get(session.id) ?? [];
+    const rootTrace = traces.find((trace) => trace.parentId === null);
+    const lineage = nativeLineages.get(session.id);
+    const joined = lineage?.xacpxEvidence ?? coordinatorEvidence.byIds(observedDelegationIds(traces));
+    const delegation = summarizeDelegation(traces, coordinatorDelegationRecords(joined.delegatedTasks, joined.peerRequests));
+    accumulateFleetDelegation(delegationTotals, knownTasks, delegation);
+    const accumulator: SessionFleetAccumulator = {
+        failureCounts: new Map(),
+        hasTokenEvidence: false,
+        hasRouterEvidence: false,
+        row: {
+            id: session.id,
+            started: session.started,
+            lastWrite: session.lastWrite,
+            cwd: session.cwd,
+            clientSurface: rootTrace?.clientSurface ?? session.clientSurface,
+            rolloutCoverage: traces.length > 0 ? "observed" : "not_covered",
+            threads: traces.length,
+            totalTokens: 0,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            cacheHitPct: null,
+            cacheDrops: 0,
+            compactions: 0,
+            maxSkillsLoaded: 0,
+            toolFailures: 0,
+            preToolUseBlocks: 0,
+            topFailureCategory: null,
+            routerRequests: 0,
+            routerFailures: 0,
+            routerSkipped: {},
+            providers: {},
+            delegation
         }
-        // A retained native child pin may supply exact Router events without any root rollout.
-        // Do not count a pin already attributed to a selected rollout or another selected owner.
-        for (const pin of lineage?.initialPins ?? []) {
-            if (matchedPinIds.has(pin.sessionId)) continue;
-            matchedPinIds.add(pin.sessionId);
-            accumulateFleetRouter(summarizeRouterForPin(pin, rows, true), accumulator, skippedReasons);
+    };
+    for (const trace of traces) {
+        accumulateFleetThread(trace, accumulator, totals, preToolReasons);
+        const pin = matchThreadAcpPin(trace, ledgerPins);
+        if (pin !== null && isExactThreadAcpPin(trace, pin)) {
+            if (claimedRouterPins.has(pin.sessionId)) continue;
+            claimedRouterPins.add(pin.sessionId);
         }
-        if (traces.length > 0) totals.rolloutSessionsObserved += 1;
-        if (accumulator.hasTokenEvidence) totals.tokenSessionsObserved += 1;
-        if (accumulator.hasRouterEvidence) totals.routerSessionsObserved += 1;
-        sessionRows.push(publishSessionRow(accumulator));
+        accumulateFleetRouter(summarizeRouter(trace, rows, true, pin), accumulator, skippedReasons);
     }
+    // A retained native child pin may supply exact Router events without any root rollout.
+    // Do not count a pin already attributed to a selected rollout or another selected owner.
+    const nativePins = lineage?.initialPins ?? [];
+    for (const pin of nativePins) {
+        if (matchedPinIds.has(pin.sessionId) || claimedRouterPins.has(pin.sessionId)) continue;
+        claimedRouterPins.add(pin.sessionId);
+        accumulateFleetRouter(summarizeRouterForPin(pin, rows, true), accumulator, skippedReasons);
+    }
+    if (traces.length > 0) totals.rolloutSessionsObserved += 1;
+    if (accumulator.hasTokenEvidence) totals.tokenSessionsObserved += 1;
+    if (accumulator.hasRouterEvidence) totals.routerSessionsObserved += 1;
+    return publishSessionRow(accumulator);
+}
 
+function publishFleetTotals({ totals, preToolReasons, skippedReasons, delegationTotals, knownTasks }: FleetAggregation): FleetScanTotals {
     const hasRollouts = totals.rolloutSessionsObserved > 0;
     const hasTokens = totals.tokenSessionsObserved > 0;
-    const publishedTotals: FleetScanTotals = {
+    return {
         sessions: totals.sessions,
         rolloutSessionsObserved: totals.rolloutSessionsObserved,
         tokenSessionsObserved: totals.tokenSessionsObserved,
@@ -395,13 +423,28 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
         compactions: hasRollouts ? totals.compactions : null,
         toolFailuresByCategory: hasRollouts ? totals.toolFailuresByCategory : null,
         preToolUseReasons: hasRollouts
-            ? [...preToolReasons].sort((a, b) => b[1] - a[1]).slice(0, REASON_LIMIT).map(([reason, count]) => ({ reason, count }))
+            ? [...preToolReasons]
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, REASON_LIMIT)
+                  .map(([reason, count]) => ({ reason, count }))
             : null,
-        routerSkippedByReason: totals.routerSessionsObserved > 0
-            ? [...skippedReasons].sort((a, b) => b[1] - a[1]).slice(0, REASON_LIMIT).map(([key, count]) => ({ key, count }))
-            : null,
+        routerSkippedByReason:
+            totals.routerSessionsObserved > 0
+                ? [...skippedReasons]
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, REASON_LIMIT)
+                      .map(([key, count]) => ({ key, count }))
+                : null,
         delegation: publishDelegationTotals(delegationTotals, knownTasks)
     };
+}
 
-    return { schema: SESSION_FLEET_SCAN_SCHEMA, limit: options.limit, sessions: sessionRows, totals: publishedTotals };
+/**
+Summarize exactly the newest bounded session cohort.
+*/
+export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanResponse {
+    const evidence = prepareFleetEvidence(options);
+    const aggregation = createFleetAggregation(evidence);
+    const sessions = evidence.recent.map((session) => scanFleetSession(session, evidence, aggregation));
+    return { schema: SESSION_FLEET_SCAN_SCHEMA, limit: options.limit, sessions, totals: publishFleetTotals(aggregation) };
 }

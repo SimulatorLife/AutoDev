@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -58,9 +58,20 @@ test("native history joins existing diagnostics without pretending there are rol
         routerLog: log,
         limit: 10
     });
-    assert.equal(scan.recentSessions?.[0]?.id, id);
-    assert.equal(scan.sessions.length, 0);
-    assert.equal(scan.totals.sessions, 0);
+    assert.equal(scan.sessions.length, 1);
+    assert.equal(scan.sessions[0]?.id, id);
+    assert.equal(scan.sessions[0]?.rolloutCoverage, "not_covered");
+    assert.equal(scan.sessions[0]?.threads, null);
+    assert.equal(scan.sessions[0]?.toolFailures, null);
+    assert.equal(scan.sessions[0]?.routerRequests, null);
+    assert.equal(scan.sessions[0]?.totalTokens, null);
+    assert.equal(scan.totals.sessions, 1);
+    assert.equal(scan.totals.rolloutSessionsObserved, 0);
+    assert.equal(scan.totals.tokenSessionsObserved, 0);
+    assert.equal(scan.totals.routerSessionsObserved, 0);
+    assert.equal(scan.totals.totalTokens, null);
+    assert.equal(scan.totals.toolFailuresByCategory, null);
+    assert.equal(scan.totals.delegation.delegationCalls, null);
     const report = await buildSessionDiagnosticsReport({
         id,
         codexHome: root.path,
@@ -605,6 +616,136 @@ test("ChatGPT diagnostics retain sessions beyond 1 MiB logs, preserve workspace 
     assert.equal(report.aggregates.routerRequests, 1);
     assert.equal(report.aggregates.byProvider["antigravity-gemini"]?.requests, 1);
     assert.equal(report.eventsPage.total, 2);
+
+    const scan = scanRecentSessions({ codexHome: root.path, routerLog: log, limit: 10 });
+    const row = scan.sessions.find((session) => session.id === nativeId);
+    assert.ok(row);
+    assert.equal(row.rolloutCoverage, "not_covered");
+    assert.equal(row.toolFailures, null);
+    assert.equal(row.totalTokens, null);
+    assert.equal(row.routerRequests, report.aggregates.routerRequests);
+    assert.deepEqual(row.providers, { "antigravity-gemini": 1 });
+    assert.deepEqual(row.delegation, report.delegation);
+    assert.equal(scan.totals.routerSessionsObserved, 1);
+    assert.equal(scan.totals.delegation.sessionsObserved, 0);
+    assert.equal(scan.totals.delegation.delegationCalls, null);
+    assert.equal(scan.totals.delegation.delegatedTasks, row.delegation.tasks.length);
+    assert.equal(scan.sessions.filter((session) => session.id === nativeId).length, 1, "binding and lifecycle share one canonical identity");
+
+    // A selected rollout can use the transport UUID while the same managed
+    // Router request uses its Runtime pin ID. The exact alias must not be
+    // lost when the native parent and managed child are both selected.
+    const day = path.join(root.path, "sessions", "2026", "12", "07");
+    mkdirSync(day, { recursive: true });
+    const childId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const unrelatedId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const writeRollout = (id: string): void => {
+        writeFileSync(
+            path.join(day, `rollout-2026-12-07T15-05-00-${id}.jsonl`),
+            [
+                JSON.stringify({
+                    timestamp: "2026-12-07T15:05:00.000Z",
+                    type: "session_meta",
+                    payload: {
+                        id,
+                        session_id: id,
+                        originator: "Codex Desktop",
+                        cwd: "/workspace/ProjectA",
+                        timestamp: "2026-12-07T15:05:00.000Z"
+                    }
+                }),
+                JSON.stringify({ timestamp: "2026-12-07T15:05:01.000Z", type: "turn_context", payload: { model: "gemini-4-neon-medium" } }),
+                ...(id === childId
+                    ? [
+                          JSON.stringify({
+                              timestamp: "2026-12-07T15:05:03.000Z",
+                              type: "event_msg",
+                              payload: {
+                                  type: "item_completed",
+                                  thread_id: childId,
+                                  item: {
+                                      type: "McpToolCall",
+                                      id: "watch-known-task",
+                                      server: "xacpx",
+                                      tool: "task_watch",
+                                      arguments: { taskId: "task-proj-a-1" },
+                                      status: "completed",
+                                      result: {
+                                          content: [],
+                                          structuredContent: {
+                                              status: "terminal",
+                                              task: { taskId: "task-proj-a-1", role: "worker", status: "completed" }
+                                          }
+                                      }
+                                  }
+                              }
+                          })
+                      ]
+                    : [])
+            ].join("\n") + "\n"
+        );
+    };
+    writeRollout(childId);
+    writeRollout(unrelatedId);
+    appendFileSync(
+        log,
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            timestamp: "2026-12-07T15:05:10.000Z",
+            requestId: "req-child-a",
+            thread: childId,
+            phase: "result",
+            provider: "antigravity-gemini",
+            model: "gemini-4-neon-medium",
+            outcome: "success",
+            elapsedMs: 10_000,
+            toolCalls: 3
+        }) + "\n"
+    );
+    const mixedScan = scanRecentSessions({ codexHome: root.path, routerLog: log, limit: 10 });
+    const childRow = mixedScan.sessions.find((session) => session.id === childId);
+    assert.equal(childRow?.routerRequests, 1, "exact pin alias carries the actual request");
+    assert.equal(
+        mixedScan.sessions.find((session) => session.id === unrelatedId)?.routerRequests,
+        null,
+        "matching model, workspace and timing are not identity"
+    );
+    assert.equal(
+        mixedScan.sessions.find((session) => session.id === nativeId)?.routerRequests,
+        null,
+        "native parent does not recount selected child evidence"
+    );
+    assert.equal(mixedScan.totals.routerSessionsObserved, 1);
+    assert.equal(
+        mixedScan.sessions.reduce((sum, session) => sum + (session.routerRequests ?? 0), 0),
+        1
+    );
+    assert.ok(
+        childRow?.delegation.tasks.some((task) => task.id === "task-proj-a-1"),
+        "both selected roots observed the same exact task"
+    );
+    assert.equal(mixedScan.totals.delegation.delegatedTasks, row.delegation.tasks.length, "task identities are counted once");
+
+    const mixedReport = await buildSessionDiagnosticsReport({
+        id: nativeId,
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: true,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+    assert.equal(mixedReport.aggregates.routerRequests, 1);
+    assert.equal(mixedReport.eventsPage.total, 2);
+    assert.equal(
+        mixedReport.router.find((summary) => summary.thread === childId)?.events?.length,
+        2,
+        "both pin aliases refer to the same event identity"
+    );
 });
 
 test("a host's own session id reaches the session its namespaced identity names", async () => {

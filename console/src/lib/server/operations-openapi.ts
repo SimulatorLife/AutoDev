@@ -7672,7 +7672,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-session-fleet-scan-v1";
+                            schema: "autodev-session-fleet-scan-v2";
                             limit: number;
                             sessions: {
                                 id: string;
@@ -7693,16 +7693,20 @@ export interface operations {
                                           | "other"
                                       )
                                     | null;
-                                threads: number;
-                                totalTokens: number;
-                                inputTokens: number;
-                                cachedInputTokens: number;
+                                /**
+                                @enum {string}
+                                */
+                                rolloutCoverage: "observed" | "not_covered";
+                                threads: number | null;
+                                totalTokens: number | null;
+                                inputTokens: number | null;
+                                cachedInputTokens: number | null;
                                 cacheHitPct: number | null;
-                                cacheDrops: number;
-                                compactions: number;
-                                maxSkillsLoaded: number;
-                                toolFailures: number;
-                                preToolUseBlocks: number;
+                                cacheDrops: number | null;
+                                compactions: number | null;
+                                maxSkillsLoaded: number | null;
+                                toolFailures: number | null;
+                                preToolUseBlocks: number | null;
                                 topFailureCategory:
                                     | (
                                           | "pretooluse-hook"
@@ -7717,14 +7721,14 @@ export interface operations {
                                           | "other"
                                       )
                                     | null;
-                                routerRequests: number;
-                                routerFailures: number;
+                                routerRequests: number | null;
+                                routerFailures: number | null;
                                 routerSkipped: {
                                     [key: string]: number;
-                                };
+                                } | null;
                                 providers: {
                                     [key: string]: number;
-                                };
+                                } | null;
                                 delegation: {
                                     /**
                                     @enum {string}
@@ -7754,54 +7758,40 @@ export interface operations {
                                     }[];
                                 };
                             }[];
-                            recentSessions?: {
-                                id: string;
-                                started: string;
-                                lastWrite: string;
-                                threads: number;
-                                cwd: string | null;
-                                clientSurface:
-                                    | (
-                                          | "codex_desktop"
-                                          | "codex_cli"
-                                          | "codex_exec"
-                                          | "codex_vscode"
-                                          | "claude_code"
-                                          | "copilot_cli"
-                                          | "minimax_code"
-                                          | "antigravity_ide"
-                                          | "chatgpt"
-                                          | "other"
-                                      )
-                                    | null;
-                            }[];
                             totals: {
                                 sessions: number;
-                                threads: number;
-                                totalTokens: number;
-                                inputTokens: number;
-                                cachedInputTokens: number;
+                                rolloutSessionsObserved: number;
+                                tokenSessionsObserved: number;
+                                routerSessionsObserved: number;
+                                threads: number | null;
+                                totalTokens: number | null;
+                                inputTokens: number | null;
+                                cachedInputTokens: number | null;
                                 cacheHitPct: number | null;
-                                cacheDrops: number;
-                                compactions: number;
+                                cacheDrops: number | null;
+                                compactions: number | null;
                                 toolFailuresByCategory: {
                                     [key: string]: number;
-                                };
-                                preToolUseReasons: {
-                                    reason: string;
-                                    count: number;
-                                }[];
-                                routerSkippedByReason: {
-                                    key: string;
-                                    count: number;
-                                }[];
+                                } | null;
+                                preToolUseReasons:
+                                    | {
+                                          reason: string;
+                                          count: number;
+                                      }[]
+                                    | null;
+                                routerSkippedByReason:
+                                    | {
+                                          key: string;
+                                          count: number;
+                                      }[]
+                                    | null;
                                 delegation: {
                                     sessionsObserved: number;
-                                    sessionsDelegating: number;
-                                    delegationCalls: number;
-                                    taskWatchCalls: number;
-                                    orchestratorMcpCalls: number;
-                                    inlineMcpCalls: number;
+                                    sessionsDelegating: number | null;
+                                    delegationCalls: number | null;
+                                    taskWatchCalls: number | null;
+                                    orchestratorMcpCalls: number | null;
+                                    inlineMcpCalls: number | null;
                                     delegatedTasks: number;
                                     tasksByStatus: {
                                         [key: string]: number;

@@ -52,17 +52,20 @@ export interface OverviewProviderVerdicts {
 interface OverviewFailingSession {
     readonly id: string;
     readonly lastWrite: string;
-    readonly toolFailures: number;
-    readonly routerFailures: number;
+    readonly toolFailures: number | null;
+    readonly routerFailures: number | null;
 }
 
 export interface OverviewFailures {
     readonly scannedSessions: number;
     readonly scanLimit: number;
-    readonly toolFailures: number;
-    readonly routerFailures: number;
+    readonly toolFailureSessionsObserved: number;
+    readonly routerFailureSessionsObserved: number;
+    readonly failureSessionsObserved: number;
+    readonly toolFailures: number | null;
+    readonly routerFailures: number | null;
     readonly failingSessions: readonly OverviewFailingSession[];
-    readonly failingSessionCount: number;
+    readonly failingSessionCount: number | null;
 }
 
 export interface OverviewData {

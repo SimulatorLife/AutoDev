@@ -26,12 +26,14 @@ import test from "node:test";
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -61,13 +63,15 @@ setTelemetryExporter(exporter);
 An agent that reports the usage its turn consumed, in the shape the ACP
 protocol defines.
 */
-function usageReportingAgent(usage: unknown): AgentApp {
+function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown): AgentApp {
+    const config = acpAdapterSessionConfig(launch);
     return new AgentApp({ name: "usage-reporting-agent" })
         .onRequest(AGENT_METHODS.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
             agentCapabilities: { loadSession: false }
         }))
-        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "acp-usage-agent" }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "acp-usage-agent", configOptions: config.options() }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
         .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
             await client.notify("session/update", {
                 sessionId: params.sessionId,
@@ -114,7 +118,7 @@ async function attemptSpanOf(
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: () => ({ target: usageReportingAgent(usage) })
+            acpTransportFactory: (launch) => ({ target: usageReportingAgent(launch, usage) })
         });
         try {
             await manager.executeTurn({

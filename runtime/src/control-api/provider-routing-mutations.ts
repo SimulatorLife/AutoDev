@@ -257,7 +257,6 @@ async function updateProviderRole<T>(
     const reasoningCatalog = providerReasoningLevels(provider);
     const assignedModel = typeof model === "string" ? model : null;
     const modelInfo = assignedModel ? catalogReasoning(reasoningCatalog, provider, assignedModel) : undefined;
-    const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
     const isReasoningEffortValid = hasValidReasoningEffort(reasoningEffort, model, modelInfo);
 
     const audit: ProviderRoutingAudit = (outcome, changes, options) =>
@@ -326,7 +325,7 @@ async function updateProviderRole<T>(
             reasoningEffort,
             effectiveReasoningEffort,
             reasoningEffortInForce: isReasoningEffortInForce,
-            supportedReasoningLevels,
+            ...(modelInfo && { supportedReasoningLevels: modelInfo.supportedLevels }),
             previous,
             actor,
             reconciliation: reconciliation.view

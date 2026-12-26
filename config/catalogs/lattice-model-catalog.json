@@ -3,48 +3,28 @@
     {
       "slug": "lattice-auto",
       "display_name": "Lattice Auto",
-      "default_reasoning_level": "none",
-      "supported_reasoning_levels": [
-        {
-          "effort": "none",
-          "description": "Lattice's automatic model selection; the API exposes no reasoning-effort control"
-        }
-      ]
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": []
     },
     {
       "slug": "gemma-4-12b",
       "display_name": "Gemma 4 12B",
-      "default_reasoning_level": "none",
-      "supported_reasoning_levels": [
-        {
-          "effort": "none",
-          "description": "Lattice exposes no reasoning-effort control for this model"
-        }
-      ]
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": []
     },
     {
       "slug": "nemotron-bolt-e2b",
       "display_name": "Nemotron Bolt E2B",
-      "default_reasoning_level": "none",
-      "supported_reasoning_levels": [
-        {
-          "effort": "none",
-          "description": "Lattice exposes no reasoning-effort control for this model"
-        }
-      ],
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": [],
       "context_window": 4096,
       "max_output_tokens": 2048
     },
     {
       "slug": "sharp-spark-x2.5-4b",
       "display_name": "Sharp Spark X2.5 4B",
-      "default_reasoning_level": "none",
-      "supported_reasoning_levels": [
-        {
-          "effort": "none",
-          "description": "Lattice exposes no reasoning-effort control for this model"
-        }
-      ]
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": []
     }
   ]
 }

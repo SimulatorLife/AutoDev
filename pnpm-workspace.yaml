@@ -54,6 +54,7 @@ allowBuilds:
     protobufjs: true
     unrs-resolver: true
 patchedDependencies:
+    "@agentclientprotocol/claude-agent-acp@0.118.1": patches/@agentclientprotocol__claude-agent-acp@0.118.1.patch
     "@agentclientprotocol/codex-acp@2.16.1": patches/@agentclientprotocol__codex-acp@2.16.1.patch
     incur@0.12.1: patches/incur@0.12.1.patch
     # XACPX bundles Zod 3; guard oversized arrays in the bundle and drop its unused dependency.

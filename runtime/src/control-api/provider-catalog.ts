@@ -258,7 +258,6 @@ function providersView(now: number): ControlApiProvidersResponse {
                 const assignedModel = assignment?.model ?? null;
                 const configuredEffort = assignment?.reasoningEffort ?? null;
                 const modelInfo = assignedModel ? catalogReasoning(reasoningCatalog, provider, assignedModel) : undefined;
-                const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
                 const isAgyFixed = isAntigravityProvider(provider) && Boolean(modelEffort(assignedModel ?? ""));
                 const effectiveReasoningEffort = isAgyFixed
                     ? modelEffort(assignedModel ?? "")
@@ -274,7 +273,9 @@ function providersView(now: number): ControlApiProvidersResponse {
                     reasoningEffort: configuredEffort,
                     effectiveReasoningEffort,
                     reasoningEffortInForce: isReasoningEffortInForce,
-                    supportedReasoningLevels,
+                    // Absent when no catalog describes the model; empty when the
+                    // catalog says it has no effort control.
+                    ...(modelInfo && { supportedReasoningLevels: modelInfo.supportedLevels }),
                     // A globally disabled provider's roles cannot be edited until it
                     // is enabled again, but their values are preserved.
                     mutable: !isDisabled,

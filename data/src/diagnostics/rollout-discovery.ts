@@ -279,7 +279,7 @@ export function listRecentSessions(sessionsRoot: string | readonly string[], lim
     return sessions
         .values()
         .toArray()
-        .sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite))
+        .sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite) || compareStrings(a.id, b.id))
         .slice(0, limit);
 }
 
@@ -339,7 +339,11 @@ export function mergeNativeRecentSessions(
             });
         }
     }
-    return sessions.values().toArray().sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite) || compareStrings(a.id, b.id)).slice(0, limit);
+    return sessions
+        .values()
+        .toArray()
+        .sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite) || compareStrings(a.id, b.id))
+        .slice(0, limit);
 }
 
 /**

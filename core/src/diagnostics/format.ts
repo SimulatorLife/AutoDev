@@ -519,16 +519,19 @@ Render one fleet-scan row as text.
 export function renderFleetSessionRow(row: FleetSessionRow): string {
     const repository = lastSegment(row.cwd);
     const topFail = row.topFailureCategory ? ` (${row.topFailureCategory})` : "";
-    const providerSummary = Object.entries(row.providers)
-        .sort((a, b) => b[1] - a[1])
-        .map(([provider, count]) => `${provider}:${count}`)
-        .join(",");
-    const skipCount = Object.values(row.routerSkipped).reduce((total, count) => total + count, 0);
+    const providerSummary =
+        row.providers === null
+            ? DASH
+            : Object.entries(row.providers)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([provider, count]) => `${provider}:${count}`)
+                  .join(",");
+    const skipCount = row.routerSkipped === null ? DASH : Object.values(row.routerSkipped).reduce((total, count) => total + count, 0);
     return (
-        `${INDENT}${row.lastWrite.slice(0, 16)} ${row.id} [${repository}] client=${row.clientSurface ?? DASH} th=${row.threads} tok=${formatCompactNumber(row.totalTokens)} ` +
-        `cache=${row.cacheHitPct ?? QUESTION}${PERCENT} drops=${row.cacheDrops} comp=${row.compactions} skills<=${row.maxSkillsLoaded} ` +
-        `fail=${row.toolFailures}${topFail} hooks=${row.preToolUseBlocks} skip=${skipCount} req=${providerSummary || DASH} ` +
-        `delegations=${row.delegation.delegationCalls ?? DASH} inline-mcp=${row.delegation.inlineMcpCalls ?? DASH}`
+        `${INDENT}${row.lastWrite.slice(0, 16)} ${row.id} [${repository}] client=${row.clientSurface ?? DASH} rollout=${row.rolloutCoverage} th=${row.threads ?? DASH} tok=${row.totalTokens === null ? DASH : formatCompactNumber(row.totalTokens)} ` +
+        `cache=${row.cacheHitPct ?? QUESTION}${PERCENT} drops=${row.cacheDrops ?? DASH} comp=${row.compactions ?? DASH} skills<=${row.maxSkillsLoaded ?? DASH} ` +
+        `fail=${row.toolFailures ?? DASH}${topFail} hooks=${row.preToolUseBlocks ?? DASH} skip=${skipCount} req=${row.routerRequests ?? DASH} providers=${providerSummary || DASH} ` +
+        `delegations=${row.delegation.delegationCalls ?? DASH} inline-mcp=${row.delegation.inlineMcpCalls ?? DASH} recorded-tasks=${row.delegation.tasks.length}`
     );
 }
 
@@ -538,34 +541,25 @@ Render the fleet scan as text.
 export function renderFleetScanReport(report: SessionFleetScanResponse): string {
     const totals = report.totals;
     const lines = [
-        `== fleet scan (${totals.sessions} sessions, ${totals.threads} threads)`,
-        `${INDENT}totals: tokens=${formatCompactNumber(totals.totalTokens)} cache=${totals.cacheHitPct ?? QUESTION}${PERCENT} cache-drops=${totals.cacheDrops} compactions=${totals.compactions}`
+        `== fleet scan (${totals.sessions} sessions, ${totals.threads ?? DASH} threads)`,
+        `${INDENT}coverage: rollouts=${totals.rolloutSessionsObserved}/${totals.sessions} tokens=${totals.tokenSessionsObserved}/${totals.sessions} router=${totals.routerSessionsObserved}/${totals.sessions}`,
+        `${INDENT}totals: tokens=${totals.totalTokens === null ? DASH : formatCompactNumber(totals.totalTokens)} cache=${totals.cacheHitPct ?? QUESTION}${PERCENT} cache-drops=${totals.cacheDrops ?? DASH} compactions=${totals.compactions ?? DASH}`
     ];
     for (const session of report.sessions) lines.push(renderFleetSessionRow(session));
-    if (report.recentSessions) {
-        const rolloutIds = new Set(report.sessions.map((session) => session.id));
-        for (const session of report.recentSessions) {
-            if (!rolloutIds.has(session.id)) {
-                lines.push(
-                    `${INDENT}${session.lastWrite} ${session.id} client=${session.clientSurface ?? DASH} (native lifecycle; rollout metrics not observed)`
-                );
-            }
-        }
-    }
-    const categorySummary = Object.entries(totals.toolFailuresByCategory)
+    const categorySummary = Object.entries(totals.toolFailuresByCategory ?? {})
         .sort((a, b) => b[1] - a[1])
         .map(([category, count]) => `${category}=${count}`)
         .join(" ");
     if (categorySummary) lines.push(`${INDENT}failures-by-category: ${categorySummary}`);
     const delegation = totals.delegation;
     lines.push(
-        `${INDENT}delegation: sessions=${delegation.sessionsDelegating}/${delegation.sessionsObserved} calls=${delegation.delegationCalls} ` +
-            `task_watch=${delegation.taskWatchCalls} orchestrator-mcp=${delegation.orchestratorMcpCalls} inline-mcp=${delegation.inlineMcpCalls} tasks=${delegation.delegatedTasks}`
+        `${INDENT}delegation: sessions=${delegation.sessionsDelegating ?? DASH}/${delegation.sessionsObserved} calls=${delegation.delegationCalls ?? DASH} ` +
+            `task_watch=${delegation.taskWatchCalls ?? DASH} orchestrator-mcp=${delegation.orchestratorMcpCalls ?? DASH} inline-mcp=${delegation.inlineMcpCalls ?? DASH} recorded-tasks=${delegation.delegatedTasks}`
     );
-    if (totals.routerSkippedByReason.length > 0) {
+    if (totals.routerSkippedByReason?.length) {
         lines.push(`${INDENT}router-skipped: ${totals.routerSkippedByReason.map((entry) => `${entry.key}=${entry.count}`).join(" ")}`);
     }
-    if (totals.preToolUseReasons.length > 0) {
+    if (totals.preToolUseReasons?.length) {
         lines.push(`${INDENT}top pretooluse blocks in rollouts:`);
         for (const item of totals.preToolUseReasons) lines.push(`${INDENT}  ${String(item.count).padStart(4)}  ${item.reason}`);
     }

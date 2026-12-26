@@ -181,17 +181,21 @@ export async function readOverview(config: ControlApiConfig | null, readers: Ove
             if (config === null) return notConfigured();
             const result = await readers.fleetScan(OVERVIEW_FLEET_SCAN_LIMIT, config);
             if (result.kind !== "ok") return controlFailure(result);
-            const failing = result.data.sessions
-                .filter((row) => row.toolFailures > 0 || row.routerFailures > 0)
-                .toSorted((a, b) => b.toolFailures + b.routerFailures - (a.toolFailures + a.routerFailures));
+            const { sessions, totals } = result.data;
+            const knownFailures = (row: (typeof sessions)[number]): number => (row.toolFailures ?? 0) + (row.routerFailures ?? 0);
+            const failing = sessions.filter((row) => knownFailures(row) > 0).toSorted((a, b) => knownFailures(b) - knownFailures(a));
+            const failureSessionsObserved = sessions.filter((row) => row.toolFailures !== null || row.routerFailures !== null).length;
             return {
                 status: "ok",
                 data: {
-                    scannedSessions: result.data.sessions.length,
+                    scannedSessions: totals.sessions,
                     scanLimit: result.data.limit,
-                    toolFailures: result.data.sessions.reduce((sum, row) => sum + row.toolFailures, 0),
-                    routerFailures: result.data.sessions.reduce((sum, row) => sum + row.routerFailures, 0),
-                    failingSessionCount: failing.length,
+                    toolFailureSessionsObserved: totals.rolloutSessionsObserved,
+                    routerFailureSessionsObserved: totals.routerSessionsObserved,
+                    failureSessionsObserved,
+                    toolFailures: totals.rolloutSessionsObserved > 0 ? sessions.reduce((sum, row) => sum + (row.toolFailures ?? 0), 0) : null,
+                    routerFailures: totals.routerSessionsObserved > 0 ? sessions.reduce((sum, row) => sum + (row.routerFailures ?? 0), 0) : null,
+                    failingSessionCount: failureSessionsObserved > 0 ? failing.length : null,
                     failingSessions: failing.slice(0, OVERVIEW_FAILING_SESSION_LIMIT).map((row) => ({
                         id: row.id,
                         lastWrite: row.lastWrite,

@@ -31,6 +31,8 @@ autodev operations get-session-diagnostics --session-id <id> --include-failures 
 
 Add `--json` for machine-readable output and `--filter-output <keys>` (for example `delegation,aggregates.toolCallsTotal`) to keep the result bounded.
 
+The fleet scan uses the same newest bounded identity cohort as `list-recent-sessions`. Check `totals.rolloutSessionsObserved`, `tokenSessionsObserved`, and `routerSessionsObserved` before comparing metrics: null means unobserved, never zero. Native lifecycle-only sessions can still have authoritative coordinator task or child Router evidence. Task totals count recorded distinct identities, not an inferred amount of unobserved work.
+
 ### Did the orchestrator delegate?
 
 Read `delegation` on the session report, or on each fleet-scan row, with `totals.delegation` for the fleet. It counts the orchestrator's `xacpx` delegation calls (`delegationCalls`, `delegationCallsByTool`), its `task_watch` cycles, all of its MCP calls (`orchestratorMcpCalls`) and the ones outside `xacpx` (`inlineMcpCalls`). It also lists each delegated task with its role, state and `terminal` flag. Prefer `statusSource: "coordinator"` (the XACPX coordinator record) over `"rollout"` (the last state a call result reported). Only root threads count. Codex Desktop MCP calls are read from `item_completed` `McpToolCall` events, so encrypted `exec` cells do not hide them; do not parse rollout files by hand. `coverage: "not_covered"` (and `aggregates.toolCallsCoverage: "not_covered"`, `toolCallsTotal: null`) means no rollout recorded the session's calls, as for native ChatGPT and MiniMax Code sessions: treat that as unknown, not zero.

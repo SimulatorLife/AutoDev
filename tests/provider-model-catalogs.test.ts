@@ -9,14 +9,15 @@ import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared
 /**
 Each provider's catalog (`config/catalogs/<provider>-model-catalog.json`) is
 the Console's source for that provider's model display names and reasoning
-levels. A model-API provider's catalog may also carry a model's served budget
+levels. A model with no reasoning-effort control lists no level and defaults to
+`null`; `none` is a level a model can switch to. A model-API provider's catalog may also carry a model's served budget
 (`context_window`, `max_output_tokens`), which its host agent CLI's profile
 registers in place of the provider's default budget.
 */
 interface CatalogEntry {
     readonly slug: string;
     readonly display_name: string;
-    readonly default_reasoning_level: string;
+    readonly default_reasoning_level: string | null;
     readonly supported_reasoning_levels: ReadonlyArray<{
         readonly effort: string;
     }>;
@@ -83,9 +84,19 @@ test("catalog entries carry only what the Console and a model-API host read, wit
             );
             assert.ok(model.display_name.trim(), `${provider}:${model.slug}`);
             const efforts = model.supported_reasoning_levels.map(({ effort }) => effort);
-            assert.ok(efforts.length > 0, `${provider}:${model.slug}`);
             assert.equal(new Set(efforts).size, efforts.length, `${provider}:${model.slug}`);
-            assert.ok(efforts.includes(model.default_reasoning_level), `${provider}:${model.slug} default reasoning level must be supported`);
+            if (efforts.length === 0) {
+                assert.equal(model.default_reasoning_level, null, `${provider}:${model.slug} has no level to default to`);
+                continue;
+            }
+            assert.ok(
+                efforts.some((effort) => effort !== "none"),
+                `${provider}:${model.slug} offers "none" with nothing to switch from; a model with no effort control lists no level`
+            );
+            assert.ok(
+                model.default_reasoning_level !== null && efforts.includes(model.default_reasoning_level),
+                `${provider}:${model.slug} default reasoning level must be supported`
+            );
         }
     }
 });

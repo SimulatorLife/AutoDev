@@ -224,6 +224,9 @@ const OK_DATA: OverviewData = {
         data: {
             scannedSessions: 3,
             scanLimit: 10,
+            toolFailureSessionsObserved: 3,
+            routerFailureSessionsObserved: 3,
+            failureSessionsObserved: 3,
             toolFailures: 2,
             routerFailures: 1,
             failingSessionCount: 1,
@@ -444,9 +447,11 @@ function readers() {
         fleetScan: slow("fleetScan", () =>
             ok({
                 limit: 10,
+                totals: { sessions: 3, rolloutSessionsObserved: 2, routerSessionsObserved: 2 },
                 sessions: [
                     { id: "quiet", lastWrite: "w", toolFailures: 0, routerFailures: 0 },
-                    { id: "bad", lastWrite: "w", toolFailures: 2, routerFailures: 1 }
+                    { id: "bad", lastWrite: "w", toolFailures: 2, routerFailures: 1 },
+                    { id: "native", lastWrite: "w", toolFailures: null, routerFailures: null }
                 ]
             })
         ),
@@ -486,6 +491,8 @@ test("readOverview reads each source once, in parallel, and projects values", as
     assert.equal(data.providers.status === "ok" && data.providers.data.needsAttention, 1);
     assert.equal(data.failures.status === "ok" && data.failures.data.failingSessionCount, 1);
     assert.equal(data.failures.status === "ok" && data.failures.data.toolFailures, 2);
+    assert.equal(data.failures.status === "ok" && data.failures.data.failureSessionsObserved, 2);
+    assert.equal(data.failures.status === "ok" && data.failures.data.scannedSessions, 3);
     assert.equal(data.telemetry.status === "ok" && data.telemetry.data, METRICS);
     assert.equal(data.qualification.status === "ok" && data.qualification.data, EMPTY_QUALIFICATION);
 });

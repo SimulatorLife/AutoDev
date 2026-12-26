@@ -251,7 +251,7 @@ test("the hook denials and the fleet scan are available as Incur operations", as
 
         const scan = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/get-recent-session-scan?limit=5", codexHome));
         assert.equal(scan.statusCode, 200);
-        assert.equal(responseBody(scan)?.schema, "autodev-session-fleet-scan-v1");
+        assert.equal(responseBody(scan)?.schema, "autodev-session-fleet-scan-v2");
     } finally {
         cleanup();
     }

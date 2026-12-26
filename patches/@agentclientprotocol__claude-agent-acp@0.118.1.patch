@@ -1,0 +1,110 @@
+diff --git a/dist/session-config-options.d.ts b/dist/session-config-options.d.ts
+index 58cba32..8f4056f 100644
+--- a/dist/session-config-options.d.ts
++++ b/dist/session-config-options.d.ts
+@@ -79,6 +79,7 @@ export declare function configOptionValue(option: SessionConfigOption, params: S
+ } | {
+     value: string;
+     unlisted?: true;
++    requireExactModel?: true;
+ };
+ /**
+  * Switches `query` to the model that {@link configOptionValue} selected.
+@@ -95,5 +96,7 @@ export declare function configOptionValue(option: SessionConfigOption, params: S
+ export declare function setSelectedModel(query: Pick<Query, "setModel">, selected: {
+     value: string;
+     unlisted?: true;
++    requireExactModel?: true;
+ }): Promise<void>;
++export declare function withVerifiedExactModel(query: Query, options: SessionConfigOption[], model: string): Promise<SessionConfigOption[]>;
+ //# sourceMappingURL=session-config-options.d.ts.map
+\ No newline at end of file
+diff --git a/dist/session-config-options.js b/dist/session-config-options.js
+index ebe9746..4813020 100644
+--- a/dist/session-config-options.js
++++ b/dist/session-config-options.js
+@@ -12,6 +12,7 @@ import { createFastModeConfigOption, FAST_MODE_CONFIG_ID, resolveFastModeEnabled
+ import { MODE_CONFIG_ID, SessionModeManager } from "./session-mode.js";
+ import { buildModelConfigOption, MODEL_CONFIG_ID, resolveModelPreference, } from "./session-model.js";
+ import { createUltracodeConfigOption, resolveUltracodeEnabled, ULTRACODE_CONFIG_ID, } from "./session-ultracode.js";
++import { readQuerySettings } from "./query-settings.js";
+ // `supportedAgents()` always returns Claude Code's built-in subagents — the
+ // ones used for Task-tool delegation (Explore, Plan, etc.) — even when the user
+ // has configured none of their own. Those aren't meaningful *main-thread*
+@@ -193,6 +194,14 @@ export function configOptionValue(option, params, modelInfos, passUnlisted = fal
+         ? option.options.flatMap((o) => ("options" in o ? o.options : [o]))
+         : [];
+     let validValue = allValues.find((o) => o.value === requested);
++    // AutoDev's managed route opts into identity confirmation, not picker
++    // preference matching. Never convert this exact request to a family alias.
++    if (params.configId === MODEL_CONFIG_ID && params._meta?.autodev?.requireExactModel === true) {
++        if (requested.trim() !== requested || !requested || (!validValue && !passUnlisted)) {
++            throw RequestError.invalidParams(undefined, "The exact model is not selectable in this session.");
++        }
++        return { value: requested, ...(!validValue && { unlisted: true }), requireExactModel: true };
++    }
+     if (!validValue && params.configId === MODEL_CONFIG_ID) {
+         const toOptionValue = (resolved) => resolved ? allValues.find((o) => o.value === resolved.value) : undefined;
+         validValue = toOptionValue(resolveModelPreference(modelInfos, requested));
+@@ -263,3 +272,19 @@ export async function setSelectedModel(query, selected) {
+         throw RequestError.invalidParams(undefined, `Invalid value for config option ${MODEL_CONFIG_ID}: ${selected.value}. ${error.message}`);
+     }
+ }
++
++/** Verify the native CLI's applied model after model-switch effects have settled. */
++export async function withVerifiedExactModel(query, options, model) {
++    // An unavailable report is not a successful allocation; never echo a
++    // request or a model-picker label as actual CLI identity.
++    const applied = (await readQuerySettings(query))?.applied?.model;
++    if (applied !== model) {
++        throw RequestError.invalidParams(undefined, "Claude Code did not report the exact requested model.");
++    }
++    if (!options.some((option) => option.id === MODEL_CONFIG_ID && option.type === "select" && option.currentValue === model)) {
++        throw RequestError.internalError(undefined, "The verified Claude model is absent from the session configuration.");
++    }
++    return options.map((option) => option.id === MODEL_CONFIG_ID
++        ? { ...option, _meta: { ...option._meta, autodev: { appliedModel: model, source: "cli_get_settings" } } }
++        : option);
++}
+diff --git a/dist/v1/acp-agent.js b/dist/v1/acp-agent.js
+index 593f9b6..d18018d 100644
+--- a/dist/v1/acp-agent.js
++++ b/dist/v1/acp-agent.js
+@@ -80,7 +80,7 @@ import { AIR_KNOWN_MODELS_CAPABILITY, parseProviderModelsRequest, PROVIDER_MODEL
+ import { EFFORT_CONFIG_ID, effortFlagSettings, effortForModelSwitch, mergeEffortSettings, settleEffortAfterModelSwitch, settingsEffortForModel, withEffortInEffect, withoutEffort, } from "../session-effort.js";
+ import { createUltracodeConfigOption, readSettingsReport, ULTRACODE_CONFIG_ID, ultracodeSupported, ultracodeWorkflowsEnabled, } from "../session-ultracode.js";
+ import { followQueryPolicy } from "../query-settings.js";
+-import { buildConfigOptions, clientSupportsBooleanConfigOptions, clientSupportsRecommendedConfigValue, configOptionValue, setSelectedModel, discoverCustomAgents, } from "../session-config-options.js";
++import { buildConfigOptions, clientSupportsBooleanConfigOptions, clientSupportsRecommendedConfigValue, configOptionValue, setSelectedModel, withVerifiedExactModel, discoverCustomAgents, } from "../session-config-options.js";
+ import { applyFastModeFlag, createFastModeConfigOption, FAST_MODE_CONFIG_ID, fastModeResultIsNews, fastModeStateChange, fastModeStateEnabled, normalizeFastModeDisabledReason, } from "../session-fast-mode.js";
+ import { cacheResultContextWindow, clearContextWindowCache, immediateContextWindow, providerCacheKeyFor, readContextWindow, } from "../context-window.js";
+ import { isFailedResult, isLoginRequiredText, resultEnd, turnErrorData } from "../result-end.js";
+@@ -6432,6 +6432,7 @@ export class ClaudeAcpAgent {
+         // effort changes and effort changes induced by a model switch go through
+         // the same path.
+         await this.applyConfigOptionValue(params.sessionId, session, params.configId, effectiveValue, duringSetup);
++        if (selected.requireExactModel) session.configOptions = await withVerifiedExactModel(session.query, session.configOptions, selected.value);
+         return { configOptions: session.configOptions };
+     }
+     pendingReplay(cwd, meta) {
+diff --git a/dist/v2/config.js b/dist/v2/config.js
+index 558f20f..d9dd5aa 100644
+--- a/dist/v2/config.js
++++ b/dist/v2/config.js
+@@ -30,7 +30,7 @@
+ import { RequestError, } from "@agentclientprotocol/sdk/unstable";
+ import { applyInitialConfigOptions } from "../initial-config-options.js";
+ import { DEFAULT_AGENT_ID } from "../session-config-ids.js";
+-import { AGENT_CONFIG_ID, buildConfigOptions, configOptionValue, setSelectedModel, discoverCustomAgents, } from "../session-config-options.js";
++import { AGENT_CONFIG_ID, buildConfigOptions, configOptionValue, setSelectedModel, withVerifiedExactModel, discoverCustomAgents, } from "../session-config-options.js";
+ import { EFFORT_CONFIG_ID, effortFlagSettings, effortForModelSwitch, settleEffortAfterModelSwitch, settingsEffortForModel, withEffortInEffect, } from "../session-effort.js";
+ import { applyFastModeFlag, createFastModeConfigOption, FAST_MODE_CONFIG_ID, fastModeResultIsNews, fastModeStateChange, fastModeStateEnabled, normalizeFastModeDisabledReason, } from "../session-fast-mode.js";
+ import { MODEL_CONFIG_ID, modelDisplayName, modelEntryFor, resolveModelPreference, } from "../session-model.js";
+@@ -370,6 +370,7 @@ export class SessionConfig {
+             case MODEL_CONFIG_ID:
+                 await setSelectedModel(this.session.query, selected);
+                 await this.recordModel(value, duringSetup);
++                if (selected.requireExactModel) this.session.configOptions = await withVerifiedExactModel(this.session.query, this.session.configOptions, value);
+                 return;
+             case EFFORT_CONFIG_ID:
+                 // Applied first, so a rejected control request leaves the option as it was.

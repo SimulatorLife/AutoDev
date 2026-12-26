@@ -122,17 +122,27 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
     const failingSessionCount = count(data.failingSessionCount);
     const toolFailures = count(data.toolFailures);
     const routerFailures = count(data.routerFailures);
+    const coverage = (observed: number): string => `${count(observed)}/${scannedSessions} covered`;
+    const failureCoverage = coverage(data.failureSessionsObserved);
+    const toolCoverage = coverage(data.toolFailureSessionsObserved);
+    const routerCoverage = coverage(data.routerFailureSessionsObserved);
     return h(
         React.Fragment,
         null,
         facts([
             fact("Sessions scanned", scannedSessions),
-            fact("Sessions with failures", failingSessionCount),
-            fact("Tool failures", toolFailures),
-            fact("Router failures", routerFailures)
+            fact("Sessions with observed failures", failingSessionCount, failureCoverage),
+            fact("Tool failures", toolFailures, toolCoverage),
+            fact("Router failures", routerFailures, routerCoverage)
         ]),
         data.failingSessions.length === 0
-            ? h("p", { className: MUTED_META_CLASS }, "No failures in the scanned sessions.")
+            ? h(
+                  "p",
+                  { className: MUTED_META_CLASS },
+                  data.failureSessionsObserved === 0
+                      ? "Failure evidence is not observed for these sessions."
+                      : "No failures observed in the covered sessions."
+              )
             : h(
                   "ul",
                   {
@@ -145,7 +155,7 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
                           "li",
                           { key: row.id, className: "flex flex-wrap gap-x-3 text-sm" },
                           h(SessionIdentityLink, { sessionId: row.id, label: redactedSessionLabel(row.id) }),
-                          h("span", { className: NUMERIC_VALUE_CLASS }, `${row.toolFailures} tool, ${row.routerFailures} router`),
+                          h("span", { className: NUMERIC_VALUE_CLASS }, `${count(row.toolFailures)} tool, ${count(row.routerFailures)} router`),
                           h(InstantDisplay, { value: row.lastWrite, label: "Last written" })
                       )
                   )

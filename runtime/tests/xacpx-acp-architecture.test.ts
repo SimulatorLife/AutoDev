@@ -9,15 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import {
-    AGENT_METHODS,
-    AgentApp,
-    type AnyMessage,
-    CLIENT_METHODS,
-    PROTOCOL_VERSION,
-    RequestError,
-    type SessionConfigOption
-} from "@agentclientprotocol/sdk";
+import { AGENT_METHODS, AgentApp, type AnyMessage, CLIENT_METHODS, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -62,6 +54,7 @@ import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
 import { delegatedFailureKind } from "../src/xacpx/task-failure-kind.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
@@ -97,58 +90,6 @@ function seedTestDiscoveredModels(policy: RoutingPolicy): RoutingPolicy {
 seedTestDiscoveredModels(ROUTING_POLICY);
 
 /**
-The session configuration this stub offers for one launch: the allocated model,
-named the way the launched executor names it, and the allocated reasoning
-effort when the allocation carries one. The mcode executor names a model by
-its provider and model -- `minimax/<model>` for the native route,
-`custom_provider:<id>/<model>` for a hosted one -- the form the pinned
-MiniMax Code adapter advertises; the other executors name the allocated model
-directly. The stub offers whatever the Router allocated, so it exercises the
-allocation confirmation itself and not the adapter's own catalogue: an
-executor that publishes no configuration, or one that publishes a catalogue
-without the allocated model, refuses the session before any work is
-submitted, and that refusal is covered by the MiniMax allocation-confirmation
-regressions rather than here.
-*/
-function acpAdapterSessionConfig(launch: AcpProviderLaunchSpec): {
-    readonly options: () => SessionConfigOption[];
-    readonly confirm: (configId: string, value: string) => SessionConfigOption[];
-} {
-    const vendor = launch.routingProvider === "minimax" ? "minimax" : `custom_provider:${launch.routingProvider}`;
-    const model = launch.provider === "mcode" ? `${vendor}/${launch.model}` : launch.model;
-    let currentModel = model;
-    let currentEffort: string | null = launch.reasoningEffort ?? null;
-    const options = (): SessionConfigOption[] => [
-        {
-            id: "model",
-            name: "Model",
-            type: "select" as const,
-            currentValue: currentModel,
-            options: [{ value: model, name: model }]
-        },
-        ...(currentEffort === null
-            ? []
-            : [
-                  {
-                      id: "reasoning_effort",
-                      name: "Effort",
-                      type: "select" as const,
-                      currentValue: currentEffort,
-                      options: [{ value: currentEffort, name: currentEffort }]
-                  }
-              ])
-    ];
-    return {
-        options,
-        confirm: (configId, value) => {
-            if (configId === "model") currentModel = value;
-            else if (configId === "reasoning_effort") currentEffort = value;
-            return options();
-        }
-    };
-}
-
-/**
 One ACP conversation of two turns, observed at the adapter boundary: the
 sessions it opened and the prompts it received. The stub offers the session
 configuration the Runtime confirms its allocation against, so the confirmation
@@ -179,7 +120,7 @@ async function observeTwoTurnAcpConversation(options: { readonly policy: Routing
                         return { sessionId: "acp-mcp-1", configOptions: config.options() };
                     })
                     .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({
-                        configOptions: config.confirm(params.configId, String(params.value))
+                        configOptions: config.confirm(params)
                     }))
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         const text = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
@@ -1731,16 +1672,18 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     let cancelledSessions = 0;
     let closedSessions = 0;
 
-    const createMockAcpAgent = () =>
-        new AgentApp({ name: "mock-acp-agent" })
+    const createMockAcpAgent = (launch: AcpProviderLaunchSpec) => {
+        const config = acpAdapterSessionConfig(launch);
+        return new AgentApp({ name: "mock-acp-agent" })
             .onRequest(AGENT_METHODS.initialize, async () => ({
                 protocolVersion: PROTOCOL_VERSION,
                 agentCapabilities: { loadSession: false }
             }))
             .onRequest(AGENT_METHODS.session_new, async () => {
                 createdSessions += 1;
-                return { sessionId: `acp-live-${createdSessions}` };
+                return { sessionId: `acp-live-${createdSessions}`, configOptions: config.options() };
             })
+            .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
             .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                 const promptText = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
                 const permission = await client.request(CLIENT_METHODS.session_request_permission, {
@@ -1783,6 +1726,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
                 closedSessions += 1;
                 return {};
             });
+    };
 
     const events: XacpxTurnEvent[] = [];
     const transportProviders: string[] = [];
@@ -1839,7 +1783,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             assert.ok(binding);
             await binding.registerSupervisor(process.pid);
             launchedPromptMode = launch.isolation.systemPromptInjection;
-            return { target: createMockAcpAgent() };
+            return { target: createMockAcpAgent(launch) };
         },
         opencliRunner: async (task) => {
             opencliCalls.push(`${task.provider}:${task.prompt}`);
@@ -2365,6 +2309,7 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
                 acpTransportFactory: (launch) => {
                     calls.push("launch:" + launch.provider);
                     const isPrimary = launch.provider === "claude";
+                    const config = acpAdapterSessionConfig(launch);
                     return {
                         target: new AgentApp({ name: "auth-preflight-fixture" })
                             .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -2385,8 +2330,9 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
                                 if (isPrimary && scenario === "typed-startup")
                                     throw RequestError.authRequired({ startupFailureReason: "gateway_signin_required" }, "Sign in again.");
                                 if (isPrimary && isTimeoutScenario) await new Promise<never>(() => {});
-                                return { sessionId: "auth-fixture-" + launch.provider };
+                                return { sessionId: "auth-fixture-" + launch.provider, configOptions: config.options() };
                             })
+                            .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                             .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                                 calls.push("prompt:" + launch.provider);
                                 if (isPrimary && scenario === "typed-prompt") throw RequestError.authRequired(undefined, "Sign in again.");
@@ -2480,6 +2426,7 @@ test("a definitively rejected ACP startup falls back once without replaying a su
         },
         acpTransportFactory: (launch) => {
             launches.push(launch.provider);
+            const config = acpAdapterSessionConfig(launch);
             return {
                 target: new AgentApp({ name: "allocation-fallback-fixture" })
                     .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -2488,8 +2435,9 @@ test("a definitively rejected ACP startup falls back once without replaying a su
                     }))
                     .onRequest(AGENT_METHODS.session_new, async () => ({
                         sessionId: "allocation-" + launch.provider,
-                        ...(launch.provider === "codex" && { configOptions: [] })
+                        configOptions: launch.provider === "codex" ? [] : config.options()
                     }))
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         prompts.push(launch.provider);
                         await client.notify("session/update", {
@@ -2634,6 +2582,7 @@ test("MiniMax Code's credential-store refusal at session/new cools the provider 
         policy,
         acpTransportFactory: (launch) => {
             launches.push(launch.provider);
+            const config = acpAdapterSessionConfig(launch);
             return {
                 target: new AgentApp({ name: "mcode-credential-store-fixture" })
                     .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -2644,8 +2593,9 @@ test("MiniMax Code's credential-store refusal at session/new cools the provider 
                         // MiniMax Code's own refusal when a credential-home
                         // component is a link; the SDK carries it as data.details.
                         if (launch.provider === "mcode") throw new Error("The OAuth credential file permissions are not private.");
-                        return { sessionId: "credential-store-" + launch.provider };
+                        return { sessionId: "credential-store-" + launch.provider, configOptions: config.options() };
                     })
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         prompts.push(launch.provider);
                         await client.notify("session/update", {
@@ -2700,6 +2650,7 @@ test("MiniMax Code token-plan exhaustion is a reported quota and routes new work
         policy,
         acpTransportFactory: (launch) => {
             launches.push(launch.provider);
+            const config = acpAdapterSessionConfig(launch);
             return {
                 target: new AgentApp({ name: "mcode-token-plan-fixture" })
                     .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -2708,8 +2659,9 @@ test("MiniMax Code token-plan exhaustion is a reported quota and routes new work
                     }))
                     .onRequest(AGENT_METHODS.session_new, async () => {
                         if (launch.provider === "mcode") throw new Error(failure);
-                        return { sessionId: "token-plan-" + launch.provider };
+                        return { sessionId: "token-plan-" + launch.provider, configOptions: config.options() };
                     })
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         prompts.push(launch.provider);
                         await client.notify("session/update", {
@@ -2788,7 +2740,7 @@ test("MiniMax Code token-plan exhaustion after prompt submission cools future al
         acpTransportFactory: (launch) => {
             const route = launch.routingProvider ?? launch.provider;
             launches.push(route);
-            const sessionConfig = launch.provider === "mcode" ? acpAdapterSessionConfig(launch) : null;
+            const sessionConfig = acpAdapterSessionConfig(launch);
             return {
                 target: new AgentApp({ name: "mcode-token-plan-after-prompt-fixture" })
                     .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -2797,11 +2749,10 @@ test("MiniMax Code token-plan exhaustion after prompt submission cools future al
                     }))
                     .onRequest(AGENT_METHODS.session_new, async () => ({
                         sessionId: "token-plan-after-prompt-" + route,
-                        ...(sessionConfig && { configOptions: sessionConfig.options() })
+                        configOptions: sessionConfig.options()
                     }))
                     .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-                        assert.ok(sessionConfig);
-                        return { configOptions: sessionConfig.confirm(params.configId, String(params.value)) };
+                        return { configOptions: sessionConfig.confirm(params) };
                     })
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         prompts.push(route);
@@ -3112,6 +3063,7 @@ test("generalized ACP allocation confirmation selects model and effort across no
     }
     COOLDOWNS.clear("claude");
     let currentModel = "default";
+    let isVerified = false;
     let currentEffort = "medium";
     const applied: Array<{ configId: string; value: unknown }> = [];
     const configOptions = () => [
@@ -3121,6 +3073,7 @@ test("generalized ACP allocation confirmation selects model and effort across no
             category: "model" as const,
             type: "select" as const,
             currentValue: currentModel,
+            ...(isVerified && { _meta: { autodev: { appliedModel: currentModel, source: "cli_get_settings" } } }),
             options: [
                 { value: "default", name: "Default" },
                 { value: "claude-opus-5-5", name: "Opus" }
@@ -3152,8 +3105,11 @@ test("generalized ACP allocation confirmation selects model and effort across no
                 }))
                 .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
                     applied.push({ configId: params.configId, value: params.value });
-                    if (params.configId === "model") currentModel = String(params.value);
-                    else if (params.configId === "effort") currentEffort = String(params.value);
+                    if (params.configId === "model") {
+                        assert.deepEqual(params._meta?.autodev, { requireExactModel: true });
+                        currentModel = String(params.value);
+                        isVerified = true;
+                    } else if (params.configId === "effort") currentEffort = String(params.value);
                     return { configOptions: configOptions() };
                 })
                 .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
@@ -3212,6 +3168,7 @@ test("missing ACP executor cools that provider and falls back to the next instal
                 await startExecutor({ ...launch, program: "agy" });
             }
             assert.equal(receipt, undefined);
+            const config = acpAdapterSessionConfig(launch);
             return {
                 target: new AgentApp({ name: "fallback-claude-fixture" })
                     .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -3219,8 +3176,10 @@ test("missing ACP executor cools that provider and falls back to the next instal
                         agentCapabilities: { loadSession: false }
                     }))
                     .onRequest(AGENT_METHODS.session_new, async () => ({
-                        sessionId: "fallback-claude-1"
+                        sessionId: "fallback-claude-1",
+                        configOptions: config.options()
                     }))
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         await client.notify("session/update", {
                             sessionId: params.sessionId,
@@ -3416,16 +3375,17 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and pin
     const claudeCandidateModel = claudePolicy.selectSessionCandidate("smart").model;
     const claudeFamily = /^claude-(opus|sonnet|haiku|fable)-/u.exec(claudeCandidateModel)?.[1];
     assert.ok(claudeFamily);
-    // The adapter lists a family's newest version under the family alias and
-    // reports any other version by its own id.
+    // A family alias is insufficient even after an exact request. A version
+    // is admitted only with the adapter's fresh native CLI proof.
     for (const scenario of [
-        { name: "pinned at launch", initial: claudeCandidateModel, answer: null, sets: 0, accepted: true },
-        { name: "newest version", initial: `${claudeFamily}[1m]`, answer: `${claudeFamily}[1m]`, sets: 1, accepted: true },
+        { name: "pinned at launch", initial: claudeCandidateModel, answer: null, sets: 1, accepted: true },
+        { name: "unverified family alias", initial: `${claudeFamily}[1m]`, answer: `${claudeFamily}[1m]`, sets: 1, accepted: false },
         { name: "not pinned at launch", initial: "default", answer: claudeCandidateModel, sets: 1, accepted: true },
         { name: "substituted", initial: "default", answer: "default", sets: 1, accepted: false }
     ]) {
         COOLDOWNS.clear("claude");
         let claudeModel = scenario.initial;
+        let isVerified = false;
         let promptCount = 0;
         const claudeConfigSets: Array<[string, string]> = [];
         const claudeConfigOptions = () => [
@@ -3435,6 +3395,7 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and pin
                 category: "model",
                 type: "select" as const,
                 currentValue: claudeModel,
+                ...(isVerified && { _meta: { autodev: { appliedModel: claudeModel, source: "cli_get_settings" } } }),
                 options: Array.from(new Set(["default", "opus", "sonnet", "haiku", "fable", claudeModel]), (value) => ({ value, name: value }))
             }
         ];
@@ -3450,8 +3411,10 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and pin
                         configOptions: claudeConfigOptions()
                     }))
                     .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                        assert.deepEqual(params._meta?.autodev, { requireExactModel: true });
                         claudeConfigSets.push([params.configId, String(params.value)]);
                         claudeModel = scenario.answer ?? String(params.value);
+                        isVerified = claudeModel === claudeCandidateModel;
                         return { configOptions: claudeConfigOptions() };
                     })
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
@@ -3996,28 +3959,33 @@ test("XACPX ACP turns update providerTelemetry, reset failure streaks, and prese
     const manager = new XacpxSessionManager({
         policy,
         eventSink: XACPX_TURN_OBSERVATION,
-        acpTransportFactory: () => ({
-            target: new AgentApp({ name: "health-test-agent" })
-                .onRequest(AGENT_METHODS.initialize, async () => ({
-                    protocolVersion: PROTOCOL_VERSION,
-                    agentCapabilities: { loadSession: false }
-                }))
-                .onRequest(AGENT_METHODS.session_new, async () => ({
-                    sessionId: "acp-health-1"
-                }))
-                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                    if (shouldFailAuth) throw RequestError.authRequired();
-                    await client.notify("session/update", {
-                        sessionId: params.sessionId,
-                        update: {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { type: "text", text: "OK" }
-                        }
-                    });
-                    return { stopReason: "end_turn" };
-                }),
-            close: async () => {}
-        })
+        acpTransportFactory: (launch) => {
+            const config = acpAdapterSessionConfig(launch);
+            return {
+                target: new AgentApp({ name: "health-test-agent" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION,
+                        agentCapabilities: { loadSession: false }
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async () => ({
+                        sessionId: "acp-health-1",
+                        configOptions: config.options()
+                    }))
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
+                    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                        if (shouldFailAuth) throw RequestError.authRequired();
+                        await client.notify("session/update", {
+                            sessionId: params.sessionId,
+                            update: {
+                                sessionUpdate: "agent_message_chunk",
+                                content: { type: "text", text: "OK" }
+                            }
+                        });
+                        return { stopReason: "end_turn" };
+                    }),
+                close: async () => {}
+            };
+        }
     });
 
     try {

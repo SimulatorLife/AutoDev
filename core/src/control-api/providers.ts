@@ -106,6 +106,10 @@ export const controlApiProviderRoleAssignmentSchema = z
         reasoningEffort: z.string().nullable().exactOptional(),
         effectiveReasoningEffort: z.string().nullable().exactOptional(),
         reasoningEffortInForce: z.boolean().exactOptional(),
+        /**
+        The effort levels the assigned model's catalog entry offers. Empty when
+        the model has no effort control; absent when no catalog describes it.
+        */
         supportedReasoningLevels: z.array(z.string()).readonly().exactOptional(),
         mutable: z.boolean(),
         convergence: reconciliationStatusSchema,

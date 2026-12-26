@@ -49,6 +49,7 @@ import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "../src/xacpx/peer-delegation.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy, issueTestDelegationContext, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -2057,7 +2058,8 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
         let detachedSupervisorReceipt: number | undefined;
         const manager = new XacpxSessionManager({
             policy: createSeededRoutingPolicy(),
-            acpTransportFactory: (_launch, receipt) => {
+            acpTransportFactory: (launch, receipt) => {
+                const config = acpAdapterSessionConfig(launch);
                 const isFirst = ++launches === 1;
                 if (isFirst && receipt !== undefined) detachedSupervisorReceipt = openSync(`/dev/fd/${receipt}`, "a");
                 return {
@@ -2068,8 +2070,9 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
                         }))
                         .onRequest(AGENT_METHODS.session_new, async () => {
                             if (isFirst && !isLiveCloseFailure) throw new Error("Fixture rejected startup");
-                            return { sessionId: "fresh-after-settlement" };
+                            return { sessionId: "fresh-after-settlement", configOptions: config.options() };
                         })
+                        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                         .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                             prompts++;
                             await client.notify("session/update", {

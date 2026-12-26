@@ -66,6 +66,7 @@ import { AcpSessionCleanupFailure, AcpTurnFailure, type PinnedSessionRecord, typ
 import { validateDelegatedRole, validateDelegatedWorkspace } from "./acp-permissions.ts";
 import {
     AgentMessageConflictError,
+    type AgentMessageTargetIntent,
     AgentMessagingController,
     parseAgentMessageCompletion,
     parseAgentMessageRequestedMode,
@@ -176,6 +177,19 @@ export interface XacpxOrchestrationIpcHandle {
 const ACTIVE_STATUSES = new Set<XacpxTaskStatus>(["queued", "running", "blocked", "waiting_for_human"]);
 const MAX_WATCH_TIMEOUT_MS = 45_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 25_000;
+function agentMessageReceipt(record: XacpxAgentMessageRecord, isDeduplicated: boolean): XacpxAgentMessageReceipt {
+    return {
+        messageId: record.messageId,
+        status: record.status,
+        modeUsed: record.mode,
+        route: "local",
+        targetState: record.targetStateAtAdmission ?? "unknown",
+        completion: record.completion,
+        admittedAt: record.createdAt,
+        ...(isDeduplicated && { deduplicated: true })
+    };
+}
+
 const DEFAULT_MAX_CONCURRENT_CHILDREN = 4;
 /**
 The peer messages one worker reports to its coordinator. The tail is the
@@ -2299,9 +2313,30 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         return record ?? null;
     }
 
-    function resolveAgentMessageTarget(coordinatorSession: string, parameters: Record<string, unknown>): PinnedSessionRecord {
-        const targetHandle = nonEmptyString(parameters.to);
+    function parseAgentMessageTargetIntent(parameters: Record<string, unknown>): AgentMessageTargetIntent {
+        const to = nonEmptyString(parameters.to);
         const selector = isRecord(parameters.selector) ? parameters.selector : null;
+        if (to !== null && parameters.selector === undefined) return { to };
+        if (selector !== null && parameters.to === undefined) {
+            const criteria = ["agent", "workspace", "displayName"] as const;
+            if (
+                Object.keys(selector).every((key) => criteria.includes(key as (typeof criteria)[number])) &&
+                criteria.every((key) => selector[key] === undefined || nonEmptyString(selector[key]))
+            ) {
+                const agent = nonEmptyString(selector.agent);
+                const workspace = nonEmptyString(selector.workspace);
+                const displayName = nonEmptyString(selector.displayName);
+                if (agent || workspace || displayName) {
+                    return { selector: { ...(agent && { agent }), ...(workspace && { workspace }), ...(displayName && { displayName }) } };
+                }
+            }
+        }
+        throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Specify exactly one target handle or nonempty agent selector.");
+    }
+
+    function resolveAgentMessageTarget(coordinatorSession: string, intent: AgentMessageTargetIntent): PinnedSessionRecord {
+        const targetHandle = "to" in intent ? intent.to : null;
+        const selector = "selector" in intent ? intent.selector : null;
         const owned = listCoordinatorWorkers(coordinatorSession);
         const matches = targetHandle
             ? owned.filter((session) => session.sessionId === targetHandle)
@@ -2335,18 +2370,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         return target;
     }
 
-    function resolveAgentMessageDelivery(target: PinnedSessionRecord, parameters: Record<string, unknown>) {
-        const requestedMode = parseAgentMessageRequestedMode(parameters.mode);
-        if (!requestedMode) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `Unsupported peer message mode '${String(parameters.mode)}'.`);
-        }
-        const completion = parseAgentMessageCompletion(parameters.completion);
-        if (!completion) {
-            throw new OrchestrationRpcError(
-                "ORCHESTRATION_INVALID_REQUEST",
-                `Unsupported peer message completion '${String(parameters.completion)}'.`
-            );
-        }
+    function resolveAgentMessageDelivery(
+        target: PinnedSessionRecord,
+        requestedMode: NonNullable<ReturnType<typeof parseAgentMessageRequestedMode>>,
+        completion: NonNullable<ReturnType<typeof parseAgentMessageCompletion>>
+    ) {
         // Capability-aware delivery: a request the target cannot serve is
         // refused with a definite reason instead of degrading into another
         // mode the coordinator did not ask for.
@@ -2369,7 +2397,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         // turn is running to interrupt. An idle target needs no cancellation,
         // so the message is queued like any other.
         const mode: XacpxAgentMessageMode = requestedMode === "interrupt" && isTargetBusy ? "interrupt" : "queue";
-        return { requestedMode, completion, mode, isTargetBusy };
+        return { mode, isTargetBusy };
     }
 
     /**
@@ -2386,69 +2414,81 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (!coordinatorSession || !content) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession and message are required");
         }
-        const target = resolveAgentMessageTarget(coordinatorSession, parameters);
-        const { requestedMode, completion, mode, isTargetBusy } = resolveAgentMessageDelivery(target, parameters);
-        const sendScope: RecoveryScopeCheck = {
-            kind: "worker",
-            workerSession: target.sessionId,
-            role: target.role,
-            cwd: target.cwd,
-            readOnly: isRoleReadOnly(target.role)
-        };
-        assertRecoveryScopeAllowed(coordinatorSession, sendScope);
-
+        const targetIntent = parseAgentMessageTargetIntent(parameters);
+        const requestedMode = parseAgentMessageRequestedMode(parameters.mode);
+        if (!requestedMode) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `Unsupported peer message mode '${String(parameters.mode)}'.`);
+        }
+        const completion = parseAgentMessageCompletion(parameters.completion);
+        if (!completion) {
+            throw new OrchestrationRpcError(
+                "ORCHESTRATION_INVALID_REQUEST",
+                `Unsupported peer message completion '${String(parameters.completion)}'.`
+            );
+        }
         const replyTo = nonEmptyString(parameters.replyTo) ?? undefined;
         const requestedMessageId = nonEmptyString(parameters.messageId) ?? undefined;
         if (requestedMessageId === undefined && parameters.messageId !== undefined) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "messageId must be a nonempty opaque identifier.");
         }
-        let admission: ReturnType<AgentMessagingController["admit"]>;
+        const intent = {
+            coordinatorSession,
+            sourceHandle: coordinatorSession,
+            targetIntent,
+            content,
+            requestedMode,
+            completion,
+            ...(replyTo !== undefined && { replyTo }),
+            ...(requestedMessageId !== undefined && { messageId: requestedMessageId })
+        };
         try {
-            admission = agentMessages.admit({
-                coordinatorSession,
-                sourceHandle: coordinatorSession,
+            const retained = agentMessages.recover(intent);
+            if (retained) {
+                if (persistenceFailures.has(coordinatorSession)) {
+                    throw new OrchestrationRpcError(
+                        "ORCHESTRATION_CHECKPOINT_UNAVAILABLE",
+                        "The XACPX coordinator could not durably record its operation."
+                    );
+                }
+                return agentMessageReceipt(retained, true);
+            }
+            const target = resolveAgentMessageTarget(coordinatorSession, targetIntent);
+            const { mode, isTargetBusy } = resolveAgentMessageDelivery(target, requestedMode, completion);
+            assertRecoveryScopeAllowed(coordinatorSession, {
+                kind: "worker",
+                workerSession: target.sessionId,
+                role: target.role,
+                cwd: target.cwd,
+                readOnly: isRoleReadOnly(target.role)
+            });
+            const admission = agentMessages.admit({
+                ...intent,
                 targetSession: target.sessionId,
                 targetRole: target.role,
                 targetWorkspace: path.basename(target.cwd),
-                content,
-                requestedMode,
-                mode,
-                completion,
-                ...(replyTo !== undefined && { replyTo }),
-                ...(requestedMessageId !== undefined && { messageId: requestedMessageId })
+                targetState: isTargetBusy ? "busy" : "idle",
+                mode
             });
+            if (!admission.deduplicated) {
+                try {
+                    // A caller can retry only an identity durably recorded before the receipt.
+                    persistCoordinator(coordinatorSession);
+                } catch (error) {
+                    agentMessages.discard(coordinatorSession, admission.record.messageId);
+                    throw error;
+                }
+                void deliverAgentMessage(admission.record, target, content, coordinatorSession).catch(() => {
+                    // Finalizer failure is tracked by coordinator persistence and cleanup state.
+                    quarantined.add(coordinatorSession);
+                });
+            }
+            return agentMessageReceipt(admission.record, admission.deduplicated);
         } catch (error) {
             if (error instanceof AgentMessageConflictError) {
                 throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", error.message);
             }
             throw error;
         }
-        if (!admission.deduplicated) {
-            try {
-                // The admission is durable before the coordinator is told about
-                // it: a message the coordinator cannot name is a message it
-                // cannot retry.
-                persistCoordinator(coordinatorSession);
-            } catch (error) {
-                agentMessages.discard(coordinatorSession, admission.record.messageId);
-                throw error;
-            }
-            void deliverAgentMessage(admission.record, target, content, coordinatorSession).catch(() => {
-                // A finalizer failure is tracked by coordinator persistence and
-                // cleanup state; it must not escape a detached RPC operation.
-                quarantined.add(coordinatorSession);
-            });
-        }
-        return {
-            messageId: admission.record.messageId,
-            status: admission.record.status,
-            modeUsed: admission.record.mode,
-            route: "local",
-            targetState: isTargetBusy ? "busy" : "idle",
-            completion: admission.record.completion,
-            admittedAt: admission.record.createdAt,
-            ...(admission.deduplicated && { deduplicated: true })
-        };
     }
 
     async function requestMessageInterrupt(targetSession: string): Promise<{ requested: boolean } | { error: unknown }> {

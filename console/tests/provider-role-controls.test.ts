@@ -260,26 +260,37 @@ test("ProviderRoleControls carries preserved reasoningEffort hidden input when r
     assert.match(markup, /title="This role is set to Disabled\. Choose a priority to change its reasoning effort\."/);
 });
 
+type RoleAssignment = ControlApiProviderRecord["roles"]["orchestrator"];
+
+/**
+An assignment as the Runtime reports it when no catalog describes its model.
+*/
+function withUnobservedLevels(assignment: RoleAssignment): RoleAssignment {
+    const unobserved: { -readonly [Key in keyof RoleAssignment]: RoleAssignment[Key] } = { ...assignment };
+    delete unobserved.supportedReasoningLevels;
+    return unobserved;
+}
+
 /**
 The Claude provider's orchestrator role as the Runtime reports it when the
 role holds no model of its own.
 
 The effort is the provider's configured orchestrator effort, and no catalog
 states which efforts the model the role will run supports: the levels are
-unobserved, which is a different fact from "this model supports no effort".
+absent, which is a different fact from the empty list of a model that supports
+no effort.
 */
 const mockClaudeUnobservedProvider: ControlApiProviderRecord = {
     ...mockClaudeProvider,
     roles: {
         ...mockClaudeProvider.roles,
         orchestrator: {
-            ...mockClaudeProvider.roles.orchestrator,
+            ...withUnobservedLevels(mockClaudeProvider.roles.orchestrator),
             priority: 1,
             model: null,
             reasoningEffort: "medium",
             effectiveReasoningEffort: "medium",
-            reasoningEffortInForce: true,
-            supportedReasoningLevels: []
+            reasoningEffortInForce: true
         }
     }
 };
@@ -311,6 +322,37 @@ test("ProviderRoleControls shows the effort in force when the supported levels a
     assert.match(form, /data-role-effort-unobserved="claude-orchestrator"/);
     assert.match(form, />medium</);
     assert.doesNotMatch(form, new RegExp(NOT_OBSERVED_LABEL, "u"));
+});
+
+test("ProviderRoleControls says a model has no effort control, and submits none for it", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ProviderRoleControls, {
+            subagentLayout: "hierarchical",
+            provider: {
+                ...mockClaudeProvider,
+                roles: {
+                    ...mockClaudeProvider.roles,
+                    orchestrator: {
+                        ...mockClaudeProvider.roles.orchestrator,
+                        priority: 1,
+                        model: "sonnet",
+                        // Saved before the catalog stated that the model has no control.
+                        reasoningEffort: "none",
+                        effectiveReasoningEffort: "none",
+                        supportedReasoningLevels: []
+                    }
+                }
+            },
+            modelDiscovery: mockDiscovery,
+            returnTo: "/providers"
+        })
+    );
+    const form = roleForm(markup, "orchestrator");
+    assert.match(form, /title="sonnet has no reasoning-effort control\."[^>]*data-role-effort-unsupported="claude-orchestrator"[^>]*>None</u);
+    assert.doesNotMatch(form, /data-role-effort-unobserved|data-role-effort-placeholder|<select id="select-effort-/u);
+    assert.doesNotMatch(form, new RegExp(NOT_OBSERVED_LABEL, "u"));
+    // The Runtime refuses an effort the model does not support, which would block every other change to the row.
+    assert.match(form, /name="reasoningEffort" value=""/u);
 });
 
 test("ProviderRoleControls submits no effort for a role that holds no model", () => {
@@ -795,12 +837,11 @@ test("ProviderRoleControls renders Auto for unset priority and Auto effort place
                 roles: {
                     ...mockClaudeProvider.roles,
                     subagent: {
-                        ...mockClaudeProvider.roles.subagent,
+                        ...withUnobservedLevels(mockClaudeProvider.roles.subagent),
                         priority: "auto",
                         model: null,
                         reasoningEffort: null,
-                        effectiveReasoningEffort: null,
-                        supportedReasoningLevels: []
+                        effectiveReasoningEffort: null
                     }
                 }
             },
@@ -836,7 +877,6 @@ test("POST /api/providers/[provider]/roles/[role] calls update-provider-routing 
                 reasoningEffort: null,
                 effectiveReasoningEffort: null,
                 reasoningEffortInForce: true,
-                supportedReasoningLevels: [],
                 previous: null,
                 actor: "operator",
                 reconciliation: providerReconciliation

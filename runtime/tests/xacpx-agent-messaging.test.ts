@@ -166,6 +166,7 @@ test("an ephemeral worker drains its admitted messages before retiring", async (
             await gate.promise;
             return "TASK_DONE";
         }
+        if (prompt.includes("init worker")) return "READY";
         const message = prompt.includes("FIRST_MESSAGE") ? "FIRST_MESSAGE" : "SECOND_MESSAGE";
         observed.push(message);
         return message;
@@ -174,7 +175,8 @@ test("an ephemeral worker drains its admitted messages before retiring", async (
         socketPath,
         manager,
         authorizedWorkspaceRoot: root,
-        repositoryRoot: REPO_ROOT
+        repositoryRoot: REPO_ROOT,
+        coordinatorJournalDirectory: path.join(root, "journal")
     });
     try {
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
@@ -190,7 +192,7 @@ test("an ephemeral worker drains its admitted messages before retiring", async (
         for (const message of ["FIRST_MESSAGE", "SECOND_MESSAGE"]) {
             const receipt = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
                 coordinatorSession,
-                to: worker.workerSession,
+                ...(message === "FIRST_MESSAGE" ? { to: worker.workerSession } : { selector: { agent: "explorer" } }),
                 message,
                 messageId: message,
                 mode: "queue",
@@ -212,6 +214,57 @@ test("an ephemeral worker drains its admitted messages before retiring", async (
         assert.deepEqual(observed, ["FIRST_MESSAGE", "SECOND_MESSAGE"]);
         await waitFor(() => manager.getPinnedSession(worker.workerSession) === null);
         assert.equal((await messageRecord(socketPath, coordinatorSession, "SECOND_MESSAGE"))?.status, "completed");
+        const firstRetry = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
+            coordinatorSession,
+            to: worker.workerSession,
+            message: "FIRST_MESSAGE",
+            messageId: "FIRST_MESSAGE",
+            mode: "queue",
+            completion: "result"
+        });
+        assert.equal(firstRetry.status, "completed");
+        assert.equal(firstRetry.targetState, "busy");
+        assert.equal(firstRetry.deduplicated, true);
+
+        const replacement = await spawnWorker(socketPath, coordinatorSession, root);
+        assert.notEqual(replacement.workerSession, worker.workerSession);
+        const secondRetry = {
+            coordinatorSession,
+            selector: { agent: "explorer" },
+            message: "SECOND_MESSAGE",
+            messageId: "SECOND_MESSAGE",
+            mode: "queue",
+            completion: "result"
+        };
+        const repeated = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", secondRetry);
+        assert.equal(repeated.deduplicated, true);
+        assert.equal(repeated.status, "completed");
+        assert.equal(repeated.targetState, "busy");
+        const retained = await messageRecord(socketPath, coordinatorSession, "SECOND_MESSAGE");
+        assert.equal(retained?.targetSession, worker.workerSession);
+        assert.equal(retained?.targetStateAtAdmission, "busy");
+        assert.equal(
+            retained?.targetIntentHash,
+            createHash("sha256")
+                .update(JSON.stringify(["selector", "explorer", null, null]))
+                .digest("hex")
+        );
+        const unrelatedSession = "unrelated-message-owner";
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: unrelatedSession, workspace: root });
+        assert.equal(await messageRecord(socketPath, unrelatedSession, "SECOND_MESSAGE"), null);
+        const foreign = await sendIpc(socketPath, "agent.send", { ...secondRetry, coordinatorSession: unrelatedSession });
+        assert.equal(foreign.ok, false);
+        assert.equal(await messageRecord(socketPath, unrelatedSession, "SECOND_MESSAGE"), null);
+        for (const changed of [{ selector: { agent: "explorer", workspace: root } }, { message: "ALTERED_MESSAGE" }]) {
+            const conflict = await sendIpc(socketPath, "agent.send", { ...secondRetry, ...changed });
+            assert.equal(conflict.ok, false);
+            assert.match(conflict.error!.message, /already admitted for a different message/u);
+        }
+        assert.deepEqual(
+            observed.filter((message) => message === "FIRST_MESSAGE"),
+            ["FIRST_MESSAGE"]
+        );
+        assert.deepEqual(observed, ["FIRST_MESSAGE", "SECOND_MESSAGE"]);
     } finally {
         gate.resolve();
         await ipc.close();
@@ -282,6 +335,8 @@ test("message identity is coordinator scoped and retained throughout the coordin
         coordinatorSession: "owner",
         sourceHandle: "owner",
         targetSession: "worker",
+        targetIntent: { to: "worker" },
+        targetState: "idle" as const,
         targetRole: "worker",
         targetWorkspace: "workspace",
         content: "same",
@@ -466,6 +521,9 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
     const coordinatorSession = "restart-coordinator";
     const createdAt = new Date().toISOString();
     const content = "MESSAGE_ACROSS_RESTART";
+    const targetIntentHash = createHash("sha256")
+        .update(JSON.stringify(["selector", "explorer", null, null]))
+        .digest("hex");
     const checkpointDirectory = path.join(journal, createHash("sha256").update(coordinatorSession).digest("hex"));
     mkdirSync(checkpointDirectory, { recursive: true, mode: 0o700 });
     const checkpointPath = path.join(checkpointDirectory, "checkpoint.json");
@@ -505,6 +563,8 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
                     targetSession: "child-explorer-lost",
                     targetRole: "explorer",
                     targetWorkspace: path.basename(root),
+                    targetIntentHash,
+                    targetStateAtAdmission: "busy",
                     contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
                     contentLength: Buffer.byteLength(content, "utf8"),
                     requestedMode: "queue",
@@ -543,6 +603,41 @@ test("an admitted peer message survives a Router restart as an uncertain outcome
         assert.match(recovered.error, /Previous Router generation lost/u);
         assert.equal((await messageRecord(socketPath, coordinatorSession, "msg_across_restart"))?.status, "uncertain");
         assert.equal((await messageRecord(socketPath, coordinatorSession, "msg_never_dispatched"))?.status, "cancelled");
+
+        const historicalRetry = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
+            coordinatorSession,
+            to: "child-explorer-lost",
+            message: content,
+            messageId: "msg_across_restart",
+            mode: "queue",
+            completion: "result"
+        });
+        assert.equal(historicalRetry.status, "uncertain");
+        assert.equal(historicalRetry.deduplicated, true);
+        assert.equal(historicalRetry.targetState, "unknown");
+        const unverifiable = await sendIpc(socketPath, "agent.send", {
+            coordinatorSession,
+            selector: { agent: "explorer" },
+            message: content,
+            messageId: "msg_across_restart",
+            mode: "queue",
+            completion: "result"
+        });
+        assert.equal(unverifiable.ok, false);
+        assert.match(unverifiable.error!.message, /cannot be verified/u);
+
+        const cancelledRetry = await rpcOk<XacpxAgentMessageReceipt>(socketPath, "agent.send", {
+            coordinatorSession,
+            selector: { agent: "explorer" },
+            message: content,
+            messageId: "msg_never_dispatched",
+            mode: "queue",
+            completion: "none"
+        });
+        assert.equal(cancelledRetry.status, "cancelled");
+        assert.equal(cancelledRetry.deduplicated, true);
+        assert.equal(cancelledRetry.targetState, "busy");
+        assert.equal(prompts.length, 0);
 
         // The worker the message targeted did not survive, so the message is
         // not delivered again.

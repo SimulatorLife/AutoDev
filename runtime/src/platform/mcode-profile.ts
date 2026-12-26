@@ -446,14 +446,11 @@ function readCanonicalJson(repositoryRoot: string, relativePath: string): unknow
 /**
 Whether a catalogued model takes a thinking control.
 
-A model-API provider's catalogue marks a model as taking one only when it
-names an effort level other than `none`.
+A model-API provider's catalogue lists effort levels only for a model that
+takes one; a model without the control has an empty list.
 */
 function hasReasoningControl(model: Record<string, unknown>): boolean {
-    const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
-    return levels.some(
-        (level) => isRecord(level) && typeof level.effort === "string" && level.effort.trim() !== "" && level.effort.trim() !== "none"
-    );
+    return Array.isArray(model.supported_reasoning_levels) && model.supported_reasoning_levels.length > 0;
 }
 
 /**

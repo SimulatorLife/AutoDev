@@ -24,6 +24,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import {
     CHATGPT_SURFACE_NAME,
     chatgptPoolServerKey,
@@ -90,6 +91,7 @@ import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 /**
@@ -3348,12 +3350,7 @@ test(
             permissions: Record<string, string>;
         }> = [];
 
-        const createMockAgentForLaunch = (launch: {
-            role: string;
-            cwd: string;
-            systemPrompt: string;
-            isolation: { systemPromptInjection: "session_meta" | "initial_turn" };
-        }) => {
+        const createMockAgentForLaunch = (launch: AcpProviderLaunchSpec) => {
             const permissions: Record<string, string> = {};
             recordedLaunches.push({
                 role: launch.role,
@@ -3363,14 +3360,17 @@ test(
                 permissions
             });
             let isCancelled = false;
+            const config = acpAdapterSessionConfig(launch);
             return new AgentApp({ name: `mock-${launch.role}` })
                 .onRequest(AGENT_METHODS.initialize, async () => ({
                     protocolVersion: PROTOCOL_VERSION,
                     agentCapabilities: { loadSession: false }
                 }))
                 .onRequest(AGENT_METHODS.session_new, async () => ({
-                    sessionId: `acp-${launch.role}-${recordedLaunches.length}`
+                    sessionId: `acp-${launch.role}-${recordedLaunches.length}`,
+                    configOptions: config.options()
                 }))
+                .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                 .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
                     if (text.includes("HOLD_OPEN")) {

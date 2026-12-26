@@ -28,6 +28,7 @@ import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
@@ -44,6 +45,7 @@ import { workspaceTelemetryKey } from "../src/telemetry/otel-resource-context.ts
 import { AcpCompactionCollector, type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const UNAVAILABLE_WORKSPACE_CATALOG = { status: "unavailable" as const, workspaces: [], revision: null };
@@ -186,16 +188,21 @@ test("failed and cancelled reports do not increment the completed-compaction cou
 An agent that reports the compactions it is given, and remembers the
 capabilities the client advertised.
 */
-function compactingAgent(options: {
-    readonly onInitialize: (parameters: unknown) => void;
-    readonly notifications: readonly Record<string, unknown>[];
-}): AgentApp {
+function compactingAgent(
+    launch: AcpProviderLaunchSpec,
+    options: {
+        readonly onInitialize: (parameters: unknown) => void;
+        readonly notifications: readonly Record<string, unknown>[];
+    }
+): AgentApp {
+    const config = acpAdapterSessionConfig(launch);
     return new AgentApp({ name: "compacting-agent" })
         .onRequest(AGENT_METHODS.initialize, async ({ params }) => {
             options.onInitialize(params);
             return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: false } };
         })
-        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "acp-compacting-agent" }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "acp-compacting-agent", configOptions: config.options() }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
         .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
             for (const update of options.notifications) {
                 await client.notify("session/update", { sessionId: params.sessionId, update });
@@ -229,8 +236,8 @@ test("the client asks for the compaction capability, so the agent reports its co
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: () => ({
-                target: compactingAgent({
+            acpTransportFactory: (launch) => ({
+                target: compactingAgent(launch, {
                     onInitialize: (parameters) => {
                         initializeParameters = parameters;
                     },
@@ -269,8 +276,8 @@ test("the compaction the agent reported reaches its span and bounded counter exa
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: () => ({
-                target: compactingAgent({
+            acpTransportFactory: (launch) => ({
+                target: compactingAgent(launch, {
                     onInitialize: () => undefined,
                     notifications: [
                         {
@@ -348,8 +355,8 @@ test("a turn whose agent reports no compaction publishes no compaction", async (
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: () => ({
-                target: compactingAgent({ onInitialize: () => undefined, notifications: [] })
+            acpTransportFactory: (launch) => ({
+                target: compactingAgent(launch, { onInitialize: () => undefined, notifications: [] })
             })
         });
         try {

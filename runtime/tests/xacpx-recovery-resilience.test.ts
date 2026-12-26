@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { compareStrings, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -58,6 +59,7 @@ import {
 import { ACP_EXECUTOR_SETTLED, ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
@@ -118,7 +120,8 @@ function createScriptedAcpTransport(
         get prompts() {
             return prompts;
         },
-        factory: async (_launch: unknown, receipt?: number) => {
+        factory: async (launch: AcpProviderLaunchSpec, receipt?: number) => {
+            const config = acpAdapterSessionConfig(launch);
             launches += 1;
             const launchNumber = launches;
             let shouldFailClose = false;
@@ -131,8 +134,10 @@ function createScriptedAcpTransport(
                 agentCapabilities: { loadSession: false }
             }));
             agent.onRequest(AGENT_METHODS.session_new, () => ({
-                sessionId: `acp-sess-${launchNumber}`
+                sessionId: `acp-sess-${launchNumber}`,
+                configOptions: config.options()
             }));
+            agent.onRequest(AGENT_METHODS.session_set_config_option, ({ params }) => ({ configOptions: config.confirm(params) }));
             agent.onRequest(AGENT_METHODS.session_prompt, async (context) => {
                 prompts += 1;
                 const textBlock = context.params.prompt.find((block): block is { type: "text"; text: string } => block.type === "text");

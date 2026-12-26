@@ -900,14 +900,18 @@ export interface FleetScanTotals {
     readonly cacheDrops: number | null;
     readonly compactions: number | null;
     readonly toolFailuresByCategory: Readonly<Record<string, number>> | null;
-    readonly preToolUseReasons: readonly {
-        readonly reason: string;
-        readonly count: number;
-    }[] | null;
-    readonly routerSkippedByReason: readonly {
-        readonly key: string;
-        readonly count: number;
-    }[] | null;
+    readonly preToolUseReasons:
+        | readonly {
+              readonly reason: string;
+              readonly count: number;
+          }[]
+        | null;
+    readonly routerSkippedByReason:
+        | readonly {
+              readonly key: string;
+              readonly count: number;
+          }[]
+        | null;
     readonly delegation: FleetDelegationTotals;
 }
 
@@ -1596,70 +1600,138 @@ const keyCountSchema = z.object({
     count: finiteNumberSchema
 });
 
-const fleetSessionRowSchema = z.object({
-    id: z.string(),
-    started: z.string(),
-    lastWrite: z.string(),
-    cwd: nullableStringSchema,
-    clientSurface: nullableClientSurfaceSchema,
-    rolloutCoverage: sessionEvidenceCoverageSchema,
-    threads: nullableFiniteNumberSchema,
-    totalTokens: nullableFiniteNumberSchema,
-    inputTokens: nullableFiniteNumberSchema,
-    cachedInputTokens: nullableFiniteNumberSchema,
-    cacheHitPct: nullableFiniteNumberSchema,
-    cacheDrops: nullableFiniteNumberSchema,
-    compactions: nullableFiniteNumberSchema,
-    maxSkillsLoaded: nullableFiniteNumberSchema,
-    toolFailures: nullableFiniteNumberSchema,
-    preToolUseBlocks: nullableFiniteNumberSchema,
-    topFailureCategory: toolFailureCategorySchema.nullable(),
-    routerRequests: nullableFiniteNumberSchema,
-    routerFailures: nullableFiniteNumberSchema,
-    routerSkipped: countMapSchema.nullable(),
-    providers: countMapSchema.nullable(),
-    delegation: sessionDelegationSummarySchema
-});
+const fleetSessionRowSchema = z
+    .object({
+        id: z.string(),
+        started: z.string(),
+        lastWrite: z.string(),
+        cwd: nullableStringSchema,
+        clientSurface: nullableClientSurfaceSchema,
+        rolloutCoverage: sessionEvidenceCoverageSchema,
+        threads: nullableFiniteNumberSchema,
+        totalTokens: nullableFiniteNumberSchema,
+        inputTokens: nullableFiniteNumberSchema,
+        cachedInputTokens: nullableFiniteNumberSchema,
+        cacheHitPct: nullableFiniteNumberSchema,
+        cacheDrops: nullableFiniteNumberSchema,
+        compactions: nullableFiniteNumberSchema,
+        maxSkillsLoaded: nullableFiniteNumberSchema,
+        toolFailures: nullableFiniteNumberSchema,
+        preToolUseBlocks: nullableFiniteNumberSchema,
+        topFailureCategory: toolFailureCategorySchema.nullable(),
+        routerRequests: nullableFiniteNumberSchema,
+        routerFailures: nullableFiniteNumberSchema,
+        routerSkipped: countMapSchema.nullable(),
+        providers: countMapSchema.nullable(),
+        delegation: sessionDelegationSummarySchema
+    })
+    .superRefine((row, context) => {
+        const hasRollout = row.rolloutCoverage === "observed";
+        const rolloutCounts = [row.threads, row.compactions, row.maxSkillsLoaded, row.toolFailures, row.preToolUseBlocks];
+        const hasTokens = row.totalTokens !== null;
+        const hasRouter = row.routerRequests !== null;
+        if (rolloutCounts.some((value) => (value !== null) !== hasRollout) || (!hasRollout && (hasTokens || row.topFailureCategory !== null))) {
+            context.addIssue({ code: "custom", message: "rollout counters require observed rollout evidence" });
+        }
+        if (
+            [row.inputTokens, row.cachedInputTokens, row.cacheDrops].some((value) => (value !== null) !== hasTokens) ||
+            (!hasTokens && row.cacheHitPct !== null)
+        ) {
+            context.addIssue({ code: "custom", message: "token counters require observed token evidence" });
+        }
+        if ([row.routerFailures, row.routerSkipped, row.providers].some((value) => (value !== null) !== hasRouter)) {
+            context.addIssue({ code: "custom", message: "Router counters require observed Router evidence" });
+        }
+    });
 
-const fleetDelegationTotalsSchema = z.object({
-    sessionsObserved: countSchema,
-    sessionsDelegating: nullableCountSchema,
-    delegationCalls: nullableCountSchema,
-    taskWatchCalls: nullableCountSchema,
-    orchestratorMcpCalls: nullableCountSchema,
-    inlineMcpCalls: nullableCountSchema,
-    delegatedTasks: countSchema,
-    tasksByStatus: countMapSchema,
-    failedTasksByKind: countMapSchema
-});
+const fleetDelegationTotalsSchema = z
+    .object({
+        sessionsObserved: countSchema,
+        sessionsDelegating: nullableCountSchema,
+        delegationCalls: nullableCountSchema,
+        taskWatchCalls: nullableCountSchema,
+        orchestratorMcpCalls: nullableCountSchema,
+        inlineMcpCalls: nullableCountSchema,
+        delegatedTasks: countSchema,
+        tasksByStatus: countMapSchema,
+        failedTasksByKind: countMapSchema
+    })
+    .superRefine((totals, context) => {
+        const hasObserved = totals.sessionsObserved > 0;
+        if (
+            [totals.sessionsDelegating, totals.delegationCalls, totals.taskWatchCalls, totals.orchestratorMcpCalls, totals.inlineMcpCalls].some(
+                (value) => (value !== null) !== hasObserved
+            )
+        ) {
+            context.addIssue({ code: "custom", message: "delegation calls require observed root rollouts" });
+        }
+    });
 
-const fleetScanTotalsSchema = z.object({
-    sessions: finiteNumberSchema,
-    rolloutSessionsObserved: countSchema,
-    tokenSessionsObserved: countSchema,
-    routerSessionsObserved: countSchema,
-    threads: nullableFiniteNumberSchema,
-    totalTokens: nullableFiniteNumberSchema,
-    inputTokens: nullableFiniteNumberSchema,
-    cachedInputTokens: nullableFiniteNumberSchema,
-    cacheHitPct: nullableFiniteNumberSchema,
-    cacheDrops: nullableFiniteNumberSchema,
-    compactions: nullableFiniteNumberSchema,
-    toolFailuresByCategory: countMapSchema.nullable(),
-    preToolUseReasons: z.array(reasonCountSchema).nullable(),
-    routerSkippedByReason: z.array(keyCountSchema).nullable(),
-    delegation: fleetDelegationTotalsSchema
-});
+const fleetScanTotalsSchema = z
+    .object({
+        sessions: finiteNumberSchema,
+        rolloutSessionsObserved: countSchema,
+        tokenSessionsObserved: countSchema,
+        routerSessionsObserved: countSchema,
+        threads: nullableFiniteNumberSchema,
+        totalTokens: nullableFiniteNumberSchema,
+        inputTokens: nullableFiniteNumberSchema,
+        cachedInputTokens: nullableFiniteNumberSchema,
+        cacheHitPct: nullableFiniteNumberSchema,
+        cacheDrops: nullableFiniteNumberSchema,
+        compactions: nullableFiniteNumberSchema,
+        toolFailuresByCategory: countMapSchema.nullable(),
+        preToolUseReasons: z.array(reasonCountSchema).nullable(),
+        routerSkippedByReason: z.array(keyCountSchema).nullable(),
+        delegation: fleetDelegationTotalsSchema
+    })
+    .superRefine((totals, context) => {
+        const hasRollout = totals.rolloutSessionsObserved > 0;
+        const hasTokens = totals.tokenSessionsObserved > 0;
+        if (
+            totals.rolloutSessionsObserved > totals.sessions ||
+            totals.tokenSessionsObserved > totals.rolloutSessionsObserved ||
+            totals.routerSessionsObserved > totals.sessions ||
+            totals.delegation.sessionsObserved > totals.rolloutSessionsObserved
+        ) {
+            context.addIssue({ code: "custom", message: "observed counts must belong to the selected session cohort" });
+        }
+        if (
+            [totals.threads, totals.compactions, totals.toolFailuresByCategory, totals.preToolUseReasons].some(
+                (value) => (value !== null) !== hasRollout
+            ) ||
+            [totals.totalTokens, totals.inputTokens, totals.cachedInputTokens, totals.cacheDrops].some((value) => (value !== null) !== hasTokens) ||
+            (!hasTokens && totals.cacheHitPct !== null) ||
+            (totals.routerSkippedByReason !== null) !== totals.routerSessionsObserved > 0
+        ) {
+            context.addIssue({ code: "custom", message: "totals require corresponding observed session coverage" });
+        }
+    });
 
 /**
 Zod schema for the cross-session fleet scan.
 */
-export const sessionFleetScanResponseSchema = z.object({
-    schema: z.literal(SESSION_FLEET_SCAN_SCHEMA),
-    limit: finiteNumberSchema,
-    sessions: z.array(fleetSessionRowSchema),
-    totals: fleetScanTotalsSchema
-});
+export const sessionFleetScanResponseSchema = z
+    .object({
+        schema: z.literal(SESSION_FLEET_SCAN_SCHEMA),
+        limit: finiteNumberSchema,
+        sessions: z.array(fleetSessionRowSchema),
+        totals: fleetScanTotalsSchema
+    })
+    .strict()
+    .superRefine(({ limit, sessions, totals }, context) => {
+        if (
+            sessions.length !== totals.sessions ||
+            sessions.length > limit ||
+            new Set(sessions.map((row) => row.id)).size !== sessions.length ||
+            sessions.filter((row) => row.rolloutCoverage === "observed").length !== totals.rolloutSessionsObserved ||
+            sessions.filter((row) => row.totalTokens !== null).length !== totals.tokenSessionsObserved ||
+            sessions.filter((row) => row.routerRequests !== null).length !== totals.routerSessionsObserved ||
+            sessions.filter((row) => row.delegation.coverage === "observed").length !== totals.delegation.sessionsObserved
+        ) {
+            context.addIssue({ code: "custom", message: "fleet rows and totals must describe the same bounded identity cohort" });
+        }
+    });
 
 /**
 Whether a payload is a usable fleet scan.

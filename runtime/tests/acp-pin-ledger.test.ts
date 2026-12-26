@@ -7,25 +7,30 @@ import test from "node:test";
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { ACP_PIN_LEDGER_SCHEMA, extractCoordinatorThreadId, parseAcpPinLedger } from "@simulatorlife/autodev-core";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { resolveGatewayClient } from "../src/mcp/gateway-client.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-function answeringAgent(acpSessionId: string): AgentApp {
+function answeringAgent(launch: AcpProviderLaunchSpec, acpSessionId: string): AgentApp {
+    const config = acpAdapterSessionConfig(launch);
     return new AgentApp({ name: "acp-pin-ledger-agent" })
         .onRequest(AGENT_METHODS.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
             agentCapabilities: { loadSession: false }
         }))
         .onRequest(AGENT_METHODS.session_new, async () => ({
-            sessionId: acpSessionId
+            sessionId: acpSessionId,
+            configOptions: config.options()
         }))
+        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
         .onRequest(AGENT_METHODS.session_prompt, async () => ({
             stopReason: "end_turn"
         }))
@@ -39,8 +44,8 @@ test("XacpxSessionManager publishes private ACP pin ledger across create, connec
         const ledgerPath = acpPinsFile(home);
         const manager = new XacpxSessionManager({
             policy: createSeededRoutingPolicy(),
-            acpTransportFactory: () => ({
-                target: answeringAgent("01a0b677-0000-7000-8000-000000000042")
+            acpTransportFactory: (launch) => ({
+                target: answeringAgent(launch, "01a0b677-0000-7000-8000-000000000042")
             }),
             pinLedger: new AcpPinLedgerPublisher(ledgerPath)
         });

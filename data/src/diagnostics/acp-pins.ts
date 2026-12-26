@@ -96,3 +96,11 @@ export function matchThreadAcpPin(thread: Pick<SessionThreadTrace, "id" | "sessi
     if (thread.sessionId === null) return null;
     return byIdentifier.get(thread.sessionId) ?? null;
 }
+
+/**
+Only these explicit pin aliases can own one physical Router session. A match
+through a rollout's parent session is useful attribution, not an alias.
+*/
+export function isExactThreadAcpPin(thread: Pick<SessionThreadTrace, "id">, pin: AcpPinRecord): boolean {
+    return thread.id === pin.sessionId || thread.id === pin.acpSessionId;
+}

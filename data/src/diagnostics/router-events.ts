@@ -26,6 +26,7 @@ import {
     type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
+import { isExactThreadAcpPin } from "./acp-pins.ts";
 import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
 import type { MutableProviderStats } from "./mutable-session-types.ts";
 
@@ -467,9 +468,15 @@ The router events that belong to one thread.
 Events that name the thread match exactly; older ones that predate the
 thread field fall back to the model and the time window.
 */
-export function routerEventsForThread(thread: SessionThreadTrace, rows: readonly SessionRouterEventRow[]): SessionRouterEventRow[] {
+export function routerEventsForThread(
+    thread: SessionThreadTrace,
+    rows: readonly SessionRouterEventRow[],
+    acpPin: AcpPinRecord | null = null
+): SessionRouterEventRow[] {
     const index = getRouterEventIndex(rows);
-    const named = index.byThread.get(thread.id) ?? [];
+    // The Runtime pin ID and transport session ID are verified aliases of one
+    // physical Router session, even if the rollout uses only the latter.
+    const named = acpPin !== null && isExactThreadAcpPin(thread, acpPin) ? routerEventsForPin(acpPin, rows) : (index.byThread.get(thread.id) ?? []);
     if (index.unthreaded.length === 0) {
         return [...named];
     }
@@ -583,7 +590,7 @@ export function summarizeRouter(
     shouldIncludeEvents: boolean,
     acpPin?: AcpPinRecord | null
 ): SessionRouterSummary {
-    const mine = routerEventsForThread(thread, rows);
+    const mine = routerEventsForThread(thread, rows, acpPin ?? null);
     const isGuessed = mine.some((row) => row.thread === null);
     return summarizeMatchedEvents(
         {
@@ -612,7 +619,13 @@ export function routerEventsForPin(pin: AcpPinRecord, rows: readonly SessionRout
     if (acpRows.length === 0) return [...sessionRows];
     const combined = [...sessionRows, ...acpRows];
     combined.sort((left, right) => (index.namedOrders.get(left) ?? 0) - (index.namedOrders.get(right) ?? 0));
-    return combined;
+    const seen = new Set<string>();
+    return combined.filter((row) => {
+        const key = `${row.at}\0${row.requestId}\0${row.phase}\0${row.provider ?? ""}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
 }
 
 /**

@@ -23,7 +23,7 @@ import type { ManagedExecutorBinding } from "@simulatorlife/autodev-runtime/rout
 import { recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
 import { mcodeVariantEffort, parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
-import { claudeModelAlias, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
@@ -379,6 +379,9 @@ function resolveAllocatedModelAndEffort(
 ): { desiredModel: string; desiredEffort: string | null | undefined } {
     let desiredModel = launch.model;
     let desiredEffort = launch.reasoningEffort;
+    // Claude accepts a literal allocated model id, never a compound option
+    // inferred from its version suffix.
+    if (launch.provider === "claude") return { desiredModel, desiredEffort };
     if (launch.provider === "mcode" && (isRequireModelOption || initialModelOption?.type === "select")) {
         const qualifiedModel = mcodeModelValue(initialModelOption, launch);
         if (qualifiedModel === undefined) {
@@ -411,25 +414,6 @@ function resolveAllocatedModelAndEffort(
     return { desiredModel, desiredEffort };
 }
 
-/**
-The context window Claude ACP names in a listed model's value (`opus[1m]`).
-*/
-const CLAUDE_CONTEXT_WINDOW_SUFFIX = /\[\d+m\]$/u;
-
-/**
-Whether the adapter's answer to a request for `desired` confirms that model.
-
-Claude ACP lists a family's newest version under the family alias (`opus`,
-`opus[1m]`) and answers a request for exactly that version with the alias. It
-never answers a request for another version with it, so the alias confirms a
-model only as the answer to a request that named the exact id.
-*/
-function isAcpModelConfirmed(option: SessionConfigOption | undefined, launch: AcpProviderLaunchSpec, desired: string): boolean {
-    if (isAcpOptionValueSelected(option, desired)) return true;
-    if (launch.provider !== "claude" || option?.type !== "select") return false;
-    return option.currentValue.replace(CLAUDE_CONTEXT_WINDOW_SUFFIX, "") === (claudeModelAlias(desired) ?? desired);
-}
-
 async function applyAcpConfigOption(
     connection: ClientConnection,
     sessionId: string,
@@ -441,7 +425,11 @@ async function applyAcpConfigOption(
     optionsForRequest?: SendRequestOptions
 ): Promise<SessionConfigOption[] | null | undefined> {
     const option = findOption(currentOptions);
-    if (isAcpOptionValueSelected(option, desired)) return currentOptions;
+    // The patched Claude adapter proves a versioned model against the native
+    // CLI after an explicit selection. A session/new value (even if exact)
+    // or an echoed config request cannot substitute for that fresh proof.
+    const requiresVerifiedClaudeModel = launch.provider === "claude" && label === "model" && desired.startsWith("claude-");
+    if (!requiresVerifiedClaudeModel && isAcpOptionValueSelected(option, desired)) return currentOptions;
 
     const setting = label === "model" ? "model" : "effort";
     // Claude ACP resolves an exact model id that its option does not list, and
@@ -457,7 +445,8 @@ async function applyAcpConfigOption(
             {
                 sessionId,
                 configId: option.id,
-                value: desired
+                value: desired,
+                ...(requiresVerifiedClaudeModel && { _meta: { autodev: { requireExactModel: true } } })
             },
             optionsForRequest
         );
@@ -479,7 +468,9 @@ async function applyAcpConfigOption(
         );
     }
     const updatedOption = findOption(updatedOptions);
-    if (!(label === "model" ? isAcpModelConfirmed(updatedOption, launch, desired) : isAcpOptionValueSelected(updatedOption, desired))) {
+    const proof = updatedOption?._meta?.autodev;
+    const isVerifiedClaudeModel = isRecord(proof) && proof.source === "cli_get_settings" && proof.appliedModel === desired;
+    if (!isAcpOptionValueSelected(updatedOption, desired) || (requiresVerifiedClaudeModel && !isVerifiedClaudeModel)) {
         throw new AcpConfigRejected(`${launch.provider} ACP did not confirm allocated ${label}.`, `${setting}_not_confirmed`);
     }
     return updatedOptions;
@@ -509,7 +500,11 @@ async function confirmAcpSessionAllocation(
     // mcode's managed launch supplies a profile, not a model/effort
     // override. Its session configuration is the only allocation authority.
     const isMcode = launch.provider === "mcode";
-    if (!options && !isModelApiTurn && !isMcode) {
+    // The pinned Claude adapter can normalize an exact request to a family
+    // alias even when the version is unknown. Its launch environment and
+    // an acknowledged request do not establish the served model identity.
+    const isClaude = launch.provider === "claude";
+    if (!options && !isModelApiTurn && !isMcode && !isClaude) {
         observe("ACP session configuration not advertised; allocation confirmation unobserved");
         return null;
     }
@@ -520,7 +515,9 @@ async function confirmAcpSessionAllocation(
     const { desiredModel, desiredEffort } = resolveAllocatedModelAndEffort(launch, initialModelOption, initialEffortOption, isRequireModelOption);
 
     const shouldCheckModel =
-        isRequireModelOption || (initialModelOption?.type === "select" && (launch.provider !== "copilot" || launch.model !== COPILOT_DEFAULT_MODEL));
+        isClaude ||
+        isRequireModelOption ||
+        (initialModelOption?.type === "select" && (launch.provider !== "copilot" || launch.model !== COPILOT_DEFAULT_MODEL));
     if (shouldCheckModel) {
         options = await applyAcpConfigOption(
             connection,

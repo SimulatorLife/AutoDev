@@ -1749,7 +1749,6 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
             reasoningEffort: null,
             effectiveReasoningEffort: null,
             reasoningEffortInForce: true,
-            supportedReasoningLevels: [],
             mutable: true,
             // The capability is a fact about the provider, separate from the
             // operator's switch: Claude can create child agents, so it can serve the
@@ -4495,7 +4494,7 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
         assert.equal(accepted.response.statusCode, 200);
         assert.equal(accepted.body.model, uncataloguedModel);
         assert.equal(accepted.body.reasoningEffort, "medium");
-        assert.deepEqual(accepted.body.supportedReasoningLevels, []);
+        assert.equal("supportedReasoningLevels" in accepted.body, false);
         assert.equal(ROUTING_POLICY.assignmentFor("claude", "orchestrator")?.model, uncataloguedModel);
 
         // The guardrail still holds where the catalog states the levels.
@@ -4515,6 +4514,44 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
         ROUTING_POLICY.setDiscoveredProviderModels("claude", previousDiscovered);
         if (previousClaude) ROUTING_POLICY.setProviderAssignment("claude", "orchestrator", previousClaude);
         else ROUTING_POLICY.clearProviderAssignment("claude", "orchestrator");
+        setDefaultPersistenceManager(originalPersistence);
+        restoreEnvironment(saved);
+    }
+});
+
+test("a model with no effort control offers no level, and refuses one instead of saving a setting that cannot run", async () => {
+    const saved = saveEnvironment();
+    const originalPersistence = setDefaultPersistenceManager({
+        async persistNow() {
+            return true;
+        }
+    } as unknown as RouterPersistence);
+    const previous = ROUTING_POLICY.assignmentFor("lattice", "subagent") ?? null;
+    const model = "gemma-4-12b";
+    try {
+        configure();
+        // The role already holds the model, so the two requests differ only in their effort.
+        ROUTING_POLICY.setProviderAssignment("lattice", "subagent", { priority: 2, model });
+        const accepted = await callProviderRoleOperation("lattice", "subagent", {
+            actor: "operator-a",
+            body: { priority: 1, model, reasoningEffort: null }
+        });
+        assert.equal(accepted.response.statusCode, 200);
+        assert.deepEqual(accepted.body.supportedReasoningLevels, []);
+        assert.equal(accepted.body.effectiveReasoningEffort, null);
+        const assigned = ROUTING_POLICY.assignmentFor("lattice", "subagent");
+        assert.equal(assigned?.priority, 1);
+
+        const refused = await callProviderRoleOperation("lattice", "subagent", {
+            actor: "operator-a",
+            body: { priority: 3, model, reasoningEffort: "none" }
+        });
+        assert.equal(refused.response.statusCode, 400);
+        assert.equal(refused.body.error.code, "autodev_control_api_bad_body");
+        assert.deepEqual(ROUTING_POLICY.assignmentFor("lattice", "subagent"), assigned);
+    } finally {
+        if (previous) ROUTING_POLICY.setProviderAssignment("lattice", "subagent", previous);
+        else ROUTING_POLICY.clearProviderAssignment("lattice", "subagent");
         setDefaultPersistenceManager(originalPersistence);
         restoreEnvironment(saved);
     }

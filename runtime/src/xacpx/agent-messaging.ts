@@ -47,15 +47,15 @@ export class AgentMessageConflictError extends Error {
     }
 }
 
-export interface AgentMessageAdmissionRequest {
+export type AgentMessageTargetIntent =
+    { readonly to: string } | { readonly selector: { readonly agent?: string; readonly workspace?: string; readonly displayName?: string } };
+
+interface AgentMessageIntent {
     readonly coordinatorSession: string;
     readonly sourceHandle: string;
-    readonly targetSession: string;
-    readonly targetRole: string;
-    readonly targetWorkspace: string;
+    readonly targetIntent: AgentMessageTargetIntent;
     readonly content: string;
     readonly requestedMode: XacpxAgentMessageRequestedMode;
-    readonly mode: XacpxAgentMessageMode;
     readonly completion: XacpxAgentMessageCompletion;
     readonly replyTo?: string;
     /**
@@ -64,6 +64,14 @@ export interface AgentMessageAdmissionRequest {
     admitted message.
     */
     readonly messageId?: string;
+}
+
+export interface AgentMessageAdmissionRequest extends AgentMessageIntent {
+    readonly targetSession: string;
+    readonly targetRole: string;
+    readonly targetWorkspace: string;
+    readonly targetState: "idle" | "busy";
+    readonly mode: XacpxAgentMessageMode;
 }
 
 export interface AgentMessageAdmission {
@@ -117,6 +125,12 @@ function hashContent(content: string): string {
     return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
+function hashTargetIntent(intent: AgentMessageTargetIntent): string {
+    if ("to" in intent) return hashContent(JSON.stringify(["handle", intent.to]));
+    const { agent, workspace, displayName } = intent.selector;
+    return hashContent(JSON.stringify(["selector", agent ?? null, workspace ?? null, displayName ?? null]));
+}
+
 function recordKey(coordinatorSession: string, messageId: string): string {
     return JSON.stringify([coordinatorSession, messageId]);
 }
@@ -141,32 +155,47 @@ export class AgentMessagingController {
     }
 
     /**
+    Recover an admitted identity before resolving any mutable worker state.
+    Historical records can prove an explicit handle but not selector intent.
+    */
+    recover(request: AgentMessageIntent): XacpxAgentMessageRecord | null {
+        if (request.messageId === undefined) return null;
+        if (!MESSAGE_ID_PATTERN.test(request.messageId)) {
+            throw new AgentMessageConflictError(`Message identity '${request.messageId}' is not a valid opaque message id.`);
+        }
+        const existing = this.record(request.coordinatorSession, request.messageId);
+        if (!existing) return null;
+        if (existing.targetIntentHash === undefined && !("to" in request.targetIntent)) {
+            throw new AgentMessageConflictError(
+                "Historical selector intent cannot be verified; recover the retained outcome with agent_message_get."
+            );
+        }
+        const isSameTarget =
+            existing.targetIntentHash === undefined
+                ? "to" in request.targetIntent && request.targetIntent.to === existing.targetSession
+                : existing.targetIntentHash === hashTargetIntent(request.targetIntent);
+        if (
+            !isSameTarget ||
+            existing.coordinatorSession !== request.coordinatorSession ||
+            existing.contentHash !== hashContent(request.content) ||
+            existing.sourceHandle !== request.sourceHandle ||
+            existing.requestedMode !== request.requestedMode ||
+            existing.completion !== request.completion ||
+            existing.replyTo !== request.replyTo
+        ) {
+            throw new AgentMessageConflictError(`Message identity '${request.messageId}' was already admitted for a different message.`);
+        }
+        return existing;
+    }
+
+    /**
     Admit one peer message, or return the existing record for an explicit
     retry of the same semantic request.
     */
     admit(request: AgentMessageAdmissionRequest): AgentMessageAdmission {
+        const existing = this.recover(request);
+        if (existing) return { record: existing, deduplicated: true };
         const createdAt = this.now().toISOString();
-        const contentHash = hashContent(request.content);
-        if (request.messageId !== undefined && !MESSAGE_ID_PATTERN.test(request.messageId)) {
-            throw new AgentMessageConflictError(`Message identity '${request.messageId}' is not a valid opaque message id.`);
-        }
-        if (request.messageId !== undefined) {
-            const existing = this.record(request.coordinatorSession, request.messageId);
-            if (existing) {
-                if (
-                    existing.coordinatorSession !== request.coordinatorSession ||
-                    existing.targetSession !== request.targetSession ||
-                    existing.contentHash !== contentHash ||
-                    existing.sourceHandle !== request.sourceHandle ||
-                    existing.requestedMode !== request.requestedMode ||
-                    existing.completion !== request.completion ||
-                    existing.replyTo !== request.replyTo
-                ) {
-                    throw new AgentMessageConflictError(`Message identity '${request.messageId}' was already admitted for a different message.`);
-                }
-                return { record: existing, deduplicated: true };
-            }
-        }
         const messageId = request.messageId ?? `msg_${randomUUID()}`;
         const record: XacpxAgentMessageRecord = {
             messageId,
@@ -175,7 +204,9 @@ export class AgentMessagingController {
             targetSession: request.targetSession,
             targetRole: request.targetRole,
             targetWorkspace: request.targetWorkspace,
-            contentHash,
+            targetIntentHash: hashTargetIntent(request.targetIntent),
+            targetStateAtAdmission: request.targetState,
+            contentHash: hashContent(request.content),
             contentLength: Buffer.byteLength(request.content, "utf8"),
             requestedMode: request.requestedMode,
             mode: request.mode,

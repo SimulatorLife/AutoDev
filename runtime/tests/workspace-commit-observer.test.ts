@@ -10,6 +10,7 @@ import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
+import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { resetRouterWorkspaceGitObserversForTest } from "../src/router/git-commit-observation.ts";
 import {
@@ -26,6 +27,7 @@ import { gitCommitIdentity, gitCommitIdentityEnvironment } from "../src/shared/g
 import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions, type RunGit } from "../src/telemetry/workspace-commit-observer.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
@@ -625,15 +627,18 @@ test("an XACPX session's turns are each one measured request, and their boundari
     await withGitRepository(async (root) => {
         // The agent commits under its own identity while serving the turn,
         // the way an agent's Git tool does inside its own process.
-        const agent = () =>
-            new AgentApp({ name: "committing-agent" })
+        const agent = (launch: AcpProviderLaunchSpec) => {
+            const config = acpAdapterSessionConfig(launch);
+            return new AgentApp({ name: "committing-agent" })
                 .onRequest(AGENT_METHODS.initialize, async () => ({
                     protocolVersion: PROTOCOL_VERSION,
                     agentCapabilities: { loadSession: false }
                 }))
                 .onRequest(AGENT_METHODS.session_new, async () => ({
-                    sessionId: "acp-committing-agent"
+                    sessionId: "acp-committing-agent",
+                    configOptions: config.options()
                 }))
+                .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
                 .onRequest(AGENT_METHODS.session_prompt, async ({ params }) => {
                     const prompt = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
                     if (prompt.includes("commit")) {
@@ -658,10 +663,11 @@ test("an XACPX session's turns are each one measured request, and their boundari
                     }
                     return { stopReason: "end_turn" };
                 });
+        };
         const manager = new XacpxSessionManager({
             policy: createSeededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: () => ({ target: agent() })
+            acpTransportFactory: (launch) => ({ target: agent(launch) })
         });
         // Observations are serialized per workspace, so awaiting one more after
         // a turn waits for every boundary the turn reported.
@@ -753,19 +759,24 @@ test("an XACPX turn whose executor never started is a launch failure, apart from
         const failingAgent = new XacpxSessionManager({
             policy: createSeededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: () => ({
-                target: new AgentApp({ name: "failing-agent" })
-                    .onRequest(AGENT_METHODS.initialize, async () => ({
-                        protocolVersion: PROTOCOL_VERSION,
-                        agentCapabilities: { loadSession: false }
-                    }))
-                    .onRequest(AGENT_METHODS.session_new, async () => ({
-                        sessionId: "acp-failing-agent"
-                    }))
-                    .onRequest(AGENT_METHODS.session_prompt, async () => {
-                        throw new Error("the work failed");
-                    })
-            })
+            acpTransportFactory: (launch) => {
+                const config = acpAdapterSessionConfig(launch);
+                return {
+                    target: new AgentApp({ name: "failing-agent" })
+                        .onRequest(AGENT_METHODS.initialize, async () => ({
+                            protocolVersion: PROTOCOL_VERSION,
+                            agentCapabilities: { loadSession: false }
+                        }))
+                        .onRequest(AGENT_METHODS.session_new, async () => ({
+                            sessionId: "acp-failing-agent",
+                            configOptions: config.options()
+                        }))
+                        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
+                        .onRequest(AGENT_METHODS.session_prompt, async () => {
+                            throw new Error("the work failed");
+                        })
+                };
+            }
         });
         const turn = (sessionId: string) => ({
             sessionId,

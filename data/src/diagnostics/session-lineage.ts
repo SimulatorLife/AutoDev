@@ -60,4 +60,3 @@ export function resolveLineageSeeds(
     if (initialSeeds.size > 1) initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
     return { initialSeeds, initialPins, resolvedNativeParentId, xacpxEvidence };
 }
-

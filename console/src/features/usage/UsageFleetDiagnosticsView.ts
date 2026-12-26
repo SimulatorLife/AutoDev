@@ -15,7 +15,6 @@ numbers with no next step.
 import {
     type FleetSessionRow,
     formatClientSurface,
-    type RecentSessionSummary,
     type SessionFleetScanResponse,
     type SessionHookDenialsResponse
 } from "@simulatorlife/autodev-core";
@@ -107,11 +106,7 @@ function panel(title: string, children: React.ReactNode): React.JSX.Element {
     );
 }
 
-type RecentSessionRow = RecentSessionSummary & {
-    readonly rollout?: FleetSessionRow;
-};
-
-function sessionColumns(range: string): readonly ColumnDef<DataTableFeatures, RecentSessionRow, unknown>[] {
+function sessionColumns(range: string): readonly ColumnDef<DataTableFeatures, FleetSessionRow, unknown>[] {
     return [
         {
             id: "session",
@@ -146,56 +141,62 @@ function sessionColumns(range: string): readonly ColumnDef<DataTableFeatures, Re
         {
             id: "threads",
             header: "Threads",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.threads) : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: row } }) => count(row.threads),
             meta: { weight: 80, align: "tokens" }
         },
         {
             id: "tokens",
             header: "Tokens",
-            cell: ({ row: { original: row } }) => (row.rollout ? tokens(row.rollout.totalTokens) : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: row } }) => tokens(row.totalTokens),
             meta: { weight: 90, align: "tokens" }
         },
         {
             id: "cache",
             header: "Cache %",
-            cell: ({ row: { original: row } }) => (row.rollout ? percent(row.rollout.cacheHitPct) : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: row } }) => percent(row.cacheHitPct),
             meta: { weight: 80, align: "tokens" }
         },
         {
             id: "compactions",
             header: "Compactions",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.compactions) : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: row } }) => count(row.compactions),
             meta: { weight: 100, align: "tokens" }
         },
         {
             id: "failures",
             header: "Failures",
             cell: ({ row: { original: row } }) =>
-                row.rollout
-                    ? React.createElement(
+                row.toolFailures === null
+                    ? NOT_OBSERVED_VALUE
+                    : React.createElement(
                           "span",
                           { className: "flex flex-wrap gap-1" },
-                          String(row.rollout.toolFailures),
-                          row.rollout.topFailureCategory === null
+                          count(row.toolFailures),
+                          row.topFailureCategory === null
                               ? null
                               : React.createElement(Tag, {
-                                    children: row.rollout.topFailureCategory
+                                    children: row.topFailureCategory
                                 })
-                      )
-                    : NOT_OBSERVED_VALUE,
+                      ),
             meta: { weight: 180, align: "tokens" }
         },
         {
             id: "hooks",
             header: "Hook blocks",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.preToolUseBlocks) : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: row } }) => count(row.preToolUseBlocks),
             meta: { weight: 100, align: "tokens" }
         },
         {
             id: "requests",
             header: "Router requests",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.routerRequests) : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: row } }) => count(row.routerRequests),
             meta: { weight: 120, align: "tokens" }
+        },
+        {
+            id: "recordedTasks",
+            header: "Recorded tasks",
+            cell: ({ row: { original: row } }) => count(row.delegation.tasks.length),
+            meta: { weight: 100, align: "tokens" }
         }
     ];
 }
@@ -208,24 +209,20 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "The fleet scan could not be read.");
     }
     const totals = scan.totals;
-    const byId = new Map(scan.sessions.map((row) => [row.id, row]));
-    const recent: RecentSessionRow[] = (scan.recentSessions ?? scan.sessions).map((row) => {
-        const rollout = byId.get(row.id);
-        return { ...row, ...(rollout && { rollout }) };
-    });
-    const toolFailureTotal = Object.values(totals.toolFailuresByCategory).reduce((total, value) => total + value, 0);
+    const toolFailureTotal =
+        totals.toolFailuresByCategory === null ? null : Object.values(totals.toolFailuresByCategory).reduce((total, value) => total + value, 0);
     const totalsGrid = React.createElement(
         StatGrid,
         { columns: 5 },
         React.createElement(StatCard, {
             title: "Sessions",
             value: count(totals.sessions),
-            subtitle: `${count(totals.threads)} threads`
+            subtitle: `${count(totals.rolloutSessionsObserved)}/${count(totals.sessions)} with rollouts · ${count(totals.threads)} threads`
         }),
         React.createElement(StatCard, {
             title: "Tokens",
             value: tokens(totals.totalTokens),
-            subtitle: `${percent(totals.cacheHitPct)} cache-read`
+            subtitle: `${count(totals.tokenSessionsObserved)}/${count(totals.sessions)} observed · ${percent(totals.cacheHitPct)} cache-read`
         }),
         React.createElement(StatCard, {
             title: "Cache drops",
@@ -235,16 +232,16 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
         React.createElement(StatCard, {
             title: "Tool failures",
             value: count(toolFailureTotal),
-            subtitle: `${count(totals.preToolUseReasons.length)} block reason(s)`
+            subtitle: `${count(totals.preToolUseReasons?.length ?? null)} block reason(s)`
         }),
         React.createElement(StatCard, {
             title: "Delegating sessions",
             value: `${count(totals.delegation.sessionsDelegating)} / ${count(totals.delegation.sessionsObserved)}`,
-            subtitle: `${count(totals.delegation.delegationCalls)} delegations, ${count(totals.delegation.inlineMcpCalls)} inline MCP calls`
+            subtitle: `${count(totals.delegation.delegationCalls)} calls · ${count(totals.delegation.delegatedTasks)} recorded tasks`
         })
     );
-    const recentSessionsTable = React.createElement<DataTableProperties<RecentSessionRow>>(DataTable, {
-        data: recent,
+    const recentSessionsTable = React.createElement<DataTableProperties<FleetSessionRow>>(DataTable, {
+        data: scan.sessions,
         columns: sessionColumns(range),
         keyExtractor: (row) => row.id,
         emptyMessage: "No session evidence was observed.",
@@ -253,7 +250,7 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
     return React.createElement(
         "div",
         { className: "flex flex-col gap-6" },
-        panel(scan.recentSessions ? "Rollout totals" : "Fleet totals", totalsGrid),
+        panel("Fleet totals", totalsGrid),
         panel("Recent sessions", recentSessionsTable)
     );
 }

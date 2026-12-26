@@ -203,6 +203,11 @@ export const xacpxAgentMessageRecordSchema = z
         targetSession: z.string().min(1),
         targetRole: z.string().min(1),
         targetWorkspace: z.string().min(1),
+        targetIntentHash: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/u)
+            .optional(),
+        targetStateAtAdmission: z.enum(["idle", "busy"]).optional(),
         contentHash: z.string().min(1),
         contentLength: z.number().int().nonnegative(),
         requestedMode: xacpxAgentMessageRequestedModeSchema,
@@ -232,7 +237,7 @@ export type XacpxAgentMessageReceipt = Readonly<{
     status: XacpxAgentMessageStatus;
     modeUsed: XacpxAgentMessageMode;
     route: "local";
-    targetState: "idle" | "busy";
+    targetState: "idle" | "busy" | "unknown";
     completion: XacpxAgentMessageCompletion;
     admittedAt: string;
     deduplicated?: boolean;

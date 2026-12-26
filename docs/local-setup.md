@@ -708,7 +708,8 @@ category, host choice and Control API route.
   declaration (protocol and default per-model budget). Runtime discovers models
   from the account's model listing. `config/catalogs/lattice-model-catalog.json`
   may enrich display names, reasoning and per-model budgets without choosing
-  models. Embedding-only models cannot serve chat-agent turns.
+  models. Lattice exposes no reasoning-effort control, so its entries list no
+  effort level and an assignment that names one is refused. Embedding-only models cannot serve chat-agent turns.
 - **Credential:** create a key in Lattice's Account -> API keys and give
   AutoDev the secret in macOS Keychain (service `LATTICE_API_KEY`, via `node
 runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
