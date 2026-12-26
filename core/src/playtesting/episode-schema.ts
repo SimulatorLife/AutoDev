@@ -25,6 +25,7 @@ import {
     PLAYTEST_EXECUTION_SOURCE_KINDS,
     type PlaytestExecutionProvenance
 } from "./execution-provenance.ts";
+import { playtestLaunchReceiptSchema } from "./launch-receipt-schema.ts";
 import { PLAYTEST_EXECUTION_MODES, PLAYTEST_PERSONAS } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import {
@@ -216,7 +217,7 @@ const playtestEpisodeShapeSchema = z
         launchSource: playtestRecordedLaunchSourceSchema,
         grant: playtestGrantReferenceSchema.nullable(),
         persona: z.enum(PLAYTEST_PERSONAS).nullable(),
-        launchReceipt: z.null(),
+        launchReceipt: playtestLaunchReceiptSchema.nullable(),
         stuckPolicy: z
             .strictObject({
                 version: nonEmptyStringSchema,

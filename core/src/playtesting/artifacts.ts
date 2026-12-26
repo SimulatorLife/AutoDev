@@ -3,6 +3,7 @@ import { SHA256_PATTERN } from "../shared/sha256.ts";
 import type { PlaytestArtifactReference, PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
+import type { PlaytestLaunchReceipt } from "./launch-receipt.ts";
 import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
 import type { PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
 import {
@@ -89,10 +90,10 @@ export interface PlaytestEpisode {
   */
     readonly persona: PlaytestPersona | null;
     /**
-  How Runtime started the game. Null when Runtime started nothing, which is
-  every launch so far: a URL source is already being served.
+  How Runtime started the game. Null when Runtime started nothing: a URL
+  source is already being served.
   */
-    readonly launchReceipt: null;
+    readonly launchReceipt: PlaytestLaunchReceipt | null;
     /**
   The no-progress thresholds the episode ran under, or null when they were
   not recorded.

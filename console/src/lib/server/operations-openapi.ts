@@ -20170,7 +20170,187 @@ export interface operations {
                                     revision: number;
                                 } | null;
                                 persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
-                                launchReceipt: null;
+                                launchReceipt: {
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-launch-receipt-v1";
+                                    snapshot: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        source: "commit" | "working-tree";
+                                        commit: string | null;
+                                        dirty: boolean;
+                                        contentDigest: string;
+                                        fileCount: number;
+                                        bytes: number;
+                                        omittedCount: number;
+                                    };
+                                    readonly candidates: {
+                                        candidate:
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  kind: "script";
+                                                  packagePath: string;
+                                                  script: string;
+                                                  install: boolean;
+                                                  buildScript: string | null;
+                                              }
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  kind: "static";
+                                                  directory: string;
+                                                  entry: string;
+                                                  build: {
+                                                      packagePath: string;
+                                                      install: boolean;
+                                                      script: string;
+                                                  } | null;
+                                              };
+                                        reason: string;
+                                        readonly evidence: string[];
+                                    }[];
+                                    attemptLimit: number;
+                                    readonly attempts: {
+                                        ordinal: number;
+                                        considered: {
+                                            candidate:
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "script";
+                                                      packagePath: string;
+                                                      script: string;
+                                                      install: boolean;
+                                                      buildScript: string | null;
+                                                  }
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "static";
+                                                      directory: string;
+                                                      entry: string;
+                                                      build: {
+                                                          packagePath: string;
+                                                          install: boolean;
+                                                          script: string;
+                                                      } | null;
+                                                  };
+                                            reason: string;
+                                            readonly evidence: string[];
+                                        };
+                                        packageManager: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            name: "npm" | "pnpm" | "yarn" | "bun";
+                                            root: string;
+                                            lockfile: string | null;
+                                        } | null;
+                                        readonly steps: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            kind: "install" | "build" | "serve";
+                                            packagePath: string;
+                                            script: string | null;
+                                            /**
+                                            @enum {string}
+                                            */
+                                            outcome: "running" | "succeeded" | "failed" | "timeout" | "resource-limit" | "stopped";
+                                            exitStatus: number | null;
+                                            durationMs: number;
+                                            log: {
+                                                logId: string;
+                                                sha256: string;
+                                                bytes: number;
+                                                truncated: boolean;
+                                            };
+                                        }[];
+                                        result:
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  status: "ready";
+                                                  origin: string;
+                                                  /**
+                                            Format: starts_with
+                                            */
+                                                  entryPath: string;
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  addressSource: "announced" | "listening-socket" | "runtime-file-server";
+                                                  httpStatus: number;
+                                              }
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  status: "launch-failed";
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  reason:
+                                                      | "package-manager-undetermined"
+                                                      | "package-manager-ambiguous"
+                                                      | "package-manager-missing"
+                                                      | "lockfile-missing"
+                                                      | "registry-not-granted"
+                                                      | "install-failed"
+                                                      | "build-failed"
+                                                      | "static-entry-missing"
+                                                      | "exited-before-ready"
+                                                      | "listens-beyond-loopback"
+                                                      | "resource-limit"
+                                                      | "sandbox-failed"
+                                                      | "cancelled";
+                                                  message: string;
+                                                  exitStatus: number | null;
+                                              }
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  status: "timeout";
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  phase: "install" | "build" | "readiness";
+                                                  message: string;
+                                              };
+                                        /**
+                                        Format: date-time
+                                        */
+                                        startedAt: string;
+                                        durationMs: number;
+                                    }[];
+                                    conclusion: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        result: "launch-not-found" | "unsupported-platform";
+                                        explanation: string;
+                                        readonly evidence: string[];
+                                    } | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    result: "ready" | "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                    /**
+                                    Format: date-time
+                                    */
+                                    startedAt: string;
+                                    durationMs: number;
+                                } | null;
                                 stuckPolicy: {
                                     version: string;
                                     maxUnchangedDecisions: number;

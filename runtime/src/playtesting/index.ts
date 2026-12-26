@@ -3,6 +3,7 @@ Runtime-owned playtesting execution, bounded evidence, policy and analysis APIs.
 */
 export * from "./artifact-store.ts";
 export * from "./control-api-run-control-client.ts";
+export * from "./game-session/index.ts";
 export * from "./highlight-gif.ts";
 export * from "./mcp.ts";
 export type {

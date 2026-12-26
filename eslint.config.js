@@ -266,7 +266,9 @@ const architecturePolicies = [
     ]),
     // The Control API applies named RuleSync mutations through the existing
     // platform materializer; it does not shell out to caller-selected commands.
-    allowOnly("runtime-playtesting", ["core", "data", "runtime-control-api", "runtime-router", "runtime-shared"]),
+    // A playtested game runs under the confinement profile, process supervisor
+    // and registry proxy that the MCP layer owns for Commands.
+    allowOnly("runtime-playtesting", ["core", "data", "runtime-control-api", "runtime-mcp", "runtime-router", "runtime-shared"]),
     allowOnly("runtime-control-api", [
         "core",
         "data",

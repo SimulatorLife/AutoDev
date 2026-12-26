@@ -145,6 +145,7 @@ Validate the episode's provenance-bound facts outside EpisodeIdentity.
 export function assertPlaytestEpisodeModeFacts(input: {
     readonly executionProvenance: PlaytestEpisode["executionProvenance"];
     readonly launchSource: PlaytestEpisode["launchSource"];
+    readonly launchReceipt: PlaytestEpisode["launchReceipt"];
     readonly identity: Pick<PlaytestEpisodeIdentity, "policyId">;
     readonly status: PlaytestEpisode["status"];
     readonly playerDebrief: PlaytestEpisode["playerDebrief"];
@@ -154,6 +155,9 @@ export function assertPlaytestEpisodeModeFacts(input: {
     const isRepositoryLaunch = input.launchSource.kind !== "url";
     if (isRepositoryLaunch !== (input.executionProvenance.source.kind === "repo-checkout")) {
         throw new TypeError("Episode launch source contradicts the source its execution provenance names.");
+    }
+    if (input.launchReceipt !== null && input.launchReceipt.snapshot.source !== input.launchSource.kind) {
+        throw new TypeError("Episode launch receipt describes a different launch source.");
     }
     assertPlaytestPlayerDebriefForEpisode({
         policyId: input.identity.policyId,

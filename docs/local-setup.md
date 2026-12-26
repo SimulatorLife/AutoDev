@@ -1595,8 +1595,11 @@ read.
 **Playtesting → Play** starts the run. Choose what to play, who plays it (a
 first-time player, a player who read the README, or an exploratory stress
 tester), what to focus on, and budgets, which can only be lowered from the
-grant's. Runtime cannot build and start a game yet, so **Current commit** and
-**Working tree** are shown as unavailable, and the one playable source is
+grant's. Runtime cannot build and start a game for a playtest yet, so
+**Current commit** and **Working tree** are shown as unavailable (the macOS
+game-session sandbox that will do it exists, but no episode uses it yet; see
+[Z1 evidence](playtesting-target-state-implementation.md#z1-evidence)), and
+the one playable source is
 **Game at a URL**: start the game yourself, enter its address, and make sure
 the grant permits it. The address must be HTTPS, or HTTP on this machine, and
 the player stays on its exact origin. Only an operator can start one; agents and

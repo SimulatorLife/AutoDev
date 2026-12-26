@@ -11,11 +11,9 @@ A fixed command allowlist is not a sandbox. `pnpm test` runs repository
 code and `pnpm install` runs package lifecycle scripts, so every descendant
 is constrained independently of the command's own text.
 */
-import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
@@ -23,24 +21,17 @@ import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
-import type { SupervisedCommandProgress, SupervisedCommandStart } from "./command-supervisor.ts";
-import {
-    type CommandDefinition,
-    commandExecutableNameSchema,
-    type CommandResult,
-    commandResultSchema,
-    isPackageRegistryRequired
-} from "./commands-catalogue.ts";
+import type { SupervisedCommandProgress } from "./command-supervisor.ts";
+import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
 import { type GitHubPushTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { REGISTRY_IDENTITY_ORIGIN, REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
+import { runSupervisedCommand } from "./supervised-command.ts";
 
-const SANDBOX = "/usr/bin/sandbox-exec";
-const BEARER_AUTHORIZATION_PATTERN = /^Bearer [A-Za-z0-9_-]{40,}$/u;
 /**
-Upper bound for detached supervisor startup and cleanup response.
+The macOS launcher every confined process starts through.
 */
-const SUPERVISOR_GRACE_MS = 30_000;
-
+export const SANDBOX = "/usr/bin/sandbox-exec";
+const BEARER_AUTHORIZATION_PATTERN = /^Bearer [A-Za-z0-9_-]{40,}$/u;
 /**
 The stable key one workspace's command scope is named by.
 
@@ -384,6 +375,13 @@ export function commandSandboxProfile(
     */
         readonly allowsLocalListening?: boolean;
         /**
+    TCP connections from loopback may be accepted, and Unix sockets inside
+    `scratch` used, but no TCP connection may be opened: every other service
+    on this machine also listens on loopback. Seatbelt cannot refuse a
+    wildcard bind, so the caller must refuse a listener that made one.
+    */
+        readonly acceptsLoopbackConnections?: boolean;
+        /**
     Host directories a `host_install` command may write, already resolved
     to real absolute paths under the operator's home. Their presence also
     grants host-wide reads and process execution: an install builds from the
@@ -500,6 +498,19 @@ export function commandSandboxProfile(
         // that parses.
         rules.push(`(allow network-outbound (remote ip "localhost:${brokerPort}"))`, `(allow network-inbound (remote ip "localhost:${brokerPort}"))`);
     }
+    const scratchUnixSockets = [
+        "(allow network-bind network-inbound network-outbound (local unix-socket " + subtree(scratch) + "))",
+        "(allow network-outbound (remote unix-socket " + subtree(scratch) + "))"
+    ];
+    if (options.acceptsLoopbackConnections) {
+        rules.push(
+            '(allow network-bind network-inbound (local tcp "localhost:*"))',
+            // Without the hosts file, a server told to listen on `localhost`
+            // cannot resolve the name.
+            "(allow file-read-data " + literal("/private/etc/hosts") + ")",
+            ...scratchUnixSockets
+        );
+    }
     if (options.allowsLocalListening) {
         // Seatbelt's `ip` filters accept only `*` or `localhost` as the host,
         // so `localhost:*` is the narrowest loopback rule that parses. Unix
@@ -507,8 +518,7 @@ export function commandSandboxProfile(
         rules.push(
             '(allow network-bind network-inbound (local ip "localhost:*"))',
             '(allow network-outbound (remote ip "localhost:*"))',
-            "(allow network-bind network-inbound network-outbound (local unix-socket " + subtree(scratch) + "))",
-            "(allow network-outbound (remote unix-socket " + subtree(scratch) + "))"
+            ...scratchUnixSockets
         );
     }
     return rules.join("\n");
@@ -947,7 +957,7 @@ install download that version and run it instead, because the operator
 names an executable, not whatever it fetches at install time. That is
 pnpm's own setting, so it is written in the executable's namespace alone.
 */
-function packageManagerEnvironment(executable: string, proxy: string | undefined): Record<string, string> {
+export function packageManagerEnvironment(executable: string, proxy: string | undefined): Record<string, string> {
     const namespaces = [...new Set(["npm_config_", `${executable}_config_`])];
     const settings: Record<string, string> = {
         update_notifier: "false",
@@ -1046,185 +1056,18 @@ export async function runConfinedCommand(
         };
     }
     if (recoveryDescriptor !== undefined && !onStarted) throw new Error("Recovery descriptor requires supervisor registration.");
-    // The supervisor has a separate session and only private IPC; no agent
-    // credentials, Node preload options, or workspace-controlled entrypoint.
-    // Its command cannot inherit the recovery descriptor or IPC channel.
-    const supervisor = fork(
-        fileURLToPath(new URL("command-supervisor.ts", import.meta.url)),
-        recoveryDescriptor === undefined ? [] : ["--recovery"],
-        {
-            detached: true,
-            execArgv: [],
-            cwd: path.dirname(fileURLToPath(import.meta.url)),
-            env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
-            stdio: ["ignore", "ignore", "pipe", "ipc", recoveryDescriptor ?? "ignore"]
-        }
-    );
-    let supervisorStderr = "";
-    supervisor.stderr?.on("data", (chunk: Buffer | string) => {
-        if (supervisorStderr.length >= 1024) return;
-        const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-        supervisorStderr = (supervisorStderr + text).slice(0, 1024);
+    const { result, isCleanupVerified } = await runSupervisedCommand({
+        commandId,
+        prepared,
+        timeoutMs: definition.timeoutMs,
+        signal,
+        started,
+        onStarted,
+        recoveryDescriptor,
+        onProgress
     });
-    const { result: commandResult } = await new Promise<{ result: CommandResult }>((resolve) => {
-        let isFinished = false;
-        let isStartedCommand = false;
-        let isRecordingFailed = false;
-        let reply: { result: CommandResult; cleanupVerified: boolean } | undefined;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const failure = (stderr: string): CommandResult => ({
-            commandId,
-            status: "infrastructure_error",
-            exitCode: null,
-            durationMs: Math.round(performance.now() - started),
-            stdout: "",
-            stderr,
-            outputTruncated: false
-        });
-        const finish = (result: CommandResult, isVerified: boolean): void => {
-            if (isFinished) return;
-            isFinished = true;
-            clearTimeout(timer);
-            signal.removeEventListener("abort", cancel);
-            // A process that may still run keeps its scratch.
-            if (isVerified) removeExecutionScratch();
-            else onCleanupUncertain?.();
-            resolve({ result });
-        };
-        const disconnect = (): void => {
-            if (supervisor.connected) {
-                try {
-                    supervisor.disconnect();
-                } catch {
-                    /*
-          exit handler settles
-          */
-                }
-            }
-        };
-        const arm = (milliseconds: number): void => {
-            if (isFinished) return;
-            clearTimeout(timer);
-            timer = setTimeout(() => {
-                disconnect();
-                // Never kill a supervisor that may still be settling descendants.
-                supervisor.unref();
-                finish(failure("Independent command supervision did not settle."), !isStartedCommand);
-            }, milliseconds);
-        };
-        const cancel = (): void => {
-            // A live broker needs the supervisor's actual cancellation result.
-            // Disconnect only if delivery fails (or no command was submitted).
-            if (isStartedCommand && supervisor.connected) {
-                try {
-                    supervisor.send({ type: "cancel" }, (error) => {
-                        if (error) disconnect();
-                    });
-                } catch {
-                    disconnect();
-                }
-            } else {
-                disconnect();
-            }
-            arm(SUPERVISOR_GRACE_MS);
-        };
-        supervisor.on("error", () => {
-            disconnect();
-            if (isStartedCommand) {
-                arm(SUPERVISOR_GRACE_MS);
-            } else {
-                finish(failure("Independent command supervisor failed to start."), true);
-            }
-        });
-        supervisor.on("message", (message: unknown) => {
-            if (typeof message !== "object" || message === null || !("type" in message)) return;
-            if (onProgress && message.type === "progress") {
-                const candidate = message as Partial<SupervisedCommandProgress>;
-                if (
-                    typeof candidate.elapsedMs === "number" &&
-                    typeof candidate.stdoutBytes === "number" &&
-                    typeof candidate.stderrBytes === "number" &&
-                    typeof candidate.lastActivityAt === "string" &&
-                    typeof candidate.latestOutput === "string"
-                ) {
-                    try {
-                        onProgress(candidate as SupervisedCommandProgress);
-                    } catch {
-                        // Progress reporting must never affect command lifecycle.
-                    }
-                }
-                return;
-            }
-            if (
-                reply ||
-                message.type !== "result" ||
-                !("result" in message) ||
-                !("cleanupVerified" in message) ||
-                typeof message.cleanupVerified !== "boolean"
-            )
-                return;
-            const parsed = commandResultSchema.safeParse(message.result);
-            if (parsed.success && parsed.data.commandId === commandId)
-                reply = {
-                    result: parsed.data,
-                    cleanupVerified: message.cleanupVerified
-                };
-        });
-        supervisor.once("exit", (code, exitSignal) => {
-            const detail = supervisorStderr.trim().replaceAll(/\s+/gu, " ").slice(0, 240);
-            const exitDetail = ` (code=${code ?? "null"}, signal=${exitSignal ?? "null"}${detail ? `: ${detail}` : ""})`;
-            if (code === 0 && reply) {
-                finish(reply.result, reply.cleanupVerified);
-            } else if (isStartedCommand) {
-                finish(failure(`Independent command supervisor exited without verified settlement${exitDetail}.`), false);
-            } else {
-                finish(
-                    isRecordingFailed
-                        ? failure("Command supervisor could not be recorded in the workspace lease.")
-                        : signal.aborted
-                          ? { ...failure(""), status: "cancelled" }
-                          : failure(`Independent command supervisor failed before launch${exitDetail}.`),
-                    true
-                );
-            }
-        });
-        signal.addEventListener("abort", cancel, { once: true });
-        arm(definition.timeoutMs + SUPERVISOR_GRACE_MS);
-        try {
-            if (supervisor.pid === undefined) return;
-            // No start message can be sent until the recovery record is durable.
-            onStarted?.(supervisor.pid);
-        } catch {
-            isRecordingFailed = true;
-            disconnect();
-            arm(SUPERVISOR_GRACE_MS);
-            return;
-        }
-        if (signal.aborted) {
-            cancel();
-            return;
-        }
-        const message: SupervisedCommandStart = {
-            type: "start",
-            commandId,
-            prepared,
-            timeoutMs: definition.timeoutMs,
-            recovery: recoveryDescriptor !== undefined
-        };
-        isStartedCommand = true;
-        try {
-            supervisor.send(message, (error) => {
-                if (!error) {
-                    return;
-                }
-
-                disconnect();
-                arm(SUPERVISOR_GRACE_MS);
-            });
-        } catch {
-            disconnect();
-            arm(SUPERVISOR_GRACE_MS);
-        }
-    });
-    return commandResult;
+    // A process that may still run keeps its scratch.
+    if (isCleanupVerified) removeExecutionScratch();
+    else onCleanupUncertain?.();
+    return result;
 }
