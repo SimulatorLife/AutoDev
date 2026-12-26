@@ -1315,11 +1315,6 @@ export interface ResolvedCommandsScope {
   */
     readonly taskDirectory: string;
     /**
-  The workspace's declared scripts, as `run_script`
-  definitions, resolved at admission.
-  */
-    readonly scripts: ReadonlyMap<string, CommandDefinition>;
-    /**
   Re-resolve the declared scripts from the workspace.
   */
     readonly currentScripts: () => ReadonlyMap<string, CommandDefinition>;
@@ -1349,7 +1344,7 @@ export function resolveCommandRecoveryScope(
     options: CommandsServerOptions
 ): Omit<
     ResolvedCommandsScope,
-    "workspaceId" | "commandProfile" | "scope" | "scripts" | "currentScripts" | "scopedCommands" | "currentScopedCommands" | "startPostSettle"
+    "workspaceId" | "commandProfile" | "scope" | "currentScripts" | "scopedCommands" | "currentScopedCommands" | "startPostSettle"
 > {
     const environment = options.env ?? process.env;
     const home = options.home ?? (environment.HOME?.trim() || homedir());
@@ -1416,13 +1411,12 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     const profileCommands = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
     const scriptRunner = effectiveScriptRunner({ role, workspaceId, commandProfile, catalogue });
     const currentScripts = (): ReadonlyMap<string, CommandDefinition> => workspaceScriptCommands(scriptRunner, workspace);
-    const scripts = currentScripts();
     const profileRunner = profileScriptRunner({ commandProfile, catalogue });
     const currentScopedCommands = (): ReadonlyMap<string, CommandDefinition> => workspaceScopedCommands(profileCommands, profileRunner, workspace);
     const scopedCommands = currentScopedCommands();
     const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue, scopedCommands });
     const executables = resolveTrustedExecutables(
-        [...effective.values(), ...scripts.values()].map((entry) => entry.executable),
+        [...effective.values(), ...(scriptRunner ? [scriptRunner] : [])].map((entry) => entry.executable),
         environment,
         home
     );
@@ -1454,7 +1448,6 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         workspaceId,
         commandProfile,
         scope,
-        scripts,
         currentScripts,
         scopedCommands,
         currentScopedCommands,
@@ -1568,9 +1561,15 @@ export async function startCommandsServer(
               readToken: () => readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment)
           }
         : undefined;
-    const isRegistryNeeded = [...effective.values(), ...resolved.scripts.values()].some(
-        (definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable)
-    );
+    // A granted runner can receive its first host_install declaration in this
+    // warm scope. Provision only its trusted registry proxy; the command's
+    // current execution class controls whether it may actually reach it.
+    const scriptRunner = effectiveScriptRunner(resolved);
+    const isRegistryNeeded =
+        (scriptRunner !== undefined && Object.hasOwn(resolved.scope.executables, scriptRunner.executable)) ||
+        effective
+            .values()
+            .some((definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable));
     const registry = isRegistryNeeded
         ? await startRegistryProxy({
               registry: environment[COMMANDS_REGISTRY_ENV]?.trim() || "https://registry.npmjs.org"
@@ -1592,7 +1591,6 @@ export async function startCommandsServer(
             tryAcquireWorkspace: lease.tryAcquire,
             describeWorkspaceBlock: lease.describeBlock,
             reconcileWorkspaceLease: lease.reconcileSettled,
-            scripts: resolved.scripts,
             currentScripts: resolved.currentScripts,
             scopedCommands: resolved.scopedCommands,
             currentScopedCommands: resolved.currentScopedCommands,

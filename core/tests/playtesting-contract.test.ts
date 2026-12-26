@@ -17,6 +17,7 @@ import {
     type ControlApiPlaytestingHumanValidationResponse,
     controlApiPlaytestingHumanValidationResponseSchema,
     controlApiPlaytestingHumanWithdrawalResponseSchema,
+    type ControlApiPlaytestingPageResponse,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingReadinessResponseSchema,
     controlApiPlaytestingReviewsResponseSchema,
@@ -49,7 +50,7 @@ import {
 } from "../src/control-api/playtesting-constants.ts";
 import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
 import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
-import { PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
+import { PLAYTESTS_BATCH_SCHEMA, PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
 import { WORKSPACE_PLAYTESTING_GRANT_SCHEMA } from "../src/workspaces/playtesting-grant-contract.ts";
 
 test("playtesting preflight contracts validate readiness and visual mode capabilities", () => {
@@ -583,6 +584,48 @@ test("ControlApiPlaytestingHumanValidationResponse and PlaytestingReadWindowOutp
             lineCount: 1,
             bytesBase64: "AB=="
         }).success,
+        false
+    );
+});
+
+const PAGE_RESPONSE_PARITY: AreMutuallyAssignable<
+    ControlApiPlaytestingPageResponse,
+    z.infer<ReturnType<typeof controlApiPlaytestingPageResponseSchema>>
+> = true;
+
+const PAGE_RESPONSE_RESOURCE_PARITY: AreMutuallyAssignable<
+    ControlApiPlaytestingPageResponse<"batches">,
+    z.infer<ReturnType<typeof controlApiPlaytestingPageResponseSchema<"batches">>>
+> = true;
+
+const batchRow = {
+    schema: PLAYTESTS_BATCH_SCHEMA,
+    workspaceId: "owner/game",
+    batchId: "batch-1",
+    revision: 1,
+    policyIds: [],
+    counts: { assigned: 1 }
+};
+
+test("the Playtesting page response type is read out of its canonical schema", () => {
+    assert.equal(PAGE_RESPONSE_PARITY, true);
+    assert.equal(PAGE_RESPONSE_RESOURCE_PARITY, true);
+
+    const page = (resource: string, rows: readonly unknown[], workspaceId = "owner/game") => ({
+        schema: CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+        workspaceId,
+        resource,
+        readOnly: true,
+        page: { rows, total: rows.length, nextCursor: null }
+    });
+
+    // The schema owns the shape, so a page that declares another resource
+    // than the one it is validated against is refused.
+    assert.equal(controlApiPlaytestingPageResponseSchema("batches").safeParse(page("episodes", [])).success, false);
+    assert.equal(controlApiPlaytestingPageResponseSchema("batches").safeParse(page("batches", [batchRow])).success, true);
+    // A row that belongs to another workspace is refused as well.
+    assert.equal(
+        controlApiPlaytestingPageResponseSchema("batches").safeParse(page("batches", [{ ...batchRow, workspaceId: "owner/other" }])).success,
         false
     );
 });

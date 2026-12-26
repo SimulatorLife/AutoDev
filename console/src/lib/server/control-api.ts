@@ -118,7 +118,6 @@ import {
     controlApiPlaytestingAnalysisDispatchResponseSchema,
     type ControlApiPlaytestingCapabilitiesOperationOutput,
     controlApiPlaytestingCapabilitiesOperationOutputSchema,
-    type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingEpisodeDetailResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingPageResponse,
@@ -751,7 +750,7 @@ export async function fetchPlaytestingEpisodes(
     request: PlaytestingEpisodesQuery,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<"episodes">>> {
     type PlaytestingEpisodesResponse = PlaytestingListEpisodesOperation["responses"][200]["content"]["application/json"]["data"];
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
         return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID);
@@ -777,7 +776,7 @@ async function fetchPlaytestingPageOperation<R extends ControlApiPlaytestingReso
     operation: IncurOperationRequest<unknown>,
     config: ControlApiConfig,
     options: FetchControlApiOptions
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<R>>> {
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
         return invalidResponse("Playtesting " + resource, CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID);
     }
@@ -796,7 +795,7 @@ export function fetchPlaytestingBatches(
     request: PlaytestingBatchesQuery,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["batches"]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<"batches">>> {
     return fetchPlaytestingPageOperation(
         "batches",
         request.workspaceId,
@@ -810,7 +809,7 @@ export function fetchPlaytestingHumanStudies(
     request: PlaytestingHumanStudiesQuery,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["human-studies"]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<"human-studies">>> {
     return fetchPlaytestingPageOperation(
         "human-studies",
         request.workspaceId,
@@ -847,7 +846,7 @@ export function fetchPlaytestingFindings(
     request: PlaytestingFindingsQuery,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["findings"]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<"findings">>> {
     return fetchPlaytestingPageOperation(
         "findings",
         request.workspaceId,

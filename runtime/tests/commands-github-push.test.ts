@@ -618,3 +618,18 @@ test("cancelling a scoped GitHub proxy aborts its upstream request", async (cont
     await upstreamClosed;
     assert.equal(backend.listening, true);
 });
+
+test("the push proxy refuses a credential that carries a control character", async () => {
+    for (const code of [0, 0x09, 0x0a, 0x1f, 0x7f]) {
+        await assert.rejects(
+            // Already aborted, so a credential that is wrongly accepted fails here instead of leaving a proxy listening.
+            startGitHubPushProxy({
+                repository: REPOSITORY_IDENTITY,
+                branch: "main",
+                token: `fixture${String.fromCharCode(code)}token`,
+                signal: AbortSignal.abort()
+            }),
+            /GitHub push authorization is unavailable/u
+        );
+    }
+});

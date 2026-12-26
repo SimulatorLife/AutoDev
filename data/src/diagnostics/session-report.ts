@@ -33,9 +33,7 @@ import { linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./
 import { queryChangeAttribution } from "./change-attribution.ts";
 import {
     bindingTimestampsForNativeChatgpt,
-    chatgptDigestFromNativeSessionId,
     type ChatgptWorkspaceBindingEvidence,
-    coordinatorSessionsForNativeChatgpt,
     nativeChatgptSessionForCoordinator,
     readChatgptWorkspaceBindings,
     workspaceHistoryForNativeChatgpt,
@@ -47,7 +45,8 @@ import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-
 import { findSessionRollouts, readHeadMeta, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
-import { readLinkedChatgptGoals, readObservedChatgptTurns, readSessionXacpxEvidence, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
+import { type ResolvedLineageSeeds, resolveLineageSeeds } from "./session-lineage.ts";
+import { createCoordinatorEvidenceReader, readLinkedChatgptGoals, readObservedChatgptTurns, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
 
 /**
 Whether a thread carries any activity.
@@ -442,60 +441,6 @@ function sessionRouterEvents(
     return events.sort((a, b) => COLLATOR.compare(a.at, b.at));
 }
 
-/**
-Read one session's diagnostics.
-
-The report answers for a session that does not exist as well as for one that
-does: `found` is false when no rollout matched, which is a fact about the
-machine and not a failure of the read.
-*/
-interface ResolvedLineageSeeds {
-    readonly initialSeeds: Set<string>;
-    readonly initialPins: readonly AcpPinRecord[];
-    readonly resolvedNativeParentId: string | null;
-    readonly xacpxEvidence: SessionXacpxEvidence;
-}
-
-function resolveLineageSeeds(
-    codexHome: string,
-    requestedId: string,
-    ledgerPins: readonly AcpPinRecord[],
-    chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[],
-    observedIds: ReadonlySet<string>
-): ResolvedLineageSeeds {
-    const initialSeeds = new Set<string>([requestedId, ...coordinatorSessionsForNativeChatgpt(requestedId, chatgptBindings)]);
-    let initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
-    let resolvedNativeParentId: string | null = chatgptDigestFromNativeSessionId(requestedId) === null ? null : requestedId;
-    for (const pin of initialPins) {
-        const nativeParent = nativeChatgptSessionForCoordinator(pin.parentSessionId, chatgptBindings);
-        if (nativeParent === null) continue;
-        resolvedNativeParentId ??= nativeParent;
-        initialSeeds.add(nativeParent);
-        for (const handle of coordinatorSessionsForNativeChatgpt(nativeParent, chatgptBindings)) {
-            initialSeeds.add(handle);
-        }
-    }
-    if (initialSeeds.size > 1) initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
-    const xacpxSeedIds = new Set<string>(initialSeeds);
-    for (const pin of initialPins) {
-        xacpxSeedIds.add(pin.sessionId);
-        if (pin.acpSessionId) xacpxSeedIds.add(pin.acpSessionId);
-        if (pin.parentSessionId) xacpxSeedIds.add(pin.parentSessionId);
-    }
-    const xacpxEvidence = readSessionXacpxEvidence(codexHome, xacpxSeedIds, resolvedNativeParentId, observedIds);
-    for (const coordinator of xacpxEvidence.matchedCoordinatorSessions) {
-        initialSeeds.add(coordinator);
-        const nativeParent = nativeChatgptSessionForCoordinator(coordinator, chatgptBindings);
-        if (nativeParent === null) continue;
-        resolvedNativeParentId ??= nativeParent;
-        initialSeeds.add(nativeParent);
-    }
-    for (const childId of xacpxEvidence.discoveredChildSessionIds) {
-        initialSeeds.add(childId);
-    }
-    if (initialSeeds.size > 1) initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
-    return { initialSeeds, initialPins, resolvedNativeParentId, xacpxEvidence };
-}
 
 interface ResolvedNativeContext {
     readonly native: (ObservedNativeSession & { readonly observedTurns?: readonly NativeObservedTurn[] }) | undefined;
@@ -876,8 +821,9 @@ function resolveSessionLineage(
     ledgerPins: readonly AcpPinRecord[],
     chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[]
 ): ResolvedLineageSeeds & ReturnType<typeof resolveSessionThreads> {
+    const coordinatorEvidence = createCoordinatorEvidenceReader(options.codexHome);
     const resolveWith = (observedIds: ReadonlySet<string>) => {
-        const lineage = resolveLineageSeeds(options.codexHome, options.id, ledgerPins, chatgptBindings, observedIds);
+        const lineage = resolveLineageSeeds(coordinatorEvidence, options.id, ledgerPins, chatgptBindings, observedIds);
         const sessionThreads = resolveSessionThreads({
             options,
             taskScope: options.taskScope,

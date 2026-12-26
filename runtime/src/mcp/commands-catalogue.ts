@@ -14,7 +14,7 @@ it is never spliced into the middle of another argument, and a positional
 value only ever follows an end-of-options `--`. Nothing declared here is ever
 handed to a shell.
 */
-import { compareStrings, isCommandInputRelativePath, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
+import { compareStrings, hasControlCharacters, isCommandInputRelativePath, isHomeRelativeRoot } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { sha256Hex } from "../shared/secure-digest.ts";
@@ -82,19 +82,6 @@ const MAX_SELECTED_PATH_LENGTH_BOUND = 1024;
 const MAX_WORKSPACE_PACKAGES_BOUND = 256;
 const selectedOptionSchema = z.union([z.string().max(4096), z.boolean()]);
 
-const DELETE_CODE_POINT = 0x7f;
-const FIRST_PRINTABLE_CODE_POINT = 0x20;
-/**
-Whether a value contains a C0 control character or DEL.
-*/
-function hasControlCharacter(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        const code = value.charCodeAt(index);
-        if (code === DELETE_CODE_POINT || code < FIRST_PRINTABLE_CODE_POINT) return true;
-    }
-    return false;
-}
-
 /**
 Whether a value is a lexically safe workspace-relative path: no absolute,
 home-relative, backslashed, empty, `.` or `..` segment. Callers normalize
@@ -105,7 +92,7 @@ catalogue only ever places a path after an end-of-options `--` or inside a
 declared `--name=` prefix, so it can never be read as an option.
 */
 export function isSafeWorkspaceRelativePath(value: string): boolean {
-    if (value.length === 0 || value.startsWith("/") || value.startsWith("~") || value.includes("\\") || hasControlCharacter(value)) return false;
+    if (value.length === 0 || value.startsWith("/") || value.startsWith("~") || value.includes("\\") || hasControlCharacters(value)) return false;
     const segments = value.split("/");
     return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }

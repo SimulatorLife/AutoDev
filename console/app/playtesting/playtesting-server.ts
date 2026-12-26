@@ -8,7 +8,6 @@ import {
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-    type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
     controlApiPlaytestingHumanValidationResponseSchema,
@@ -162,7 +161,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
     request: PlaytestingPageRequest,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<R>>> {
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
         return invalidResponse("Playtesting page", CANONICAL_WORKSPACE_REQUIREMENT);
     }
@@ -178,7 +177,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 })
             };
             return (await fetchPlaytestingBatches(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+                ControlApiPlaytestingPageResponse<R>
             >;
         }
         case "findings": {
@@ -199,7 +198,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 ...(request.findingId && { findingId: request.findingId })
             };
             return (await fetchPlaytestingFindings(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+                ControlApiPlaytestingPageResponse<R>
             >;
         }
         case "human-studies": {
@@ -213,7 +212,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 })
             };
             return (await fetchPlaytestingHumanStudies(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+                ControlApiPlaytestingPageResponse<R>
             >;
         }
     }
@@ -260,7 +259,7 @@ function parseEpisodeEnumFilters(filters: PlaytestingPageRequest["filters"]): Ep
     };
 }
 
-function invalidEpisodeFilterResult(filter: string): ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>> {
+function invalidEpisodeFilterResult(filter: string): ControlApiResult<ControlApiPlaytestingPageResponse<"episodes">> {
     return {
         kind: "http-error",
         status: 400,
@@ -273,7 +272,7 @@ export function fetchPlaytestingEpisodesPage(
     request: PlaytestingPageRequest,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>>> {
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<"episodes">>> {
     const parsedFilters = parseEpisodeEnumFilters(request.filters);
     if (!parsedFilters.valid) return Promise.resolve(invalidEpisodeFilterResult(parsedFilters.filter));
 

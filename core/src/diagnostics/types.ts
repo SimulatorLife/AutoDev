@@ -58,7 +58,7 @@ export const SESSION_RECENT_LIST_SCHEMA = "autodev-session-recent-v1";
 /**
 The schema of the cross-session fleet scan.
 */
-export const SESSION_FLEET_SCAN_SCHEMA = "autodev-session-fleet-scan-v1";
+export const SESSION_FLEET_SCAN_SCHEMA = "autodev-session-fleet-scan-v2";
 
 /**
 The schema of the hook-denial summary.
@@ -845,35 +845,36 @@ export interface FleetSessionRow {
     readonly lastWrite: string;
     readonly cwd: string | null;
     readonly clientSurface: ClientSurface | null;
-    readonly threads: number;
-    readonly totalTokens: number;
-    readonly inputTokens: number;
-    readonly cachedInputTokens: number;
+    readonly rolloutCoverage: SessionEvidenceCoverage;
+    readonly threads: number | null;
+    readonly totalTokens: number | null;
+    readonly inputTokens: number | null;
+    readonly cachedInputTokens: number | null;
     readonly cacheHitPct: number | null;
-    readonly cacheDrops: number;
-    readonly compactions: number;
-    readonly maxSkillsLoaded: number;
-    readonly toolFailures: number;
-    readonly preToolUseBlocks: number;
+    readonly cacheDrops: number | null;
+    readonly compactions: number | null;
+    readonly maxSkillsLoaded: number | null;
+    readonly toolFailures: number | null;
+    readonly preToolUseBlocks: number | null;
     readonly topFailureCategory: ToolFailureCategory | null;
-    readonly routerRequests: number;
-    readonly routerFailures: number;
-    readonly routerSkipped: Readonly<Record<string, number>>;
-    readonly providers: Readonly<Record<string, number>>;
+    readonly routerRequests: number | null;
+    readonly routerFailures: number | null;
+    readonly routerSkipped: Readonly<Record<string, number>> | null;
+    readonly providers: Readonly<Record<string, number>> | null;
     readonly delegation: SessionDelegationSummary;
 }
 
 /**
-Delegation across the fleet scan's sessions. A session with no rollout
-coverage contributes to no count.
+Delegation across the cohort. Call counts cover only observed root rollouts.
+Recorded coordinator tasks are counted independently and deduplicated by identity.
 */
 export interface FleetDelegationTotals {
     readonly sessionsObserved: number;
-    readonly sessionsDelegating: number;
-    readonly delegationCalls: number;
-    readonly taskWatchCalls: number;
-    readonly orchestratorMcpCalls: number;
-    readonly inlineMcpCalls: number;
+    readonly sessionsDelegating: number | null;
+    readonly delegationCalls: number | null;
+    readonly taskWatchCalls: number | null;
+    readonly orchestratorMcpCalls: number | null;
+    readonly inlineMcpCalls: number | null;
     readonly delegatedTasks: number;
     readonly tasksByStatus: Readonly<Record<string, number>>;
     /**
@@ -888,22 +889,25 @@ The fleet-wide totals of the fleet scan.
 */
 export interface FleetScanTotals {
     readonly sessions: number;
-    readonly threads: number;
-    readonly totalTokens: number;
-    readonly inputTokens: number;
-    readonly cachedInputTokens: number;
+    readonly rolloutSessionsObserved: number;
+    readonly tokenSessionsObserved: number;
+    readonly routerSessionsObserved: number;
+    readonly threads: number | null;
+    readonly totalTokens: number | null;
+    readonly inputTokens: number | null;
+    readonly cachedInputTokens: number | null;
     readonly cacheHitPct: number | null;
-    readonly cacheDrops: number;
-    readonly compactions: number;
-    readonly toolFailuresByCategory: Readonly<Record<string, number>>;
+    readonly cacheDrops: number | null;
+    readonly compactions: number | null;
+    readonly toolFailuresByCategory: Readonly<Record<string, number>> | null;
     readonly preToolUseReasons: readonly {
         readonly reason: string;
         readonly count: number;
-    }[];
+    }[] | null;
     readonly routerSkippedByReason: readonly {
         readonly key: string;
         readonly count: number;
-    }[];
+    }[] | null;
     readonly delegation: FleetDelegationTotals;
 }
 
@@ -914,15 +918,12 @@ export interface SessionFleetScanResponse {
     readonly schema: typeof SESSION_FLEET_SCAN_SCHEMA;
     readonly limit: number;
     /**
-  Rollout-backed efficiency/failure rows only.
+  The same ordered, bounded identity cohort as the recent session listing.
+  Null metrics have no observed evidence, including lifecycle-only native sessions.
   */
     readonly sessions: readonly FleetSessionRow[];
     /**
-  Unified bounded recent list when lifecycle-only native sessions are present.
-  */
-    readonly recentSessions?: readonly RecentSessionSummary[];
-    /**
-  Rollout-only totals; native metrics must not be fabricated as zero.
+  Totals describe this cohort only; each measurement has its observed subset size.
   */
     readonly totals: FleetScanTotals;
 }
@@ -1601,31 +1602,32 @@ const fleetSessionRowSchema = z.object({
     lastWrite: z.string(),
     cwd: nullableStringSchema,
     clientSurface: nullableClientSurfaceSchema,
-    threads: finiteNumberSchema,
-    totalTokens: finiteNumberSchema,
-    inputTokens: finiteNumberSchema,
-    cachedInputTokens: finiteNumberSchema,
+    rolloutCoverage: sessionEvidenceCoverageSchema,
+    threads: nullableFiniteNumberSchema,
+    totalTokens: nullableFiniteNumberSchema,
+    inputTokens: nullableFiniteNumberSchema,
+    cachedInputTokens: nullableFiniteNumberSchema,
     cacheHitPct: nullableFiniteNumberSchema,
-    cacheDrops: finiteNumberSchema,
-    compactions: finiteNumberSchema,
-    maxSkillsLoaded: finiteNumberSchema,
-    toolFailures: finiteNumberSchema,
-    preToolUseBlocks: finiteNumberSchema,
+    cacheDrops: nullableFiniteNumberSchema,
+    compactions: nullableFiniteNumberSchema,
+    maxSkillsLoaded: nullableFiniteNumberSchema,
+    toolFailures: nullableFiniteNumberSchema,
+    preToolUseBlocks: nullableFiniteNumberSchema,
     topFailureCategory: toolFailureCategorySchema.nullable(),
-    routerRequests: finiteNumberSchema,
-    routerFailures: finiteNumberSchema,
-    routerSkipped: countMapSchema,
-    providers: countMapSchema,
+    routerRequests: nullableFiniteNumberSchema,
+    routerFailures: nullableFiniteNumberSchema,
+    routerSkipped: countMapSchema.nullable(),
+    providers: countMapSchema.nullable(),
     delegation: sessionDelegationSummarySchema
 });
 
 const fleetDelegationTotalsSchema = z.object({
     sessionsObserved: countSchema,
-    sessionsDelegating: countSchema,
-    delegationCalls: countSchema,
-    taskWatchCalls: countSchema,
-    orchestratorMcpCalls: countSchema,
-    inlineMcpCalls: countSchema,
+    sessionsDelegating: nullableCountSchema,
+    delegationCalls: nullableCountSchema,
+    taskWatchCalls: nullableCountSchema,
+    orchestratorMcpCalls: nullableCountSchema,
+    inlineMcpCalls: nullableCountSchema,
     delegatedTasks: countSchema,
     tasksByStatus: countMapSchema,
     failedTasksByKind: countMapSchema
@@ -1633,16 +1635,19 @@ const fleetDelegationTotalsSchema = z.object({
 
 const fleetScanTotalsSchema = z.object({
     sessions: finiteNumberSchema,
-    threads: finiteNumberSchema,
-    totalTokens: finiteNumberSchema,
-    inputTokens: finiteNumberSchema,
-    cachedInputTokens: finiteNumberSchema,
+    rolloutSessionsObserved: countSchema,
+    tokenSessionsObserved: countSchema,
+    routerSessionsObserved: countSchema,
+    threads: nullableFiniteNumberSchema,
+    totalTokens: nullableFiniteNumberSchema,
+    inputTokens: nullableFiniteNumberSchema,
+    cachedInputTokens: nullableFiniteNumberSchema,
     cacheHitPct: nullableFiniteNumberSchema,
-    cacheDrops: finiteNumberSchema,
-    compactions: finiteNumberSchema,
-    toolFailuresByCategory: countMapSchema,
-    preToolUseReasons: z.array(reasonCountSchema),
-    routerSkippedByReason: z.array(keyCountSchema),
+    cacheDrops: nullableFiniteNumberSchema,
+    compactions: nullableFiniteNumberSchema,
+    toolFailuresByCategory: countMapSchema.nullable(),
+    preToolUseReasons: z.array(reasonCountSchema).nullable(),
+    routerSkippedByReason: z.array(keyCountSchema).nullable(),
     delegation: fleetDelegationTotalsSchema
 });
 
@@ -1653,7 +1658,6 @@ export const sessionFleetScanResponseSchema = z.object({
     schema: z.literal(SESSION_FLEET_SCAN_SCHEMA),
     limit: finiteNumberSchema,
     sessions: z.array(fleetSessionRowSchema),
-    recentSessions: z.array(recentSessionSummarySchema).optional(),
     totals: fleetScanTotalsSchema
 });
 

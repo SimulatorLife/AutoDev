@@ -292,13 +292,27 @@ export function mergeNativeRecentSessions(
     routerLog?: string,
     codexHome?: string
 ): RecentSessionSummary[] {
-    const sessions = [...rolloutSessions];
-    const seenIds = new Set(sessions.map((session) => session.id));
+    const sessions = new Map(rolloutSessions.map((session) => [session.id, session]));
+    const add = (session: RecentSessionSummary): void => {
+        const previous = sessions.get(session.id);
+        if (previous === undefined) {
+            sessions.set(session.id, session);
+            return;
+        }
+        const latest = COLLATOR.compare(session.lastWrite, previous.lastWrite) > 0 ? session : previous;
+        const other = latest === session ? previous : session;
+        const started = [previous.started, session.started].filter(Boolean).sort(compareStrings)[0] ?? "";
+        sessions.set(session.id, {
+            ...latest,
+            started,
+            threads: Math.max(previous.threads, session.threads),
+            cwd: latest.cwd ?? other.cwd,
+            clientSurface: latest.clientSurface ?? other.clientSurface
+        });
+    };
     if (routerLog) {
         for (const native of readNativeSessionEvidence(routerLog)) {
-            if (seenIds.has(native.id)) continue;
-            seenIds.add(native.id);
-            sessions.push({
+            add({
                 id: native.id,
                 clientSurface: native.clientSurface,
                 started: native.startedAt ?? native.firstObservedAt ?? "",
@@ -313,11 +327,9 @@ export function mergeNativeRecentSessions(
         const digests = new Set(bindings.map((binding) => binding.conversationKey));
         for (const digest of digests) {
             const id = `native:chatgpt:${digest}`;
-            if (seenIds.has(id)) continue;
             const stamps = bindingTimestampsForNativeChatgpt(id, bindings);
             if (!stamps.latestActivityAt) continue;
-            seenIds.add(id);
-            sessions.push({
+            add({
                 id,
                 clientSurface: "chatgpt",
                 started: stamps.firstAdmittedAt ?? "",
@@ -327,7 +339,7 @@ export function mergeNativeRecentSessions(
             });
         }
     }
-    return sessions.sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite)).slice(0, limit);
+    return sessions.values().toArray().sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite) || compareStrings(a.id, b.id)).slice(0, limit);
 }
 
 /**

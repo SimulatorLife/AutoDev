@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { CallToolResultSchema, CreateTaskResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA, type WorkspaceScriptEntry } from "@simulatorlife/autodev-core";
 
 import { commandInputCoverage } from "../src/mcp/command-input-revision.ts";
@@ -15,14 +16,14 @@ import {
     RUN_SCRIPT_COMMAND_ID,
     runScriptAdvertisedDefinition,
     scopedCommandDefinition,
-    unboundCommandListing,
     workspaceScopedCommands,
     workspaceScriptCommands,
     workspaceScriptDefinition,
     workspaceValidationCommand
 } from "../src/mcp/command-scripts.ts";
 import { type CommandDefinition, parseCommandCatalogue, resolveProfileCommands } from "../src/mcp/commands-catalogue.ts";
-import { type CommandExecutionScope, commandSandboxProfile, prepareCommand } from "../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, commandSandboxProfile, commandWorkspaceKey, prepareCommand } from "../src/mcp/commands-execution.ts";
+import { startCommandsServer } from "../src/mcp/commands-main.ts";
 import { createCommandsMcpServer, effectiveCommands, effectiveScriptRunner, profileScriptRunner } from "../src/mcp/commands-server.ts";
 import { parseInstallActivationArguments } from "../src/platform/install-activation.ts";
 
@@ -71,27 +72,15 @@ function scopeFixture(t: test.TestContext): CommandExecutionScope {
     };
 }
 
-test("unbound Commands discovery never advertises another workspace's script names", () => {
-    const bound = {
-        result: {
-            tools: [
-                { name: "test", inputSchema: { properties: {} } },
-                {
-                    name: "run_script",
-                    description: "Run script. Scripts: install:autodev (host_install)",
-                    inputSchema: { properties: { script: { type: "string", enum: ["install:autodev"], minLength: 1 } }, required: ["script"] }
-                }
-            ]
-        }
-    };
-    const listed = unboundCommandListing(bound);
-    assert.match(JSON.stringify(listed), /assigned workspace/u);
-    assert.doesNotMatch(JSON.stringify(listed), /install:autodev/u);
-    assert.match(JSON.stringify(listed), /minLength/u);
-    assert.match(JSON.stringify(listed), /"required":\["script"\]/u);
-    assert.match(JSON.stringify(bound), /install:autodev/u);
-    const refusal = { error: { message: "refused" } };
-    assert.equal(unboundCommandListing(refusal), refusal);
+test("the stable script listing refers to the assigned manifest, never a snapshot of literal names", () => {
+    const definition = runScriptAdvertisedDefinition(shellRunner);
+    assert.ok(definition);
+    assert.match(definition.description, /assigned workspace.*autodev\.jsonc/u);
+    assert.deepEqual(definition.parameters.script, {
+        ...shellRunner.parameters.script,
+        description: "A script declared in the selected workspace's autodev.jsonc."
+    });
+    assert.equal(runScriptAdvertisedDefinition({ ...shellRunner, parameters: {} }), null);
 });
 
 test("a declared script runs as the runner's argv plus its own fixed arguments and class", () => {
@@ -136,7 +125,6 @@ test("every script the workspace declares becomes a command, with no further ste
     assert.deepEqual(scripts.keys().toArray(), ["build", "lint"]);
     assert.equal(workspaceScriptCommands(undefined, "/w", readConfig).size, 0);
     assert.equal(workspaceScriptCommands(shellRunner, "/w", () => null).size, 0);
-    assert.match(runScriptAdvertisedDefinition(shellRunner, scripts).description, /build \(workspace_mutation\): Build/u);
 });
 
 test("run_script's catalogue entry is a runner, never a tool of its own, and only the orchestrator holds it", () => {
@@ -485,7 +473,6 @@ test("[host] run_script runs a declared script, follows its current declaration 
         taskDirectory,
         isAuthorized: () => true,
         tryAcquireWorkspace: () => ({ noteCommand: () => {}, release: () => {} }),
-        scripts,
         currentScripts: () => current,
         startPostSettle: (action) => {
             started.push(action);
@@ -524,6 +511,88 @@ test("[host] run_script runs a declared script, follows its current declaration 
     const withdrawn = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "install" } });
     assert.equal(withdrawn.isError, true);
     assert.match(JSON.stringify(withdrawn.content), /declares no such script/u);
+});
+
+test("[host] a warm script tool admits current manifest additions and withdrawal without another tool listing", { skip: !isHost }, async (t) => {
+    const scope = scopeFixture(t);
+    const runPrefix = path.join(tmpdir(), "autodev-warm-script-run-");
+    const runDirectory = realpathSync(mkdtempSync(runPrefix));
+    t.after(() => rmSync(runDirectory, { recursive: true, force: true }));
+    const taskDirectory = path.join(runDirectory, "tasks");
+    const manifest = path.join(scope.workspace, "autodev.jsonc");
+    const declare = (scripts: Record<string, unknown>) =>
+        writeFileSync(manifest, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }));
+    declare({});
+    const currentScripts = () => workspaceScriptCommands(shellRunner, scope.workspace);
+    const started: string[] = [];
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    // The real scope startup must also provision a registry proxy before the
+    // first host_install declaration exists, not only the MCP input schema.
+    const created = await startCommandsServer(
+        {
+            role: "orchestrator",
+            workspaceId: "owner/repo",
+            commandProfile: "p",
+            catalogue: parseCommandCatalogue({ version: 1, commands: {}, profiles: { p: { [RUN_SCRIPT_COMMAND_ID]: shellRunner } } }),
+            scope,
+            workspace: scope.workspace,
+            workspaceKey: commandWorkspaceKey(scope.workspace),
+            runDirectory,
+            taskDirectory,
+            digest: "a".repeat(64),
+            isAuthorized: () => true,
+            currentScripts,
+            scopedCommands: new Map(),
+            currentScopedCommands: () => new Map(),
+            startPostSettle: (action) => {
+                started.push(action);
+                return "scheduled";
+            }
+        },
+        serverTransport
+    );
+    const client = new Client({ name: "warm-script-test", version: "1.0.0" });
+    t.after(async () => {
+        await client.close();
+        await created.close();
+    });
+    await client.connect(clientTransport);
+    const before = (await client.listTools()).tools.find((tool) => tool.name === RUN_SCRIPT_COMMAND_ID);
+    assert.ok(before, "a granted runner remains discoverable before the first script is declared");
+    assert.match(before.description ?? "", /autodev\.jsonc/u);
+    const call = (script: string) => client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script } });
+    const denied = await call("not-declared");
+    assert.equal(denied.isError, true);
+    assert.equal(existsSync(path.join(scope.workspace, "ran")), false);
+    declare({ build: { description: "Build", args: ["--fast"] } });
+    const added = await call("build");
+    assert.equal(added.isError, false, JSON.stringify(added));
+    assert.equal(readFileSync(path.join(scope.workspace, "ran"), "utf8"), "build --fast");
+    // A command task retains its own admitted invocation/result even when the
+    // manifest changes later. Withdrawal denies new work, not retrieval.
+    const native = await client.request(
+        { method: "tools/call", params: { name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" }, task: { ttl: 60_000 } } },
+        CreateTaskResultSchema
+    );
+    declare({ install: { description: "Install", executionClass: "host_install", hostWriteRoots: ["allowed"], postSettle: "service_restart" } });
+    const withdrawn = await call("build");
+    assert.equal(withdrawn.isError, true);
+    assert.match(JSON.stringify(withdrawn.content), /declares no such script/u);
+    const retrieved = await client.experimental.tasks.getTaskResult(native.task.taskId, CallToolResultSchema);
+    assert.equal(retrieved.isError, false, JSON.stringify(retrieved));
+    const injected = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "install", args: ["--host"] } });
+    assert.equal(injected.isError, true);
+    assert.deepEqual(started, []);
+    const installed = await call("install");
+    assert.equal(installed.isError, false, JSON.stringify(installed));
+    assert.deepEqual(started, ["service_restart"]);
+    assert.deepEqual(
+        (await client.listTools()).tools.find((tool) => tool.name === RUN_SCRIPT_COMMAND_ID),
+        before
+    );
+    writeFileSync(manifest, "{ invalid");
+    assert.equal((await call("install")).isError, true);
+    assert.deepEqual(started, ["service_restart"]);
 });
 
 test(

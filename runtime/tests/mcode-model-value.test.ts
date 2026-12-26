@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isMcodeModelValueForModel, parseMcodeModelValue, selectMcodeModelValue } from "../src/shared/mcode-model-value.ts";
+import { isMcodeModelValueForModel, mcodeVariantEffort, parseMcodeModelValue, selectMcodeModelValue } from "../src/shared/mcode-model-value.ts";
 
 test("MiniMax Code advertises qualified model values with optional variants", () => {
     assert.deepEqual(parseMcodeModelValue("minimax/MiniMax-M3.1-Flash"), {
@@ -30,6 +30,18 @@ test("prefer an advertised thinking variant for explicit reasoning effort withou
     assert.equal(selectMcodeModelValue(values, nonThinking, "MiniMax-M3.1-Flash", "minimax", "high"), thinking);
     assert.equal(selectMcodeModelValue(values, undefined, "MiniMax-M3.1-Flash", "minimax"), thinking);
     assert.equal(selectMcodeModelValue(values, undefined, "MiniMax-M3", "minimax", "high"), other);
+});
+
+test("an effort of none takes the non-thinking variant, and a variant states only the effort it stands for", () => {
+    const thinking = "minimax/MiniMax-M3#thinking";
+    const nonThinking = "minimax/MiniMax-M3#none-thinking";
+    assert.equal(selectMcodeModelValue([nonThinking, thinking], thinking, "MiniMax-M3", "minimax", "none"), nonThinking);
+    assert.equal(selectMcodeModelValue([nonThinking, thinking], undefined, "MiniMax-M3", "minimax", "none"), nonThinking);
+    assert.equal(selectMcodeModelValue([thinking], thinking, "MiniMax-M3", "minimax", "none"), thinking);
+    assert.equal(mcodeVariantEffort(thinking), "high");
+    assert.equal(mcodeVariantEffort(nonThinking), "none");
+    assert.equal(mcodeVariantEffort("minimax/MiniMax-M3"), null);
+    assert.equal(mcodeVariantEffort("minimax/MiniMax-M3#toString"), null);
 });
 
 test("model selection cannot cross the allocated provider even when model IDs collide", () => {

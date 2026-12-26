@@ -130,7 +130,6 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
-import { unboundCommandListing } from "./command-scripts.ts";
 import {
     type CommandResult,
     commandResultSchema,
@@ -3564,7 +3563,7 @@ class ScopedController {
   local grant that is refused is refused, never answered with another
   workspace's tools.
   */
-    private async listScopedTools(message: JsonRecord, sessionId: string | null, signal: AbortSignal | undefined): Promise<JsonRecord | null> {
+    private listScopedTools(message: JsonRecord, sessionId: string | null, signal: AbortSignal | undefined): Promise<JsonRecord | null> {
         const parameters = isRecord(message.params) ? message.params : {};
         const meta = isRecord(parameters._meta) ? parameters._meta : {};
         const isLocallyAdmitted = Object.hasOwn(meta, SESSION_GRANT_META_KEY);
@@ -3573,12 +3572,14 @@ class ScopedController {
         const resolved = this.resolve(message);
         if (typeof resolved === "string" || "refusal" in resolved) {
             if (!isLocallyAdmitted || !this.name.startsWith("local."))
-                return unboundCommandListing(await this.catalogue.handleRequest(withoutAdmissionMeta(message), sessionId, signal));
-            return id === null ? null : errorResponse(id, typeof resolved === "string" ? resolved : resolved.refusal);
+                return this.catalogue.handleRequest(withoutAdmissionMeta(message), sessionId, signal);
+            return Promise.resolve(id === null ? null : errorResponse(id, typeof resolved === "string" ? resolved : resolved.refusal));
         }
         const controller = this.scope(resolved.key, resolved.spec);
         if (!controller)
-            return id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`);
+            return Promise.resolve(
+                id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`)
+            );
         return controller.handleRequest(resolved.message, sessionId, signal);
     }
 

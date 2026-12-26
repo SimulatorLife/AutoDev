@@ -327,13 +327,12 @@ rollout recorded its MCP calls creating or watching. They match their exact
 records only: the coordinator that holds them is not thereby the session's,
 because one coordinator handle may serve more than one session.
 */
-export function readSessionXacpxEvidence(
-    codexHome: string,
+function resolveSessionXacpxEvidence(
+    checkpoints: readonly ParsedCheckpoint[],
     seedIds: ReadonlySet<string>,
     nativeChatgptSessionId: string | null,
     observedDelegationIds: ReadonlySet<string>
 ): SessionXacpxEvidence {
-    const checkpoints = readAllCoordinatorCheckpoints(codexHome);
     if (checkpoints.length === 0) {
         return { delegatedTasks: [], peerRequests: [], discoveredChildSessionIds: [], matchedCoordinatorSessions: [] };
     }
@@ -371,23 +370,37 @@ export function readSessionXacpxEvidence(
 }
 
 /**
-The coordinator records of exactly these task and peer request ids, across
-every retained coordinator, for a fleet scan that joins each session's
-observed delegations without resolving each session's lineage.
+Exact task/peer ID and source-confirmed session-lineage queries on one checkpoint snapshot.
 */
-export function readCoordinatorDelegationsById(
-    codexHome: string
-): (ids: ReadonlySet<string>) => Pick<SessionXacpxEvidence, "delegatedTasks" | "peerRequests"> {
+export interface CoordinatorEvidenceReader {
+    readonly forSession: (
+        seedIds: ReadonlySet<string>,
+        nativeChatgptSessionId: string | null,
+        observedDelegationIds: ReadonlySet<string>
+    ) => SessionXacpxEvidence;
+    readonly byIds: (ids: ReadonlySet<string>) => Pick<SessionXacpxEvidence, "delegatedTasks" | "peerRequests">;
+}
+
+/**
+Read the private checkpoints once for a diagnostics request. Exact-id joins and
+lineage/provenance queries use the same retained evidence snapshot.
+*/
+export function createCoordinatorEvidenceReader(codexHome: string): CoordinatorEvidenceReader {
+    const checkpoints = readAllCoordinatorCheckpoints(codexHome);
     const tasks = new Map<string, SessionDelegatedTaskEvidence>();
     const peers = new Map<string, SessionPeerRequestEvidence>();
-    for (const checkpoint of readAllCoordinatorCheckpoints(codexHome)) {
+    for (const checkpoint of checkpoints) {
         for (const { provenanceConversation: _conversation, ...task } of checkpoint.tasks) tasks.set(task.taskId, task);
         for (const { provenanceConversation: _conversation, ...peer } of checkpoint.peers) peers.set(peer.requestId, peer);
     }
-    return (ids) => ({
-        delegatedTasks: [...ids].flatMap((id) => tasks.get(id) ?? []),
-        peerRequests: [...ids].flatMap((id) => peers.get(id) ?? [])
-    });
+    return {
+        forSession: (seedIds, nativeChatgptSessionId, observedDelegationIds) =>
+            resolveSessionXacpxEvidence(checkpoints, seedIds, nativeChatgptSessionId, observedDelegationIds),
+        byIds: (ids) => ({
+            delegatedTasks: [...ids].flatMap((id) => tasks.get(id) ?? []),
+            peerRequests: [...ids].flatMap((id) => peers.get(id) ?? [])
+        })
+    };
 }
 
 function safeNonnegativeInteger(value: unknown): number | null {

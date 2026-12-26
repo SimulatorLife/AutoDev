@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
@@ -297,46 +297,64 @@ test("XACPX startup diagnostics retain safe attempt facts and bound failure clas
     assert.equal(JSON.stringify(span.attributes).includes("private provider diagnostic"), false);
 });
 
-test("a configuration-stage rejection names the setting the adapter would not apply", async () => {
-    await withIsolatedAdmissionHome(async () => {
-        // The adapter offers a model list without the allocated model.
-        const manager = new XacpxSessionManager({
-            policy: createSeededRoutingPolicy(),
-            acpTransportFactory: () => ({
-                target: new AgentApp({ name: "model-less-agent" })
-                    .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
-                    .onRequest(AGENT_METHODS.session_new, async () => ({
-                        sessionId: "acp-model-less",
-                        configOptions: [
-                            {
-                                id: "model",
-                                name: "Model",
-                                category: "model",
-                                type: "select" as const,
-                                currentValue: "some-other-model",
-                                options: [{ value: "some-other-model", name: "Other" }]
-                            }
-                        ]
-                    }))
-                    .onRequest(AGENT_METHODS.session_close, async () => ({})),
-                close: async () => {}
-            })
+test("a configuration-stage rejection names the setting the adapter would not apply", async (t) => {
+    // Neither adapter lists the allocated model. Codex's list is closed;
+    // Claude's is not, so its adapter is asked for the exact id and refuses it.
+    for (const { provider, reason } of [
+        { provider: "codex", reason: "model_not_offered" },
+        { provider: "claude", reason: "model_request_rejected" }
+    ]) {
+        await t.test(provider, async () => {
+            await withIsolatedAdmissionHome(async () => {
+                const sessionId = `launch-config-child-${provider}`;
+                const policy = createSeededRoutingPolicy();
+                for (const candidate of policy.providerIds()) {
+                    policy.setProviderAssignment(candidate, "subagent", { priority: candidate === provider ? 1 : "disabled", model: null });
+                }
+                COOLDOWNS.clear(provider);
+                const manager = new XacpxSessionManager({
+                    policy,
+                    acpTransportFactory: () => ({
+                        target: new AgentApp({ name: "model-less-agent" })
+                            .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                            .onRequest(AGENT_METHODS.session_new, async () => ({
+                                sessionId: "acp-model-less",
+                                configOptions: [
+                                    {
+                                        id: "model",
+                                        name: "Model",
+                                        category: "model",
+                                        type: "select" as const,
+                                        currentValue: "some-other-model",
+                                        options: [{ value: "some-other-model", name: "Other" }]
+                                    }
+                                ]
+                            }))
+                            .onRequest(AGENT_METHODS.session_set_config_option, async () => {
+                                throw RequestError.invalidParams(undefined, "Invalid value for config option model");
+                            })
+                            .onRequest(AGENT_METHODS.session_close, async () => ({})),
+                        close: async () => {}
+                    })
+                });
+                try {
+                    await assert.rejects(manager.executeTurn(turn(sessionId, { parentSessionId: "launch-coordinator" })));
+                } finally {
+                    await manager.closeAllSessions();
+                    COOLDOWNS.clear(provider);
+                }
+                const attempts = spanExporter
+                    .getFinishedSpans()
+                    .filter((span) => span.name === "autodev.xacpx.startup_attempt" && span.attributes["autodev.session.id"] === sessionId);
+                assert.ok(attempts.length > 0);
+                assert.partialDeepStrictEqual(attempts[0]!.attributes, {
+                    "autodev.xacpx.startup.stage": "configuration",
+                    "autodev.xacpx.startup.failure_class": "invalid_model",
+                    "autodev.xacpx.startup.configuration_reason": reason,
+                    "autodev.xacpx.startup.cleanup": "verified",
+                    "autodev.xacpx.startup.fallback": "eligible"
+                });
+            });
         });
-        try {
-            await assert.rejects(manager.executeTurn(turn("launch-config-child", { parentSessionId: "launch-coordinator" })));
-        } finally {
-            await manager.closeAllSessions();
-        }
-        const attempts = spanExporter
-            .getFinishedSpans()
-            .filter((span) => span.name === "autodev.xacpx.startup_attempt" && span.attributes["autodev.session.id"] === "launch-config-child");
-        assert.ok(attempts.length > 0);
-        assert.partialDeepStrictEqual(attempts[0]!.attributes, {
-            "autodev.xacpx.startup.stage": "configuration",
-            "autodev.xacpx.startup.failure_class": "invalid_model",
-            "autodev.xacpx.startup.configuration_reason": "model_not_offered",
-            "autodev.xacpx.startup.cleanup": "verified",
-            "autodev.xacpx.startup.fallback": "eligible"
-        });
-    });
+    }
 });

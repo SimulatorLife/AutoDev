@@ -415,8 +415,14 @@ const MCODE_CREDENTIAL_STORE_FAILURES: ReadonlySet<string> = new Set([
 ]);
 const MCODE_TOKEN_PLAN_LIMIT =
     /^MiniMax Code Runtime failed: Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage\. \(2056\)$/u;
+/**
+The upstream HTTP failure of a hosted provider: its status, then the message
+of the response body, or `status code (no body)` when there was none. The
+diagnostic is the whole single line, so an answer that quotes one is not read
+as a failure.
+*/
 const MCODE_BYOK_UPSTREAM_FAILURE =
-    /^MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error: ([1-5]\d{2}) status code \(no body\)$/u;
+    /^MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error: ([1-5]\d{2}) ([^\r\n]+)$/u;
 
 function isAcpAuthenticationFailure(text: string): boolean {
     return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
@@ -464,12 +470,18 @@ export function classifyAcpError(executor: string, error: unknown, routedProvide
     return classifyAcpDiagnostic(executor, acpErrorDetail(error), routedProvider);
 }
 
+/**
+The limit an upstream message states, for a failure classified as one.
+*/
+function statedLimit(failureClass: string, message: string): ProviderLimit | null {
+    return ["quota_exhausted", "session_limit", "throttled"].includes(failureClass) ? classifyCliLimit(message) : null;
+}
+
 function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
     const envelope = codexErrorEnvelope(text);
     if (!envelope) return null;
     const failureClass = envelope.code === "model_not_found" ? "invalid_model" : classifyProviderFailure(envelope.status, envelope.body);
-    const limit = ["quota_exhausted", "session_limit", "throttled"].includes(failureClass) ? classifyCliLimit(envelope.body) : null;
-    return new AcpTurnFailure(text, limit, "", failureClass);
+    return new AcpTurnFailure(text, statedLimit(failureClass, envelope.body), "", failureClass);
 }
 
 function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurnFailure | null {
@@ -485,7 +497,9 @@ function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurn
     const upstreamFailure = MCODE_BYOK_UPSTREAM_FAILURE.exec(text);
     if (upstreamFailure && upstreamFailure[1] === routedProvider) {
         const status = Number(upstreamFailure[2]);
-        return new AcpTurnFailure(text, null, "", classifyProviderFailure(status), status);
+        const message = upstreamFailure[3]!;
+        const failureClass = classifyProviderFailure(status, message);
+        return new AcpTurnFailure(text, statedLimit(failureClass, message), "", failureClass, status);
     }
     return MCODE_CREDENTIAL_STORE_FAILURES.has(text) ? new AcpTurnFailure(text, null, "", "authentication") : null;
 }

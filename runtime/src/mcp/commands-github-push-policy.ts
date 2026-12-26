@@ -32,14 +32,6 @@ function isAsciiAlphaNumeric(character: string): boolean {
     return isAsciiLetter(character) || isAsciiDigit(character);
 }
 
-export function hasAsciiControlCharacter(value: string): boolean {
-    for (const character of value) {
-        const code = character.codePointAt(0) ?? 0;
-        if (code === 0x7f || code < 0x20) return true;
-    }
-    return false;
-}
-
 function isValidOwner(owner: string): boolean {
     if (owner.length === 0 || owner.length > 39 || !isAsciiAlphaNumeric(owner[0]!) || !isAsciiAlphaNumeric(owner.at(-1)!)) return false;
     for (const character of owner) {

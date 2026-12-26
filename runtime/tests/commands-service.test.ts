@@ -62,7 +62,6 @@ function scopeFixture(root: string): ResolvedCommandsScope {
         workspaceKey: commandWorkspaceKey(workspace),
         runDirectory,
         taskDirectory,
-        scripts: new Map(),
         currentScripts: () => new Map(),
         scopedCommands: new Map(),
         currentScopedCommands: () => new Map(),

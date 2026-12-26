@@ -4,12 +4,9 @@ import { request as httpsRequest } from "node:https";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import {
-    type GitHubPushTransport,
-    type GitHubRepositoryIdentity,
-    hasAsciiControlCharacter,
-    isSafeGitBranchName
-} from "./commands-github-push-policy.ts";
+import { hasControlCharacters } from "@simulatorlife/autodev-core";
+
+import { type GitHubPushTransport, type GitHubRepositoryIdentity, isSafeGitBranchName } from "./commands-github-push-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
 const MAX_RECEIVE_PACK_BYTES = 512 * 1024 * 1024;
@@ -75,7 +72,7 @@ function requestGitHub(options: UpstreamRequestOptions, callback: (response: Inc
 }
 
 function isValidCredential(token: string): boolean {
-    return token.length > 0 && token.length <= 8192 && token.trim() === token && !hasAsciiControlCharacter(token);
+    return token.length > 0 && token.length <= 8192 && token.trim() === token && !hasControlCharacters(token);
 }
 
 function isSafeAuthorization(request: IncomingMessage, expected: string): boolean {

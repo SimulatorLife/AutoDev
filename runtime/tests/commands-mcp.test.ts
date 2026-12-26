@@ -42,6 +42,7 @@ import {
     commandInputSchema,
     type CommandResult,
     defaultCommandArguments,
+    isSafeWorkspaceRelativePath,
     parseCommandCatalogue,
     parseCommandCatalogueText,
     parseCommandInput,
@@ -3619,3 +3620,10 @@ test(
         }
     }
 );
+
+test("a workspace path that carries a control character is refused", () => {
+    assert.equal(isSafeWorkspaceRelativePath("docs/guide.md"), true);
+    for (const code of [0, 0x09, 0x0a, 0x1f, 0x7f]) {
+        assert.equal(isSafeWorkspaceRelativePath(`docs/a${String.fromCharCode(code)}b.md`), false);
+    }
+});

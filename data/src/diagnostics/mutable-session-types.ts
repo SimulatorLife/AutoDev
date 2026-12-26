@@ -36,7 +36,11 @@ export type MutableGap = Mutable<SessionThreadGap>;
 export type MutableItem = Mutable<SessionThreadItem>;
 export type MutableFailure = Mutable<SessionToolFailure>;
 export type MutableProviderStats = Mutable<SessionRouterProviderStats>;
-export type MutableFleetRow = Omit<Mutable<FleetSessionRow>, "routerSkipped" | "providers"> & {
+export type MutableFleetRow = {
+    -readonly [K in keyof FleetSessionRow]: K extends "cwd" | "clientSurface" | "cacheHitPct" | "topFailureCategory"
+        ? FleetSessionRow[K]
+        : NonNullable<FleetSessionRow[K]>;
+} & {
     routerSkipped: Record<string, number>;
     providers: Record<string, number>;
 };

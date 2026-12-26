@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord } from "@simulatorlife/autodev-core";
+import { isRecord, MAX_WORKSPACE_SCRIPT_TIMEOUT_MS } from "@simulatorlife/autodev-core";
 
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../operations/workspace-goals.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
@@ -326,7 +326,7 @@ export async function connectCommandsInMemoryBackend(
     commandsScheduler: CommandScheduler,
     goals: WorkspaceControl["goals"] | undefined
 ): Promise<PooledLiveBackend> {
-    const [{ resolveCommandsScope, startCommandsServer }, { effectiveCommands }] = await Promise.all([
+    const [{ resolveCommandsScope, startCommandsServer }, { effectiveCommands, effectiveScriptRunner }] = await Promise.all([
         import("./commands-main.ts"),
         import("./commands-server.ts")
     ]);
@@ -336,6 +336,7 @@ export async function connectCommandsInMemoryBackend(
         args: [...arguments_]
     });
     const effective = effectiveCommands(resolved);
+    const scriptRunner = effectiveScriptRunner(resolved);
     const [client, server] = InMemoryTransport.createLinkedPair();
     const running = await startCommandsServer(resolved, server, {
         scheduler: commandsScheduler,
@@ -357,11 +358,15 @@ export async function connectCommandsInMemoryBackend(
         () => running.close(),
         "Commands transport closed",
         (tool, toolArguments) => {
-            if (tool !== RUN_SCRIPT_COMMAND_ID) return effective.get(tool)?.timeoutMs;
+            if (tool !== RUN_SCRIPT_COMMAND_ID || !scriptRunner) return effective.get(tool)?.timeoutMs;
             if (isRecord(toolArguments) && typeof toolArguments.script === "string") {
                 return resolved.currentScripts().get(toolArguments.script)?.timeoutMs;
             }
-            return resolved.scripts.size > 0 ? Math.max(...Array.from(resolved.scripts.values(), (script) => script.timeoutMs)) : undefined;
+            // Task retrieval has no new script arguments. Its existing task
+            // may have been admitted before a manifest change or withdrawal.
+            // Preserve the bounded maximum rather than re-authorizing against
+            // the manifest or reusing a stale admission-time snapshot.
+            return MAX_WORKSPACE_SCRIPT_TIMEOUT_MS;
         },
         running.server.hostedRecovery
     );

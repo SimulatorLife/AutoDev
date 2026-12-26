@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { hasControlCharacters } from "@simulatorlife/autodev-core";
 import { Cli } from "incur";
 
 import { roleContract } from "../shared/execution-contract.ts";
@@ -47,12 +48,7 @@ import {
     resolveProfileCommands
 } from "./commands-catalogue.ts";
 import { type CommandExecutionScope, createGitHubPushGitInvocation, prepareCommand, runConfinedCommand } from "./commands-execution.ts";
-import {
-    type GitHubRepositoryIdentity,
-    hasAsciiControlCharacter,
-    hasCanonicalGitHubOrigin,
-    parseGitHubRepositoryIdentity
-} from "./commands-github-push-policy.ts";
+import { type GitHubRepositoryIdentity, hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
     recordCommandCleanupOutcome,
@@ -175,7 +171,7 @@ async function runAuthorizedGitHubPush(
     } catch {
         token = null;
     }
-    if (!token || token.trim() !== token || hasAsciiControlCharacter(token)) {
+    if (!token || token.trim() !== token || hasControlCharacters(token)) {
         return failure("GitHub push authorization is unavailable for this workspace.");
     }
 
@@ -255,13 +251,8 @@ export interface CommandsServerGrant {
     readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
     readonly allowGoalObservation?: (commandId: string) => boolean;
     /**
-  The definitions of the workspace's declared scripts `run_script` may run,
-  resolved when the scope was admitted.
-  */
-    readonly scripts?: ReadonlyMap<string, CommandDefinition>;
-    /**
-  Re-resolve the declared scripts at call time, so a call runs the script as
-  the workspace declares it now.
+  Resolve declared scripts at call time. No admission-time manifest snapshot
+  can authorize or refuse a name in a warm scope.
   */
     readonly currentScripts?: () => ReadonlyMap<string, CommandDefinition>;
     /**
@@ -922,19 +913,17 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         registerCommandTool(commandId, definition, definition.executionClass === "dependency_install", select);
     }
     const runner = effectiveScriptRunner(grant);
-    const scripts = new Map((grant.scripts ?? new Map<string, CommandDefinition>()).entries().filter(([, definition]) => isLaunchable(definition)));
-    if (runner && scripts.size > 0) {
-        registerCommandTool(
-            RUN_SCRIPT_COMMAND_ID,
-            runScriptAdvertisedDefinition(runner, scripts),
-            scripts.values().some((definition) => definition.executionClass === "host_install"),
-            (arguments_) => {
-                const name = arguments_.script;
-                const current = typeof name === "string" ? (grant.currentScripts?.() ?? scripts).get(name) : undefined;
-                if (!current) throw new Error("The workspace declares no such script.");
-                return current;
-            }
-        );
+    const scriptTool = runner && runScriptAdvertisedDefinition(runner);
+    if (scriptTool && isLaunchable(scriptTool)) {
+        // A future declaration may be a host_install. Each selected definition
+        // still carries its own execution class and transport requirements.
+        registerCommandTool(RUN_SCRIPT_COMMAND_ID, scriptTool, true, (arguments_) => {
+            const name = arguments_.script;
+            const current = typeof name === "string" ? grant.currentScripts?.().get(name) : undefined;
+            if (!current) throw new Error("The workspace declares no such script.");
+            if (!isLaunchable(current)) throw new Error("The workspace's declared script cannot be run in this command scope.");
+            return current;
+        });
     }
     return {
         cli,

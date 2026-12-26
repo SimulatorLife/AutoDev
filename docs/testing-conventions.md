@@ -153,6 +153,12 @@ A test that reaches the Control API needs the service credential and the actor a
 
 The root and Console packages reach the Control API through their own surfaces -- the root package starts the Router and the Console package reads the token from its server-side client -- and the Runtime's package exports do not carry its test support, so neither reaches for this owner. They are separate contracts, not copies of it.
 
+## The temporary directory in a test
+
+A test that creates a temporary directory owns it, and a test that leaves it behind grows the machine's temporary directory at the rate the suites run. `runtime/tests/support/temporary-directory.ts` owns that contract: `temporaryDirectory(t, prefix)` creates the directory and registers its removal with the test context, so a passing test, a failed assertion and an early return all remove it, and the owner proves the directory is gone when the test finishes. A test states the prefix its fixture needs and lets the owner carry the lifetime; it does not call `mkdtempSync` for a directory it will have to remember to delete.
+
+The removal is registered with the context rather than written as a `finally` in the test body, because the paths that leak are exactly the ones that never reach a `finally`: an early return, an assertion that throws first, and a fixture whose directory is handed to a helper that owns the removal nobody sees. A directory the test owns and does not remove is not a small cost -- it accumulates at the rate the suites run, and the sweep that fixes it is one file at a time. The owner is the Runtime's test support, so the root, Console, Core and Data packages do not reach it; the sweep reaches them one package at a time.
+
 ## Changing the canonical source
 
 1. Edit the source under `.rulesync/`.

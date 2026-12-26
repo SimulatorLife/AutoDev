@@ -100,31 +100,32 @@ export interface WorkspaceGoalOperationsContext {
     readonly metadataForRequest?: (request: Request) => unknown;
 }
 
-function requireContext(context: WorkspaceGoalOperationsContext | undefined): WorkspaceGoalOperationsContext {
-    if (!context) throw new Error("Authenticated workspace goal context is unavailable.");
-    return context;
+interface AdmittedGoalRequest {
+    readonly active: WorkspaceGoalOperationsContext;
+    readonly metadata: unknown;
+    readonly conversationKey: string;
 }
 
-function requestMetadata(
-    context: WorkspaceGoalOperationsContext,
+/**
+The one admission gate of every goal command. It runs before the command
+reads or changes any workspace state: the caller has an authenticated
+context, a trusted conversation, and no workspace change in progress. MCP
+metadata names the conversation when the transport carries it; the
+authenticated HTTP request does otherwise.
+*/
+function admitGoalRequest(
+    context: WorkspaceGoalOperationsContext | undefined,
     mcp: { readonly _meta?: unknown } | undefined,
     request: Request | undefined
-): unknown {
-    const requestScopedMetadata = (): unknown => (request && context.metadataForRequest ? context.metadataForRequest(request) : undefined);
-    const transportMetadata = mcp?._meta;
-    return transportMetadata === undefined ? requestScopedMetadata() : transportMetadata;
-}
-
-function assertWorkspaceStable(context: WorkspaceGoalOperationsContext, key: string): void {
-    if (context.isWorkspaceChanging?.(key, context.role)) {
+): AdmittedGoalRequest {
+    if (!context) throw new Error("Authenticated workspace goal context is unavailable.");
+    const metadata = mcp?._meta === undefined ? request && context.metadataForRequest?.(request) : mcp._meta;
+    const conversationKey = context.conversationKey(metadata);
+    if (!conversationKey) throw new Error("A trusted platform conversation identity is required.");
+    if (context.isWorkspaceChanging?.(conversationKey, context.role)) {
         throw new Error("A workspace change is in progress; retry after it settles.");
     }
-}
-
-function requireConversationKey(context: WorkspaceGoalOperationsContext, metadata: unknown): string {
-    const key = context.conversationKey(metadata);
-    if (!key) throw new Error("A trusted platform conversation identity is required.");
-    return key;
+    return { active: context, metadata, conversationKey };
 }
 
 interface GoalAssignment {
@@ -538,10 +539,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
             callHandler(
                 error,
                 async () => {
-                    const active = requireContext(context);
-                    const metadata = requestMetadata(active, mcp, request);
-                    const conversationKey = requireConversationKey(active, metadata);
-                    assertWorkspaceStable(active, conversationKey);
+                    const { active, metadata, conversationKey } = admitGoalRequest(context, mcp, request);
                     const { dispatchId, enrollmentChallenge } = options;
                     if ([dispatchId, enrollmentChallenge].filter((value) => value !== undefined).length > 1) {
                         throw new Error("Pass at most one of dispatchId or enrollmentChallenge.");
@@ -620,10 +618,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
             callHandler(
                 error,
                 async () => {
-                    const active = requireContext(context);
-                    const metadata = requestMetadata(active, mcp, request);
-                    const conversationKey = requireConversationKey(active, metadata);
-                    assertWorkspaceStable(active, conversationKey);
+                    const { active, metadata, conversationKey } = admitGoalRequest(context, mcp, request);
                     const { allowUserConfirmedFallback, ...input } = options;
                     active.control.browserTabs?.assertRequestNotFailed(conversationKey, active.role, input.idempotencyKey);
                     const scope = resolveAssignedScope(active.control, active.role, conversationKey, {
@@ -662,10 +657,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
             callHandler(
                 error,
                 async () => {
-                    const active = requireContext(context);
-                    const metadata = requestMetadata(active, mcp, request);
-                    const conversationKey = requireConversationKey(active, metadata);
-                    assertWorkspaceStable(active, conversationKey);
+                    const { active, metadata, conversationKey } = admitGoalRequest(context, mcp, request);
                     const { rawCommand, ...input } = options;
                     if (input.providerWaitRole && !declaredDelegatedRoleNames().includes(input.providerWaitRole)) {
                         throw new Error("Provider resource waits require a declared delegated role.");
@@ -717,10 +709,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
             callHandler(
                 error,
                 async () => {
-                    const active = requireContext(context);
-                    const metadata = requestMetadata(active, mcp, request);
-                    const conversationKey = requireConversationKey(active, metadata);
-                    assertWorkspaceStable(active, conversationKey);
+                    const { active, metadata, conversationKey } = admitGoalRequest(context, mcp, request);
                     const { rawCommand: _command, enrollmentId, ...input } = options;
                     const store = active.control.browserTabs;
                     const identity = enrollmentId ? (active.conversationIdentity?.(metadata) ?? null) : null;
@@ -780,10 +769,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
             callHandler(
                 error,
                 async () => {
-                    const active = requireContext(context);
-                    const metadata = requestMetadata(active, mcp, request);
-                    const conversationKey = requireConversationKey(active, metadata);
-                    assertWorkspaceStable(active, conversationKey);
+                    const { active, metadata, conversationKey } = admitGoalRequest(context, mcp, request);
                     const scope = resolveAssignedScope(active.control, active.role, conversationKey, {});
                     const initial = active.control.goals.get(scope);
                     const browserOwnership = browserGoalContinuationOwnership(

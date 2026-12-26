@@ -372,7 +372,7 @@ writes each provider's user instruction surface: `$CODEX_HOME/AGENTS.md`,
 `~/.copilot/instructions/agent-baseline.instructions.md`, and the managed MiniMax
 Code profile's `AGENTS.md`. These are regular files; an older symlink at
 `$CODEX_HOME/AGENTS.md` is replaced. Claude ACP children load user settings
-(`--setting-sources user`) so the rule reaches them. Copilot children
+(`settingSources: ["user"]`) so the rule reaches them. Copilot children
 load custom instructions, so the rule reaches them (together with the
 workspace's own instruction files); Antigravity children load `~/.gemini/config/rules/` even with
 `--include-default-customizations=false` and an isolated `--app-data-dir`

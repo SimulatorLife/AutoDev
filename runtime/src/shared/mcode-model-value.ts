@@ -30,10 +30,28 @@ export function isMcodeModelValueForModel(value: string, model: string, routingP
 }
 
 /**
-Use the advertised value itself, not a synthesized option. A selected
-non-thinking variant cannot satisfy an explicit reasoning-effort allocation
-when the same model offers a thinking variant. The effort selector is
-confirmed separately after the model selection.
+The effort level each thinking variant stands for.
+
+MiniMax Code publishes an effort selector only for a model that names effort
+levels. A model that only switches thinking on or off (`MiniMax-M3`) publishes
+none: its variant is its effort, and the catalogue names the two states `high`
+and `none`.
+*/
+const VARIANT_EFFORTS: Readonly<Record<string, string>> = { thinking: "high", "none-thinking": "none" };
+
+/**
+The effort a model value itself selects, or null when its variant states none.
+*/
+export function mcodeVariantEffort(value: string): string | null {
+    const variant = parseMcodeModelValue(value)?.variant;
+    return variant && Object.hasOwn(VARIANT_EFFORTS, variant) ? VARIANT_EFFORTS[variant]! : null;
+}
+
+/**
+Use the advertised value itself, not a synthesized option. An explicit
+reasoning effort takes the variant on its side of the thinking switch when
+the model offers one: `none` the non-thinking variant, any other level the
+thinking one. The effort itself is confirmed after the model selection.
 */
 export function selectMcodeModelValue(
     values: readonly string[],
@@ -44,7 +62,7 @@ export function selectMcodeModelValue(
 ): string | undefined {
     const matches = values.filter((value) => isMcodeModelValueForModel(value, model, routingProvider));
     const selected = matches.find((value) => value === currentValue);
-    const thinking = matches.find((value) => parseMcodeModelValue(value)?.variant === "thinking");
-    if (selected !== undefined && (!reasoningEffort || parseMcodeModelValue(selected)?.variant !== "none-thinking")) return selected;
-    return thinking ?? selected ?? matches[0];
+    if (selected !== undefined && !reasoningEffort) return selected;
+    const variant = reasoningEffort === "none" ? "none-thinking" : "thinking";
+    return matches.find((value) => parseMcodeModelValue(value)?.variant === variant) ?? selected ?? matches[0];
 }

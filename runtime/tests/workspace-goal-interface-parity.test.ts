@@ -124,12 +124,12 @@ async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>) {
             assert.ok(listed.result?.tools);
             return listed.result.tools;
         },
-        callTool: async (name: string, arguments_: Record<string, string | number>) => {
+        callTool: async (name: string, arguments_: Record<string, string | number>, metadata?: Record<string, unknown>) => {
             const response = await send({
                 jsonrpc: "2.0",
                 id: 3,
                 method: "tools/call",
-                params: { name, arguments: arguments_ }
+                params: { name, arguments: arguments_, ...(metadata && { _meta: metadata }) }
             });
             assert.equal(response.status, 200);
             const called = (await response.json()) as { readonly result?: unknown };
@@ -236,6 +236,104 @@ test("trusted workspace-goal operations execute with matching results through th
 
         const afterClear = await call("get_goal");
         assert.equal(afterClear.cli.goal, null);
+    } finally {
+        await mcp.close();
+    }
+});
+
+/**
+Valid input for every goal command, so a refusal comes from admission.
+*/
+const GOAL_COMMAND_INPUTS: Readonly<Record<(typeof WORKSPACE_GOAL_TOOL_NAMES)[number], Readonly<Record<string, string | number>>>> = {
+    get_goal: {},
+    set_goal: { title: "Admission", rawCommand: "/goal Admission", expectedRevision: 0, idempotencyKey: "goal-admission-set-0001" },
+    update_goal: { expectedRevision: 1, idempotencyKey: "goal-admission-update-0001", progressPercent: 10 },
+    clear_goal: { expectedRevision: 1, idempotencyKey: "goal-admission-clear-0001", rawCommand: "/goal clear" },
+    request_goal_continuation: { expectedRevision: 1 }
+};
+
+async function refusedCliOutput(context: WorkspaceGoalOperationsContext | undefined, name: (typeof WORKSPACE_GOAL_TOOL_NAMES)[number]) {
+    const chunks: string[] = [];
+    let exitCode: number | null = null;
+    await createWorkspaceGoalOperations(context).serve([name.replaceAll("_", "-"), ...cliOptions(GOAL_COMMAND_INPUTS[name]), "--json"], {
+        exit: (code) => {
+            exitCode = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    assert.equal(exitCode, 1, name + " is refused");
+    return chunks.join("");
+}
+
+test("every goal command refuses an inadmissible request before it reads or changes workspace state", async () => {
+    const reached: string[] = [];
+    const control = new Proxy({} as WorkspaceGoalOperationsContext["control"], {
+        get: (_target, property) => {
+            reached.push(String(property));
+            throw new Error("workspace state was reached");
+        }
+    });
+    const changing: string[] = [];
+    const context: WorkspaceGoalOperationsContext = {
+        role: ROLE,
+        control,
+        conversationKey: () => CLI_CONVERSATION,
+        isWorkspaceChanging: (key, role) => {
+            changing.push(`${key}:${role}`);
+            return true;
+        }
+    };
+    for (const name of WORKSPACE_GOAL_TOOL_NAMES) {
+        assert.match(await refusedCliOutput(undefined, name), /Authenticated workspace goal context is unavailable/u);
+        // Identity is settled first: a change in progress is only answered to a known conversation.
+        assert.match(
+            await refusedCliOutput({ ...context, conversationKey: () => null }, name),
+            /A trusted platform conversation identity is required/u
+        );
+        assert.deepEqual(changing, []);
+        assert.match(await refusedCliOutput(context, name), /A workspace change is in progress; retry after it settles/u);
+        assert.deepEqual(changing.splice(0), [`${CLI_CONVERSATION}:${ROLE}`]);
+    }
+    assert.deepEqual(reached, []);
+});
+
+test("goal commands take identity from MCP metadata, and from the authenticated request only without it", async () => {
+    const observed: unknown[] = [];
+    const context: WorkspaceGoalOperationsContext = {
+        role: ROLE,
+        control: {} as WorkspaceGoalOperationsContext["control"],
+        conversationKey: (metadata) => {
+            observed.push(metadata);
+            return null;
+        },
+        metadataForRequest: (request) => ({ source: "request", path: new URL(request.url).pathname })
+    };
+    await createWorkspaceGoalOperations(context).fetch(new Request("http://autodev.test/get-goal"));
+    assert.deepEqual(observed.splice(0), [{ source: "request", path: "/get-goal" }]);
+    await refusedCliOutput(context, "get_goal");
+    assert.deepEqual(observed.splice(0), [undefined]);
+
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-identity-"));
+    const f = fixture(temporary.path);
+    const mcp = await connectMcp(
+        createAutoDevelopmentCli({
+            environment: {
+                ...process.env,
+                AUTODEV_AGENT_ROLE: ROLE,
+                AUTODEV_MCP_WORKSPACE: f.project,
+                AUTODEV_INTERNAL_REPO_ROOT: f.project,
+                AUTODEV_XACPX_COORDINATOR_SESSION: "workspace-goal-identity",
+                CODEX_HOME: f.codexHome
+            },
+            operatorActor: "workspace-goal-identity-test",
+            workspaceGoals: context
+        })
+    );
+    try {
+        await mcp.callTool("get_goal", {}, { source: "mcp" });
+        assert.deepEqual(observed, [{ source: "mcp" }]);
     } finally {
         await mcp.close();
     }

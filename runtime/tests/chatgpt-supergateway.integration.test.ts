@@ -3344,7 +3344,7 @@ test(
             role: string;
             cwd: string;
             systemPrompt: string;
-            systemPromptInjection: "cli_flag" | "initial_turn";
+            systemPromptInjection: "session_meta" | "initial_turn";
             permissions: Record<string, string>;
         }> = [];
 
@@ -3352,7 +3352,7 @@ test(
             role: string;
             cwd: string;
             systemPrompt: string;
-            isolation: { systemPromptInjection: "cli_flag" | "initial_turn" };
+            isolation: { systemPromptInjection: "session_meta" | "initial_turn" };
         }) => {
             const permissions: Record<string, string> = {};
             recordedLaunches.push({

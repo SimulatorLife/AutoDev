@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isRecord } from "@simulatorlife/autodev-core";
+import { hasControlCharacters, isRecord } from "@simulatorlife/autodev-core";
 
 import { atomicWriteSync } from "../files/atomic-write.ts";
 
@@ -136,14 +136,6 @@ or which field.
 const VALID_KINDS = new Set<WorkspaceCatalogKind>(["github", "local"]);
 const VALID_VISIBILITIES = new Set<WorkspaceCatalogVisibility>(["public", "private", "local"]);
 
-function hasControlChar(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        const code = value.charCodeAt(index);
-        if (code === 0x7f || code < 0x20) return true;
-    }
-    return false;
-}
-
 function readProfile(raw: unknown, id: string, fieldName: string): string {
     const trimmed = typeof raw === "string" ? raw.trim() : "";
     if (!WORKSPACE_PROFILE_PATTERN.test(trimmed)) {
@@ -157,7 +149,7 @@ function readLocalPath(raw: unknown, id: string): string {
         throw new WorkspaceCatalogError(`Workspace ${id} has invalid localPath.`);
     }
     const trimmed = raw.trim();
-    if (!trimmed || !path.isAbsolute(trimmed) || hasControlChar(trimmed)) {
+    if (!trimmed || !path.isAbsolute(trimmed) || hasControlCharacters(trimmed)) {
         throw new WorkspaceCatalogError(`Workspace ${id} localPath must be a valid absolute path.`);
     }
     return path.resolve(trimmed);

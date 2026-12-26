@@ -9,7 +9,15 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION, RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk";
+import {
+    AGENT_METHODS,
+    AgentApp,
+    type AnyMessage,
+    CLIENT_METHODS,
+    PROTOCOL_VERSION,
+    RequestError,
+    type SessionConfigOption
+} from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -511,13 +519,26 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
         assert.ok(spec.isolation.nativeTools);
         if (provider === "claude") {
             assert.equal(spec.isolation.nativeTools, "enforced");
-            assert.equal(spec.isolation.systemPromptInjection, "cli_flag");
+            assert.equal(spec.isolation.systemPromptInjection, "session_meta");
+            assert.deepEqual(spec.args, []);
+            assert.equal(spec.env.ANTHROPIC_MODEL, model);
             // User-level settings load so the shared agent baseline reaches the role.
-            assert.ok(spec.args.includes("--setting-sources") && spec.args[spec.args.indexOf("--setting-sources") + 1] === "user");
+            assert.deepEqual(spec.sessionMeta, {
+                systemPrompt: "Static role prompt",
+                claudeCode: {
+                    options: {
+                        tools: [],
+                        strictMcpConfig: true,
+                        settingSources: ["user"],
+                        extraArgs: { "disable-slash-commands": null }
+                    }
+                }
+            });
             assert.equal(spec.isolation.nativeSkills, "unverified_gap");
             assert.equal(spec.isolation.gaps.length, 1);
         } else {
             assert.equal(spec.isolation.systemPromptInjection, "initial_turn");
+            assert.equal(spec.sessionMeta, null);
             assert.ok(spec.isolation.gaps.length > 0);
         }
 
@@ -2836,6 +2857,86 @@ test("MiniMax Code token-plan exhaustion after prompt submission cools future al
     }
 });
 
+test("MiniMax Code BYOK upstream failures are read whether or not the upstream sent a body", async (t) => {
+    // The adapter reports `<status> <body message>`, and `<status> status code
+    // (no body)` only when the upstream sent none.
+    const provider = "lattice";
+    const prefix = "MiniMax Code Runtime failed: BYOK provider custom_provider:lattice upstream error:";
+    for (const { detail, status, failureClass, cools } of [
+        { detail: "503 The inference service could not complete the request", status: 503, failureClass: "unavailable", cools: true },
+        { detail: "401 Incorrect API key provided", status: 401, failureClass: "authentication", cools: true },
+        { detail: "429 Usage limit reached. Resets in 2h30m.", status: 429, failureClass: "quota_exhausted", cools: true },
+        { detail: "400 messages.0.content must be a string", status: 400, failureClass: "request_error", cools: false }
+    ]) {
+        await t.test(detail, async () => {
+            const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+            for (const candidate of policy.providerIds()) {
+                policy.setProviderAssignment(candidate, "subagent", { priority: candidate === provider ? 1 : "disabled", model: null });
+            }
+            COOLDOWNS.clear(provider);
+            const { model } = policy.selectSessionCandidate("smart");
+            const value = `custom_provider:lattice/${model}`;
+            const failures: Extract<XacpxTurnEvent, { readonly type: "turn_failed" }>[] = [];
+            const manager = new XacpxSessionManager({
+                policy,
+                eventSink: {
+                    emit: (event) => {
+                        if (event.type === "turn_failed") failures.push(event);
+                    }
+                },
+                acpTransportFactory: () => ({
+                    target: new AgentApp({ name: "mcode-lattice-upstream-body-fixture" })
+                        .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                        .onRequest(AGENT_METHODS.session_new, async () => ({
+                            sessionId: "mcode-lattice-upstream-body",
+                            configOptions: [
+                                {
+                                    id: "model",
+                                    name: "Model",
+                                    category: "model",
+                                    type: "select" as const,
+                                    currentValue: value,
+                                    options: [{ value, name: model }]
+                                }
+                            ]
+                        }))
+                        .onRequest(AGENT_METHODS.session_prompt, async () => {
+                            throw new Error(`${prefix} ${detail}`);
+                        }),
+                    close: async () => {}
+                })
+            });
+            try {
+                await assert.rejects(
+                    manager.executeTurn({
+                        sessionId: "lattice-upstream-body",
+                        role: "smart",
+                        cwd: REPO_ROOT,
+                        systemPrompt: "Smart",
+                        promptOrTask: "PONG"
+                    })
+                );
+                assert.equal(failures.length, 1);
+                assert.equal(failures[0]?.status, status);
+                assert.equal(failures[0]?.failureClass, failureClass);
+                const cooldown = COOLDOWNS.get(provider, Date.now(), model);
+                assert.equal(cooldown?.failureClass ?? null, cools ? failureClass : null);
+                // A reset the upstream stated is kept.
+                assert.equal(Boolean(cooldown?.resetsAt), detail.includes("Resets in"));
+            } finally {
+                await manager.closeAllSessions();
+                COOLDOWNS.clear(provider);
+            }
+        });
+    }
+    // Another provider's failure, and an answer that quotes one, are not this turn's failure.
+    const quoted = `${prefix} 503 The inference service could not complete the request`;
+    assert.throws(() => verifyAcpTurnCompletion("mcode", "end_turn", quoted, undefined, provider), AcpTurnFailure);
+    assert.doesNotThrow(() => verifyAcpTurnCompletion("mcode", "end_turn", quoted, undefined, "minimax"));
+    assert.doesNotThrow(() => verifyAcpTurnCompletion("mcode", "end_turn", `The log says: ${quoted}`, undefined, provider));
+    assert.doesNotThrow(() => verifyAcpTurnCompletion("mcode", "end_turn", `${quoted}\n\nThe upstream was down.`, undefined, provider));
+});
+
 test("MiniMax Code BYOK upstream failures preserve HTTP status in Router health without replaying the submitted task", async () => {
     const provider = "lattice";
     const savedState = { ...providerState(provider) };
@@ -3197,7 +3298,7 @@ test("ACP session cleanup failure marks coordinator cleanup uncertain without co
     }
 });
 
-test("confirmAcpSessionAllocation decomposes Antigravity compound models and maps Claude family aliases", { timeout: 15_000 }, async () => {
+test("confirmAcpSessionAllocation decomposes Antigravity compound models and pins the exact Claude version", { timeout: 15_000 }, async () => {
     // 1. Antigravity compound model id (`gemini-4-hydrogen-medium`) splits into
     //    base `model="gemini-4-hydrogen"` + `thought_level="medium"`.
     const agPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
@@ -3290,7 +3391,7 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         COOLDOWNS.clear("antigravity-gemini");
     }
 
-    // 2. Claude family alias (`claude-sonnet-5-5` -> `"sonnet"`) + OAuth token forwarding
+    // 2. Claude exact version + OAuth token forwarding
     const claudeSpec = buildAcpProviderLaunchSpec({
         provider: "claude",
         role: "explorer",
@@ -3313,72 +3414,81 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         });
     }
     const claudeCandidateModel = claudePolicy.selectSessionCandidate("smart").model;
-    const claudeAliasMatch = /^claude-(opus|sonnet|haiku)(.*)$/u.exec(claudeCandidateModel);
-    const expectedClaudeAlias = claudeAliasMatch?.[1];
-    const claudeAliasSuffix = claudeAliasMatch?.[2] ?? "";
-    assert.ok(expectedClaudeAlias);
-    // The alias is the whole model, or the head of a versioned or dated spelling.
-    assert.ok(claudeAliasSuffix === "" || claudeAliasSuffix.startsWith("-") || claudeAliasSuffix.startsWith("@"));
-    COOLDOWNS.clear("claude");
-    let claudeModel = "default";
-    const claudeConfigSets: Array<[string, string]> = [];
-    const claudeConfigOptions = () => [
-        {
-            id: "model",
-            name: "Model",
-            category: "model",
-            type: "select" as const,
-            currentValue: claudeModel,
-            options: [
-                { value: "default", name: "Default" },
-                { value: "opus", name: "Opus" },
-                { value: "sonnet", name: "Sonnet" },
-                { value: "haiku", name: "Haiku" }
-            ]
-        }
-    ];
-    const claudeManager = new XacpxSessionManager({
-        policy: claudePolicy,
-        acpTransportFactory: () => ({
-            target: new AgentApp({ name: "claude-alias-fixture" })
-                .onRequest(AGENT_METHODS.initialize, async () => ({
-                    protocolVersion: PROTOCOL_VERSION
-                }))
-                .onRequest(AGENT_METHODS.session_new, async () => ({
-                    sessionId: "claude-alias-session",
-                    configOptions: claudeConfigOptions()
-                }))
-                .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-                    claudeConfigSets.push([params.configId, String(params.value)]);
-                    if (params.configId === "model") claudeModel = String(params.value);
-                    return { configOptions: claudeConfigOptions() };
-                })
-                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                    await client.notify("session/update", {
-                        sessionId: params.sessionId,
-                        update: {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { type: "text", text: "PONG" }
-                        }
-                    });
-                    return { stopReason: "end_turn" as const };
-                }),
-            close: async () => {}
-        })
-    });
-    try {
-        const turnResult = await claudeManager.executeTurn({
-            sessionId: "claude-alias-child",
-            role: "smart",
-            cwd: REPO_ROOT,
-            systemPrompt: "Smart",
-            promptOrTask: "PONG"
-        });
-        assert.equal(turnResult.outputText, "PONG");
-        assert.deepEqual(claudeConfigSets, [["model", expectedClaudeAlias]]);
-    } finally {
-        await claudeManager.closeAllSessions();
+    const claudeFamily = /^claude-(opus|sonnet|haiku|fable)-/u.exec(claudeCandidateModel)?.[1];
+    assert.ok(claudeFamily);
+    // The adapter lists a family's newest version under the family alias and
+    // reports any other version by its own id.
+    for (const scenario of [
+        { name: "pinned at launch", initial: claudeCandidateModel, answer: null, sets: 0, accepted: true },
+        { name: "newest version", initial: `${claudeFamily}[1m]`, answer: `${claudeFamily}[1m]`, sets: 1, accepted: true },
+        { name: "not pinned at launch", initial: "default", answer: claudeCandidateModel, sets: 1, accepted: true },
+        { name: "substituted", initial: "default", answer: "default", sets: 1, accepted: false }
+    ]) {
         COOLDOWNS.clear("claude");
+        let claudeModel = scenario.initial;
+        let promptCount = 0;
+        const claudeConfigSets: Array<[string, string]> = [];
+        const claudeConfigOptions = () => [
+            {
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select" as const,
+                currentValue: claudeModel,
+                options: Array.from(new Set(["default", "opus", "sonnet", "haiku", "fable", claudeModel]), (value) => ({ value, name: value }))
+            }
+        ];
+        const claudeManager = new XacpxSessionManager({
+            policy: claudePolicy,
+            acpTransportFactory: () => ({
+                target: new AgentApp({ name: "claude-version-fixture" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async () => ({
+                        sessionId: "claude-version-session",
+                        configOptions: claudeConfigOptions()
+                    }))
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                        claudeConfigSets.push([params.configId, String(params.value)]);
+                        claudeModel = scenario.answer ?? String(params.value);
+                        return { configOptions: claudeConfigOptions() };
+                    })
+                    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                        promptCount += 1;
+                        await client.notify("session/update", {
+                            sessionId: params.sessionId,
+                            update: {
+                                sessionUpdate: "agent_message_chunk",
+                                content: { type: "text", text: "PONG" }
+                            }
+                        });
+                        return { stopReason: "end_turn" as const };
+                    }),
+                close: async () => {}
+            })
+        });
+        try {
+            const turn = claudeManager.executeTurn({
+                sessionId: "claude-version-child",
+                role: "smart",
+                cwd: REPO_ROOT,
+                systemPrompt: "Smart",
+                promptOrTask: "PONG"
+            });
+            if (scenario.accepted) assert.equal((await turn).outputText, "PONG", scenario.name);
+            else await assert.rejects(turn, /model_not_confirmed/u, scenario.name);
+            assert.equal(promptCount, scenario.accepted ? 1 : 0, scenario.name);
+            // The exact version is requested, never the alias that names the newest one.
+            assert.deepEqual(
+                claudeConfigSets,
+                Array.from({ length: scenario.sets }, () => ["model", claudeCandidateModel]),
+                scenario.name
+            );
+        } finally {
+            await claudeManager.closeAllSessions();
+            COOLDOWNS.clear("claude");
+        }
     }
 
     // 3. MiniMax Code advertises provider/model#variant values. Confirm
@@ -3580,10 +3690,206 @@ test("MiniMax ACP requires model and effort confirmation and reports redacted pr
                     assert.equal(failure?.started, false);
                     assert.match(failure?.detail ?? "", new RegExp(reason));
                     assert.doesNotMatch(JSON.stringify({ progress, events }), /private-provider-token-fixture/u);
-                    if (scenario !== "rejected-effort") {
-                        assert.equal(COOLDOWNS.get(provider, Date.now(), model)?.failureClass, "invalid_model");
-                        assert.equal(COOLDOWNS.isCooling(provider, Date.now(), "unrelated-model"), false);
+                    assert.equal(COOLDOWNS.get(provider, Date.now(), model)?.failureClass, "invalid_model");
+                    assert.equal(COOLDOWNS.isCooling(provider, Date.now(), "unrelated-model"), false);
+                }
+            } finally {
+                await manager.closeAllSessions();
+                COOLDOWNS.clear(provider);
+            }
+        });
+    }
+});
+
+test("a refused configuration request cools only its model, and a lost connection cools the provider", async (t) => {
+    const provider = "minimax";
+    const refusedModel = "MiniMax-M3";
+    const otherModel = "MiniMax-M4";
+    const privateDetail = "private-provider-token-fixture";
+    for (const { name, answer, failureClass, isProviderCooling } of [
+        { name: "invalid params", answer: { code: -32_602, message: privateDetail }, failureClass: "invalid_model", isProviderCooling: false },
+        { name: "internal error", answer: { code: -32_603, message: privateDetail }, failureClass: "invalid_model", isProviderCooling: false },
+        { name: "adapter-defined error", answer: { code: -32_050, message: privateDetail }, failureClass: "invalid_model", isProviderCooling: false },
+        { name: "lost connection", answer: null, failureClass: "unavailable", isProviderCooling: true }
+    ]) {
+        await t.test(name, async () => {
+            const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+            policy.setDiscoveredProviderModels(
+                provider,
+                [refusedModel, otherModel].map((id) => ({ id, displayName: id, routeability: { status: "supported" as const } })),
+                { status: "observed" }
+            );
+            const assign = (alternative: "claude" | null, model: string) => {
+                for (const candidate of policy.providerIds()) {
+                    policy.setProviderAssignment(candidate, "subagent", {
+                        priority: candidate === provider ? 1 : candidate === alternative ? 2 : "disabled",
+                        model: candidate === provider ? model : null
+                    });
+                }
+            };
+            assign(null, refusedModel);
+            COOLDOWNS.clear(provider);
+            COOLDOWNS.clear("claude");
+            const failures: Extract<XacpxTurnEvent, { readonly type: "turn_failed" }>[] = [];
+            const manager = new XacpxSessionManager({
+                policy,
+                eventSink: {
+                    emit: (event) => {
+                        if (event.type === "turn_failed") failures.push(event);
                     }
+                },
+                acpTransportFactory: () => {
+                    const outbound = new TransformStream<AnyMessage, AnyMessage>();
+                    const writer = outbound.writable.getWriter();
+                    const reply = (id: unknown, body: object) => writer.write({ jsonrpc: "2.0", id, ...body } as AnyMessage);
+                    const inbound = new WritableStream<AnyMessage>({
+                        write: async (message) => {
+                            if (!("method" in message) || !("id" in message)) return;
+                            if (message.method === AGENT_METHODS.initialize) {
+                                void reply(message.id, { result: { protocolVersion: PROTOCOL_VERSION } });
+                            } else if (message.method === AGENT_METHODS.session_new) {
+                                const options = [otherModel, refusedModel].map((id) => ({ value: `minimax/${id}`, name: id }));
+                                void reply(message.id, {
+                                    result: {
+                                        sessionId: "refused-configuration",
+                                        configOptions: [
+                                            {
+                                                id: "model",
+                                                name: "Model",
+                                                category: "model",
+                                                type: "select",
+                                                currentValue: options[0]!.value,
+                                                options
+                                            }
+                                        ]
+                                    }
+                                });
+                            } else if (answer) {
+                                assert.equal(message.method, AGENT_METHODS.session_set_config_option);
+                                void reply(message.id, { error: answer });
+                            } else {
+                                void writer.close();
+                            }
+                        }
+                    });
+                    return { target: { readable: outbound.readable, writable: inbound }, close: async () => {} };
+                }
+            });
+            try {
+                await assert.rejects(
+                    manager.executeTurn({
+                        sessionId: "refused-configuration",
+                        role: "worker",
+                        cwd: REPO_ROOT,
+                        systemPrompt: "Worker",
+                        promptOrTask: "PONG"
+                    })
+                );
+                assert.equal(failures.length, 1);
+                assert.equal(failures[0]?.failureClass, failureClass);
+                assert.match(failures[0]?.detail ?? "", /model_request_rejected/u);
+                assert.doesNotMatch(JSON.stringify(failures), new RegExp(privateDetail, "u"));
+                assert.equal(COOLDOWNS.isCooling(provider, Date.now(), refusedModel), true);
+                assert.equal(COOLDOWNS.isCooling(provider, Date.now(), otherModel), isProviderCooling);
+                // The next task on another model of the same provider is not sent elsewhere.
+                assign("claude", otherModel);
+                assert.equal(policy.selectSessionCandidate("worker").provider, isProviderCooling ? "claude" : provider);
+            } finally {
+                await manager.closeAllSessions();
+                COOLDOWNS.clear(provider);
+            }
+        });
+    }
+});
+
+test("MiniMax ACP applies an effort to a model that expresses it only through its thinking variants", async (t) => {
+    const provider = "minimax";
+    const model = "MiniMax-M3";
+    const catalog = JSON.parse(readFileSync(path.join(REPO_ROOT, "config", "catalogs", "minimax-model-catalog.json"), "utf8")) as {
+        readonly models: readonly { readonly slug: string; readonly supported_reasoning_levels: readonly { readonly effort: string }[] }[];
+    };
+    const offered = catalog.models.find((entry) => entry.slug === model)?.supported_reasoning_levels.map((level) => level.effort) ?? [];
+    assert.ok(offered.length > 0);
+    const thinking = `minimax/${model}#thinking`;
+    const nonThinking = `minimax/${model}#none-thinking`;
+    // Every level the catalogue offers an operator must run; a level it does not offer is refused, never approximated.
+    const cases = [...offered, "low"].flatMap((level) => [
+        { effort: level, initial: thinking },
+        { effort: level, initial: nonThinking }
+    ]);
+    for (const { effort, initial } of cases) {
+        await t.test(`${effort} from ${initial}`, async () => {
+            const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+            policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: model, routeability: { status: "supported" } }], {
+                status: "observed"
+            });
+            for (const candidate of policy.providerIds()) {
+                policy.setProviderAssignment(candidate, "subagent", {
+                    priority: candidate === provider ? 1 : "disabled",
+                    model: candidate === provider ? model : null,
+                    ...(candidate === provider && { reasoningEffort: effort })
+                });
+            }
+            COOLDOWNS.clear(provider);
+            let selected = initial;
+            const prompted: string[] = [];
+            const progress: string[] = [];
+            const configOptions = () => [
+                {
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select" as const,
+                    currentValue: selected,
+                    options: [
+                        { value: nonThinking, name: model },
+                        { value: thinking, name: `${model} (thinking)` }
+                    ]
+                }
+            ];
+            const manager = new XacpxSessionManager({
+                policy,
+                acpTransportFactory: () => ({
+                    target: new AgentApp({ name: "minimax-variant-effort-fixture" })
+                        .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                        .onRequest(AGENT_METHODS.session_new, async () => ({
+                            sessionId: "minimax-variant-effort-session",
+                            configOptions: configOptions()
+                        }))
+                        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                            assert.equal(params.configId, "model");
+                            selected = String(params.value);
+                            return { configOptions: configOptions() };
+                        })
+                        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                            prompted.push(selected);
+                            await client.notify("session/update", {
+                                sessionId: params.sessionId,
+                                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                            });
+                            return { stopReason: "end_turn" as const };
+                        }),
+                    close: async () => {}
+                })
+            });
+            try {
+                const result = manager.executeTurn(
+                    { sessionId: "minimax-variant-effort", role: "worker", cwd: REPO_ROOT, systemPrompt: "Worker", promptOrTask: "PONG" },
+                    undefined,
+                    undefined,
+                    (sample) => {
+                        progress.push(sample.summary);
+                    }
+                );
+                if (offered.includes(effort)) {
+                    assert.equal((await result).outputText, "PONG");
+                    assert.deepEqual(prompted, [effort === "none" ? nonThinking : thinking]);
+                    assert.ok(progress.some((summary) => summary.includes("allocation confirmed: model and reasoning effort")));
+                    assert.equal(COOLDOWNS.get(provider, Date.now(), model), null);
+                } else {
+                    await assert.rejects(result);
+                    assert.deepEqual(prompted, []);
+                    assert.ok(progress.some((summary) => summary.includes("effort_not_offered")));
                 }
             } finally {
                 await manager.closeAllSessions();

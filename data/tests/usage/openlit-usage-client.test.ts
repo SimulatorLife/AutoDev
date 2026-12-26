@@ -1525,6 +1525,7 @@ test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", a
             ...valid,
             spans: [{ ...sessionSpan(0), prompt: "private prompt content" }]
         },
+        { ...valid, spans: [{ ...sessionSpan(0), operationName: "chat\nforged" }] },
         { ...valid, spans: [{ ...sessionSpan(0), goalId: "private objective" }] },
         { ...valid, spans: [{ ...sessionSpan(0), toolName: "private arguments" }] },
         { ...valid, status: "unavailable" },

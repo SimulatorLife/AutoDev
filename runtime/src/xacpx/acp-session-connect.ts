@@ -22,7 +22,7 @@ import type { AcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/p
 import type { ManagedExecutorBinding } from "@simulatorlife/autodev-runtime/router/routing";
 import { recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
-import { parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
+import { mcodeVariantEffort, parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { claudeModelAlias, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
@@ -408,15 +408,26 @@ function resolveAllocatedModelAndEffort(
             desiredEffort = effortSuffix;
         }
     }
-    // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
-    // full versioned model ids in its `model` select option.
-    if (launch.provider === "claude" && !hasAcpOptionValue(initialModelOption, desiredModel)) {
-        const alias = claudeModelAlias(desiredModel);
-        if (alias && hasAcpOptionValue(initialModelOption, alias)) {
-            desiredModel = alias;
-        }
-    }
     return { desiredModel, desiredEffort };
+}
+
+/**
+The context window Claude ACP names in a listed model's value (`opus[1m]`).
+*/
+const CLAUDE_CONTEXT_WINDOW_SUFFIX = /\[\d+m\]$/u;
+
+/**
+Whether the adapter's answer to a request for `desired` confirms that model.
+
+Claude ACP lists a family's newest version under the family alias (`opus`,
+`opus[1m]`) and answers a request for exactly that version with the alias. It
+never answers a request for another version with it, so the alias confirms a
+model only as the answer to a request that named the exact id.
+*/
+function isAcpModelConfirmed(option: SessionConfigOption | undefined, launch: AcpProviderLaunchSpec, desired: string): boolean {
+    if (isAcpOptionValueSelected(option, desired)) return true;
+    if (launch.provider !== "claude" || option?.type !== "select") return false;
+    return option.currentValue.replace(CLAUDE_CONTEXT_WINDOW_SUFFIX, "") === (claudeModelAlias(desired) ?? desired);
 }
 
 async function applyAcpConfigOption(
@@ -433,7 +444,10 @@ async function applyAcpConfigOption(
     if (isAcpOptionValueSelected(option, desired)) return currentOptions;
 
     const setting = label === "model" ? "model" : "effort";
-    if (!option || !hasAcpOptionValue(option, desired)) {
+    // Claude ACP resolves an exact model id that its option does not list, and
+    // refuses one the session cannot use.
+    const isUnlistedAccepted = launch.provider === "claude" && label === "model";
+    if (!option || (!isUnlistedAccepted && !hasAcpOptionValue(option, desired))) {
         throw new AcpConfigRejected(`${launch.provider} ACP cannot select allocated ${label}.`, `${setting}_not_offered`);
     }
     let updatedOptions: SessionConfigOption[] | null | undefined;
@@ -454,14 +468,18 @@ async function applyAcpConfigOption(
         // from the fact that the configuration request itself failed.
         optionsForRequest?.cancellationSignal?.throwIfAborted();
         const diagnostic = classifyAcpError(launch.provider, error, launch.routingProvider);
-        const isInvalidOption = error instanceof RequestError && error.code === RequestError.invalidParams().code;
+        // An adapter that answered is running: whatever its error code, it
+        // refused this allocation, which concerns only the allocated model.
+        // Any other error means no answer came, so the provider is unavailable.
+        const isRefusal = error instanceof RequestError;
         throw new AcpConfigRejected(
             `${launch.provider} ACP rejected allocated ${label} configuration.`,
             `${setting}_request_rejected`,
-            diagnostic ?? (isInvalidOption ? undefined : new AcpTurnFailure("ACP configuration request rejected.", null, "", "unavailable"))
+            diagnostic ?? (isRefusal ? undefined : new AcpTurnFailure("ACP configuration request was not answered.", null, "", "unavailable"))
         );
     }
-    if (!isAcpOptionValueSelected(findOption(updatedOptions), desired)) {
+    const updatedOption = findOption(updatedOptions);
+    if (!(label === "model" ? isAcpModelConfirmed(updatedOption, launch, desired) : isAcpOptionValueSelected(updatedOption, desired))) {
         throw new AcpConfigRejected(`${launch.provider} ACP did not confirm allocated ${label}.`, `${setting}_not_confirmed`);
     }
     return updatedOptions;
@@ -470,7 +488,9 @@ async function applyAcpConfigOption(
 /**
 Confirm the ACP adapter's negotiated session model and reasoning effort before
 any task is sent. The launch override prevents inheritance of a stale global
-model; the ACP selector catches an adapter that substitutes another model.
+model; the ACP selector catches an adapter that substitutes another model. The
+allocated id is always what is requested: a family alias names whichever
+version is newest, so requesting one would be the substitution.
 */
 async function confirmAcpSessionAllocation(
     connection: ClientConnection,
@@ -513,10 +533,17 @@ async function confirmAcpSessionAllocation(
             optionsForRequest
         );
     }
+    const confirmedModelOption = findAcpModelOption(options);
     // A model change can introduce or replace its effort selector.
     // Resolve it against the adapter's updated options, not the old model.
     const shouldCheckEffort = Boolean(desiredEffort && (isRequireModelOption || findAcpEffortOption(options)?.type === "select"));
-    if (shouldCheckEffort && desiredEffort) {
+    // A model without an effort selector states its effort in the confirmed model value.
+    const isEffortInModel =
+        isMcode &&
+        findAcpEffortOption(options) === undefined &&
+        confirmedModelOption?.type === "select" &&
+        mcodeVariantEffort(confirmedModelOption.currentValue) === desiredEffort;
+    if (shouldCheckEffort && desiredEffort && !isEffortInModel) {
         options = await applyAcpConfigOption(
             connection,
             activeSession.sessionId,
@@ -531,7 +558,7 @@ async function confirmAcpSessionAllocation(
     // Changing effort must not silently change the model.
     if (shouldCheckModel) {
         const model = findAcpModelOption(options);
-        if (model?.type !== "select" || model.currentValue !== desiredModel) {
+        if (model?.type !== "select" || model.currentValue !== confirmedModelOption?.currentValue) {
             throw new AcpConfigRejected(`${launch.provider} ACP changed the allocated model during configuration.`, "model_changed");
         }
     }
@@ -778,7 +805,8 @@ export async function connectLiveAcpSession(
         const activeSession = await connection.agent
             .buildSession({
                 cwd: launch.cwd,
-                mcpServers: [...launch.acpMcpServers]
+                mcpServers: [...launch.acpMcpServers],
+                ...(launch.sessionMeta && { _meta: launch.sessionMeta })
             })
             .start(optionsForRequest);
         signal?.throwIfAborted();

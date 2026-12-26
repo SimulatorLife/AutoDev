@@ -1,6 +1,7 @@
 import {
     deriveAgentLaunchSuccessRatePercent,
     deriveContextCompactionRatePercent,
+    hasControlCharacters,
     isOpenTelemetrySpanId,
     isOpenTelemetryTraceId,
     isRecord,
@@ -507,18 +508,10 @@ const OPTIONAL_SESSION_SPAN_KEYS = new Set(["toolName", "goalId"]);
 const SESSION_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const SESSION_GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-function hasControlCharacter(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        const code = value.charCodeAt(index);
-        if (code === 0x7f || code <= 0x1f) return true;
-    }
-    return false;
-}
-
 function safeSessionLabel(value: unknown): string | null | undefined {
     if (value === null) return null;
     const label = typeof value === "string" ? value.trim() : "";
-    return typeof value === "string" && label.length > 0 && label.length <= MAX_SESSION_LABEL_LENGTH && !hasControlCharacter(label)
+    return typeof value === "string" && label.length > 0 && label.length <= MAX_SESSION_LABEL_LENGTH && !hasControlCharacters(label)
         ? label
         : undefined;
 }

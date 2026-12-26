@@ -18,7 +18,7 @@ profile's command unchanged. The scoped form keeps the canonical command's
 execution class, so the role that holds the command may scope it whether or
 not it holds `run_script`.
 */
-import { compareStrings, isRecord, type WorkspaceConfig, type WorkspaceScriptEntry, type WorkspaceScriptScope } from "@simulatorlife/autodev-core";
+import { compareStrings, type WorkspaceConfig, type WorkspaceScriptEntry, type WorkspaceScriptScope } from "@simulatorlife/autodev-core";
 import { readWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
 import { type CommandDefinition, parseCommandDefinition } from "./commands-catalogue.ts";
@@ -63,47 +63,22 @@ export function workspaceScriptDefinition(runner: CommandDefinition, name: strin
 }
 
 /**
-The definition `run_script` is advertised with: the runner, its `script`
-option narrowed to the declared names, and a description listing them.
+The durable tool contract is the granted runner's name input, not a snapshot
+of a mutable manifest. Cached MCP/CLI schemas remain valid across workspace
+edits; each invocation must resolve the current exact script definition.
 */
-export function runScriptAdvertisedDefinition(runner: CommandDefinition, scripts: ReadonlyMap<string, CommandDefinition>): CommandDefinition {
+export function runScriptAdvertisedDefinition(runner: CommandDefinition): CommandDefinition | null {
     const parameter = runnerScriptParameter(runner);
-    if (!parameter || scripts.size === 0) throw new Error(`${RUN_SCRIPT_COMMAND_ID} has no declared scripts to advertise.`);
-    const listing = scripts
-        .entries()
-        .map(([name, definition]) => `${name} (${definition.executionClass}): ${definition.description}`)
-        .toArray()
-        .join("; ");
+    if (!parameter) return null;
     return parseCommandDefinition({
         ...runner,
-        description: `${runner.description} Scripts: ${listing}`.slice(0, 500),
-        parameters: { ...runner.parameters, [SCRIPT_PARAMETER]: { ...parameter, enum: scripts.keys().toArray() } }
+        description:
+            "Run a script declared in the assigned workspace's autodev.jsonc. Inspect commands.scripts there for the current names and execution classes; undeclared scripts are refused.",
+        parameters: {
+            ...runner.parameters,
+            [SCRIPT_PARAMETER]: { ...parameter, description: "A script declared in the selected workspace's autodev.jsonc." }
+        }
     });
-}
-
-/**
-An unbound catalogue is not the selected workspace. Do not present its
-repository-specific script choices as a global allowlist. The bound server
-still advertises and validates the exact set of declared scripts.
-*/
-export function unboundCommandListing(reply: Record<string, unknown> | null): Record<string, unknown> | null {
-    if (!reply || !isRecord(reply.result) || !Array.isArray(reply.result.tools)) return reply;
-    const tools = reply.result.tools.map((tool: unknown) => {
-        if (!isRecord(tool) || tool.name !== RUN_SCRIPT_COMMAND_ID || !isRecord(tool.inputSchema)) return tool;
-        const schema = tool.inputSchema;
-        if (!isRecord(schema.properties) || !isRecord(schema.properties.script)) return tool;
-        const { enum: _workspaceScripts, ...script } = schema.properties.script;
-        return {
-            ...tool,
-            description:
-                "Run a script declared in the assigned workspace's autodev.jsonc. Inspect that manifest for script names and execution classes; a script not declared in the selected workspace is refused.",
-            inputSchema: {
-                ...schema,
-                properties: { ...schema.properties, script: { ...script, description: "A script declared in the selected workspace." } }
-            }
-        };
-    });
-    return { ...reply, result: { ...reply.result, tools } };
 }
 
 export type WorkspaceConfigReader = (workspace: string) => WorkspaceConfig | null;

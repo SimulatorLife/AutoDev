@@ -16,8 +16,6 @@ import {
     CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
     controlApiPlaytestingAnalysesResponseSchema,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
-    type ControlApiPlaytestingEntityMap,
-    type ControlApiPlaytestingPage,
     type ControlApiPlaytestingPageResponse,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingReadinessResponseSchema,
@@ -110,19 +108,12 @@ const PLAYTEST_CANCELLATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint
 const EPISODE_FILTER_MAX_LENGTH = 256;
 const PLAYTESTING_PAGE_LIMIT_PATTERN = /^[1-9]\d{0,2}$/u;
 const EPISODE_FILTER_DATE_PATTERN = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/u;
-function isSafeEpisodeFilterText(value: string): boolean {
-    return [...value].every((character) => {
-        const codePoint = character.codePointAt(0) ?? 0;
-        return codePoint >= 0x20 && codePoint !== 0x7f;
-    });
-}
-
 const episodeFilterTextSchema = z
     .string()
     .trim()
     .min(1)
     .max(EPISODE_FILTER_MAX_LENGTH)
-    .refine(isSafeEpisodeFilterText, "Filter contains control characters.");
+    .refine((value) => !hasControlCharacters(value), "Filter contains control characters.");
 const episodeFilterDateSchema = episodeFilterTextSchema.refine(
     (value) => EPISODE_FILTER_DATE_PATTERN.test(value) && Number.isFinite(Date.parse(value)),
     "Filter must be an ISO date-time with a timezone."
@@ -243,8 +234,8 @@ function authorizeReadinessWorkspace(
 function playtestingPageEnvelope<R extends ControlApiPlaytestingResource>(
     resource: R,
     workspaceId: string,
-    page: ControlApiPlaytestingPage<ControlApiPlaytestingEntityMap[R]>
-): ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]> {
+    page: ControlApiPlaytestingPageResponse<R>["page"]
+): ControlApiPlaytestingPageResponse<R> {
     return controlApiPlaytestingPageResponseSchema(resource).parse({
         schema: CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
         workspaceId,

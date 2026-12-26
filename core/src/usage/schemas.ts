@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { hasControlCharacters } from "../shared/text-guards.ts";
 import { OBSERVATION_SIGNAL_IDS } from "./observation-signals.ts";
 import {
     isOpenTelemetrySpanId,
@@ -365,19 +366,11 @@ const usageOperationTraceIdSchema = z
     .string()
     .regex(/^(?!0{32}$)[0-9a-f]{32}$/iu)
     .refine(isOpenTelemetryTraceId);
-function hasControlCharacter(value: string): boolean {
-    for (let index = 0; index < value.length; index += 1) {
-        const code = value.charCodeAt(index);
-        if (code === 0x7f || code <= 0x1f) return true;
-    }
-    return false;
-}
-
 const usageSessionLabelSchema = z
     .string()
     .min(1)
     .max(128)
-    .refine((value) => !hasControlCharacter(value));
+    .refine((value) => !hasControlCharacters(value));
 const usageSessionSpanSchema = z.strictObject({
     spanId: usageOperationSpanIdSchema,
     traceId: usageOperationTraceIdSchema,

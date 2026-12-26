@@ -741,26 +741,12 @@ export const controlApiPlaytestingResourceSchema = z.enum(CONTROL_API_PLAYTESTIN
 
 export type ControlApiPlaytestingResource = z.infer<typeof controlApiPlaytestingResourceSchema>;
 
-export type ControlApiPlaytestingEntityMap = {
+type ControlApiPlaytestingEntityMap = {
     readonly batches: PlaytestBatch;
     readonly episodes: PlaytestEpisode;
     readonly findings: PlaytestFinding;
     readonly "human-studies": HumanPlaytestStudy;
 };
-
-export interface ControlApiPlaytestingPage<T> {
-    readonly rows: readonly T[];
-    readonly total: number;
-    readonly nextCursor: string | null;
-}
-
-export interface ControlApiPlaytestingPageResponse<T> {
-    readonly schema: "autodev-control-playtesting-page-v1";
-    readonly workspaceId: string;
-    readonly resource: ControlApiPlaytestingResource;
-    readonly readOnly: true;
-    readonly page: ControlApiPlaytestingPage<T>;
-}
 
 const RESOURCE_SCHEMAS: Readonly<Record<ControlApiPlaytestingResource, string>> = {
     batches: PLAYTESTS_BATCH_SCHEMA,
@@ -842,9 +828,7 @@ function isValidPlaytestRecord<R extends ControlApiPlaytestingResource>(
     }
 }
 
-export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlaytestingResource>(
-    resource: R
-): z.ZodType<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>> {
+export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlaytestingResource>(resource: R) {
     const rowSchema = z.custom<ControlApiPlaytestingEntityMap[R]>();
     const pageSchema = z
         .object({
@@ -865,8 +849,18 @@ export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlay
         .refine(
             (data) => data.page.rows.every((row) => isValidPlaytestRecord(row, resource, data.workspaceId)),
             "Every page row must satisfy the Playtesting resource contract for the declared workspace."
-        ) as z.ZodType<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>>;
+        );
 }
+
+/**
+The Playtesting page response contract, read out of the schema that validates it.
+
+The schema owns the shape, so a Runtime or Console consumer reads the type
+from the same contract the Control API publishes and cannot drift from it.
+*/
+export type ControlApiPlaytestingPageResponse<R extends ControlApiPlaytestingResource = ControlApiPlaytestingResource> = z.infer<
+    ReturnType<typeof controlApiPlaytestingPageResponseSchema<R>>
+>;
 
 const discoverySessionReviewArtifactSchema = z
     .strictObject({

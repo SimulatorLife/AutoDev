@@ -152,6 +152,16 @@ test("the owner rejects malformed entries, duplicates, and missing files", () =>
     rmSync(duplicate, { force: true });
 });
 
+test("a local path that carries a control character is refused", () => {
+    const parseLocalPath = (localPath: string) =>
+        parseWorkspaceCatalog({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [makeWorkspace({ kind: "local", localPath })] });
+    const root = path.resolve(tmpdir(), "game");
+    assert.equal(parseLocalPath(root).workspaces.get("SimulatorLife/AutoDev")?.localPath, root);
+    for (const code of [0, 0x09, 0x0a, 0x1f, 0x7f]) {
+        assert.throws(() => parseLocalPath(`${root}${String.fromCharCode(code)}game`), /localPath must be a valid absolute path/u);
+    }
+});
+
 test("the owner requires all four keys, so the canonical file has one shape", () => {
     for (const missing of ["id", "baseBranch", "enabled", "agentRoles"]) {
         const entry: Record<string, unknown> = {

@@ -150,7 +150,8 @@ test("a versioned Claude id names its family alias; another id never borrows one
     assert.equal(claudeModelAlias("claude-sonnet-5-5"), "sonnet");
     assert.equal(claudeModelAlias("claude-opus-5-5"), "opus");
     assert.equal(claudeModelAlias("claude-haiku"), "haiku");
+    assert.equal(claudeModelAlias("claude-fable-5"), "fable");
     // An id outside the families is not matched by length alone.
-    assert.equal(claudeModelAlias("claude-fable-5"), null);
+    assert.equal(claudeModelAlias("claude-nova-5"), null);
     assert.equal(claudeModelAlias("gpt-6.2-sol-x"), null);
 });

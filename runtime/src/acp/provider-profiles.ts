@@ -45,7 +45,7 @@ export interface AcpProviderIsolationSurface {
     readonly nativePrompts: AcpIsolationEnforcement;
     readonly nativeSkills: AcpIsolationEnforcement;
     readonly nativeMcps: AcpIsolationEnforcement;
-    readonly systemPromptInjection: "cli_flag" | "initial_turn";
+    readonly systemPromptInjection: "session_meta" | "initial_turn";
     readonly gaps: readonly string[];
 }
 
@@ -115,6 +115,12 @@ export interface AcpProviderLaunchSpec {
   */
     readonly args: readonly string[];
     readonly env: Readonly<Record<string, string>>;
+    /**
+  The `_meta` of the session's `session/new` request: the configuration an
+  adapter reads per session instead of from its command line. Null for an
+  executor that takes none.
+  */
+    readonly sessionMeta: Readonly<Record<string, unknown>> | null;
     readonly cwd: string;
     readonly systemPrompt: string;
     readonly readOnly: boolean;
@@ -275,6 +281,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         skills,
         mcpServers,
         acpMcpServers,
+        sessionMeta: null,
         compactionManagedByProvider: true as const
     };
 
@@ -282,31 +289,35 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         case "claude": {
             const binary = findClaudeBinary(options.env ?? process.env);
             const claudeAuthEnvironment = claudeAcpAuthEnvironment(options.env);
-            const cliArguments = [
-                "--tools",
-                "",
-                "--strict-mcp-config",
-                // User-level settings carry AutoDev's agent baseline
-                // (`~/.claude/rules/`), the instructions every role shares.
-                "--setting-sources",
-                "user",
-                "--disable-slash-commands",
-                "--system-prompt",
-                options.systemPrompt,
-                "--model",
-                options.model
-            ];
-            if (options.reasoningEffort) {
-                cliArguments.push("--effort", options.reasoningEffort);
-            }
             return {
                 ...sharedFields,
                 provider: "claude",
-                args: cliArguments,
+                // The adapter is not the Claude CLI: it ignores CLI flags on its
+                // own command line. It starts the CLI itself, from the system
+                // prompt and the Agent SDK options of `session/new` `_meta`.
+                args: [],
+                sessionMeta: {
+                    systemPrompt: options.systemPrompt,
+                    claudeCode: {
+                        options: {
+                            tools: [],
+                            strictMcpConfig: true,
+                            // User-level settings carry AutoDev's agent baseline
+                            // (`~/.claude/rules/`), the instructions every role shares.
+                            settingSources: ["user"],
+                            extraArgs: { "disable-slash-commands": null },
+                            ...(options.reasoningEffort && { effort: options.reasoningEffort })
+                        }
+                    }
+                },
                 env: {
                     ...baseEnvironment,
                     ...(binary && { CLAUDE_CODE_EXECUTABLE: binary }),
                     ...claudeAuthEnvironment,
+                    // The adapter starts the session on this exact model and
+                    // reports it back. The SDK `model` option would run the same
+                    // model, but an older version is then reported as `default`.
+                    ANTHROPIC_MODEL: options.model,
                     CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1"
                 },
                 isolation: {
@@ -314,9 +325,9 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     nativePrompts: "enforced",
                     nativeSkills: "unverified_gap",
                     nativeMcps: "enforced",
-                    systemPromptInjection: "cli_flag",
+                    systemPromptInjection: "session_meta",
                     gaps: [
-                        "claude loads user-level settings (--setting-sources user) so the shared AutoDev agent baseline reaches the role; skills or hooks the operator enables in ~/.claude/settings.json load too, and AutoDev enforces role boundaries at ACP session/request_permission"
+                        "claude loads user-level settings (settingSources: user) so the shared AutoDev agent baseline reaches the role; skills or hooks the operator enables in ~/.claude/settings.json load too, and AutoDev enforces role boundaries at ACP session/request_permission"
                     ]
                 }
             };

@@ -28,13 +28,14 @@ beneath each matching route while leaving the report identity unchanged.
 
 import { ANTIGRAVITY_PROVIDERS, type AntigravityProvider, type ControlApiDiscoveredProviderModel } from "@simulatorlife/autodev-core";
 
-const CLAUDE_MODEL_FAMILIES = ["opus", "sonnet", "haiku"] as const;
+const CLAUDE_MODEL_FAMILIES = ["opus", "sonnet", "haiku", "fable"] as const;
 
 /**
 The family alias Claude serves a versioned model under (`claude-sonnet-5-5`
 is `sonnet`), or null for an id outside the Claude families. Claude ACP's
 model option and the Claude subscription catalog name a family by its alias
-rather than by a versioned id.
+rather than by a versioned id. The alias always runs the family's newest
+version, so it identifies a listing and never stands in for an allocated id.
 */
 const LINE_SEPARATOR = "\u{2028}";
 const PARAGRAPH_SEPARATOR = "\u{2029}";

@@ -41,12 +41,14 @@ import { resetOperationHistoryForTests } from "../src/control-api/operation-audi
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
 import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
+import { getRouterStatus } from "../src/router/http.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
@@ -2087,11 +2089,17 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
         discoveryOnly: true,
         manager: createScriptedAcpManager(async () => "unused"),
         readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
-        readModelCatalog: readControlApiModelCatalog
+        readModelCatalog: readControlApiModelCatalog,
+        readRoutingView: () => readControlApiRoutingView(Date.now())
     });
-    const routerStatusServer = createServer((_request, response) => {
+    const routerStatus = getRouterStatus();
+    const routerStatusServer = createServer((request, response) => {
+        if (request.method !== "GET" || request.url !== "/status") {
+            response.writeHead(404).end();
+            return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ schema: "router-runtime-status-test" }));
+        response.end(JSON.stringify(routerStatus));
     });
     await new Promise<void>((resolve) => routerStatusServer.listen(0, "127.0.0.1", resolve));
     const routerAddress = routerStatusServer.address();
@@ -2202,7 +2210,11 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
                 operationsCliFactory: () => cli
             });
             assert.equal(handled, true, mapping.mcpName + " is served by the authenticated Control API gateway");
-            assert.equal(gatewayResponse.statusCode, 200, mapping.mcpName + " authenticated HTTP handler execution succeeds");
+            assert.equal(
+                gatewayResponse.statusCode,
+                200,
+                mapping.mcpName + " authenticated HTTP handler execution succeeds: " + gatewayResponse.body
+            );
             const gatewayResult = responseBody(gatewayResponse);
             assert.ok(gatewayResult, mapping.mcpName + " gateway returns its JSON result");
             assert.deepEqual(

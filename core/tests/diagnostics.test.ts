@@ -14,6 +14,7 @@ import {
     renderHookDenialsReport,
     renderRecentSessions,
     renderSessionDiagnosticsReport,
+    safeRepositoryRelativePath,
     SESSION_DIAGNOSTICS_SCHEMA,
     SESSION_FLEET_SCAN_SCHEMA,
     SESSION_HOOK_DENIALS_SCHEMA,
@@ -385,6 +386,13 @@ function hookSummary(): HookDenialSummary {
 function hookDenials(): SessionHookDenialsResponse {
     return { schema: SESSION_HOOK_DENIALS_SCHEMA, summary: hookSummary() };
 }
+
+test("a repository path that carries a control character is not stored as evidence", () => {
+    assert.equal(safeRepositoryRelativePath("docs/guide.md"), "docs/guide.md");
+    for (const code of [0, 0x09, 0x0a, 0x1f, 0x7f]) {
+        assert.equal(safeRepositoryRelativePath(`docs/a${String.fromCharCode(code)}b.md`), null);
+    }
+});
 
 test("tool failures are categorized by the first rule that matches", () => {
     assert.equal(classifyToolFailure("Command blocked by PreToolUse hook: denied"), "pretooluse-hook");
