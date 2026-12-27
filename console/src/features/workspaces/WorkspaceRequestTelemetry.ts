@@ -1,7 +1,9 @@
 "use client";
 
+import type { ControlApiWorkspaceRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { type ObservedProjectCatalog } from "../projects/observed-project-context.ts";
 import { type UsageTelemetryState, useUsageTelemetry } from "../usage/use-usage-telemetry.ts";
 import { type WorkspaceRequestLookup, workspaceRequestLookup, type WorkspaceRequestReading, workspaceRequestValue } from "./workspace-usage.ts";
 
@@ -36,29 +38,33 @@ pending answer is a reading of its own rather than an empty one, because
 a row whose number is on its way has not been measured as making no
 requests.
 */
-export function workspaceRequestReadings(state: UsageTelemetryState, workspaceIds: readonly string[]): WorkspaceRequestLookup {
+export function workspaceRequestReadings(
+    state: UsageTelemetryState,
+    workspaces: readonly Pick<ControlApiWorkspaceRecord, "id" | "localPath">[],
+    catalog: ObservedProjectCatalog
+): WorkspaceRequestLookup {
     const readings = new Map<string, WorkspaceRequestReading>();
     if (state.status === "pending") {
         // The read has not answered. Every row says so, and none of them says
         // zero: a number that has not arrived is not a measurement.
-        for (const workspaceId of workspaceIds) {
-            readings.set(workspaceId, { kind: "pending" });
+        for (const workspace of workspaces) {
+            readings.set(workspace.id, { kind: "pending" });
         }
         return readings;
     }
     if (state.status === "unavailable") {
-        for (const workspaceId of workspaceIds) {
-            readings.set(workspaceId, { kind: "unavailable" });
+        for (const workspace of workspaces) {
+            readings.set(workspace.id, { kind: "unavailable" });
         }
         return readings;
     }
     if (state.payload.scope !== "workspace-requests") {
-        for (const workspaceId of workspaceIds) {
-            readings.set(workspaceId, { kind: "unavailable" });
+        for (const workspace of workspaces) {
+            readings.set(workspace.id, { kind: "unavailable" });
         }
         return readings;
     }
-    return workspaceRequestLookup(state.payload.source, workspaceIds);
+    return workspaceRequestLookup(state.payload.source, workspaces, catalog);
 }
 
 /**
@@ -71,14 +77,16 @@ renders with the rows it has and the numbers arrive afterwards, which is
 why every row starts in the pending state rather than in a zero.
 */
 export function WorkspaceRequestTelemetryProvider({
-    workspaceIds,
+    workspaces,
+    observedProjectCatalog,
     children
 }: {
-    readonly workspaceIds: readonly string[];
+    readonly workspaces: readonly Pick<ControlApiWorkspaceRecord, "id" | "localPath">[];
+    readonly observedProjectCatalog: ObservedProjectCatalog;
     readonly children: React.ReactNode;
 }): React.JSX.Element {
     const state = useUsageTelemetry({ scope: "workspace-requests" });
-    const readings = workspaceRequestReadings(state, workspaceIds);
+    const readings = workspaceRequestReadings(state, workspaces, observedProjectCatalog);
     return React.createElement(WorkspaceRequestTelemetryContext.Provider, { value: { readings } }, children);
 }
 

@@ -207,7 +207,7 @@ test("Usage renders Git output without double-counting file subsets or hiding pa
     assert.match(markup, /line totals are unavailable/u);
     assert.match(markup, /Lines Added \/ Removed<\/dt>[\s\S]{0,400}?data-stat-unobserved="true"/u);
     assert.match(markup, /reached its result limit/u);
-    assert.match(markup, /Commits by workspace/u);
+    assert.match(markup, /Commits by project/u);
     assert.match(markup, /Commits by provider/u);
     assert.match(markup, /Commits by agent role/u);
     // The file counts carry their direction in the colour that direction wears.
@@ -266,7 +266,7 @@ test("Usage carries the session scope in the top bar, not in a metric filter", (
     // it accepts (target state: "Free-form search").
     assert.match(markup, /data-text-field="usage-session-id"/u);
     assert.match(markup, /name="sessionId"/u);
-    assert.match(markup, /placeholder="Search session, goal, task, workspace, provider, model, role…"/u);
+    assert.match(markup, /placeholder="Search session, goal, task, project, provider, model, role…"/u);
     assert.match(markup, /action="\/usage"/u);
     assert.doesNotMatch(markup, /data-feature="usage-session-lookup"/u);
     assert.doesNotMatch(markup, /action="\/api\/usage\/session"/u);
@@ -310,7 +310,7 @@ test("Active Sessions does not present an historical session query", () => {
     assert.doesNotMatch(markup, /data-feature="usage-session-lookup"/u);
 });
 
-test("Usage links entity labels to canonical details and leaves short workspace names unlinked", () => {
+test("Usage links provider and role labels while leaving project names as telemetry IDs", () => {
     const metrics: UsageMetricsData = {
         ...observedMetrics,
         contextCompactionsByWorkspace: [{ name: "SimulatorLife/FixtureGame", count: 3 }],
@@ -325,8 +325,9 @@ test("Usage links entity labels to canonical details and leaves short workspace 
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
     assert.ok(markup.includes('href="/providers/openai"'));
-    const workspaceCommits = markup.slice(markup.indexOf("Commits by workspace"), markup.indexOf("Commits by provider"));
-    assert.match(workspaceCommits, /<a\b[^>]*href="\/workspaces\/SimulatorLife\/FixtureGame"[^>]*>SimulatorLife\/FixtureGame<\/a>/u);
+    const projectCommits = markup.slice(markup.indexOf("Commits by project"), markup.indexOf("Commits by provider"));
+    assert.match(projectCommits, /SimulatorLife\/FixtureGame/u);
+    assert.doesNotMatch(projectCommits, /href="\/workspaces\//u);
     assert.ok(markup.includes('href="/agents/orchestrator"'));
     assert.ok(!markup.includes('href="/workspaces/repo-a'));
     assert.ok(!markup.includes('href="/workspaces/autodev'));
@@ -543,6 +544,20 @@ test("UsageView keeps scope filters but omits metrics until a snapshot is valida
     assert.doesNotMatch(markup, /Calls by server and backend tool/);
 });
 
+test("Usage labels the workspace telemetry dimension as Project while keeping its workspace query key", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: observedMetrics,
+            selection: compactionSelection
+        })
+    );
+
+    assert.match(markup, /Project:/u);
+    assert.match(markup, /name="workspace" value="repo-a"/u);
+    assert.match(markup, /Context Compactions by Project/u);
+    assert.doesNotMatch(markup, /Context Compactions by Workspace/u);
+});
+
 test("UsageView groups validated request, reliability, skill, and MCP metrics with shared components", () => {
     const markup = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -563,7 +578,7 @@ test("UsageView groups validated request, reliability, skill, and MCP metrics wi
     assert.match(markup, /Context Compactions/);
     assert.match(markup, /Compactions per Request/);
     assert.match(markup, /Context Compactions Over Time/);
-    assert.match(markup, /Context Compactions by Workspace/);
+    assert.match(markup, /Context Compactions by Project/);
     assert.match(markup, /Context Compactions by Requested Model/);
     assert.match(markup, /Context Compactions by Agent Role/);
     assert.match(markup, /Context Compactions by Provider/);
@@ -1198,13 +1213,14 @@ test("UsageView Active Sessions consumes nativeTaskScopes per session with maske
     const readableScopeMarkup = observedMarkup.replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
     assert.match(
         readableScopeMarkup,
-        /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-alp…7890/u
+        /commands \/ test — 2 working \(last reported\); role: validator; project: owner\/repository; session: sess-alp…7890/u
     );
     assert.ok(observedMarkup.includes('href="/mcps/commands"'));
     assert.ok(observedMarkup.includes('href="/tools/mcp__commands__test"'));
     assert.ok(observedMarkup.includes('href="/agents/validator"'));
-    assert.ok(observedMarkup.includes('href="/workspaces/owner/repository"'));
+    assert.ok(!observedMarkup.includes('href="/workspaces/owner/repository"'));
     assert.doesNotMatch(observedMarkup, /session: sess-alpha-1234567890/u);
+    assert.doesNotMatch(observedMarkup, /workspace: owner\/repository/u);
 
     const partialRuntime: ControlApiMcpRuntimeResponse = {
         ...completeRuntime,
@@ -1239,4 +1255,14 @@ test("UsageView Active Sessions consumes nativeTaskScopes per session with maske
     );
     assert.match(unavailableMarkup, /data-session-native-tasks="sess-alp…7890">Not observed<\/span>/u);
     assert.match(unavailableMarkup, /data-session-native-tasks="sess-bet…3210">Not observed<\/span>/u);
+});
+
+test("project commit chart renders observed categories without requiring a workspace link", () => {
+    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
+    const start = markup.indexOf("Commits by project");
+    const end = markup.indexOf("Commits by provider");
+    assert.ok(start !== -1 && end > start);
+    const chart = markup.slice(start, end);
+    assert.match(chart, /repo-a/u);
+    assert.doesNotMatch(chart, /href="\/workspaces\/repo-a/u);
 });

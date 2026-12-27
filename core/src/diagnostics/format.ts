@@ -357,6 +357,20 @@ function renderAcpPinsSection(pins: NonNullable<SessionDiagnosticsReport["acpPin
     return lines;
 }
 
+function renderNativeTranscriptLines(transcript: NonNullable<NonNullable<SessionDiagnosticsReport["nativeSession"]>["transcript"]>): string[] {
+    const { requests, userEvents, host } = transcript;
+    if (requests === null || userEvents === null || host === null) return ["Claude Desktop transcript evidence not observed."];
+    const usage = requests.usage;
+    const tokens = (field: typeof usage.input) => `${field.tokens ?? DASH} (${field.observedRequests}/${requests.requests} requests)`;
+    return [
+        `Claude Desktop transcript evidence: ${transcript.status} (recorded snapshot, not managed Router usage).`,
+        `${INDENT}provider requests=${requests.requests} coverage=${requests.coverage} successful responses=${requests.successfulRequests} API errors=${requests.apiErrorRequests} unknown outcomes=${requests.unknownOutcomeRequests}`,
+        `${INDENT}native tokens coverage=${usage.coverage} total=${usage.totalTokens ?? DASH} input=${tokens(usage.input)} cache-read=${tokens(usage.cacheReadInput)} cache-creation=${tokens(usage.cacheCreationInput)} output=${tokens(usage.output)}`,
+        `${INDENT}user events coverage=${userEvents.coverage} human starts=${userEvents.humanStarts} host synthetic=${userEvents.hostSyntheticStarts} task notifications=${userEvents.taskNotificationStarts} peer starts=${userEvents.peerStarts} unknown starts=${userEvents.unknownStarts} tool-result continuations=${userEvents.toolResultContinuations}`,
+        `${INDENT}transcript runtime versions=${host.transcriptVersions.join(",") || DASH} Desktop app version=not observed`
+    ];
+}
+
 /**
 Render one session's diagnostics as text.
 
@@ -371,9 +385,13 @@ function renderNativeSessionLines(report: SessionDiagnosticsReport): string[] {
     const lines = [
         `Native session ${report.rootSessionId ?? report.requestedId} client=${report.clientSurface ?? DASH} model=${native.model ?? DASH} workspace=${workspaces}`,
         `first-observed=${native.firstObservedAt ?? DASH} started=${native.startedAt ?? DASH} last-observed=${native.lastObservedAt} ended=${native.endedAt ?? DASH}`,
-        native.observedTurns && native.observedTurns.length > 0
-            ? `Browser-observed native turns: ${native.observedTurns.length} (native transcript and host model usage not observed).`
-            : "Native transcript and per-turn diagnostics not observed."
+        ...(native.transcript === undefined
+            ? [
+                  native.observedTurns && native.observedTurns.length > 0
+                      ? `Browser-observed native turns: ${native.observedTurns.length} (native transcript and host model usage not observed).`
+                      : "Native transcript and per-turn diagnostics not observed."
+              ]
+            : renderNativeTranscriptLines(native.transcript))
     ];
     const observedTurns = native.observedTurns ?? [];
     for (const turn of observedTurns) {

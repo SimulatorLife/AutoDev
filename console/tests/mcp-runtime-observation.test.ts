@@ -261,9 +261,9 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
     assert.match(html, /Pending RPCs: At least 2/u);
     assert.match(html, /Partial coverage: 3 gateway calls/u);
     assert.match(html, /lsp_hover/u);
-    assert.match(visibleText(html), /role: explorer; workspace: owner\/repository; session: Not observed/u);
+    assert.match(visibleText(html), /role: explorer; project: owner\/repository; session: Not observed/u);
     assert.ok(html.includes('href="/agents/explorer"'));
-    assert.ok(html.includes('href="/workspaces/owner/repository"'));
+    assert.ok(!html.includes('href="/workspaces/owner/repository"'));
     assert.match(html, /datetime="2026-11-28T12:00:00.000Z"/iu);
 });
 
@@ -327,14 +327,14 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.match(partial, /Partial coverage: uncertain creation/u);
     assert.match(partial, /Partial scope coverage: 1 retained Task lacked a retained scope/u);
     const partialText = visibleText(partial);
-    assert.match(partialText, /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
-    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Not observed; workspace: Not observed; session: Not observed/u);
-    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; workspace: AutoDev; session: Not observed/u);
+    assert.match(partialText, /commands \/ test — 2 working \(last reported\); role: validator; project: owner\/repository; session: session-1/u);
+    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Not observed; project: Not observed; session: Not observed/u);
+    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; project: AutoDev; session: Not observed/u);
     assert.equal(partial.includes('href="/workspaces/AutoDev"'), false);
     assert.ok(partial.includes('href="/mcps/commands"'));
     assert.ok(partial.includes('href="/tools/mcp__commands__test"'));
     assert.ok(partial.includes('href="/agents/validator"'));
-    assert.ok(partial.includes('href="/workspaces/owner/repository"'));
+    assert.ok(!partial.includes('href="/workspaces/owner/repository"'));
     assert.ok(partial.includes('href="/usage?sessionId=session-1"'));
 
     // Per-server labels stay lower bounds under overflow/uncertainty and never claim 0.
@@ -378,7 +378,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         })
     );
     assert.match(detailHtml, /Native Tasks: 2 active, 2 retained/u);
-    assert.match(visibleText(detailHtml), /test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
+    assert.match(visibleText(detailHtml), /test — 2 working \(last reported\); role: validator; project: owner\/repository; session: session-1/u);
     assert.ok(detailHtml.includes('href="/tools/mcp__commands__test"'));
     assert.ok(detailHtml.includes('href="/usage?sessionId=session-1"'));
     assert.doesNotMatch(detailHtml, /href="\/tools\/mcp__lsp__hover"/u);
@@ -587,4 +587,124 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
     assert.match(blockedHtml, /chatgpt-conv-1/u);
     assert.match(blockedHtml, /failed_process_observation/u);
     assert.match(blockedHtml, /ws-key-1/u);
+});
+
+function recoveryReportWithRetainedCount(count: number): RecoveryDiagnosticsReportContract {
+    return {
+        summary: {
+            totalCoordinators: count,
+            blockedCoordinators: count,
+            totalCommandLeases: count,
+            blockedCommandLeases: count
+        },
+        xacpxCoordinators: Array.from({ length: count }, (_, index) => ({
+            directoryHash: `directory-${index}`,
+            coordinatorSession: `coordinator-${index + 1}`,
+            workspace: `/workspace-${index}`,
+            liveOwner: false,
+            mayHaveExecuted: true,
+            terminal: false,
+            legacyDirty: false,
+            recoveryState: "failed_process_observation",
+            blockingScopes: [],
+            recommendedAction: "Inspect coordinator checkpoint and reconcile.",
+            recoveryTickets: 1,
+            settledTickets: 0,
+            checkpointDigest: `digest-${index}`
+        })),
+        commandLeases: Array.from({ length: count }, (_, index) => ({
+            workspaceKey: `workspace-${index + 1}`,
+            recoveryGuardPresent: true,
+            state: "unverifiable",
+            supervised: false,
+            holder: null,
+            command: null,
+            isHolderAlive: false,
+            isCommandAlive: false,
+            settlement: "uncertain"
+        })),
+        specializedTurns: {
+            status: "observed",
+            reservations: Array.from({ length: count }, (_, index) => ({
+                id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+                provider: "codex",
+                model: "gpt-6-luna",
+                supervisorPid: null,
+                state: "unverified",
+                recommendedAction: "Inspect supervisor settlement evidence."
+            }))
+        }
+    };
+}
+
+function retainedListItemCount(markup: string, name: string): number {
+    const list = new RegExp(String.raw`<ul[^>]*data-retained-list="${name}"[^>]*>([\s\S]*?)<\/ul>`, "u").exec(markup)?.[1] ?? "";
+    return Array.from(list.matchAll(/<li\b/gu)).length;
+}
+
+test("recovery detail previews expand retained records without changing aggregate counts", () => {
+    for (const count of [0, 12, 13]) {
+        const markup = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: recoveryReportWithRetainedCount(count) }));
+
+        assert.ok(markup.includes(`${count} / ${count}`));
+        if (count === 0) {
+            assert.match(markup, /No recovery blockers/u);
+            assert.doesNotMatch(markup, /data-retained-expansion=/u);
+            assert.equal(retainedListItemCount(markup, "coordinators-preview"), 0);
+            assert.equal(retainedListItemCount(markup, "leases-preview"), 0);
+            assert.equal(retainedListItemCount(markup, "turns-preview"), 0);
+            continue;
+        }
+
+        assert.match(
+            markup,
+            new RegExp(
+                String.raw`Showing ${Math.min(count, 12)} of ${count} retained blocked XACPX coordinator details; ${count} blocked coordinators reported\.`,
+                "u"
+            )
+        );
+        assert.match(
+            markup,
+            new RegExp(
+                String.raw`Showing ${Math.min(count, 12)} of ${count} retained unverifiable Command workspace lease details; ${count} blocked command leases reported\.`,
+                "u"
+            )
+        );
+        assert.equal(retainedListItemCount(markup, "coordinators-preview"), Math.min(count, 12));
+        assert.equal(retainedListItemCount(markup, "leases-preview"), Math.min(count, 12));
+        assert.equal(retainedListItemCount(markup, "turns-preview"), Math.min(count, 12));
+
+        if (count > 12) {
+            assert.match(markup, /Show 1 more retained blocked XACPX coordinator detail/u);
+            assert.match(markup, /Show 1 more retained unverifiable Command workspace lease detail/u);
+            assert.match(markup, /Show 1 more retained execution turn reservation/u);
+            assert.equal(retainedListItemCount(markup, "coordinators-additional"), 1);
+            assert.equal(retainedListItemCount(markup, "leases-additional"), 1);
+            assert.equal(retainedListItemCount(markup, "turns-additional"), 1);
+            assert.ok(markup.includes("coordinator-13"));
+        } else {
+            assert.doesNotMatch(markup, /data-retained-expansion=/u);
+            assert.match(markup, /Showing 12 of 12 retained execution turn reservations/u);
+        }
+    }
+});
+
+test("recovery summaries expose reported blockers when no detail records were retained", () => {
+    const report = recoveryReportWithRetainedCount(0);
+    const partialReport: RecoveryDiagnosticsReportContract = {
+        ...report,
+        summary: {
+            totalCoordinators: 4,
+            blockedCoordinators: 2,
+            totalCommandLeases: 3,
+            blockedCommandLeases: 1
+        }
+    };
+    const markup = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: partialReport }));
+
+    assert.match(markup, /3 recovery blockers/u);
+    assert.match(markup, /Showing 0 of 0 retained blocked XACPX coordinator details; 2 blocked coordinators reported\./u);
+    assert.match(markup, /Showing 0 of 0 retained unverifiable Command workspace lease details; 1 blocked command leases reported\./u);
+    assert.doesNotMatch(markup, /data-retained-list=/u);
+    assert.doesNotMatch(markup, /coordinator-1|workspace-1/u);
 });

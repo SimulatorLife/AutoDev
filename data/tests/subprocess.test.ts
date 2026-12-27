@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { isProcessAlive, runCheckedCommand, runCheckedCommandSync, runCommand, runCommandSync, startCommand } from "../src/subprocess.ts";
@@ -120,6 +123,33 @@ test("the blocking form reports the same outcomes", () => {
     });
     assert.equal(missing.status, null);
     assert.ok(missing.error instanceof Error);
+});
+
+test("the blocking runner can send stderr to an owned native descriptor without capturing or limiting it", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-subprocess-fd-"));
+    const file = path.join(directory, "stderr");
+    let descriptor = openSync(file, "wx", 0o600);
+    const descriptors = [descriptor];
+    try {
+        // Execa's public type enumerates 1–9; prove its native runtime handles
+        // the higher descriptor allocated by real installers.
+        while (descriptor <= 9) {
+            descriptor = openSync(file, "a");
+            descriptors.push(descriptor);
+        }
+        const result = runCommandSync(
+            process.execPath,
+            ["-e", "process.stdout.write('ready'); process.stderr.write('diagnostic'); process.exitCode = 7;"],
+            { stdio: ["ignore", "pipe", descriptor] }
+        );
+        assert.equal(result.status, 7);
+        assert.equal(result.stdout, "ready");
+        assert.equal(result.stderr, "");
+        assert.equal(readFileSync(file, "utf8"), "diagnostic");
+    } finally {
+        for (const value of descriptors) closeSync(value);
+        rmSync(directory, { recursive: true, force: true });
+    }
 });
 
 test("the blocking form writes its input and closes the stream", () => {

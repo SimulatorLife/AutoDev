@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -117,6 +117,111 @@ test("a failed Next build leaves the serving artifact intact and removes its sta
         assert.equal(readFileSync(path.join(current, "BUILD_ID"), "utf8"), "known-good\n");
         assert.equal(existsSync(path.join(consoleRoot, ".next-previous")), false);
         assert.equal(readFileSync(path.join(consoleRoot, "next-env.d.ts"), "utf8"), originalTypeReference);
+        assert.equal(existsSync(path.join(consoleRoot, `.next-staging-${process.pid}`)), false);
+    }));
+
+test("real failed Next stderr is retained privately, redacted as complete input, while the served artifact survives", () =>
+    withTemporaryRepository((repositoryRoot) => {
+        const consoleRoot = createConsoleLayout(repositoryRoot);
+        const current = path.join(consoleRoot, ".next");
+        mkdirSync(current);
+        writeFileSync(path.join(current, "BUILD_ID"), "known-good\n");
+        const nextCli = path.join(consoleRoot, "node_modules", "next", "dist", "bin", "next");
+        writeFileSync(
+            nextCli,
+            String.raw`
+process.stderr.write('First diagnostic\nTOKEN=synthetic-test-token\nPASSWORD="synthetic-line-one\nsynthetic-line-two"\n');
+process.stderr.write('ordinary diagnostic line\n'.repeat(3000));
+process.stderr.write('Last diagnostic: Type error TS2322\n');
+process.exitCode = 1;
+`
+        );
+        const fingerprint = computeConsoleBuildFingerprint(repositoryRoot);
+        assert.throws(
+            () => buildConsole({ repositoryRoot }),
+            (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.match(error.message, /exit 1/u);
+                assert.match(error.message, /First diagnostic/u);
+                assert.match(error.message, /Last diagnostic: Type error TS2322/u);
+                assert.doesNotMatch(error.message, /synthetic-test-token|synthetic-line-one|synthetic-line-two/u);
+                return true;
+            }
+        );
+        const file = path.join(consoleRoot, ".next-build-last-failure.log");
+        const report = readFileSync(file, "utf8");
+        assert.ok(report.length < 34 * 1024);
+        assert.match(report, /Phase: next build/u);
+        assert.ok(report.includes(`Build-start input fingerprint: ${fingerprint}`));
+        assert.match(report, /TOKEN=\[redacted\]/u);
+        assert.match(report, /PASSWORD=\[redacted\]/u);
+        assert.match(report, /Console diagnostic shortened after redaction/u);
+        assert.match(report, /Last diagnostic: Type error TS2322/u);
+        assert.doesNotMatch(report, /synthetic-test-token|synthetic-line-one|synthetic-line-two/u);
+        if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+        assert.equal(readFileSync(path.join(current, "BUILD_ID"), "utf8"), "known-good\n");
+        assert.equal(existsSync(path.join(consoleRoot, `.next-staging-${process.pid}`)), false);
+    }));
+
+test("oversize stderr does not kill a valid build or persist partial secret-bearing content", () =>
+    withTemporaryRepository((repositoryRoot) => {
+        const consoleRoot = createConsoleLayout(repositoryRoot);
+        const nextCli = path.join(consoleRoot, "node_modules", "next", "dist", "bin", "next");
+        writeFileSync(
+            nextCli,
+            String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+process.stderr.write('PASSWORD="synthetic-oversize-credential' + 'x'.repeat(2 * 1024 * 1024) + '"\n');
+const staging = process.env.AUTODEV_CONSOLE_BUILD_DIST_DIR;
+fs.mkdirSync(staging, { recursive: true });
+fs.writeFileSync(path.join(staging, 'BUILD_ID'), 'verbose-good\n');
+`
+        );
+        buildConsole({ repositoryRoot });
+        assert.equal(readFileSync(path.join(consoleRoot, ".next", "BUILD_ID"), "utf8"), "verbose-good\n");
+        assert.equal(existsSync(path.join(consoleRoot, ".next-build-last-failure.log")), false);
+        writeFileSync(nextCli, readFileSync(nextCli, "utf8") + "\nprocess.exitCode = 3;\n");
+        assert.throws(
+            () => buildConsole({ repositoryRoot, forceRebuild: true }),
+            (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.match(error.message, /exit 3/u);
+                assert.match(error.message, /stderr omitted: \d+ bytes exceeded the safe complete-redaction capacity/u);
+                assert.doesNotMatch(error.message, /synthetic-oversize-credential/u);
+                return true;
+            }
+        );
+        const report = readFileSync(path.join(consoleRoot, ".next-build-last-failure.log"), "utf8");
+        assert.match(report, /exit 3/u);
+        assert.doesNotMatch(report, /synthetic-oversize-credential/u);
+        assert.equal(readFileSync(path.join(consoleRoot, ".next", "BUILD_ID"), "utf8"), "verbose-good\n");
+        assert.equal(existsSync(path.join(consoleRoot, `.next-staging-${process.pid}`)), false);
+    }));
+
+test("diagnostic retention errors cannot mask a failed build or skip its cleanup", () =>
+    withTemporaryRepository((repositoryRoot) => {
+        const consoleRoot = createConsoleLayout(repositoryRoot);
+        const current = path.join(consoleRoot, ".next");
+        mkdirSync(current);
+        writeFileSync(path.join(current, "BUILD_ID"), "known-good\n");
+        assert.throws(
+            () =>
+                buildConsole(
+                    { repositoryRoot },
+                    dependencies({
+                        run: () => {
+                            mkdirSync(path.join(consoleRoot, `.next-staging-${process.pid}`));
+                            throw new Error("original build error");
+                        },
+                        recordFailure: () => {
+                            throw new Error("diagnostic storage error");
+                        }
+                    })
+                ),
+            /original build error/u
+        );
+        assert.equal(readFileSync(path.join(current, "BUILD_ID"), "utf8"), "known-good\n");
         assert.equal(existsSync(path.join(consoleRoot, `.next-staging-${process.pid}`)), false);
     }));
 

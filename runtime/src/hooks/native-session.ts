@@ -1,7 +1,7 @@
 /**
 Observe enrolled native host sessions without granting execution authority.
 */
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import path from "node:path";
 
 import { nativeSessionClientFromMarker } from "@simulatorlife/autodev-core";
@@ -12,7 +12,7 @@ import {
     type NativeSessionObservation,
     nativeSessionObservationSchema,
     observedLabel,
-    observedWorkspace
+    observedProjectId
 } from "../shared/native-session-observation.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { extractHookContext, parseHookPayload } from "./hook-payload.ts";
@@ -28,12 +28,15 @@ function transcriptTail(transcriptPath: unknown): string | null {
     if (typeof transcriptPath !== "string" || !path.isAbsolute(transcriptPath) || !transcriptPath.endsWith(".jsonl")) return null;
     let descriptor: number | null = null;
     try {
-        descriptor = openSync(transcriptPath, "r");
-        const { size } = fstatSync(descriptor);
+        // A native hook must never wait on a FIFO or read through a redirected leaf.
+        descriptor = openSync(transcriptPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const stat = fstatSync(descriptor);
+        if (!stat.isFile()) return null;
+        const { size } = stat;
         const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
         const buffer = Buffer.alloc(length);
-        readSync(descriptor, buffer, 0, length, size - length);
-        return buffer.toString("utf8");
+        const bytesRead = readSync(descriptor, buffer, 0, length, size - length);
+        return buffer.toString("utf8", 0, bytesRead);
     } catch {
         return null;
     } finally {
@@ -142,7 +145,7 @@ export function nativeHookObservation(
         event,
         model: observedLabel(context.model) ?? served.model,
         provider: served.provider,
-        workspace: observedWorkspace(context.cwd)
+        workspace: observedProjectId(context.cwd)
     });
     return parsed.success ? parsed.data : null;
 }

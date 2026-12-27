@@ -56,8 +56,17 @@ test("Providers distinguishes observed, stale, declared, and unsupported models"
     const staleModel = page.locator('[data-select="role-model-codex-orchestrator"]');
     await expect(staleModel).toBeDisabled();
     await expect(staleModel).toHaveAttribute("title", STALE_AVAILABILITY_TITLE);
+    await expect(staleModel).toHaveAttribute("aria-describedby", "select-model-codex-orchestrator-reason");
+    const staleReason = page.locator('[data-select-disabled-reason="role-model-codex-orchestrator"]');
+    await expect(staleReason).toBeVisible();
+    await expect(staleReason).toContainText("Provider model availability is stale.");
+    expect(await doesDocumentFitViewport(page)).toBe(true);
     const staleForm = page.locator('[data-role-form="codex-orchestrator"]');
     await expect(staleForm.locator('input[name="model"]')).toHaveValue("gpt-6-luna");
+
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await expect(staleReason).toBeVisible();
+    expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("Tools source/role filters and resource/tab links navigate in place without remounting the document", async ({ page }) => {

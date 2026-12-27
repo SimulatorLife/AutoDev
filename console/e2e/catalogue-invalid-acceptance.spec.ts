@@ -126,3 +126,55 @@ test("a role matrix nobody read is not an empty matrix", async ({ page }) => {
     await expect(page.getByText("The execution contract was not read, so no MCP tool grants are known.")).toBeVisible();
     await expect(page.locator('[data-nav-item="permissions"]')).toHaveAttribute("aria-label", "Permissions");
 });
+
+test("a timed-out detail read retries the same route and recovers", async ({ page }) => {
+    await setControlApiState("timeout");
+    const route = "/hooks/preToolUse";
+    await page.goto(route);
+
+    const failure = page.locator('[data-status="unavailable"][data-error-code]');
+    await expect(failure).toHaveAttribute("data-error-code", "autodev_control_api_timeout");
+    await expect(page.locator("[data-hydration-marker][data-hydrated='true']")).toHaveCount(1);
+
+    await setControlApiState("normal");
+    await page.locator('[data-button="resource-retry"]').click();
+    await expect(failure).toHaveCount(0);
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(route);
+});
+
+test("a repeated read failure stays visible and allows another retry", async ({ page }) => {
+    await setControlApiState("unavailable");
+    await page.goto("/providers?tab=models");
+
+    const failure = page.locator('[data-status="unavailable"][data-error-code]');
+    await expect(failure).toBeVisible();
+    await expect(page.locator("[data-hydration-marker][data-hydrated='true']")).toHaveCount(1);
+    await page.locator('[data-button="resource-retry"]').click();
+
+    await expect(failure.locator('[data-resource-retry-status="still-unavailable"]')).toHaveText("The read is still unavailable after retry.");
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/providers?tab=models");
+});
+
+test("an in-flight read retry stays busy and ignores a second click", async ({ page }) => {
+    await setControlApiState("unavailable");
+    await page.goto("/providers?tab=models");
+
+    await expect(page.locator('[data-status="unavailable"][data-error-code]')).toBeVisible();
+    await expect(page.locator("[data-hydration-marker][data-hydrated='true']")).toHaveCount(1);
+    await setControlApiState("slow");
+
+    const routeRequests: string[] = [];
+    page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === "/providers" && url.searchParams.has("_rsc")) routeRequests.push(request.method());
+    });
+    const retry = page.locator('[data-button="resource-retry"]');
+    await retry.click();
+    await expect(retry).toHaveAttribute("aria-disabled", "true");
+    await expect(retry).toHaveText("Retrying…");
+    await retry.evaluate((element) => (element as HTMLButtonElement).click());
+
+    await expect(page.locator('[data-status="unavailable"][data-error-code]')).toHaveCount(0);
+    expect(routeRequests).toEqual(["GET"]);
+});

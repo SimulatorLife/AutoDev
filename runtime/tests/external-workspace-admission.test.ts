@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { CONTROL_API_OPERATIONS_PATH, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
+import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -311,7 +312,8 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     for (const directory of [codexHome, catalogueDirectory, projectA, projectB]) {
         mkdirSync(directory);
     }
-    for (const workspace of [projectA, projectB]) mkdirSync(path.join(workspace, ".git"));
+    const projectAId = identifyProject(projectA).projectId;
+    const projectBId = identifyProject(projectB).projectId;
     ensureLocalAdmission(codexHome);
     const environment = { HOME: home, CODEX_HOME: codexHome };
 
@@ -563,15 +565,15 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
         assert.match(payloadXacpxB.coordinator ?? "", /^chatgpt:orchestrator:adhoc-other-project:/u);
         assert.notEqual(payloadXacpxA.coordinator, payloadXacpxB.coordinator);
 
-        // Verify OTel span workspace attribution and session observation workspace labels.
+        // Verify OTel spans and native observations carry each physical project ID.
         const spans = getFinishedSpans();
         const workspacesObserved = new Set(spans.map((span) => span.attributes["autodev.workspace"]));
         const workspaceKeys = [...workspacesObserved].filter((workspace): workspace is string => typeof workspace === "string");
-        assert.ok(workspacesObserved.has("AutoDev-repo"), `workspace span keys: ${workspaceKeys.join(", ")}`);
-        assert.ok(workspacesObserved.has("adhoc-other-project"));
+        assert.ok(workspacesObserved.has(projectAId), `workspace span keys: ${workspaceKeys.join(", ")}`);
+        assert.ok(workspacesObserved.has(projectBId));
         assert.ok(!workspacesObserved.has("autodev-catalogue"));
-        assert.ok(observations.some((obs) => obs.workspace === "AutoDev-repo"));
-        assert.ok(observations.some((obs) => obs.workspace === "adhoc-other-project"));
+        assert.ok(observations.some((obs) => obs.workspace === projectAId));
+        assert.ok(observations.some((obs) => obs.workspace === projectBId));
 
         // 5. Task isolation across concurrent conversations & rebind isolation.
         const createdTaskA = await postPool(

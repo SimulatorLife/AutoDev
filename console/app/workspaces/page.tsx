@@ -64,20 +64,6 @@ export default async function WorkspacesPage({
             })
         );
     }
-    if (result.data.catalogStatus !== "valid") {
-        return React.createElement(
-            ConsolePageShell,
-            { section },
-            React.createElement(ResourceUnavailable, {
-                title: result.data.catalogStatus === "invalid" ? "Workspace configuration is invalid" : "Workspace configuration is unavailable",
-                code: result.data.catalogStatus === "invalid" ? "autodev_workspace_catalog_invalid" : "autodev_workspace_catalog_unavailable",
-                message:
-                    result.data.catalogStatus === "invalid"
-                        ? "The workspace source could not be validated; no workspace count is inferred."
-                        : "The workspace source is missing or unreadable; no workspace count is inferred."
-            })
-        );
-    }
     const workspaces = result.data.workspaces;
     const workspaceIds = workspaces.map((workspace) => workspace.id);
     // The Usage read is not here at all. It is a twenty-four hour telemetry
@@ -97,11 +83,29 @@ export default async function WorkspacesPage({
     // a workspace this target does not declare is not a workspace, and the
     // notice then says what it can without it.
     const savedWorkspace = workspaces.find((workspace) => workspace.id === firstSearchParameter(resolvedSearchParameters.workspace))?.id;
+    // The configured catalogue and the observed projects are two separate
+    // reads of one response. A configured catalogue that could not be read
+    // is a fact about the configuration and says nothing about what was
+    // observed, so the failure replaces the configured table and the
+    // observed projects are still rendered beside it.
+    const catalogFailure =
+        result.data.catalogStatus === "valid"
+            ? undefined
+            : {
+                  title: result.data.catalogStatus === "invalid" ? "Workspace configuration is invalid" : "Workspace configuration is unavailable",
+                  code: result.data.catalogStatus === "invalid" ? "autodev_workspace_catalog_invalid" : "autodev_workspace_catalog_unavailable",
+                  message:
+                      result.data.catalogStatus === "invalid"
+                          ? "The workspace source could not be validated; no workspace count is inferred."
+                          : "The workspace source is missing or unreadable; no workspace count is inferred."
+              };
     const workspacesView = React.createElement(WorkspacesView, {
         workspaces,
         approvals,
         revision: basedOn ?? result.data.revision,
         catalogStatus: result.data.catalogStatus,
+        ...(catalogFailure !== undefined && { catalogFailure }),
+        observedProjectCatalog: result.data.observedProjectCatalog,
         reconciliation: result.data.reconciliation,
         ...(saveOutcome !== undefined && { saveOutcome }),
         ...(savedWorkspace !== undefined && { savedWorkspace })
@@ -110,7 +114,10 @@ export default async function WorkspacesPage({
         ConsolePageShell,
         {
             section,
-            counts: { Workspaces: workspaces.length }
+            // A count is published for a catalogue that was read. A count of
+            // zero drawn from a catalogue nobody read is a count, and it
+            // would say the operator has no workspaces.
+            counts: result.data.catalogStatus === "valid" ? { Workspaces: workspaces.length } : undefined
         },
         React.createElement(
             RuntimeLiveProjectionProvider,

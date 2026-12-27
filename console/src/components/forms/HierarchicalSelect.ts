@@ -102,26 +102,40 @@ export function HierarchicalSelect({
     disabledReason
 }: HierarchicalSelectProperties): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
-    const wrapperClass = `${SELECT_CONTROL_WRAPPER_CLASS} ${className ?? ""}`;
     if (disabledReason !== undefined) {
         return React.createElement(
             "span",
-            { className: wrapperClass, "data-hierarchical-select": id },
+            { className: `relative inline-flex min-w-0 max-w-full flex-col items-start ${className ?? ""}`, "data-hierarchical-select": id },
+            React.createElement(
+                "span",
+                { className: SELECT_CONTROL_WRAPPER_CLASS },
+                React.createElement(
+                    "span",
+                    {
+                        id,
+                        role: "button",
+                        "aria-disabled": "true",
+                        "aria-label": `${label}: ${summary}`,
+                        title: `${summary} — ${disabledReason}`,
+                        className: `${SELECT_CONTROL_CLASS} block aria-disabled:cursor-not-allowed wrap-anywhere opacity-60`,
+                        "aria-describedby": `${id}-reason`
+                    },
+                    summary
+                ),
+                React.createElement(SelectChevron)
+            ),
             React.createElement(
                 "span",
                 {
-                    id,
-                    role: "button",
-                    "aria-disabled": "true",
-                    "aria-label": `${label}: ${summary}`,
-                    title: `${summary} — ${disabledReason}`,
-                    className: `${SELECT_CONTROL_CLASS} block aria-disabled:cursor-not-allowed wrap-anywhere opacity-60`
+                    id: `${id}-reason`,
+                    "data-hierarchical-disabled-reason": id,
+                    className: "min-w-0 max-w-full break-words text-xs leading-snug text-fg-secondary"
                 },
-                summary
-            ),
-            React.createElement(SelectChevron)
+                disabledReason
+            )
         );
     }
+    const wrapperClass = `${SELECT_CONTROL_WRAPPER_CLASS} ${className ?? ""}`;
     const toggleId = `${id}-open`;
     const menuLevels = (open ? levels : []).map((level) => {
         const formId = levelFormId(id, level);

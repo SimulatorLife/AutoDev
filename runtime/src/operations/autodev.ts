@@ -67,7 +67,12 @@ import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path
 import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
 import { registerCatalogOperations } from "./autodev-catalogs.ts";
 import { registerChatgptAndAdmissionOperations } from "./autodev-chatgpt.ts";
-import { AutoDevelopmentDiagnosticsError, readAutoDevelopmentDiagnostics, resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
+import {
+    AutoDevelopmentDiagnosticsError,
+    type AutoDevelopmentDiagnosticsOptions,
+    readAutoDevelopmentDiagnostics,
+    resolveAutoDevelopmentCodexHome
+} from "./autodev-diagnostics.ts";
 import {
     type AutoDevelopmentMcpScope,
     doesOperationOwnMappedOutcome,
@@ -134,7 +139,7 @@ export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly request?: typeof requestXacpxOrchestration;
     readonly readRoutingView?: () => Promise<unknown>;
-    readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
+    readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;

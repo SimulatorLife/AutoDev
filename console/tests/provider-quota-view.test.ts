@@ -5,6 +5,7 @@ import { type ControlApiProviderRecord, type ControlApiProvidersResponse, exhaus
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import type { ObservedProjectCatalog } from "../src/features/projects/observed-project-context.ts";
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
 import { ProviderDetailView } from "../src/features/providers/ProviderDetailView.ts";
 import { providerQuotaView } from "../src/features/providers/ProviderQuota.ts";
@@ -17,6 +18,8 @@ const emptyDiscovery: ProviderModelDiscoveryState = {
 };
 
 const ANTIGRAVITY_ROW_IDS = ["antigravity-gemini", "antigravity-claude-gpt"] as const;
+
+const EMPTY_OBSERVED_PROJECT_CATALOG: ObservedProjectCatalog = { readOnly: true, status: "available", projects: [] };
 
 type QuotaAxiProvider = NonNullable<ControlApiProvidersResponse["quotaAxi"]>["providers"][number];
 
@@ -130,10 +133,70 @@ function renderProvidersView(
         React.createElement(ProvidersView, {
             providers: response,
             models: { status: "unavailable", message: "Not observed" },
-            modelDiscovery: emptyDiscovery
+            modelDiscovery: emptyDiscovery,
+            observedProjectCatalog: EMPTY_OBSERVED_PROJECT_CATALOG
         })
     );
 }
+
+test("Providers surfaces observed projects separately without associating them with a provider", () => {
+    const catalog: ObservedProjectCatalog = {
+        readOnly: true,
+        status: "available",
+        projects: [
+            {
+                projectId: "project_provider_context",
+                repositoryIds: ["provider-alpha"],
+                checkouts: [
+                    {
+                        checkoutId: "checkout_provider_context",
+                        checkoutRoot: "/workspaces/provider-context",
+                        branch: "main",
+                        identityKind: "git"
+                    }
+                ]
+            }
+        ]
+    };
+    const providers = {
+        schema: "autodev-control-providers-v5",
+        orchestratorTier: "orchestrator",
+        tiers: [],
+        providers: [providerRecord("provider-alpha")],
+        quotaAxi: null
+    } as unknown as ControlApiProvidersResponse;
+    const markup = renderToStaticMarkup(
+        React.createElement(ProvidersView, {
+            providers,
+            models: { status: "unavailable", message: "Not observed" },
+            modelDiscovery: emptyDiscovery,
+            observedProjectCatalog: catalog
+        })
+    );
+    const context = markup.slice(markup.indexOf('data-section="observed-project-context"'));
+
+    assert.match(context, /project_provider_context/u);
+    assert.match(context, /checkout_provider_context/u);
+    assert.match(context, /independent of provider configuration/u);
+    assert.match(context, /no provider-to-project relationship is published/u);
+    assert.ok(!context.includes('href="/providers/provider-alpha"'));
+
+    const detailMarkup = renderToStaticMarkup(
+        React.createElement(ProviderDetailView, {
+            provider: providerRecord("provider-alpha"),
+            tiers: [],
+            orchestratorTier: "orchestrator",
+            models: [],
+            modelDiscovery: emptyDiscovery,
+            usagePanel: null,
+            observedProjectCatalog: catalog
+        })
+    );
+    const detailContext = detailMarkup.slice(detailMarkup.indexOf('data-section="observed-project-context"'));
+    assert.match(detailContext, /project_provider_context/u);
+    assert.match(detailContext, /no provider-to-project relationship is published/u);
+    assert.ok(!detailContext.includes('href="/providers/provider-alpha"'));
+});
 
 test("a fresh, known exhausted quota scope gives a healthy provider a yellow non-ready status", () => {
     const markup = renderProvidersView(quotaReport([exhaustedQuotaProvider()]), ["claude"], [healthyProviderRecord("claude")]);
@@ -1199,4 +1262,63 @@ test("Runtime routing exclusions add exhaustion without clearing a fresh exhaust
     const exhaustedReportRow = rowFor(renderProvidersView(quotaReport([exhaustedProvider]), ["claude"], [allowed]), "claude");
     assert.match(exhaustedReportRow, />Quota exhausted</u);
     assert.doesNotMatch(exhaustedReportRow, />Ready</u);
+});
+
+test("a prior request quota cooldown stays distinct from fresh available Antigravity usage", () => {
+    const reset = "2026-12-28T03:25:44.932Z";
+    const fresh = "2026-12-27T03:34:03.000Z";
+    const agy: QuotaAxiProvider = {
+        provider: "agy",
+        accountKeys: ["default"],
+        windows: [
+            { id: "gemini_5h", label: "Gemini 5h", kind: "session", percentRemaining: 100 },
+            { id: "gemini_weekly", label: "Gemini 7d", kind: "weekly", percentRemaining: 100, resetsAt: reset },
+            { id: "claude_gpt_weekly", label: "Claude/GPT 7d", kind: "weekly", percentRemaining: 0 }
+        ],
+        state: { status: "fresh", stale: false, refreshedAt: fresh },
+        quotaSemantics: {
+            status: "known",
+            effectiveAvailability: [
+                {
+                    scope: "gemini",
+                    status: "known",
+                    effectivePercentRemaining: 100,
+                    boundedBy: ["gemini_5h", "gemini_weekly"],
+                    runway: { status: "through_reset" }
+                },
+                {
+                    scope: "claude_gpt",
+                    status: "known",
+                    effectivePercentRemaining: 0,
+                    boundedBy: ["claude_gpt_weekly"],
+                    runway: { status: "exhausted_now", limitingWindowId: "claude_gpt_weekly" }
+                }
+            ]
+        }
+    };
+    const gemini = healthyProviderRecord("antigravity-gemini");
+    const blocked: ControlApiProviderRecord = {
+        ...gemini,
+        health: {
+            ...gemini.health!,
+            cooldown: { kind: "hard", failureClass: "quota_exhausted", until: reset, resetsAt: reset, lastResortEligible: false },
+            lastFailure: { at: "2026-12-22T07:13:24.941Z", failureClass: "quota_exhausted", status: null, model: "hydrogen-medium" },
+            lastCheck: { at: "2026-12-27T03:29:59.000Z", ok: true, failureClass: null, detail: "Provider answered and listed models." }
+        },
+        routingQuota: {
+            models: ["gemini-high", "gemini-medium", "neon"].map((model) => ({ model, exclusion: null }))
+        }
+    };
+    const report = quotaReport([agy], fresh);
+    const markup = renderProvidersView(report, ANTIGRAVITY_ROW_IDS, [blocked, healthyProviderRecord("antigravity-claude-gpt")]);
+    const geminiRow = rowFor(markup, "antigravity-gemini");
+    assert.match(geminiRow, />Quota cooldown</u);
+    assert.match(geminiRow, /holding this route until 2026-12-28T03:25:44.932Z/u);
+    assert.match(geminiRow, /Latest recorded quota failure: 2026-12-22T07:13:24.941Z/u);
+    assert.match(geminiRow, /Current Runtime quota evidence does not exclude the configured models/u);
+    assert.match(geminiRow, /account or profile recovered/u);
+    assert.doesNotMatch(geminiRow, />Quota exhausted<|>Ready</u);
+    const claudeRow = rowFor(markup, "antigravity-claude-gpt");
+    assert.match(claudeRow, />Quota exhausted</u);
+    assert.doesNotMatch(claudeRow, />Quota cooldown</u);
 });

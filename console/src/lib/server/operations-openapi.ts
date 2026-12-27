@@ -6856,7 +6856,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 69;
+                            version: 70;
                         };
                         meta: {
                             command: string;
@@ -7027,6 +7027,82 @@ export interface operations {
                                     continuationDispatchId: string | null;
                                     observedAt: string;
                                 }[];
+                                transcript?: {
+                                    /**
+                                    @constant
+                                    */
+                                    source: "claude_project_transcript";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "observed" | "partial" | "unavailable";
+                                    firstRecordedAt: string | null;
+                                    lastRecordedAt: string | null;
+                                    requests: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial";
+                                        assistantRows: number;
+                                        requests: number;
+                                        successfulRequests: number;
+                                        apiErrorRequests: number;
+                                        unknownOutcomeRequests: number;
+                                        repeatedRequestRows: number;
+                                        conflictingPairs: number;
+                                        unidentifiedRows: number;
+                                        usage: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            coverage: "observed" | "partial" | "unavailable";
+                                            completeRequests: number;
+                                            input: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            cacheReadInput: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            cacheCreationInput: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            output: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            totalTokens: number | null;
+                                        };
+                                    } | null;
+                                    userEvents: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial";
+                                        userRows: number;
+                                        events: number;
+                                        repeatedUserRows: number;
+                                        conflictingRows: number;
+                                        unidentifiedRows: number;
+                                        toolResultContinuations: number;
+                                        humanStarts: number;
+                                        hostSyntheticStarts: number;
+                                        taskNotificationStarts: number;
+                                        peerStarts: number;
+                                        unknownStarts: number;
+                                    } | null;
+                                    host: {
+                                        /**
+                                        @constant
+                                        */
+                                        entrypoint: "claude-desktop";
+                                        clientPlatform: "desktop_app" | null;
+                                        transcriptVersions: string[];
+                                        desktopAppVersion: null;
+                                    } | null;
+                                };
                             };
                             acpPins?: {
                                 sessionId: string;
@@ -11583,7 +11659,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-control-workspaces-v3";
+                            schema: "autodev-control-workspaces-v4";
                             source: string;
                             readOnly: boolean;
                             /**
@@ -11637,6 +11713,29 @@ export interface operations {
                                           liveAgents: number;
                                       };
                             }[];
+                            readonly observedProjectCatalog: {
+                                /**
+                                @constant
+                                */
+                                readOnly: true;
+                                /**
+                                @enum {string}
+                                */
+                                status: "available" | "invalid" | "unavailable";
+                                readonly projects: {
+                                    projectId: string;
+                                    readonly repositoryIds: string[];
+                                    readonly checkouts: {
+                                        checkoutId: string;
+                                        checkoutRoot: string;
+                                        branch: string | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        identityKind: "git" | "directory";
+                                    }[];
+                                }[];
+                            };
                             readonly reconciliation: {
                                 readonly status: {
                                     /**

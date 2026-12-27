@@ -31,6 +31,9 @@ and the strip shows a window around the current page rather than every
 page, so a collection of a hundred pages does not become a row of a hundred
 links.
 
+A stale offset keeps a recovery link to the last valid page. An empty
+collection offers a link to its first page.
+
 The unavailable direction renders as inert text rather than a dead `<a>`: an
 anchor with no `href` is not focusable, so a keyboard operator would have no
 way to discover that the control exists at all.
@@ -114,24 +117,38 @@ export function pageRangeLabel(page: PagePosition): string {
 }
 
 /**
-Whether each direction has somewhere to go.
-*/
-function pageDirections(page: PagePosition): {
-    readonly hasPrevious: boolean;
-    readonly hasNext: boolean;
-} {
-    return {
-        hasPrevious: page.offset > 0,
-        hasNext: endOfPage(page) < page.total
-    };
-}
-
-/**
 How many pages the collection holds.
 */
 export function pageCount(page: PagePosition): number {
     if (page.limit <= 0) return 0;
     return Math.ceil(page.total / page.limit);
+}
+
+/**
+The offset of the collection's last real page.
+*/
+function lastPageOffset(page: PagePosition): number {
+    if (page.limit <= 0 || page.total <= 0) return 0;
+    return Math.floor((page.total - 1) / page.limit) * page.limit;
+}
+
+/**
+Whether each direction has somewhere to go and where a stale page recovers.
+*/
+function pageDirections(page: PagePosition): {
+    readonly hasPrevious: boolean;
+    readonly previousLabel: "Previous" | "Last page" | "First page";
+    readonly previousTarget: number;
+    readonly hasNext: boolean;
+} {
+    const isEmpty = page.total === 0;
+    const isPastEnd = page.offset >= page.total;
+    return {
+        hasPrevious: page.offset > 0,
+        previousLabel: isEmpty ? "First page" : isPastEnd ? "Last page" : "Previous",
+        previousTarget: isEmpty ? 0 : Math.min(Math.max(0, page.offset - page.limit), lastPageOffset(page)),
+        hasNext: endOfPage(page) < page.total
+    };
 }
 
 /**
@@ -180,10 +197,10 @@ export function Pagination({ label, offset, limit, total, hrefForOffset, testId 
     // A collection that fits in one page needs no navigation, *unless* the reader
     // is not on the first page of it: a bookmark past the end of a small
     // collection is exactly the state with nothing to act on and something to
-    // recover from, so the bar stays to carry Previous.
+    // recover from, so the bar stays to carry a recovery action.
     if (offset === 0 && total <= limit) return null;
     const page = { offset, limit, total };
-    const { hasPrevious, hasNext } = pageDirections(page);
+    const { hasPrevious, previousLabel, previousTarget, hasNext } = pageDirections(page);
 
     const direction = (text: string, target: number, relationship: "prev" | "next", isAvailable: boolean): React.JSX.Element =>
         isAvailable
@@ -248,7 +265,7 @@ export function Pagination({ label, offset, limit, total, hrefForOffset, testId 
             ...(testId !== undefined && { "data-pagination": testId })
         },
         React.createElement("span", { className: "ml-auto" }, pageRangeLabel(page)),
-        direction("Previous", Math.max(0, offset - limit), "prev", hasPrevious),
+        direction(previousLabel, previousTarget, "prev", hasPrevious),
         React.createElement("span", { className: "flex items-center gap-0.5" }, ...strip),
         direction("Next", endOfPage(page), "next", hasNext)
     );

@@ -34,7 +34,7 @@ import path from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { hasModeBits } from "@simulatorlife/autodev-core";
-import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
+import { ConfigRepository, loadEffectiveConsumerConfig, readWorkspaceCatalogFile } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -43,6 +43,7 @@ import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/sha
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { resolveObservedProjectId } from "../shared/observed-project-identity.ts";
 import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
 import type { ChatgptGoalStore } from "./chatgpt-goals.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
@@ -1219,18 +1220,6 @@ function commandsArgumentValue(arguments_: readonly string[] | undefined, name: 
 }
 
 /**
-The AutoDev repository itself, recognized by its own shape.
-*/
-function isAutoDevelopmentWorkspace(workspace: string, available: Set<string>): boolean {
-    return (
-        available.has("autodev") &&
-        existsSync(path.join(workspace, "scripts", "run-scoped-check.ts")) &&
-        existsSync(path.join(workspace, "knip.jsonc")) &&
-        existsSync(path.join(workspace, "console", "package.json"))
-    );
-}
-
-/**
 A workspace that declares the pnpm workspace it belongs to.
 */
 function isPnpmWorkspaceDeclared(workspace: string): boolean {
@@ -1257,7 +1246,6 @@ function declaredNodeProfile(packageJsonPath: string, available: Set<string>): s
 export function detectWorkspaceCommandProfile(workspace: string, catalogue: CommandCatalogue): string | null {
     const available = new Set(Object.keys(catalogue.profiles ?? {}));
     if (available.size === 0) return null;
-    if (isAutoDevelopmentWorkspace(workspace, available)) return "autodev";
     if (isPnpmWorkspaceDeclared(workspace) && available.has("pnpm-node")) return "pnpm-node";
     const packageJsonPath = path.join(workspace, "package.json");
     if (existsSync(packageJsonPath)) {
@@ -1271,39 +1259,63 @@ export function detectWorkspaceCommandProfile(workspace: string, catalogue: Comm
     return available.has("none") ? "none" : null;
 }
 
-function resolveConfiguredCommandProfile(
+/**
+The host configuration may grant an execution profile; repository metadata
+and observed workspace identity never do. The editable checkout is not
+allowed to supply its own catalog or consumer authority, through either a
+lexical or physical path.
+*/
+function resolveHostConfigPath(file: string, workspace: string): string | null {
+    try {
+        const physical = resolvePathWithExistingAncestor(file);
+        if (isPathWithin(workspace, path.resolve(file)) || isPathWithin(workspace, physical)) return null;
+        const info = lstatSync(file, { throwIfNoEntry: false });
+        return !info || (info.isFile() && info.nlink === 1) ? physical : null;
+    } catch {
+        return null;
+    }
+}
+
+function resolveCommandEntitlement(
     workspace: string,
-    workspaceId: string | null,
-    catalogue: CommandCatalogue,
     environment: NodeJS.ProcessEnv,
     home: string,
-    moduleDirectory: string,
-    explicitProfile: string | null
-): string | null {
-    if (explicitProfile) return explicitProfile;
+    moduleDirectory: string
+): { workspaceId: string | null; configuredProfile: string | null; isGithubWorkspace: boolean } {
     const configRepository = new ConfigRepository(resolveRuntimeSourceRoot(moduleDirectory), { environment, home });
-    const catalog = configRepository.readWorkspaceCatalog();
-    if (catalog.status === "valid") {
-        const matched = catalog.workspaces.find((entry) => {
-            if (workspaceId && entry.id === workspaceId) return true;
-            if (!entry.localPath) return false;
-            try {
-                return realpathSync(entry.localPath) === workspace;
-            } catch {
-                return path.resolve(entry.localPath) === workspace;
-            }
-        });
-        if (matched?.commandProfile) return matched.commandProfile;
-    }
-    const consumer = loadEffectiveConsumerConfig({ environment, home });
-    if (consumer.commandProfile) return consumer.commandProfile;
-    return detectWorkspaceCommandProfile(workspace, catalogue);
+    const catalogPath = resolveHostConfigPath(configRepository.workspaceCatalogPath(), workspace);
+    const catalog = catalogPath ? readWorkspaceCatalogFile(catalogPath) : null;
+    const matches =
+        catalog?.status === "valid"
+            ? catalog.workspaces.filter((entry) => {
+                  if (!entry.localPath) return false;
+                  try {
+                      return realpathSync(entry.localPath) === workspace;
+                  } catch {
+                      return false;
+                  }
+              })
+            : [];
+    if (matches.length > 1) throw new CommandsAdmissionError("The checkout matches more than one host workspace entitlement.");
+    const match = matches[0];
+    const consumerPath = resolveHostConfigPath(configRepository.consumerConfigPath(), workspace);
+    const consumer = consumerPath && !match?.commandProfile ? loadEffectiveConsumerConfig({ configPath: consumerPath }) : null;
+    return {
+        workspaceId: match?.id ?? null,
+        configuredProfile: match?.commandProfile ?? consumer?.commandProfile ?? null,
+        isGithubWorkspace: !!match && (match.kind ?? "github") === "github"
+    };
 }
 
 export interface ResolvedCommandsScope {
     readonly role: string;
     readonly workspace: string;
+    /**
+    Exact host-registered checkout entitlement, never its observed remote identity.
+    */
     readonly workspaceId: string | null;
+    readonly isGithubWorkspace: boolean;
+    readonly observedProjectId: string | null;
     readonly commandProfile: string | null;
     readonly scope: CommandExecutionScope;
     readonly catalogue: CommandCatalogue;
@@ -1345,7 +1357,15 @@ export function resolveCommandRecoveryScope(
     options: CommandsServerOptions
 ): Omit<
     ResolvedCommandsScope,
-    "workspaceId" | "commandProfile" | "scope" | "currentScripts" | "scopedCommands" | "currentScopedCommands" | "startPostSettle"
+    | "workspaceId"
+    | "isGithubWorkspace"
+    | "observedProjectId"
+    | "commandProfile"
+    | "scope"
+    | "currentScripts"
+    | "scopedCommands"
+    | "currentScopedCommands"
+    | "startPostSettle"
 > {
     const environment = options.env ?? process.env;
     const home = options.home ?? (environment.HOME?.trim() || homedir());
@@ -1398,17 +1418,21 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     const home = options.home ?? (environment.HOME?.trim() || homedir());
     const recovery = resolveCommandRecoveryScope(options);
     const { role, workspace, workspaceKey, runDirectory, catalogue } = recovery;
-    const workspaceId = commandsArgumentValue(options.args, "--workspace-id")?.trim() ?? environment[COMMANDS_WORKSPACE_ID_ENV]?.trim() ?? null;
-    const explicitProfile = commandsArgumentValue(options.args, "--command-profile")?.trim() ?? environment[COMMANDS_PROFILE_ENV]?.trim() ?? null;
-    const commandProfile = resolveConfiguredCommandProfile(
-        workspace,
-        workspaceId,
-        catalogue,
-        environment,
-        home,
-        options.moduleDirectory,
-        explicitProfile
-    );
+    const resolveEntitlement = () => resolveCommandEntitlement(workspace, environment, home, options.moduleDirectory);
+    const { workspaceId, configuredProfile, isGithubWorkspace } = resolveEntitlement();
+    const commandProfile = configuredProfile ?? detectWorkspaceCommandProfile(workspace, catalogue);
+    // Launch options are assertions, not a source of authority. Validate both
+    // independently so argv cannot override a contradictory environment.
+    for (const [asserted, actual] of [
+        [commandsArgumentValue(options.args, "--workspace-id"), workspaceId],
+        [environment[COMMANDS_WORKSPACE_ID_ENV], workspaceId],
+        [commandsArgumentValue(options.args, "--command-profile"), commandProfile],
+        [environment[COMMANDS_PROFILE_ENV], commandProfile]
+    ]) {
+        if (asserted != null && asserted.trim() !== actual) {
+            throw new CommandsAdmissionError("The launch scope contradicts the host-authorized workspace entitlement.");
+        }
+    }
     const profileCommands = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
     const scriptRunner = effectiveScriptRunner({ role, workspaceId, commandProfile, catalogue });
     const currentScripts = (): ReadonlyMap<string, CommandDefinition> => workspaceScriptCommands(scriptRunner, workspace);
@@ -1441,12 +1465,26 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         // dependency state, inside its declared roots or not.
         protectedHostPaths: [path.join(codexHome, "workspaces"), dependencyStateRoot]
     };
+    const isEntitlementCurrent = (): boolean => {
+        try {
+            const current = resolveEntitlement();
+            return (
+                current.workspaceId === workspaceId &&
+                current.configuredProfile === configuredProfile &&
+                current.isGithubWorkspace === isGithubWorkspace
+            );
+        } catch {
+            return false;
+        }
+    };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
     const cacheIdentity = commandDirectoryIdentity(scope.cache, true);
     const dependencyStateIdentity = commandDirectoryIdentity(dependencyStateRoot, true);
     return {
         ...recovery,
         workspaceId,
+        isGithubWorkspace,
+        observedProjectId: resolveObservedProjectId(workspace),
         commandProfile,
         scope,
         currentScripts,
@@ -1464,6 +1502,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         isAuthorized() {
             return (
                 recovery.isAuthorized() &&
+                isEntitlementCurrent() &&
                 isSameDirectory(scope.scratch, scratchIdentity, true) &&
                 isSameDirectory(scope.cache, cacheIdentity, true) &&
                 isSameDirectory(dependencyStateRoot, dependencyStateIdentity, true)
@@ -1555,7 +1594,7 @@ export async function startCommandsServer(
     const lease = createWorkspaceLease(resolved.runDirectory, resolved.workspaceKey);
     const effective = effectiveCommands(resolved);
     const pushIdentity =
-        resolved.role === "orchestrator" && effective.get("git_push")?.requiresGitHubPushTransport
+        resolved.isGithubWorkspace && resolved.role === "orchestrator" && effective.get("git_push")?.requiresGitHubPushTransport
             ? parseGitHubRepositoryIdentity(resolved.workspaceId)
             : null;
     const gitHubPushAuthorization = pushIdentity
@@ -1586,6 +1625,7 @@ export async function startCommandsServer(
         created = createCommandsMcpServer({
             role: resolved.role,
             workspaceId: resolved.workspaceId,
+            observedProjectId: resolved.observedProjectId,
             commandProfile: resolved.commandProfile,
             catalogue: resolved.catalogue,
             catalogueRevision: resolved.digest,
@@ -1654,7 +1694,7 @@ async function runCommandsMain(): Promise<void> {
             home,
             args: process.argv.slice(2)
         });
-        configureCommandExecutionTelemetry(resolved.role, resolved.workspaceId);
+        configureCommandExecutionTelemetry(resolved.role, resolved.observedProjectId);
         const running = await startCommandsServer(resolved, new StdioServerTransport());
         const registered = new Set(running.server.commandIds);
         const unavailable = effectiveCommands(resolved)

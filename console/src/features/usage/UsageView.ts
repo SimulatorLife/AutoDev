@@ -54,7 +54,7 @@ import { formatDurationMs, formatSpanDuration } from "../../components/ui/durati
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { agentDetailHref, isWorkspaceId, mcpDetailHref, mcpToolPath, modelPath, providerPath, workspacePath } from "../../lib/routes.ts";
+import { agentDetailHref, mcpDetailHref, mcpToolPath, modelPath, providerPath } from "../../lib/routes.ts";
 import { mcpDefaultState, McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { UsageFreshnessControls, type UsageFreshnessProperties } from "./UsageFreshnessControls.ts";
@@ -526,14 +526,14 @@ function renderFilterControls(
         return React.createElement(
             "span",
             { className: MUTED_META_CLASS },
-            "Workspace, provider, model, role, and skill filters do not narrow live session state."
+            "Project, provider, model, role, and skill filters do not narrow live session state."
         );
     }
 
     return React.createElement(
         "div",
         { className: "contents" },
-        renderFilterSelect("workspace", "Workspace", filterOptions?.workspace, selectedValues.workspace ?? []),
+        renderFilterSelect("workspace", "Project", filterOptions?.workspace, selectedValues.workspace ?? []),
         renderFilterSelect("provider", "Provider", filterOptions?.provider, selectedValues.provider ?? []),
         renderFilterSelect("model", "Requested model", filterOptions?.model, selectedValues.model ?? []),
         renderFilterSelect("agent", "Agent / role", filterOptions?.agent, selectedValues.agent ?? []),
@@ -1263,14 +1263,14 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
             { className: gridRowClass(3, "gap-6") },
             ...[
                 {
-                    title: "Commits by workspace",
+                    title: "Commits by project",
                     data: metrics.commitsByWorkspace,
-                    label: "Source-confirmed agent commits by workspace",
-                    notObservedMessage: "Workspace commit telemetry not observed.",
-                    emptyMessage: "No workspace-attributed commits were observed.",
+                    label: "Source-confirmed agent commits by project",
+                    notObservedMessage: "Project commit telemetry not observed.",
+                    emptyMessage: "No project-attributed commits were observed.",
                     barClass: CHART_PALETTE.series1.bar,
                     valueClass: CHART_PALETTE.series1.value,
-                    hrefForName: (name: string) => (isWorkspaceId(name) ? workspacePath(name) : undefined)
+                    hrefForName: undefined
                 },
                 {
                     title: "Commits by provider",
@@ -1303,7 +1303,7 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                                 ? null
                                 : chart.data.map((item) => {
                                       const label = formatDimension(item.name);
-                                      const href = chart.hrefForName(item.name);
+                                      const href = chart.hrefForName?.(item.name);
                                       return {
                                           label,
                                           ...(href !== undefined && {
@@ -2018,11 +2018,7 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series3
     );
-    const workspaceData = usageBreakdownData(
-        metrics.contextCompactionsByWorkspace,
-        (item) => item.name,
-        (item) => (isWorkspaceId(item.name) ? workspacePath(item.name) : undefined)
-    );
+    const projectData = usageBreakdownData(metrics.contextCompactionsByWorkspace, (item) => item.name);
     const modelData = usageBreakdownData(metrics.contextCompactionsByModel, (item) => item.name);
     const agentData = usageBreakdownData(
         metrics.contextCompactionsByAgent,
@@ -2034,11 +2030,11 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         (item) => item.name,
         (item) => (item.name.length > 0 ? providerPath(item.name) : undefined)
     );
-    const workspaceChart = usageBarChartPanel(
-        "Context Compactions by Workspace",
-        workspaceData,
-        "Source-confirmed context compactions by workspace",
-        panelUnavailableMessage("Workspace compaction breakdown", unsupportedFilters),
+    const projectChart = usageBarChartPanel(
+        "Context Compactions by Project",
+        projectData,
+        "Source-confirmed context compactions by project",
+        panelUnavailableMessage("Project compaction breakdown", unsupportedFilters),
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series1
     );
@@ -2066,7 +2062,7 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series5
     );
-    const breakdownRow = React.createElement("div", { className: gridRowClass(2, "gap-6") }, workspaceChart, modelChart, agentChart, providerChart);
+    const breakdownRow = React.createElement("div", { className: gridRowClass(2, "gap-6") }, projectChart, modelChart, agentChart, providerChart);
     const attemptErrorsData = usageBreakdownData(
         metrics.attemptErrorsByProvider,
         (item) => item.provider,
@@ -2455,7 +2451,7 @@ function renderUsageFilterBar(
         label: "Search:",
         hideLabel: true,
         defaultValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
-        placeholder: "Search session, goal, task, workspace, provider, model, role…",
+        placeholder: "Search session, goal, task, project, provider, model, role…",
         maxLength: 128,
         className: "min-w-48 basis-56",
         testId: "usage-session-id"

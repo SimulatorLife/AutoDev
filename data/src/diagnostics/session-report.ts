@@ -14,6 +14,7 @@ import {
     extractCoordinatorThreadId,
     type NativeObservedTurn,
     nativeSessionHostId,
+    type NativeTranscriptEvidence,
     SESSION_DIAGNOSTICS_SCHEMA,
     type SessionDiagnosticsAggregates,
     type SessionDiagnosticsReport,
@@ -39,6 +40,8 @@ import {
     workspaceHistoryForNativeChatgpt,
     workspaceLabelForNativeChatgpt
 } from "./chatgpt-bindings.ts";
+import { isClaudeTranscriptSessionId } from "./claude-native-transcript.ts";
+import { readClaudeNativeTranscript } from "./claude-native-transcript-file.ts";
 import { coordinatorDelegationRecords, observedDelegationIds, summarizeDelegation } from "./delegation.ts";
 import { buildEfficiencySummary, collectLiveDiagnostics, readLogSummaries } from "./live-context.ts";
 import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
@@ -376,6 +379,10 @@ export interface SessionDiagnosticsOptions {
     readonly codexHome: string;
     readonly routerLog: string;
     /**
+    Trusted Runtime-derived standard Claude project root; never query-controlled.
+    */
+    readonly claudeProjectsRoot?: string | undefined;
+    /**
   Skip everything that reads live state.
   */
     readonly offline: boolean;
@@ -592,7 +599,39 @@ function resolveRootIdentity(input: {
     return { rootSessionId, clientSurface };
 }
 
-function serializeNativeSession(native: ResolvedNativeContext["native"]): SessionDiagnosticsReport["nativeSession"] | null {
+/**
+Read only the exact observed Claude native root's own transcript. A child,
+task/thread window, managed pin alias or ambiguous rollout identity cannot
+borrow the native root's evidence.
+*/
+function readNativeTranscript(
+    options: SessionDiagnosticsOptions,
+    native: ResolvedNativeContext["native"],
+    ledgerPins: readonly AcpPinRecord[],
+    threads: readonly SessionThreadTrace[]
+): NativeTranscriptEvidence | null {
+    if (
+        options.claudeProjectsRoot === undefined ||
+        options.taskScope !== undefined ||
+        options.threadId !== undefined ||
+        native?.clientSurface !== "claude_code"
+    )
+        return null;
+    const hostId = nativeSessionHostId(native.id);
+    if (hostId === null || !isClaudeTranscriptSessionId(hostId) || (options.id !== native.id && options.id !== hostId)) return null;
+    const isMatch = (id: string | null) => id === hostId || id === native.id;
+    if (
+        ledgerPins.some((pin) => isMatch(pin.sessionId) || isMatch(pin.acpSessionId)) ||
+        threads.some((thread) => isMatch(thread.id) || isMatch(thread.sessionId))
+    )
+        return null;
+    return readClaudeNativeTranscript(options.claudeProjectsRoot, hostId);
+}
+
+function serializeNativeSession(
+    native: ResolvedNativeContext["native"],
+    transcript: NativeTranscriptEvidence | null
+): SessionDiagnosticsReport["nativeSession"] | null {
     if (!native) return null;
     return {
         ...(native.firstObservedAt !== undefined && { firstObservedAt: native.firstObservedAt }),
@@ -605,7 +644,8 @@ function serializeNativeSession(native: ResolvedNativeContext["native"]): Sessio
         workspace: native.workspace,
         ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),
         ...(native.observedTurnsStatus !== undefined && { observedTurnsStatus: native.observedTurnsStatus }),
-        ...(native.observedTurns !== undefined && { observedTurns: native.observedTurns })
+        ...(native.observedTurns !== undefined && { observedTurns: native.observedTurns }),
+        ...(transcript !== null && { transcript })
     };
 }
 
@@ -890,7 +930,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         acpPins,
         chatgptBindings
     });
-    const nativeSession = serializeNativeSession(native);
+    const nativeSession = serializeNativeSession(native, readNativeTranscript(options, native, ledgerPins, threads));
 
     const allEvents = sessionRouterEvents(threads, standalonePins, acpPins, rows);
     const events = options.threadId ? allEvents.filter((event) => event.thread === options.threadId) : allEvents;

@@ -144,6 +144,8 @@ test("the list offers the Console's own filter bar, and no submit button", () =>
     // the same thing -- one an operator could walk past believing the change
     // had not been written.
     assert.doesNotMatch(markup, /type="submit"/u);
+    // A default list has no action that resets state it does not hold.
+    assert.doesNotMatch(markup, /data-filter-reset/u);
 
     // An unfiltered list has one number, so it has no summary to give: the
     // catalogue's size is already in the stat row above it.
@@ -154,6 +156,8 @@ test("a narrowed list says how much of the catalogue is in view", () => {
     const markup = renderSkills("worker");
 
     assert.match(markup, /Showing 2 of 3 skills/u);
+    assert.match(markup, /data-filter-reset="true"/u);
+    assert.match(markup, /href="\/skills"/u);
     // And the narrowed catalogue is what the table holds.
     assert.match(markup, /code-review/u);
     assert.match(markup, /release-notes/u);
@@ -169,6 +173,8 @@ test("an empty narrowed list says the role excluded everything", () => {
     const markup = renderSkills("nobody-has-this-role");
 
     assert.match(markup, /No skills found matching the current criteria\./u);
+    assert.match(markup, /data-filter-reset="true"/u);
+    assert.match(markup, /href="\/skills"/u);
     // Not "no skills configured": the catalogue holds them, and the role is
     // what removed them from view.
     assert.doesNotMatch(markup, /No skills configured in RuleSync/u);

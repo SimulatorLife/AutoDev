@@ -49,18 +49,39 @@ function workspaceFixture(): string {
 
 async function connect(workspace: string, role: string, commandProfile?: string): Promise<{ client: Client; close: () => Promise<void> }> {
     const arguments_ = [SERVER, "--role", role, "--workspace", workspace];
-    if (commandProfile) arguments_.push("--command-profile", commandProfile);
+    const config = commandProfile ? mkdtempSync(path.join(tmpdir(), "autodev-command-profile-")) : null;
+    const environment = processEnvironment();
+    if (config && commandProfile) {
+        const catalog = path.join(config, "workspaces.json");
+        writeFileSync(
+            catalog,
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [{ id: "fixture/project", localPath: workspace, commandProfile, enabled: false, baseBranch: "main", agentRoles: null }]
+            })
+        );
+        environment.AUTODEV_WORKSPACES_FILE = catalog;
+    }
     const transport = new StdioClientTransport({
         command: process.execPath,
         args: arguments_,
-        env: processEnvironment()
+        env: environment
     });
     const client = new Client({ name: "commands-integration", version: "1.0.0" });
-    await client.connect(transport);
+    try {
+        await client.connect(transport);
+    } catch (error) {
+        if (config) rmSync(config, { recursive: true, force: true });
+        throw error;
+    }
     return {
         client,
         close: async () => {
-            await client.close();
+            try {
+                await client.close();
+            } finally {
+                if (config) rmSync(config, { recursive: true, force: true });
+            }
         }
     };
 }

@@ -37,11 +37,15 @@ const UPSTREAM = process.env.AUTODEV_STATE_PROXY_UPSTREAM ?? "http://127.0.0.1:4
 /**
 The states a service can be in when the Console asks it a question.
 */
-const STATES = ["normal", "slow", "unavailable", "unauthorized", "error", "catalogue-invalid"] as const;
+const STATES = ["normal", "slow", "timeout", "unavailable", "unauthorized", "error", "catalogue-invalid"] as const;
 
 type ProxyState = (typeof STATES)[number];
 
 const DELAY_MS = Number(process.env.AUTODEV_STATE_PROXY_DELAY_MS ?? 3000);
+/**
+A delayed answer past the Console's five-second read deadline.
+*/
+const TIMEOUT_DELAY_MS = 6000;
 
 /**
 How long the proxy waits for the service it stands in front of.
@@ -63,6 +67,19 @@ function readProxyState(): ProxyState {
 
 function isProxyState(value: unknown): value is ProxyState {
     return typeof value === "string" && (STATES as readonly string[]).includes(value);
+}
+
+async function hasClientGoneDuringDelay(
+    state: ProxyState,
+    request: { readonly destroyed: boolean },
+    response: { readonly destroyed: boolean }
+): Promise<boolean> {
+    if (state !== "slow" && state !== "timeout") return false;
+    const delayMs = state === "timeout" ? TIMEOUT_DELAY_MS : DELAY_MS;
+    await new Promise<void>((resolve) => {
+        setTimeout(resolve, delayMs);
+    });
+    return request.destroyed || response.destroyed;
 }
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
@@ -272,14 +289,9 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         request.socket.destroy();
         return;
     }
-    if (proxyState.current === "slow") {
-        // A service that is up but slow: the answer is the healthy one, it just
-        // arrives late, which is the state a page has to show something for
-        // while it waits.
-        await new Promise((resolve) => {
-            setTimeout(resolve, DELAY_MS);
-        });
-    }
+    // A service that is up but slow returns a healthy answer late. The timeout
+    // state waits past the Console's deadline and lets the client abort first.
+    if (await hasClientGoneDuringDelay(proxyState.current, request, response)) return;
     // The fixture may have changed state during the simulated delay.
     const state = readProxyState();
     if (["unavailable", "unauthorized", "error"].includes(state)) {

@@ -47,10 +47,38 @@ export type ProviderStatus = {
 };
 
 /**
+Distinguish a prior request's hold from the independent usage report.
+*/
+function quotaCooldownStatus(provider: ControlApiProviderRecord): ProviderStatus | null {
+    const cooldown = provider.health?.cooldown;
+    if (cooldown?.failureClass !== "quota_exhausted") return null;
+    const lastFailure = provider.health?.lastFailure;
+    const latestFailure =
+        lastFailure?.failureClass === cooldown.failureClass
+            ? ` Latest recorded quota failure: ${lastFailure.at}${lastFailure.model ? ` (${lastFailure.model})` : ""}.`
+            : "";
+    const runtimeModels = provider.routingQuota?.models;
+    const noQuotaExclusions =
+        runtimeModels?.length && runtimeModels.every((model) => model.exclusion === null)
+            ? " Current Runtime quota evidence does not exclude the configured models, but this request cooldown still applies."
+            : "";
+    return {
+        verdict: "cooling-down",
+        tone: "unavailable",
+        label: "Quota cooldown",
+        title:
+            `A previous request hit a quota limit. Runtime is holding this route until ${cooldown.until}.` +
+            latestFailure +
+            noQuotaExclusions +
+            " The usage bars are independent observations; remaining capacity there does not prove the failed request's account or profile recovered. A provider re-check tests connectivity and model listing, not recovery from provider-declared quota."
+    };
+}
+
+/**
 The verdict for live failure evidence: a signed-out account is an operator
 action, a cooldown is the Runtime's own hold, and anything else is unavailable.
 */
-function activeFailureStatus(activeFailure: ProviderActiveFailure): ProviderStatus {
+function activeFailureStatus(activeFailure: ProviderActiveFailure, provider: ControlApiProviderRecord): ProviderStatus {
     const { failureClass } = activeFailure;
     if (failureClass === SIGN_IN_REQUIRED_FAILURE_CLASS) {
         return {
@@ -63,6 +91,8 @@ function activeFailureStatus(activeFailure: ProviderActiveFailure): ProviderStat
         };
     }
     if (activeFailure.source === "cooldown") {
+        const quotaCooldown = quotaCooldownStatus(provider);
+        if (quotaCooldown !== null) return quotaCooldown;
         return {
             verdict: "cooling-down",
             tone: "unavailable",
@@ -126,7 +156,7 @@ export function resolveProviderStatus(provider: ControlApiProviderRecord, quotaE
         };
     }
     const activeFailure = providerActiveFailure(provider.health);
-    if (activeFailure !== null) return activeFailureStatus(activeFailure);
+    if (activeFailure !== null) return activeFailureStatus(activeFailure, provider);
     const readiness = providerHealthReadiness(provider.health);
     const runtimeModels = provider.routingQuota?.models;
     // Runtime candidate exclusions can add an exhaustion verdict, but they

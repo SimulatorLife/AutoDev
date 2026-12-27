@@ -9,6 +9,7 @@ import { hasModeBits, isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 
+import { didStopChild } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
@@ -53,6 +54,11 @@ const MAX_CONSECUTIVE_CRASH_RESTARTS = 3;
 const RESTART_ACTIVATION_RETRIES = 3;
 const INITIAL_RESUME_ATTEMPTS = 2;
 const RECOVERY_BACKOFF_MS = [2000, 5000, 15_000, 30_000, 60_000] as const;
+// Only unattended recovery of an already unavailable Router may wait longer
+// for a repeatedly CPU-starved worker. Normal activation keeps its own
+// deadline; a phase announcement is never a deadline extension.
+const MAX_BACKGROUND_STARTUP_MULTIPLIER = 4;
+const MAX_BACKGROUND_STARTUP_MS = ROUTER_WORKER_STARTUP_TIMEOUT_MS * MAX_BACKGROUND_STARTUP_MULTIPLIER;
 const DEFAULT_HEALTH_CHECK_INTERVAL_MS = 20_000;
 const HEALTH_CHECK_FAILURE_THRESHOLD = 3;
 const MAX_GENERATION_ID_LENGTH = 128;
@@ -70,6 +76,8 @@ export interface RouterIngressSupervisorOptions {
     controlSocket: string;
     releasesDirectory: string;
     workerStartupTimeoutMs?: number;
+    // The bounded physical child stop owner; defaults to the Runtime helper.
+    stopStartingChild?: typeof didStopChild;
     workerShutdownTimeoutMs?: number;
     workerHealthCheckIntervalMs?: number | null;
     recoveryBackoffMs?: readonly number[];
@@ -96,6 +104,10 @@ interface ActivationResult {
 }
 
 class NoRollbackTargetError extends Error {}
+
+class WorkerListenerDeadlineError extends Error {}
+
+class WorkerStartupCleanupUnknownError extends Error {}
 
 interface GenerationSelection {
     readonly id: string;
@@ -147,6 +159,7 @@ export class RouterIngressSupervisor {
     private readonly ingressReleaseName: string | null;
     private ingressLease: number | null = null;
     private readonly startupTimeoutMs: number;
+    private readonly stopStartingChild: typeof didStopChild;
     private readonly shutdownTimeoutMs: number;
     private readonly healthCheckIntervalMs: number | null;
     private readonly recoveryBackoffMs: readonly number[];
@@ -163,6 +176,8 @@ export class RouterIngressSupervisor {
     private rollbackGenerationId: string | null = null;
     private crashStreak = 0;
     private restartCount = 0;
+    private consecutiveListenerDeadlines = 0;
+    private backgroundRecovery: AbortController | null = null;
     private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
     private recoveryAttempts = 0;
     private nextRecoveryAt: string | null = null;
@@ -201,6 +216,10 @@ export class RouterIngressSupervisor {
         // remains bounded; phase messages only diagnose where it expired
         // (crash/syntax errors exit immediately via the child exit listener).
         this.startupTimeoutMs = options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
+        this.stopStartingChild = options.stopStartingChild ?? didStopChild;
+        if (!Number.isSafeInteger(this.startupTimeoutMs) || this.startupTimeoutMs < 1 || this.startupTimeoutMs > MAX_BACKGROUND_STARTUP_MS) {
+            throw new Error("Invalid ingress worker startup timeout");
+        }
         this.shutdownTimeoutMs = options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
         this.healthCheckIntervalMs =
             options.workerHealthCheckIntervalMs === undefined ? DEFAULT_HEALTH_CHECK_INTERVAL_MS : options.workerHealthCheckIntervalMs;
@@ -346,7 +365,9 @@ export class RouterIngressSupervisor {
     private spawnWorker(
         id: string,
         entry: string,
-        lease: number
+        lease: number,
+        startupTimeoutMs: number,
+        startupSignal: AbortSignal
     ): Promise<{
         child: ChildProcess;
         endpoint: RouterGenerationEndpoint;
@@ -373,6 +394,7 @@ export class RouterIngressSupervisor {
                 // The inherited lease keeps the release alive even if ingress exits first.
                 stdio: ["ignore", "inherit", "inherit", "ipc", lease]
             });
+            this.workers.set(id, child);
             let isSettled = false;
             let lastStage = "before_worker_bootstrap";
             const finish = async (error?: Error, port?: number, reportedXacpxSocket?: string | null, xacpxJournalVersion?: number) => {
@@ -382,6 +404,7 @@ export class RouterIngressSupervisor {
                 child.off("error", onError);
                 child.off("exit", onExit);
                 child.off("message", onMessage);
+                startupSignal.removeEventListener("abort", onAbort);
                 // HTTP readiness alone is insufficient when this ingress owns
                 // XACPX. Accept only the exact assigned socket and a live listener.
                 // A candidate must not cut over to a missing or unrelated endpoint.
@@ -394,9 +417,14 @@ export class RouterIngressSupervisor {
                 if (!error && (child.exitCode !== null || child.signalCode !== null)) {
                     error = new Error("Worker exited before readiness");
                 }
+                if (!error && startupSignal.aborted) error = new Error("Worker startup cancelled");
                 if (error || port === undefined) {
-                    await this.stopWorker(child, Math.min(this.shutdownTimeoutMs, ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS));
-                    reject(error ?? new Error("Worker did not announce its listener"));
+                    try {
+                        await this.stopStartingWorker(id, child);
+                        reject(error ?? new Error("Worker did not announce its listener"));
+                    } catch (cleanupError) {
+                        reject(cleanupError);
+                    }
                 } else {
                     resolve({
                         child,
@@ -413,6 +441,7 @@ export class RouterIngressSupervisor {
                 }
             };
             const onError = (error: Error) => void finish(error);
+            const onAbort = () => void finish(new Error("Worker startup cancelled"));
             const onExit = () => void finish(new Error("Worker exited before announcing its listener"));
             const announceListener = (port: number, xacpxSocket: unknown, xacpxJournalVersion: unknown): void => {
                 lastStage = "listening";
@@ -443,12 +472,14 @@ export class RouterIngressSupervisor {
                 }
             };
             const timer = setTimeout(
-                () => void finish(new Error(`Worker listener announcement timed out (last stage: ${lastStage})`)),
-                this.startupTimeoutMs
+                () => void finish(new WorkerListenerDeadlineError(`Worker listener announcement timed out (last stage: ${lastStage})`)),
+                startupTimeoutMs
             );
             child.once("error", onError);
             child.once("exit", onExit);
             child.on("message", onMessage);
+            startupSignal.addEventListener("abort", onAbort, { once: true });
+            if (startupSignal.aborted) onAbort();
         });
     }
 
@@ -458,17 +489,25 @@ export class RouterIngressSupervisor {
         {
             expectedReleaseName,
             isRollback = false,
-            isReplacement = false
+            isReplacement = false,
+            startupTimeoutMs = this.startupTimeoutMs,
+            startupSignal = this.lifetime.signal
         }: {
             expectedReleaseName?: string;
             isRollback?: boolean;
+            startupTimeoutMs?: number;
+            startupSignal?: AbortSignal;
             /**
             A same-release successor: the generation it displaces is not a rollback target.
             */
             isReplacement?: boolean;
         } = {}
     ): Promise<ActivationResult> {
-        this.lifetime.signal.throwIfAborted();
+        startupSignal.throwIfAborted();
+        const knownGenerations = new Set(this.ingress.getStatus().generations.map((generation) => generation.id));
+        if (this.workers.keys().some((ownedId) => !knownGenerations.has(ownedId))) {
+            throw new WorkerStartupCleanupUnknownError("Previous worker startup cleanup is unverified; refusing another candidate.");
+        }
         if (
             !GENERATION_ID_PATTERN.test(id) ||
             this.releases.has(id) ||
@@ -488,8 +527,8 @@ export class RouterIngressSupervisor {
         let isRetained = false;
         try {
             await verifyRuntimeWorkerRelease(release);
-            this.lifetime.signal.throwIfAborted();
-            const { child, endpoint, xacpxSocket } = await this.spawnWorker(id, release.entry, lease);
+            startupSignal.throwIfAborted();
+            const { child, endpoint, xacpxSocket } = await this.spawnWorker(id, release.entry, lease, startupTimeoutMs, startupSignal);
             if (xacpxSocket && this.xacpxSocketRouter) {
                 this.workerXacpxSockets.set(id, xacpxSocket);
                 this.xacpxSocketRouter.registerGeneration(id, xacpxSocket);
@@ -499,7 +538,7 @@ export class RouterIngressSupervisor {
             let rollbackId = this.rollbackGenerationId;
             try {
                 previous = await this.ingress.activateGeneration(endpoint, (previousId) => {
-                    this.lifetime.signal.throwIfAborted();
+                    startupSignal.throwIfAborted();
                     if (child.exitCode !== null || child.signalCode !== null) {
                         throw new Error("Worker exited before generation activation");
                     }
@@ -510,15 +549,18 @@ export class RouterIngressSupervisor {
                     });
                 });
             } catch (error) {
-                await this.stopWorker(child);
-                this.cleanupGenerationResources(id);
+                await this.stopStartingWorker(id, child);
                 throw error;
             }
-            this.workers.set(id, child);
             this.releases.set(id, { ...release, lease });
             isRetained = true;
             this.selected = selected;
             this.rollbackGenerationId = rollbackId;
+            // The active worker won the serial cutover. A recovery timer
+            // could have enqueued another candidate while a normal operator
+            // startup was in flight; cancel that queued owner, not this
+            // successful background attempt.
+            if (startupSignal === this.lifetime.signal) this.backgroundRecovery?.abort();
             this.clearRecoveryState();
             this.startHealthMonitor();
             this.superviseWorker(id, child);
@@ -686,9 +728,14 @@ export class RouterIngressSupervisor {
                         // An operator activation or rollback during the backoff wins.
                         if (this.ingress.getStatus().activeGenerationId !== null) return;
                         const id = this.restartGenerationId(failedId);
-                        await this.activateNow(id, release.entry, {
-                            expectedReleaseName: release.name
-                        });
+                        try {
+                            await this.activateNow(id, release.entry, {
+                                expectedReleaseName: release.name
+                            });
+                        } catch (error) {
+                            if (!this.lifetime.signal.aborted) this.recordActivationFailure(failedId, release.name, error);
+                            throw error;
+                        }
                         this.ingress.report({
                             phase: "generation_restarted",
                             generationId: id,
@@ -697,9 +744,8 @@ export class RouterIngressSupervisor {
                     }),
                 this.lifetime.signal
             );
-        } catch (error) {
+        } catch {
             if (!this.lifetime.signal.aborted) {
-                this.recordActivationFailure(failedId, release.name, error);
                 this.ingress.report({
                     phase: "generation_restart_exhausted",
                     generationId: failedId
@@ -722,11 +768,16 @@ export class RouterIngressSupervisor {
             this.recoveryTimer = null;
         }
         this.recoveryAttempts = 0;
+        this.consecutiveListenerDeadlines = 0;
         this.nextRecoveryAt = null;
         this.lastActivationFailure = null;
     }
 
     private recordActivationFailure(generationId: string, releaseName: string | null, error: unknown): void {
+        this.consecutiveListenerDeadlines =
+            error instanceof WorkerListenerDeadlineError && this.ingress.getStatus().activeGenerationId === null
+                ? Math.min(this.consecutiveListenerDeadlines + 1, MAX_BACKGROUND_STARTUP_MULTIPLIER)
+                : 0;
         this.lastActivationFailure = {
             generationId,
             releaseName,
@@ -736,7 +787,7 @@ export class RouterIngressSupervisor {
     }
 
     private scheduleRecovery(sourceGenerationId: string): void {
-        if (this.lifetime.signal.aborted || this.recoveryTimer !== null) return;
+        if (this.lifetime.signal.aborted || this.recoveryTimer !== null || this.backgroundRecovery !== null) return;
         if (!this.selected && this.rollbackGenerationId === null) return;
         if (this.ingress.getStatus().activeGenerationId !== null) return;
         const index = Math.min(this.recoveryAttempts, this.recoveryBackoffMs.length - 1);
@@ -756,20 +807,31 @@ export class RouterIngressSupervisor {
     }
 
     private async runScheduledRecovery(sourceGenerationId: string): Promise<void> {
-        if (this.lifetime.signal.aborted) return;
+        if (this.lifetime.signal.aborted || this.backgroundRecovery !== null) return;
+        // Own the queued recovery as well as the spawned candidate. An
+        // explicit operator request arriving while the serial queue is busy
+        // must be able to preempt it before it starts a child.
+        const owner = new AbortController();
+        this.backgroundRecovery = owner;
+        const startupSignal = AbortSignal.any([owner.signal, this.lifetime.signal]);
         let isStopRetrying = false;
         try {
             await this.serialized(async () => {
-                if (this.lifetime.signal.aborted || this.ingress.getStatus().activeGenerationId !== null) return;
+                if (startupSignal.aborted || this.ingress.getStatus().activeGenerationId !== null) return;
                 const selected = this.selected;
                 if (!selected) {
                     isStopRetrying = true;
                     return;
                 }
                 const id = selected.releaseName.slice(1) + ".recover-" + randomBytes(6).toString("hex");
+                const multiplier =
+                    this.consecutiveListenerDeadlines < 2 ? 1 : this.consecutiveListenerDeadlines === 2 ? 2 : MAX_BACKGROUND_STARTUP_MULTIPLIER;
+                const startupTimeoutMs = Math.max(this.startupTimeoutMs, Math.min(this.startupTimeoutMs * multiplier, MAX_BACKGROUND_STARTUP_MS));
                 try {
                     await this.activateNow(id, this.selectionEntry(selected), {
-                        expectedReleaseName: selected.releaseName
+                        expectedReleaseName: selected.releaseName,
+                        startupSignal,
+                        startupTimeoutMs
                     });
                     this.ingress.report({
                         phase: "generation_restarted",
@@ -777,14 +839,15 @@ export class RouterIngressSupervisor {
                         sourceGenerationId
                     });
                 } catch (error) {
-                    this.recordActivationFailure(selected.id, selected.releaseName, error);
-                    writeErrorLine(`Router background recovery for ${selected.id} failed: ${String(error)}`);
-                    if (isReleaseIntegrityError(error)) {
-                        isStopRetrying = true;
+                    if (!startupSignal.aborted || error instanceof WorkerStartupCleanupUnknownError) {
+                        this.recordActivationFailure(selected.id, selected.releaseName, error);
+                        writeErrorLine(`Router background recovery for ${selected.id} failed: ${String(error)}`);
+                        if (isReleaseIntegrityError(error)) isStopRetrying = true;
                     }
                 }
             });
         } finally {
+            if (this.backgroundRecovery === owner) this.backgroundRecovery = null;
             if (!isStopRetrying && !this.lifetime.signal.aborted && this.ingress.getStatus().activeGenerationId === null) {
                 this.scheduleRecovery(sourceGenerationId);
             }
@@ -883,6 +946,37 @@ export class RouterIngressSupervisor {
     private restartGenerationId(failedId: string): string {
         const suffix = `.restart-${++this.restartCount}`;
         return failedId.replace(RESTART_SUFFIX_PATTERN, "").slice(0, MAX_GENERATION_ID_LENGTH - suffix.length) + suffix;
+    }
+
+    /**
+  Retire a candidate that never crossed the ingress cutover. Keep its exact
+  process in the existing worker owner map until the OS exit is observed.
+  Its inherited release lease survives an uncertain parent-side cleanup.
+  */
+    private async stopStartingWorker(id: string, child: ChildProcess): Promise<void> {
+        const forget = (): void => {
+            if (this.workers.get(id) !== child) return;
+            this.workers.delete(id);
+            this.cleanupGenerationResources(id);
+        };
+        if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+            forget();
+            return;
+        }
+        child.once("exit", forget);
+        const budget = Math.min(this.shutdownTimeoutMs, ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS);
+        const termGraceMs = Math.floor(budget / 2);
+        try {
+            await this.stopStartingChild(child, { termGraceMs, killGraceMs: budget - termGraceMs });
+        } catch {
+            // The physical exit evidence below is authoritative, not a helper's
+            // returned boolean, exception or requested signal.
+        }
+        if (child.exitCode === null && child.signalCode === null) {
+            throw new WorkerStartupCleanupUnknownError("Worker startup cleanup is unverified; refusing another candidate until exit.");
+        }
+        child.off("exit", forget);
+        forget();
     }
 
     private stopWorker(child: ChildProcess, timeoutMs = this.shutdownTimeoutMs): Promise<void> {
@@ -1168,7 +1262,12 @@ export class RouterIngressSupervisor {
         this.lifetime.abort();
         const workersClosed = await Promise.allSettled([
             this.serialized(async () => {
-                await Promise.all(Array.from(this.workers.values(), (child) => this.stopWorker(child)));
+                const knownGenerations = new Set(this.ingress.getStatus().generations.map((generation) => generation.id));
+                await Promise.all(
+                    Array.from(this.workers, ([id, child]) =>
+                        knownGenerations.has(id) ? this.stopWorker(child) : this.stopStartingWorker(id, child)
+                    )
+                );
                 this.workers.clear();
                 for (const generation of this.workerXacpxSockets.keys()) {
                     this.cleanupGenerationResources(generation);
@@ -1201,6 +1300,10 @@ export class RouterIngressSupervisor {
   Spawn + readiness check + atomic cutover; old streams retain their worker.
   */
     activate(id: string, entry: string): Promise<ActivationResult> {
+        // A valid explicit operator request must not wait behind the extended
+        // unattended deadline. The existing serial owner waits only for the
+        // cancelled candidate's bounded cleanup before starting this request.
+        this.backgroundRecovery?.abort();
         return this.serialized(async () => {
             const active = this.releases.get(id);
             if (active && this.ingress.getStatus().activeGenerationId === id) {
@@ -1213,6 +1316,7 @@ export class RouterIngressSupervisor {
                 }
             }
             this.crashStreak = 0;
+            this.consecutiveListenerDeadlines = 0;
             return this.activateNow(id, entry);
         });
     }
@@ -1222,11 +1326,13 @@ export class RouterIngressSupervisor {
   the same verification and readiness gate as a forward activation.
   */
     rollback(id: string): Promise<ActivationResult> {
+        this.backgroundRecovery?.abort();
         return this.serialized(async () => {
             const source = this.rollbackGenerationId;
             const release = source === null ? undefined : this.releases.get(source);
             if (source === null || release === undefined) throw new NoRollbackTargetError("No retained generation to roll back to");
             this.crashStreak = 0;
+            this.consecutiveListenerDeadlines = 0;
             const result = await this.activateNow(id, release.entry, {
                 expectedReleaseName: release.name,
                 isRollback: true
@@ -1263,7 +1369,7 @@ export class RouterIngressSupervisor {
             activeReleaseName: status.activeGenerationId ? (this.releases.get(status.activeGenerationId)?.name ?? null) : null,
             rollbackGenerationId: this.rollbackGenerationId,
             recovery: {
-                recovering: this.recoveryTimer !== null,
+                recovering: status.activeGenerationId === null && (this.recoveryTimer !== null || this.backgroundRecovery !== null),
                 attempts: this.recoveryAttempts,
                 nextRetryAt: this.nextRecoveryAt,
                 lastFailure: this.lastActivationFailure

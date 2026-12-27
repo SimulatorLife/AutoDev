@@ -58,6 +58,12 @@ test("a session id in the top filter bar scopes the whole page to that session",
     await expect(page.getByText("probe_unavailable").first()).toBeVisible();
     await expect(page.getByText("ACP session pins").first()).toBeVisible();
     await expect(page.getByText("child-acp-worker-1").first()).toBeVisible();
+
+    // Populated chart states render their report values in the browser.
+    await expect(page.getByRole("list", { name: "Requests by provider" })).toContainText("antigravity");
+    await expect(page.getByRole("list", { name: "Turns by outcome" })).toContainText("completed");
+    await expect(page.getByRole("list", { name: "Top tool calls" })).toContainText("spawn_agent");
+    await expect(page.getByRole("list", { name: "Tool failures by category" })).toContainText("pretooluse-hook");
 });
 
 test("the session's tabs keep the session scope and show that tab's evidence", async ({ page }) => {

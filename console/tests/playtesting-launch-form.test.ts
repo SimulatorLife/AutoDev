@@ -9,6 +9,7 @@ import { PlaytestingLaunchForm, PlaytestingLaunchReadinessNotice } from "../src/
 import { readPlaytestingLimits } from "../src/features/workspaces/PlaytestingLimitFields.ts";
 
 const WORKSPACE_ID = "owner/game";
+const FIELD_NAME_COLLATOR = new Intl.Collator("en");
 
 type Capabilities = ReturnType<typeof readyPlaytestingCapabilities>;
 
@@ -53,9 +54,13 @@ test("only the source Runtime can launch is selectable, and the others say why",
 
 test("the Play dialog asks only for the launch source, persona, focus and limits", () => {
     const markup = renderForm(readyPlaytestingCapabilities(WORKSPACE_ID));
-    const names = new Set(Array.from(markup.matchAll(/<(?:input|select|textarea)[^>]*\bname="([^"]+)"/gu), ([, name]) => name));
+    const names = new Set(
+        Array.from(markup.matchAll(/<(?:input|select|textarea)[^>]*\bname="([^"]+)"/gu), (match) => match[1]).filter(
+            (name): name is string => name !== undefined
+        )
+    );
     assert.deepEqual(
-        [...names].sort(),
+        [...names].sort(FIELD_NAME_COLLATOR.compare),
         [
             "areasOfFocus",
             "artifactBytesPerEpisode",
@@ -68,7 +73,7 @@ test("the Play dialog asks only for the launch source, persona, focus and limits
             "persona",
             "toolCallsPerEpisode",
             "wallTimeMs"
-        ].sort()
+        ].sort(FIELD_NAME_COLLATOR.compare)
     );
     assert.doesNotMatch(markup, /policy|scenario|seed|execution mode|game target/iu, "no policy, scenario, seed, mode or target is offered");
 });

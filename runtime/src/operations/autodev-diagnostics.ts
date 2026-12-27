@@ -17,6 +17,10 @@ import type { AutoDevelopmentDiagnosticsQuery } from "./autodev.ts";
 
 export interface AutoDevelopmentDiagnosticsOptions {
     readonly environment?: NodeJS.ProcessEnv;
+    /**
+    Internal operation capability, not a caller-selected query option.
+    */
+    readonly includeNativeTranscript?: boolean;
 }
 
 export class AutoDevelopmentDiagnosticsError extends Error {
@@ -95,7 +99,8 @@ function diagnosticsReport(
     query: AutoDevelopmentDiagnosticsQuery,
     root: string,
     routerLog: string,
-    environment: NodeJS.ProcessEnv
+    environment: NodeJS.ProcessEnv,
+    shouldIncludeNativeTranscript: boolean
 ): Promise<{ report: unknown }> {
     switch (query.kind) {
         case "session": {
@@ -108,11 +113,13 @@ function diagnosticsReport(
             const threadId = diagnosticsThreadId(query.threadId);
             const taskScope = taskReportScope(query.taskScope, sessionId, root);
             const routerStatus = getRouterStatusSource();
+            const claudeProjectsRoot = shouldIncludeNativeTranscript ? path.join(homedir(), ".claude", "projects") : undefined;
             return Promise.resolve({
                 report: buildSessionDiagnosticsReport({
                     id: sessionId,
                     codexHome: root,
                     routerLog,
+                    ...(claudeProjectsRoot !== undefined && { claudeProjectsRoot }),
                     offline: query.offline,
                     includeEfficiency: query.includeEfficiency,
                     includeEvents: query.includeEvents,
@@ -147,10 +154,10 @@ function diagnosticsReport(
 
 export async function readAutoDevelopmentDiagnostics(
     query: AutoDevelopmentDiagnosticsQuery,
-    { environment = process.env }: AutoDevelopmentDiagnosticsOptions = {}
+    { environment = process.env, includeNativeTranscript = false }: AutoDevelopmentDiagnosticsOptions = {}
 ): Promise<unknown> {
     const root = resolveAutoDevelopmentCodexHome(environment);
     const routerLog = diagnosticsRouterLog(root);
-    const { report } = await diagnosticsReport(query, root, routerLog, environment);
+    const { report } = await diagnosticsReport(query, root, routerLog, environment, includeNativeTranscript);
     return report;
 }

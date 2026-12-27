@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,11 +14,20 @@ import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/route
 import { didHandleObservationRoute } from "../src/router/observation-routes.ts";
 import { UsageTracker } from "../src/router/usage.ts";
 import { localAdmissionPaths, mcpGatewayDirectory } from "../src/shared/local-admission.ts";
-import { NATIVE_SESSION_EVENTS_PATH, nativeSessionIdentity, nativeSessionObservationSchema } from "../src/shared/native-session-observation.ts";
+import {
+    NATIVE_SESSION_EVENTS_PATH,
+    nativeSessionIdentity,
+    nativeSessionObservationSchema,
+    observedProjectId
+} from "../src/shared/native-session-observation.ts";
+
+const nativeWorkspace = mkdtempSync(path.join(tmpdir(), "autodev-native-workspace-"));
+const nativeProjectId = observedProjectId(nativeWorkspace);
+test.after(() => rmSync(nativeWorkspace, { recursive: true, force: true }));
 
 const input = JSON.stringify({
     session_id: "session-123",
-    cwd: "/private/project",
+    cwd: nativeWorkspace,
     model: "fixture-model",
     agent_type: "worker",
     prompt: "must not be retained"
@@ -32,7 +42,7 @@ test("native lifecycle hook projects only bounded observation fields and exclude
         model: "fixture-model",
         // The payload names no transcript, so no provider is reported.
         provider: null,
-        workspace: "project"
+        workspace: nativeProjectId
     });
     assert.equal(nativeSessionIdentity(claude!), "native:claude_code:session-123");
     assert.equal(nativeHookObservation(input, "start", {}, []), null);
@@ -85,7 +95,7 @@ test("Antigravity IDE lifecycle hooks report the host conversation UUID", () => 
         JSON.stringify({
             hookEventName,
             conversationId: sessionId,
-            cwd: "/workspace/project",
+            cwd: nativeWorkspace,
             artifactDirectoryPath: `/home/test/.gemini/antigravity-ide/brain/${sessionId}`
         });
 
@@ -96,7 +106,7 @@ test("Antigravity IDE lifecycle hooks report the host conversation UUID", () => 
         event: "start",
         model: null,
         provider: null,
-        workspace: "project"
+        workspace: nativeProjectId
     });
     assert.equal(nativeSessionObservationSchema.safeParse(start).success, true);
     assert.equal(nativeSessionIdentity(start!), `native:antigravity_ide:${sessionId}`);
@@ -152,6 +162,33 @@ test("a hook reads the host's own transcript for the served model and provider",
     assert.deepEqual(transcriptServing(path.join(directory.path, "missing.jsonl")), { model: null, provider: null });
 });
 
+test("native transcript observation refuses redirected file leaves and nonregular files", { skip: process.platform === "win32" }, () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-transcript-"));
+    const transcript = path.join(directory.path, "other-session.jsonl");
+    const link = path.join(directory.path, "redirected.jsonl");
+    const folder = path.join(directory.path, "folder.jsonl");
+    writeFileSync(transcript, JSON.stringify({ type: "assistant", message: { model: "other-session-model" } }));
+    symlinkSync(transcript, link);
+    mkdirSync(folder);
+    const unavailable = { model: null, provider: null };
+    assert.equal(transcriptServing(transcript).model, "other-session-model");
+    assert.deepEqual(transcriptServing(link), unavailable);
+    assert.deepEqual(transcriptServing(folder), unavailable);
+});
+
+test("a FIFO-shaped transcript path cannot block native lifecycle observation", { skip: process.platform === "win32" }, () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-transcript-"));
+    const fifo = path.join(directory.path, "session.jsonl");
+    assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+    const entrypoint = new URL("../src/hooks/native-session.ts", import.meta.url).href;
+    const script =
+        "import { transcriptServing } from " + JSON.stringify(entrypoint) + "; console.log(JSON.stringify(transcriptServing(process.argv[1])));";
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, fifo], { timeout: 10_000, encoding: "utf8" });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { model: null, provider: null });
+});
+
 test("a host's declared client marker names the client it projects for", () => {
     assert.equal(nativeHookObservation(input, "start", {}, ["--client=mcode"])?.client, "minimax_code");
     // A declaration outranks the launch environment: it names the host the
@@ -165,7 +202,7 @@ test("Copilot CLI lifecycle payloads produce content-free native session observa
     const observation = nativeHookObservation(
         JSON.stringify({
             sessionId: "copilot-session-123",
-            cwd: "/workspace/copilot-project",
+            cwd: nativeWorkspace,
             prompt: "private prompt text"
         }),
         "prompt",
@@ -178,7 +215,7 @@ test("Copilot CLI lifecycle payloads produce content-free native session observa
         event: "prompt",
         model: null,
         provider: null,
-        workspace: "copilot-project"
+        workspace: nativeProjectId
     });
     assert.equal(JSON.stringify(observation).includes("private prompt text"), false);
     assert.equal(nativeSessionIdentity(observation!), "native:copilot_cli:copilot-session-123");
@@ -201,7 +238,7 @@ test("Copilot CLI lifecycle observations appear in the shared live-session view"
         const observation = nativeHookObservation(
             JSON.stringify({
                 sessionId,
-                cwd: "/workspace/copilot-project",
+                cwd: nativeWorkspace,
                 ...eventPayload
             }),
             event,
@@ -217,7 +254,7 @@ test("Copilot CLI lifecycle observations appear in the shared live-session view"
     const row = usage.listLiveSessions()?.identitiesObserved.find((item) => item.sessionId === identity);
     assert.equal(row?.clientSurface, "copilot_cli");
     assert.equal(row?.state, "active");
-    assert.equal(tracker.getRecord(identity!)?.workspace, "copilot-project");
+    assert.equal(tracker.getRecord(identity!)?.workspace, nativeProjectId);
     assert.equal(tracker.getRecord(identity!)?.model, null);
     observe("stop");
     assert.equal(tracker.getState(identity!), "user_wait");

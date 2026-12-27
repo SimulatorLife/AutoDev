@@ -6,6 +6,7 @@ worker it starts owns the router's listeners and its lifecycle.
 */
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { reportWorkerStartupStage } from "./worker-startup.ts";
 
 if (isEntryPoint(import.meta.url)) {
@@ -23,7 +24,7 @@ if (isEntryPoint(import.meta.url)) {
     })().catch((error: unknown) => {
         // The supervisor owns retry/backoff; a failed worker cannot announce
         // readiness or stay alive as a half-initialized generation.
-        process.stderr.write(`Router worker startup failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`Router worker startup failed: ${errorMessage(error)}\n`);
         process.exit(1);
     });
 }

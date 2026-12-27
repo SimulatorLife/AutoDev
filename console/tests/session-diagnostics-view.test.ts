@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSessionDiagnosticsReport, isSessionFleetScanResponse, type UsageSessionEvidence } from "@simulatorlife/autodev-core";
+import {
+    isSessionDiagnosticsReport,
+    isSessionFleetScanResponse,
+    type NativeTranscriptEvidence,
+    type UsageSessionEvidence
+} from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import { InlineDisplayToggle, nextRepresentationIndex } from "../src/components/ui/InlineDisplayToggle.ts";
 import { measureRepresentations, measureText } from "../src/components/ui/measure.ts";
+import type { ObservedProjectCatalog } from "../src/features/projects/observed-project-context.ts";
 import {
     SessionDiagnosticsView,
     type SessionDiagnosticsViewState,
@@ -23,7 +29,8 @@ function render(
     report = sessionDiagnosticsReport(),
     customRange?: SessionDiagnosticsViewState["customRange"],
     spans: UsageSessionEvidence | null = null,
-    goalMcpUsage?: SessionLinkedGoalMcpUsageSummary | null
+    goalMcpUsage?: SessionLinkedGoalMcpUsageSummary | null,
+    observedProjectCatalog?: ObservedProjectCatalog
 ): string {
     assert.ok(isSessionDiagnosticsReport(report));
     const state: SessionDiagnosticsViewState = {
@@ -50,10 +57,151 @@ function render(
             spans,
             spansFailure: null,
             ...(goalMcpUsage !== undefined && { goalMcpUsage }),
+            ...(observedProjectCatalog !== undefined && { observedProjectCatalog }),
             spanHrefFor: () => "/usage"
         })
     );
 }
+
+test("session details show exact observed project and checkout context", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const catalog: ObservedProjectCatalog = {
+        readOnly: true,
+        status: "available",
+        projects: [
+            {
+                projectId: "project_session_context",
+                repositoryIds: [],
+                checkouts: [
+                    {
+                        checkoutId: "checkout_session_context",
+                        checkoutRoot: "/repo/session-context",
+                        branch: "feature/session-context",
+                        identityKind: "git"
+                    }
+                ]
+            }
+        ]
+    };
+    const report = {
+        ...base,
+        threads: base.threads.map((thread) => (thread.parentId === null ? { ...thread, cwd: "/repo/session-context" } : thread))
+    };
+    const markup = render("overview", undefined, report, undefined, null, undefined, catalog);
+
+    assert.match(markup, /data-observed-project-state="matched"/u);
+    assert.match(markup, /project_session_context/u);
+    assert.match(markup, /checkout_session_context/u);
+    assert.match(markup, /feature\/session-context/u);
+});
+
+test("session overview labels unavailable chart evidence separately from observed empty series", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+
+    const unavailable = {
+        ...base,
+        found: false,
+        rootSessionId: null,
+        threads: [],
+        router: [],
+        acpPins: [],
+        delegatedTasks: [],
+        peerRequests: [],
+        linkedGoals: [],
+        nativeSession: undefined,
+        aggregates: {
+            ...base.aggregates,
+            threadCount: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            turnsTotal: 0,
+            turnsByOutcome: {},
+            toolCallsCoverage: "not_covered" as const,
+            toolCallsTotal: null,
+            toolCallsByName: {},
+            toolFailuresTotal: 0,
+            toolFailuresByCategory: {},
+            routerRequests: 0,
+            byProvider: {}
+        }
+    };
+    const unavailableMarkup = render("overview", undefined, unavailable);
+    assert.match(unavailableMarkup, /Router request evidence is unavailable for this session\./u);
+    assert.match(unavailableMarkup, /Turn outcome evidence is unavailable because no session rollout was observed\./u);
+    assert.match(unavailableMarkup, /Tool call evidence is unavailable because no session rollout was observed\./u);
+    assert.match(unavailableMarkup, /Tool failure evidence is unavailable because no session rollout was observed\./u);
+
+    const lifecycleOnly: Record<string, unknown> = {
+        ...unavailable,
+        found: true,
+        rootSessionId: base.rootSessionId,
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-10T12:00:00.000Z",
+            endedAt: null,
+            model: null,
+            workspace: null
+        }
+    };
+    const lifecycleMarkup = render("overview", undefined, lifecycleOnly);
+    for (const label of ["Requests by provider", "Turns by outcome", "Top tool calls", "Tool failures by category"]) {
+        assert.doesNotMatch(lifecycleMarkup, new RegExp(label, "u"));
+    }
+
+    const thread = base.threads[0];
+    const router = base.router[0];
+    assert.ok(thread);
+    assert.ok(router);
+    const observedEmpty = {
+        ...base,
+        threads: [
+            {
+                ...thread,
+                counts: { ...thread.counts, turns: 0 },
+                turns: [],
+                tools: {},
+                toolFailures: [],
+                investigation: { ...thread.investigation, toolCalls: 0 }
+            }
+        ],
+        router: [{ ...router, requests: 0, providerSequence: [], modelSequence: [] }],
+        aggregates: {
+            ...base.aggregates,
+            threadCount: 1,
+            turnsTotal: 0,
+            turnsByOutcome: {},
+            toolCallsCoverage: "observed" as const,
+            toolCallsTotal: 0,
+            toolCallsByName: {},
+            toolFailuresTotal: 0,
+            toolFailuresByCategory: {},
+            routerRequests: 0,
+            byProvider: {}
+        }
+    };
+    const emptyMarkup = render("overview", undefined, observedEmpty);
+    assert.match(emptyMarkup, /No requests were recorded in observed router evidence for this session\./u);
+    assert.match(emptyMarkup, /No turn outcomes were recorded in observed session rollouts\./u);
+    assert.match(emptyMarkup, /No tool calls were recorded in observed session rollouts\./u);
+    assert.match(emptyMarkup, /No tool failures were recorded in observed session rollouts\./u);
+
+    const populatedMarkup = render("overview", undefined, base);
+    for (const value of ["antigravity", "claude", "completed", "read_file", "spawn_agent", "pretooluse-hook"]) {
+        assert.ok(populatedMarkup.includes(value), value);
+    }
+    assert.doesNotMatch(
+        populatedMarkup,
+        /Router request evidence is unavailable|Turn outcome evidence is unavailable|Tool call evidence is unavailable|Tool failure evidence is unavailable/u
+    );
+    assert.doesNotMatch(
+        populatedMarkup,
+        /No requests were recorded in observed router evidence|No turn outcomes were recorded in observed session rollouts|No tool calls were recorded in observed session rollouts|No tool failures were recorded in observed session rollouts/u
+    );
+});
 
 test("session navigation keeps the exact custom historical date bounds", () => {
     const customRange = { startDate: "2026-09-03", endDate: "2026-09-08" };
@@ -1060,4 +1208,244 @@ test("native session summary renders observed provider and never infers an unkno
         render("overview", undefined, { ...report, nativeSession: { ...report.nativeSession, provider: "fixture-provider" } })
     );
     assert.match(observed, /Provider fixture-provider/u);
+});
+
+const CLAUDE_NATIVE_ID = "native:claude_code:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+function nativeTranscriptFixture(): NativeTranscriptEvidence {
+    return {
+        source: "claude_project_transcript",
+        status: "observed",
+        firstRecordedAt: "2026-12-27T03:00:00.000Z",
+        lastRecordedAt: "2026-12-27T03:01:00.000Z",
+        requests: {
+            coverage: "observed",
+            assistantRows: 1699,
+            requests: 851,
+            successfulRequests: 848,
+            apiErrorRequests: 3,
+            unknownOutcomeRequests: 0,
+            repeatedRequestRows: 848,
+            conflictingPairs: 0,
+            unidentifiedRows: 0,
+            usage: {
+                coverage: "observed",
+                completeRequests: 851,
+                input: { observedRequests: 851, tokens: 1702 },
+                cacheReadInput: { observedRequests: 851, tokens: 0 },
+                cacheCreationInput: { observedRequests: 851, tokens: 851 },
+                output: { observedRequests: 851, tokens: 2553 },
+                totalTokens: 5106
+            }
+        },
+        userEvents: {
+            coverage: "observed",
+            userRows: 984,
+            events: 984,
+            repeatedUserRows: 0,
+            conflictingRows: 0,
+            unidentifiedRows: 0,
+            toolResultContinuations: 910,
+            humanStarts: 37,
+            hostSyntheticStarts: 24,
+            taskNotificationStarts: 9,
+            peerStarts: 1,
+            unknownStarts: 3
+        },
+        host: {
+            entrypoint: "claude-desktop",
+            clientPlatform: "desktop_app",
+            transcriptVersions: ["2.1.353", "2.1.358"],
+            desktopAppVersion: null
+        }
+    };
+}
+
+function nativeTranscriptReport(transcript: NativeTranscriptEvidence) {
+    const base = sessionDiagnosticsReport();
+    return {
+        ...base,
+        requestedId: CLAUDE_NATIVE_ID,
+        rootSessionId: CLAUDE_NATIVE_ID,
+        scope: { kind: "session", id: CLAUDE_NATIVE_ID },
+        clientSurface: "claude_code",
+        threads: [],
+        router: [],
+        acpPins: [],
+        delegatedTasks: [],
+        peerRequests: [],
+        linkedGoals: [],
+        changeAttribution: undefined,
+        aggregates: {
+            ...(base.aggregates as Record<string, unknown>),
+            threadCount: 0,
+            turnsTotal: 0,
+            turnsByOutcome: {},
+            totalTokens: 0,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            toolCallsCoverage: "not_covered",
+            toolCallsTotal: null,
+            toolCallsByName: {},
+            toolFailuresTotal: 0,
+            toolFailuresByCategory: {},
+            routerRequests: 0,
+            byProvider: {}
+        },
+        delegation: {
+            ...(base.delegation as Record<string, unknown>),
+            coverage: "not_covered",
+            delegationCalls: null,
+            delegationCallsByTool: {},
+            taskWatchCalls: null,
+            orchestratorMcpCalls: null,
+            inlineMcpCalls: null,
+            tasks: []
+        },
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-27T03:01:00.000Z",
+            endedAt: null,
+            model: "fixture-model",
+            workspace: "fixture",
+            transcript
+        }
+    };
+}
+
+function nativeViewText(markup: string): string {
+    return markup.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
+}
+
+test("native Claude usage presents deduplicated provider requests, actual token evidence and separate user events", () => {
+    const report = nativeTranscriptReport(nativeTranscriptFixture());
+    for (const tab of ["overview", "threads"]) {
+        const markup = render(tab, undefined, report);
+        const text = nativeViewText(markup);
+        assert.match(text, /Native Claude Desktop usage/u);
+        assert.match(text, /Provider requests 851/u);
+        assert.match(text, /Terminal responses without API error 848/u);
+        assert.match(text, /API errors 3/u);
+        assert.match(text, /Human starts 37/u);
+        assert.match(text, /Tool-result continuations 910/u);
+        assert.match(text, /Native total tokens 5,106/u);
+        assert.match(text, /Cache-read input tokens 0 851 of 851 recorded requests/u);
+        assert.match(text, /Transcript runtime versions 2\.1\.353, 2\.1\.358/u);
+        assert.match(text, /Desktop app version – Not observed/u);
+        assert.match(text, /not completed human turns/u);
+        assert.doesNotMatch(
+            text,
+            /CLI version|Native session transcript, host model usage and turn completion are not observed|Router and turns|Browser-observed native turns/u
+        );
+        assert.doesNotMatch(text, /Estimated cost \$0/u);
+    }
+});
+
+test("native usage distinguishes partial, actual zero and unavailable token fields, including lifecycle-only absence", () => {
+    const transcript = nativeTranscriptFixture();
+    const requests = transcript.requests;
+    assert.ok(requests);
+    const partial: NativeTranscriptEvidence = {
+        ...transcript,
+        status: "partial",
+        requests: {
+            ...requests,
+            coverage: "partial",
+            usage: {
+                ...requests.usage,
+                coverage: "partial",
+                completeRequests: 0,
+                input: { observedRequests: 1, tokens: 0 },
+                cacheReadInput: { observedRequests: 0, tokens: null },
+                totalTokens: null
+            }
+        }
+    };
+    const text = nativeViewText(render("overview", undefined, nativeTranscriptReport(partial)));
+    assert.match(text, /Partial transcript snapshot/u);
+    assert.match(text, /Provider requests ≥ 851/u);
+    assert.match(text, /Native total tokens – Not observed/u);
+    assert.match(text, /Reported input tokens ≥ 0 1 of 851 recorded requests/u);
+    assert.match(text, /Cache-read input tokens – Not observed 0 of 851 recorded requests/u);
+    const unavailable: NativeTranscriptEvidence = {
+        source: "claude_project_transcript",
+        status: "unavailable",
+        firstRecordedAt: null,
+        lastRecordedAt: null,
+        requests: null,
+        userEvents: null,
+        host: null
+    };
+    const noEvidence = nativeViewText(render("overview", undefined, nativeTranscriptReport(unavailable)));
+    assert.match(noEvidence, /Native transcript evidence is unavailable/u);
+    assert.doesNotMatch(noEvidence, /Provider requests 0|Native total tokens 0|Transcript runtime versions/u);
+});
+
+test("native root transcript is never presented as a selected thread or delegated task's usage", () => {
+    const report = nativeTranscriptReport(nativeTranscriptFixture());
+    const taskReport = {
+        ...report,
+        scope: {
+            kind: "task",
+            id: "fixture-task",
+            parentSessionId: "fixture-root",
+            workerSession: CLAUDE_NATIVE_ID,
+            startedAt: "2026-12-27T03:00:00.000Z",
+            endedAt: "2026-12-27T03:01:00.000Z",
+            sharedWorker: false
+        }
+    };
+    for (const markup of [render("overview", CLAUDE_NATIVE_ID, report), render("overview", undefined, taskReport)]) {
+        const text = nativeViewText(markup);
+        assert.doesNotMatch(text, /Native Claude Desktop usage|Provider requests 851|Transcript runtime versions|Desktop app version/u);
+    }
+});
+
+function sessionReportWithToolCount(count: number): Record<string, unknown> {
+    const report = sessionDiagnosticsReport();
+    const aggregates = report.aggregates as Record<string, unknown>;
+    const toolCallsByName = Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [`tool-${String(index + 1).padStart(2, "0")}`, index + 1])
+    );
+    const toolCallsTotal = Object.values(toolCallsByName).reduce((total, calls) => total + calls, 0);
+    return {
+        ...report,
+        aggregates: {
+            ...aggregates,
+            toolCallsCoverage: "observed",
+            toolCallsTotal,
+            toolCallsByName
+        }
+    };
+}
+
+test("top tool chart reports its retained count and expands beyond the compact preview", () => {
+    for (const count of [0, 10, 11]) {
+        const markup = render("overview", undefined, sessionReportWithToolCount(count));
+
+        if (count === 0) {
+            assert.match(markup, /No tool calls were recorded in observed session rollouts/u);
+            assert.doesNotMatch(markup, /data-retained-tool-expansion/u);
+            assert.doesNotMatch(markup, /data-retained-tool-count/u);
+            continue;
+        }
+
+        assert.match(markup, new RegExp(`data-retained-tool-count="${count}"`, "u"));
+        assert.match(
+            markup,
+            new RegExp(
+                String.raw`Showing ${Math.min(count, 10)} of ${count} retained tool names; the report does not state whether additional names were omitted upstream\.`,
+                "u"
+            )
+        );
+        if (count > 10) {
+            assert.match(markup, /data-retained-tool-expansion="true"/u);
+            assert.match(markup, /Show all 11 retained tool names/u);
+            assert.match(markup, /aria-label="All retained tool calls by name"/u);
+        } else {
+            assert.doesNotMatch(markup, /data-retained-tool-expansion/u);
+            assert.match(markup, /Showing 10 of 10 retained tool names/u);
+        }
+    }
 });

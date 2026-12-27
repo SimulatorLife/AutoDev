@@ -1641,7 +1641,8 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-http-test"
         },
-        diagnostics: async (query) => {
+        diagnostics: async (query, options) => {
+            assert.equal(options?.includeNativeTranscript, query.kind === "session");
             diagnosticQueries.push(query);
             return diagnosticsResult(query);
         }
@@ -1728,6 +1729,11 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
         offline: true
     });
 
+    const privateOption = await cli.fetch(
+        new Request("http://autodev.test/get-session-diagnostics?sessionId=diag-http&includeNativeTranscript=false")
+    );
+    assert.equal(privateOption.status, 400, "native transcript acquisition is not a public query option");
+    assert.equal(diagnosticQueries.length, 2);
     const defaults = await cli.fetch(new Request("http://autodev.test/get-session-diagnostics?sessionId=diag-defaults"));
     assert.equal(defaults.status, 200);
     assert.deepEqual(diagnosticQueries[2], {
@@ -3480,7 +3486,8 @@ test("session investigation comparison executes its canonical handler through CL
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-investigation-parity"
         },
-        diagnostics: async (query: AutoDevelopmentDiagnosticsQuery) => {
+        diagnostics: async (query: AutoDevelopmentDiagnosticsQuery, options) => {
+            assert.equal(options?.includeNativeTranscript, false, "comparison never opens native transcripts it does not consume");
             assert.equal(query.kind, "session");
             const isAfter = query.sessionId === "session-after";
             const report = emptyDiagnosticsReport(query.sessionId);

@@ -19,6 +19,7 @@ import path from "node:path";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
+import { autodevHome } from "../shared/autodev-home.ts";
 import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 
 /**
@@ -149,10 +150,44 @@ export function verifySessionAttributionContext(
 }
 
 /**
+Return the host directories that never qualify as project workspaces. These
+boundaries are shared by local and hosted admissions.
+*/
+export function workspaceAdmissionBoundaries(
+    home: string,
+    codexHome: string,
+    environment: NodeJS.ProcessEnv = process.env
+): { readonly home: string; readonly configuration: readonly string[] } {
+    const homeEnvironment = { ...environment, HOME: home, CODEX_HOME: codexHome };
+    return {
+        home,
+        configuration: [
+            codexHome,
+            autodevHome(homeEnvironment, home),
+            ...[
+                ".ssh",
+                ".aws",
+                ".gnupg",
+                ".kube",
+                ".docker",
+                ".config",
+                "Library",
+                ".agents",
+                ".claude",
+                ".gemini",
+                ".minimax",
+                ".copilot",
+                ".github-copilot-cli"
+            ].map((name) => path.join(home, name))
+        ]
+    };
+}
+
+/**
 Resolve a launch directory into an admissible workspace, or explain why it is
 refused. Any directory is admissible except the home directory and its
 ancestors (which would grant blanket access to the user's files) and anything
-overlapping the AutoDev configuration homes.
+overlapping protected host directories.
 */
 export function admitWorkspace(
     launchDirectory: string,
@@ -181,7 +216,7 @@ export function admitWorkspace(
     for (const root of config) {
         if (arePathsOverlapping(workspace, root))
             return {
-                refused: "AutoDev configuration directories are never a workspace."
+                refused: "Protected host directories are never a workspace."
             };
     }
     return { workspace };

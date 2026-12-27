@@ -171,12 +171,15 @@ v69: one Playtesting grant per workspace, read and written through canonical
 playtest launch names a source, a persona, a focus and budgets; capabilities
 publish the grant in force and the readiness of each launch source, and the
 episode detail publishes what was launched.
+v70: the Workspaces response carries a separate read-only observed Project
+Catalog with physical project identity and exact checkout roots/branches. These
+observations remain separate from operator workspace entitlements.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 69
+    version: 70
 } as const;
 
 export const controlApiContractResponseSchema = z

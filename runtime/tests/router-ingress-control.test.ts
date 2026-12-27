@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
@@ -21,7 +21,7 @@ import { type RouterGenerationEndpoint, RouterIngress, type RouterIngressEvent }
 import { RouterIngressSupervisor } from "../src/router/ingress-control.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
-import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
+import { didStopChild, didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
@@ -1360,4 +1360,208 @@ test("a real worker that exits during ownership handoff cannot leave stale live 
     const recovered = await waitForStatus(socket, (status) => status.activeGenerationId === "handoff.restart-1");
     assert.equal(recovered.ready, true);
     assert.equal(ingress.getStatus().generations.find((generation) => generation.id === "handoff")?.state, "retired");
+});
+
+interface RecoveryAttemptFixture {
+    readonly id: string;
+    readonly pid: number;
+}
+
+function adaptiveWorkerSource(modePath: string, attemptsPath: string): string {
+    return workerSource()
+        .replace('import { writeFileSync } from "node:fs";', 'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";')
+        .replace('  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port });', () =>
+            [
+                `  const mode = readFileSync(${JSON.stringify(modePath)}, "utf8");`,
+                String.raw`  appendFileSync(${JSON.stringify(attemptsPath)}, JSON.stringify({id, pid: process.pid}) + "\n");`,
+                '  const announce = () => process.send?.({type:"autodev-router-worker-listening", generationId:id, port:server.address().port});',
+                '  if (mode === "slow") setTimeout(announce, 1500).unref();',
+                '  else if (mode === "never") setInterval(() => process.send?.({type:"autodev-router-worker-stage", generationId:id, stage:"module_load_started"}), 10).unref();',
+                "  else announce();"
+            ].join("\n")
+        );
+}
+
+async function recoveryAttempts(file: string): Promise<readonly RecoveryAttemptFixture[]> {
+    const lines = (await readFile(file, "utf8")).trim().split("\n");
+    return lines.map((line) => JSON.parse(line) as RecoveryAttemptFixture);
+}
+
+async function adaptiveRecoveryFixture(t: TestContext, mode: "slow" | "never", recoveryDelay = 30) {
+    const directory = createShortTemporaryDirectory("adr-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const modePath = path.join(directory, "mode");
+    const attemptsPath = path.join(directory, "attempts");
+    await writeFile(modePath, "fast");
+    const entry = publishRouterWorker(releases, adaptiveWorkerSource(modePath, attemptsPath));
+    const socket = path.join(directory, "control.sock");
+    await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+    const supervisors: RouterIngressSupervisor[] = [];
+    t.after(async () => {
+        try {
+            await Promise.all(supervisors.map((supervisor) => supervisor.close()));
+        } finally {
+            await removeTestDirectory(directory);
+        }
+    });
+    const start = async (): Promise<RouterIngressSupervisor> => {
+        const supervisor = new RouterIngressSupervisor({
+            ingress: new RouterIngress(),
+            controlSocket: socket,
+            releasesDirectory: releases,
+            workerStartupTimeoutMs: 600,
+            workerShutdownTimeoutMs: 1000,
+            workerHealthCheckIntervalMs: null,
+            recoveryBackoffMs: [recoveryDelay],
+            sharedStateSocket: null,
+            xacpxSocketPath: null
+        });
+        supervisors.push(supervisor);
+        await supervisor.listen();
+        return supervisor;
+    };
+    const initial = await start();
+    await initial.startInitialWorker(null);
+    await initial.activate("initial", entry);
+    await initial.close();
+    await writeFile(modePath, mode);
+    const supervisor = await start();
+    await supervisor.startInitialWorker(null);
+    assert.equal(supervisor.getStatus().activeGenerationId, null, "two unchanged normal startup deadlines were exhausted");
+    return { directory, releases, socket, supervisor, attemptsPath, modePath };
+}
+
+test("only background recovery extends repeated listener deadlines, then recovers a real slow worker", { timeout: 15_000 }, async (t) => {
+    const { socket, attemptsPath, supervisor } = await adaptiveRecoveryFixture(t, "slow");
+    const recovered = await waitForStatus(socket, (status) => status.ready === true);
+    assert.match(String(recovered.activeGenerationId), /\.recover-/u);
+    const attempts = await recoveryAttempts(attemptsPath);
+    assert.equal(attempts.filter((attempt) => attempt.id.includes(".resume-")).length, 2);
+    // 600ms normal, then 1200ms background both expire. The second
+    // background attempt's absolute 2400ms ceiling admits 1500ms startup.
+    assert.equal(attempts.filter((attempt) => attempt.id.includes(".recover-")).length, 2);
+    assert.equal(supervisor.getStatus().recovery.attempts, 0);
+    assert.equal(supervisor.getStatus().recovery.recovering, false);
+});
+
+for (const action of ["operator", "shutdown"] as const) {
+    test(`an extended background startup yields promptly to ${action} and cleans its exact candidate`, { timeout: 15_000 }, async (t) => {
+        const { releases, supervisor, attemptsPath } = await adaptiveRecoveryFixture(t, "never");
+        const readyForPreemption = await didWaitForProbe(
+            {
+                probe: async () => (await recoveryAttempts(attemptsPath)).filter((attempt) => attempt.id.includes(".recover-")).length >= 2,
+                sleep: delay
+            },
+            7000
+        );
+        assert.ok(readyForPreemption);
+        const current = (await recoveryAttempts(attemptsPath)).at(-1);
+        assert.ok(current !== undefined && current.id.includes(".recover-"));
+        const started = performance.now();
+        if (action === "operator") {
+            const entry = publishRouterWorker(releases, workerSource());
+            const activated = await supervisor.activate("operator", entry);
+            assert.equal(activated.activeGenerationId, "operator");
+        } else {
+            await supervisor.close();
+        }
+        assert.ok(performance.now() - started < 2000, "must not wait for the full 2400ms background candidate deadline");
+        assert.throws(() => process.kill(current.pid, 0), { code: "ESRCH" }, "only the exact fixture-owned candidate exited");
+        assert.equal(supervisor.getStatus().recovery.recovering, false);
+    });
+}
+
+test("unverified never-admitted worker cleanup retains exact owner and prevents another candidate", { timeout: 10_000 }, async (t) => {
+    const directory = createShortTemporaryDirectory("adu-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const stalled = publishRouterWorker(releases, "setInterval(() => {}, 1000);");
+    const healthy = publishRouterWorker(releases, workerSource());
+    const socket = path.join(directory, "control.sock");
+    await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+    const ingress = new RouterIngress();
+    let uncertainChild: ChildProcess | undefined;
+    let stopCalls = 0;
+    const supervisor = new RouterIngressSupervisor({
+        ingress,
+        controlSocket: socket,
+        releasesDirectory: releases,
+        workerStartupTimeoutMs: 600,
+        workerShutdownTimeoutMs: 1000,
+        workerHealthCheckIntervalMs: null,
+        sharedStateSocket: null,
+        xacpxSocketPath: null,
+        // Inject a lost physical stop/observation on the first real fixture
+        // child only. Later cleanup uses the actual bounded owner.
+        stopStartingChild: (child, options) => {
+            stopCalls += 1;
+            if (stopCalls !== 1) return didStopChild(child, options);
+            uncertainChild = child;
+            return Promise.resolve(false);
+        }
+    });
+    await supervisor.listen();
+    await supervisor.startInitialWorker(null);
+    t.after(async () => {
+        await supervisor.close();
+        await removeTestDirectory(directory);
+    });
+    await assert.rejects(supervisor.activate("uncertain", stalled), /Worker startup cleanup is unverified/u);
+    const child = uncertainChild;
+    assert.ok(child?.pid);
+    assert.equal(child.exitCode, null);
+    assert.equal(child.signalCode, null);
+    assert.equal(ingress.getStatus().activeGenerationId, null);
+    await assert.rejects(supervisor.activate("second", healthy), /Previous worker startup cleanup is unverified/u);
+    assert.equal(stopCalls, 1, "no second candidate was started or stopped");
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+    const activated = await supervisor.activate("second", healthy);
+    assert.equal(activated.activeGenerationId, "second");
+    assert.equal(stopCalls, 1);
+});
+
+test("an explicit activation preempts background recovery already queued behind another activation", { timeout: 12_000 }, async (t) => {
+    const { releases, supervisor, attemptsPath } = await adaptiveRecoveryFixture(t, "never", 100);
+    const stalled = publishRouterWorker(releases, "setInterval(() => {}, 1000);");
+    const healthy = publishRouterWorker(releases, workerSource());
+    // The first explicit activation consumes its unchanged normal deadline.
+    // The background timer fires while that activation owns the serial queue.
+    const first = assert.rejects(supervisor.activate("stalled", stalled), /Worker listener announcement timed out/u);
+    const queued = await didWaitForProbe(
+        {
+            probe: async () => supervisor.getStatus().recovery.nextRetryAt === null,
+            sleep: delay,
+            intervalMs: 10
+        },
+        500
+    );
+    assert.ok(queued, "background recovery is queued behind the first activation");
+    const second = supervisor.activate("operator", healthy);
+    await first;
+    assert.equal((await second).activeGenerationId, "operator");
+    const attempts = await recoveryAttempts(attemptsPath);
+    assert.equal(attempts.filter((attempt) => attempt.id.includes(".recover-")).length, 0, "preempted queued recovery never spawns a worker");
+    assert.equal(supervisor.getStatus().recovery.recovering, false);
+});
+
+test("an invalid explicit activation cannot strand an interrupted background recovery", { timeout: 12_000 }, async (t) => {
+    const { releases, socket, supervisor, attemptsPath, modePath } = await adaptiveRecoveryFixture(t, "never");
+    const pending = await didWaitForProbe(
+        {
+            probe: async () => (await recoveryAttempts(attemptsPath)).some((attempt) => attempt.id.includes(".recover-")),
+            sleep: delay,
+            intervalMs: 10
+        },
+        3000
+    );
+    assert.ok(pending);
+    const entry = publishRouterWorker(releases, workerSource());
+    await assert.rejects(supervisor.activate("invalid/id", entry), /Invalid or duplicate generation ID/u);
+    await writeFile(modePath, "fast");
+    const recovered = await waitForStatus(socket, (status) => status.ready === true);
+    assert.match(String(recovered.activeGenerationId), /\.recover-/u);
+    assert.equal(supervisor.getStatus().recovery.recovering, false);
 });

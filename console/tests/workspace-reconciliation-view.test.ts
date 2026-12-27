@@ -59,6 +59,7 @@ test("the workspaces list renders the Runtime's verdict on the canonical catalog
             approvals: new Map(),
             revision: "a".repeat(64),
             catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
             reconciliation: reconciliation("converged")
         })
     );
@@ -74,7 +75,8 @@ test("an empty workspace list uses concise copy under its heading", () => {
             workspaces: [],
             approvals: new Map(),
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
 
@@ -89,6 +91,7 @@ test("a catalog the runtime has not observed is not rendered as converged", () =
             approvals: new Map(),
             revision: "a".repeat(64),
             catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
             reconciliation: reconciliation("not-observed")
         })
     );
@@ -117,7 +120,8 @@ test("a surface with no reconciliation renders no panel rather than an empty one
             workspaces: [workspace()],
             approvals: new Map(),
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
 

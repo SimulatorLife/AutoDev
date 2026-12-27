@@ -13,6 +13,11 @@ import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import { workspacePath } from "../../lib/routes.ts";
+import {
+    type ObservedProjectCatalog,
+    observedProjectIdForLocalPath,
+    unavailableObservedProjectCatalog
+} from "../projects/observed-project-context.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
@@ -21,6 +26,7 @@ import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./Works
 
 export interface WorkspaceDetailViewProperties {
     readonly workspace: ControlApiWorkspaceRecord;
+    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     readonly codeGraphSection?: React.ReactNode;
     readonly playtestingGrant?: WorkspacePlaytestingGrant | null | undefined;
     readonly playtestingGrantUnavailable?: WorkspacePlaytestingGrantUnavailable | undefined;
@@ -69,7 +75,13 @@ about the workspace is a separate authority from the configuration, and the
 panel keeps them apart -- an unobserved workspace is missing evidence
 rather than an idle one.
 */
-function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRecord }): React.JSX.Element {
+function ConfigPanel({
+    workspace,
+    observedProjectCatalog
+}: {
+    readonly workspace: ControlApiWorkspaceRecord;
+    readonly observedProjectCatalog: ObservedProjectCatalog;
+}): React.JSX.Element {
     const availabilityBadge = React.createElement(LiveWorkspaceAvailabilityBadge, {
         workspaceId: workspace.id,
         initialAvailability: workspace.runtime
@@ -88,7 +100,8 @@ function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRec
             // by the same vocabulary, so the two surfaces cannot drift into
             // different words for the same fact.
             React.createElement(WorkspaceRequestTelemetryProvider, {
-                workspaceIds: [workspace.id],
+                workspaces: [workspace],
+                observedProjectCatalog,
                 children: requestCell
             })
         )
@@ -97,6 +110,7 @@ function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRec
 
 export function WorkspaceDetailView({
     workspace,
+    observedProjectCatalog = unavailableObservedProjectCatalog(),
     codeGraphSection,
     playtestingGrant,
     playtestingGrantUnavailable,
@@ -107,8 +121,20 @@ export function WorkspaceDetailView({
     reconciliation,
     saveOutcome
 }: WorkspaceDetailViewProperties): React.JSX.Element {
-    const usageHref = `/usage?range=24H&workspace=${encodeURIComponent(workspace.id)}`;
-    const usageLink = React.createElement(NavigationLink, { href: usageHref, className: ACTION_LINK_CLASS }, "View usage & changes");
+    const projectId = observedProjectIdForLocalPath(workspace.localPath, observedProjectCatalog);
+    // Usage filters by observed physical project, not operator catalog ID.
+    // An unmatched workspace must not silently claim a historical repository
+    // label's telemetry or another checkout's project.
+    const usageHref = projectId === null ? "/usage?range=24H" : `/usage?range=24H&workspace=${encodeURIComponent(projectId)}`;
+    const usageLink = React.createElement(
+        NavigationLink,
+        {
+            href: usageHref,
+            className: ACTION_LINK_CLASS,
+            ...(projectId === null && { title: "No exact observed project mapping for this workspace." })
+        },
+        projectId === null ? "View all usage & changes" : "View usage & changes"
+    );
     const identityHeader = React.createElement(
         "div",
         null,
@@ -129,7 +155,7 @@ export function WorkspaceDetailView({
             catalogStatus,
             returnTo: workspacePath(workspace.id)
         }),
-        React.createElement(ConfigPanel, { workspace })
+        React.createElement(ConfigPanel, { workspace, observedProjectCatalog })
     );
     return React.createElement(
         PageBody,

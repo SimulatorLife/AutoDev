@@ -21,7 +21,6 @@ import path from "node:path";
 import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { autodevHome } from "../shared/autodev-home.ts";
 import { hasRoleContract } from "../shared/execution-contract.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
@@ -32,7 +31,8 @@ import {
     newGrantSession,
     SESSION_GRANT_TTL_MS,
     type SessionGrantClaims,
-    verifySessionGrant
+    verifySessionGrant,
+    workspaceAdmissionBoundaries
 } from "./session-grant.ts";
 
 const EXTERNAL_WORKSPACES_FILENAME = "external-workspaces.json";
@@ -457,10 +457,7 @@ export function admitExternalWorkspaceLocked(options: AdmitExternalWorkspaceOpti
     }
     const environment = options.env ?? process.env;
     const home = environment.HOME?.trim() || homedir();
-    const admitted = admitWorkspace(options.workspace.trim(), {
-        home,
-        configuration: [options.codexHome, autodevHome(environment)]
-    });
+    const admitted = admitWorkspace(options.workspace.trim(), workspaceAdmissionBoundaries(home, options.codexHome, environment));
     if ("refused" in admitted) {
         throw new ExternalWorkspaceAdmissionError("workspace_refused", admitted.refused);
     }

@@ -4,6 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { ControlFailureNotice } from "../src/components/status/ControlFailureNotice.ts";
 import { ResourceUnavailable } from "../src/components/status/ResourceUnavailable.ts";
 import { catalogueDetailOutcome } from "../src/lib/server/catalogue-detail.ts";
 
@@ -31,6 +32,7 @@ test("a read abandoned at the deadline is not told to reconfigure the integratio
         })
     );
     assert.match(markup, /did not answer before the Console gave up/u);
+    assert.match(markup, /data-button="resource-retry"/u);
     assert.doesNotMatch(markup, /Configure the required server-side integration/u, "a slow read is not a misconfigured integration");
 });
 
@@ -43,6 +45,47 @@ test("a service that is not there is still told to configure the integration", (
         })
     );
     assert.match(markup, /Configure the required server-side integration/u, "a service that is not there is the case the default advice is for");
+    assert.match(markup, /data-button="resource-retry"/u);
+});
+
+test("a missing Control API configuration keeps its corrective hint without a futile retry", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ResourceUnavailable, {
+            title: "Control API credential is not configured",
+            code: "autodev_control_api_disabled",
+            message: "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read provider configuration."
+        })
+    );
+    assert.match(markup, /Set AUTODEV_CONTROL_API_TOKEN in the Next\.js server environment/u);
+    assert.doesNotMatch(markup, /data-button="resource-retry"/u);
+});
+
+test("configuration failures keep their corrective advice without a futile retry", () => {
+    const correctiveHint = "Set the server-side usage credential before reading usage again.";
+    for (const code of ["autodev_control_api_disabled", "autodev_usage_credentials_disabled", "autodev_openlit_usage_unauthorized"]) {
+        const markup = renderToStaticMarkup(
+            React.createElement(ResourceUnavailable, {
+                title: "Usage configuration could not be read",
+                code,
+                message: "The required server-side usage credential is unavailable.",
+                hint: correctiveHint
+            })
+        );
+        assert.ok(markup.includes(correctiveHint));
+        assert.doesNotMatch(markup, /data-button="resource-retry"/u);
+    }
+});
+
+test("a caller-owned read action is not duplicated in the shared failure shell", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ResourceUnavailable, {
+            title: "Usage refresh failed",
+            code: "autodev_openlit_usage_http_503",
+            message: "The telemetry source returned HTTP 503.",
+            retry: "none"
+        })
+    );
+    assert.doesNotMatch(markup, /data-button="resource-retry"/u);
 });
 
 test("a route that knows better than the shell keeps its own advice", () => {
@@ -91,6 +134,12 @@ test("a catalogue nobody read is not a missing integration either", () => {
         "nothing was read, which is not a thing an operator configures away"
     );
     assert.match(markup, /The reason above is what to act on/u);
+});
+
+test("mutation failures keep their no-blind-retry guidance without a read retry action", () => {
+    const markup = renderToStaticMarkup(React.createElement(ControlFailureNotice, {}));
+    assert.match(markup, /Check the current state before retrying/u);
+    assert.doesNotMatch(markup, /data-button="resource-retry"|>Retry</u);
 });
 
 test("a catalogue refusal carries the advice the catalogue knows", () => {

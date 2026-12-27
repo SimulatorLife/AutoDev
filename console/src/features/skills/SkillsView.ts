@@ -534,6 +534,7 @@ export function SkillsView({
                 {
                     label: "Skill filters",
                     action: SKILLS_LIST_PATH,
+                    resetHref: isNarrowed ? SKILLS_LIST_PATH : undefined,
                     submitMode: "on-change",
                     // The count of what is in view belongs to the filter that narrowed
                     // it, and only when something was narrowed: an unfiltered catalogue

@@ -10,12 +10,11 @@ import path from "node:path";
 import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { autodevHome } from "../shared/autodev-home.ts";
 import { hasRoleContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import { createExternalProjectPolicy, type ExternalProjectPolicyContext } from "./external-project-policy.ts";
 import { resolveCurrentExternalWorkspace } from "./external-workspace-state.ts";
-import { admitWorkspace, verifySessionGrant } from "./session-grant.ts";
+import { admitWorkspace, verifySessionGrant, workspaceAdmissionBoundaries } from "./session-grant.ts";
 
 export const commandsServiceOriginSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("local"), grant: z.string().min(1).max(4096) }),
@@ -56,10 +55,7 @@ export function createCommandsServiceOriginAuthority(context: CommandsServiceOri
         throw new Error("Commands service origin requires trusted absolute Runtime paths.");
     const catalogueWorkspace = realpathSync(context.catalogueWorkspace);
     const selection = { ...context, policy: createExternalProjectPolicy(context) };
-    const protectedRoots = {
-        home: context.home,
-        configuration: [context.codexHome, autodevHome({ ...process.env, HOME: context.home, CODEX_HOME: context.codexHome }, context.home)]
-    };
+    const protectedRoots = workspaceAdmissionBoundaries(context.home, context.codexHome, process.env);
     return {
         sessionFor({ role, workspace, expiresAt, origin }, now) {
             if (!hasRoleContract(role) || expiresAt <= now) return null;

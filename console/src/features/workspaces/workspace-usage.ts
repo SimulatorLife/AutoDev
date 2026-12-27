@@ -1,9 +1,10 @@
-import type { UsageWorkspaceRequestSource } from "@simulatorlife/autodev-core";
+import type { ControlApiWorkspaceRecord, UsageWorkspaceRequestSource } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
+import { configuredWorkspaceProjectIds, type ObservedProjectCatalog } from "../projects/observed-project-context.ts";
 
 /**
 What the Usage telemetry says about one workspace's logical requests.
@@ -37,6 +38,9 @@ Each workspace's request reading, keyed by workspace id.
 */
 export type WorkspaceRequestLookup = ReadonlyMap<string, WorkspaceRequestReading>;
 
+const NOT_OBSERVED_REQUEST_KIND = "not-observed" as const;
+const NOT_OBSERVED_REQUEST: WorkspaceRequestReading = { kind: NOT_OBSERVED_REQUEST_KIND };
+
 /**
 Resolve one workspace's logical-request count from the Usage breakdown.
 
@@ -48,16 +52,17 @@ unobserved -- the truncation is why the two cases are distinguished at all.
 Requests that carried no workspace attribution belong to no workspace and
 are not counted in any of them.
 */
-function workspaceRequestReading(source: UsageWorkspaceRequestSource, workspaceId: string): WorkspaceRequestReading {
+function workspaceRequestReading(source: UsageWorkspaceRequestSource, projectId: string | null): WorkspaceRequestReading {
     if (source.kind !== "observed") return { kind: source.kind };
-    const matching = source.breakdown.rows.filter((row) => row.workspace === workspaceId);
+    if (projectId === null) return NOT_OBSERVED_REQUEST;
+    const matching = source.breakdown.rows.filter((row) => row.workspace === projectId);
     if (matching.length > 0) {
         return {
             kind: "observed",
             count: matching.reduce((total, row) => total + row.count, 0)
         };
     }
-    return source.breakdown.partial ? { kind: "not-observed" } : { kind: "observed", count: 0 };
+    return source.breakdown.partial ? NOT_OBSERVED_REQUEST : { kind: "observed", count: 0 };
 }
 
 /**
@@ -67,10 +72,15 @@ The breakdown is the whole-product one, read once for the page rather than
 per workspace: one query answers every workspace, which is what keeps this
 surface affordable.
 */
-export function workspaceRequestLookup(source: UsageWorkspaceRequestSource, workspaceIds: readonly string[]): WorkspaceRequestLookup {
+export function workspaceRequestLookup(
+    source: UsageWorkspaceRequestSource,
+    workspaces: readonly Pick<ControlApiWorkspaceRecord, "id" | "localPath">[],
+    catalog: ObservedProjectCatalog
+): WorkspaceRequestLookup {
     const readings = new Map<string, WorkspaceRequestReading>();
-    for (const workspaceId of workspaceIds) {
-        readings.set(workspaceId, workspaceRequestReading(source, workspaceId));
+    const projectIds = configuredWorkspaceProjectIds(workspaces, catalog);
+    for (const workspace of workspaces) {
+        readings.set(workspace.id, workspaceRequestReading(source, projectIds.get(workspace.id) ?? null));
     }
     return readings;
 }
@@ -90,12 +100,12 @@ number that is on its way and a number that will never arrive, and it is
 the difference the reader would otherwise have to guess at.
 */
 export function workspaceRequestValue(reading: WorkspaceRequestReading | undefined): React.JSX.Element {
-    if (reading === undefined || reading.kind === "not-observed") {
+    if (reading === undefined || reading.kind === NOT_OBSERVED_REQUEST_KIND) {
         return React.createElement(
             "span",
             {
                 className: MUTED_META_CLASS,
-                "data-workspace-requests": "not-observed"
+                "data-workspace-requests": NOT_OBSERVED_REQUEST_KIND
             },
             NOT_OBSERVED_VALUE
         );

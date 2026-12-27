@@ -3,12 +3,13 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
@@ -671,9 +672,10 @@ test("an XACPX session's turns are each one measured request, and their boundari
         });
         // Observations are serialized per workspace, so awaiting one more after
         // a turn waits for every boundary the turn reported.
+        const workspaceKey = identifyProject(root).projectId;
         const settled = () =>
             observeRouterWorkspaceGitCommits({
-                workspaceKey: basename(root),
+                workspaceKey,
                 workspacePath: root,
                 routerInstanceId: "xacpx-commit-observation-test"
             });
@@ -706,15 +708,15 @@ test("an XACPX session's turns are each one measured request, and their boundari
                         readonly value: number;
                     }[]
             );
-        // Cumulative counters keep the earlier tests' workspaces; this one's is
-        // the session's directory label.
+        // Cumulative counters keep the earlier tests' projects; this one's is
+        // the session's physical project ID.
         assert.deepEqual(
             points
-                .filter((point) => point.attributes["autodev.workspace"] === basename(root))
+                .filter((point) => point.attributes["autodev.workspace"] === workspaceKey)
                 .map((point) => ({ ...point.attributes, value: point.value })),
             [
                 {
-                    "autodev.workspace": basename(root),
+                    "autodev.workspace": workspaceKey,
                     "autodev.agent.role": "worker",
                     "gen_ai.provider.name": "codex",
                     "autodev.git.attribution": "commit_identity",
@@ -724,7 +726,7 @@ test("an XACPX session's turns are each one measured request, and their boundari
         );
 
         // Each turn is one logical request served by one pinned provider attempt.
-        const spans = getFinishedSpans().filter((span) => span.attributes["autodev.workspace"] === basename(root));
+        const spans = getFinishedSpans().filter((span) => span.attributes["autodev.workspace"] === workspaceKey);
         const requests = spans.filter((span) => span.name === "autodev.routed_request");
         const attempts = spans.filter((span) => span.name === "gen_ai.client_operation");
         assert.equal(requests.length, 2);

@@ -22,6 +22,8 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath } from "../../lib/routes.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../projects/observed-project-context.ts";
+import { ObservedProjectCheckoutContext } from "../projects/ObservedProjectCheckoutContext.ts";
 import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import {
@@ -58,6 +60,7 @@ export interface ProviderDetailViewProperties {
     readonly cliVersions?: ProviderCliVersionState | undefined;
     readonly usagePanel: React.ReactNode;
     readonly runtime?: ControlApiRuntimeResponse | undefined;
+    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     readonly quotaExhaustion?: ProviderQuotaExhaustion | undefined;
     readonly controlFailed?: boolean | undefined;
 }
@@ -505,6 +508,7 @@ export function ProviderDetailView({
     cliVersions,
     usagePanel,
     runtime,
+    observedProjectCatalog = unavailableObservedProjectCatalog(),
     quotaExhaustion,
     controlFailed
 }: ProviderDetailViewProperties): React.JSX.Element {
@@ -584,6 +588,11 @@ export function ProviderDetailView({
         React.createElement(RoutingPanel, { provider, tiers, orchestratorTier }),
         React.createElement(RoutePanel, { provider }),
         React.createElement(HealthPanel, { health: provider.health }),
-        usagePanel
+        usagePanel,
+        React.createElement(ObservedProjectCheckoutContext, {
+            catalog: observedProjectCatalog,
+            heading: "Observed project and checkout context",
+            description: "Project observations are independent of provider configuration; no provider-to-project relationship is published."
+        })
     );
 }

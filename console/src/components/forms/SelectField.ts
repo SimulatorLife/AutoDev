@@ -92,12 +92,19 @@ export interface SelectFieldProperties {
   all: the visible label already said "Not observed", so each site looked
   complete.
   
-  Rendered twice on purpose, to the two audiences that need it: `title` for a
-  pointer, and a visually hidden description referenced by `aria-describedby`
-  for a screen reader. `aria-label` is deliberately not used -- it would
-  replace the visible "Workspace:" label instead of adding to it.
+  Rendered to pointer and assistive-technology users through `title` and
+  `aria-describedby`. A caller can also show the full reason beside the control
+  when the operator needs that reason to choose the next action. `aria-label`
+  is deliberately not used -- it would replace the visible "Workspace:" label
+  instead of adding to it.
   */
     readonly disabledReason?: string | undefined;
+    /**
+  Show the disabled reason next to this control as well as describing it to
+  assistive technology. Use this where an unavailable control needs an
+  immediate on-screen explanation.
+  */
+    readonly showDisabledReason?: boolean | undefined;
     /**
   Allow selecting several values while the control stays one row tall.
   Callers that submit a plain GET form pair this with their own hidden
@@ -130,6 +137,7 @@ export function SelectField({
     disabled,
     tone,
     disabledReason,
+    showDisabledReason,
     multiple,
     onChange,
     className,
@@ -204,6 +212,16 @@ export function SelectField({
             // outside this component draws the same indicator.
             React.createElement(SelectChevron)
         ),
-        describedBy === undefined ? null : React.createElement("span", { id: reasonId, className: "sr-only" }, disabledReason)
+        describedBy === undefined
+            ? null
+            : React.createElement(
+                  "span",
+                  {
+                      id: reasonId,
+                      className: showDisabledReason === true ? "basis-full min-w-0 break-words text-xs leading-snug text-fg-secondary" : "sr-only",
+                      ...(showDisabledReason === true && { "data-select-disabled-reason": testId ?? controlId })
+                  },
+                  disabledReason
+              )
     );
 }

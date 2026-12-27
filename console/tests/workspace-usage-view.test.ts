@@ -13,6 +13,45 @@ import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 const OTHER_WORKSPACE_ID = "SimulatorLife/OtherGame";
+const PROJECT_ID = "project_fixture_0123456789abcdef";
+const OTHER_PROJECT_ID = "project_other_0123456789abcdef";
+const WORKSPACE_ROOT = "/workspaces/fixture";
+
+const REQUEST_WORKSPACES = [
+    { id: WORKSPACE_ID, localPath: WORKSPACE_ROOT },
+    { id: OTHER_WORKSPACE_ID, localPath: "/workspaces/other" }
+] as const;
+
+const OBSERVED_PROJECT_CATALOG = {
+    readOnly: true,
+    status: "available",
+    projects: [
+        {
+            projectId: PROJECT_ID,
+            repositoryIds: ["SimulatorLife/RemoteFixture"],
+            checkouts: [
+                {
+                    checkoutId: "checkout_fixture_0123456789abcdef",
+                    checkoutRoot: WORKSPACE_ROOT,
+                    branch: "main",
+                    identityKind: "git"
+                }
+            ]
+        },
+        {
+            projectId: OTHER_PROJECT_ID,
+            repositoryIds: [],
+            checkouts: [
+                {
+                    checkoutId: "checkout_other_0123456789abcdef",
+                    checkoutRoot: "/workspaces/other",
+                    branch: "main",
+                    identityKind: "git"
+                }
+            ]
+        }
+    ]
+} as const;
 
 type ObservedWorkspaceRequestBreakdown = Extract<UsageWorkspaceRequestSource, { readonly kind: "observed" }>["breakdown"];
 
@@ -21,7 +60,7 @@ function breakdown(rows: ObservedWorkspaceRequestBreakdown["rows"], isPartial = 
 }
 
 function lookup(source: Parameters<typeof workspaceRequestLookup>[0]): WorkspaceRequestLookup {
-    return workspaceRequestLookup(source, [WORKSPACE_ID, OTHER_WORKSPACE_ID]);
+    return workspaceRequestLookup(source, REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG);
 }
 
 /**
@@ -41,7 +80,8 @@ function readyTelemetry(source: Parameters<typeof workspaceRequestLookup>[0]): R
                 source
             }
         },
-        [WORKSPACE_ID, OTHER_WORKSPACE_ID]
+        REQUEST_WORKSPACES,
+        OBSERVED_PROJECT_CATALOG
     );
 }
 
@@ -68,15 +108,16 @@ function renderWorkspaces(): string {
             ],
             approvals: new Map(),
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
 }
 
-test("a measured count is reported for the workspace that made the requests", () => {
+test("a configured workspace receives requests only through its exact observed checkout root", () => {
     const readings = lookup({
         kind: "observed",
-        breakdown: breakdown([{ workspace: WORKSPACE_ID, count: 7 }])
+        breakdown: breakdown([{ workspace: PROJECT_ID, count: 7 }])
     });
 
     assert.deepEqual(readings.get(WORKSPACE_ID), {
@@ -85,14 +126,14 @@ test("a measured count is reported for the workspace that made the requests", ()
     });
 });
 
-test("a workspace absent from a complete breakdown is a measured zero, not a gap", () => {
+test("a configured workspace mapped by its exact checkout root is a measured zero when absent from a complete breakdown", () => {
     // The breakdown lists every workspace that made a request, so a complete
     // breakdown that omits one is evidence that it made none. Reporting it as
     // unobserved would hide a real measurement; reporting it as unavailable
     // would claim the source failed.
     const readings = lookup({
         kind: "observed",
-        breakdown: breakdown([{ workspace: WORKSPACE_ID, count: 7 }])
+        breakdown: breakdown([{ workspace: PROJECT_ID, count: 7 }])
     });
 
     assert.deepEqual(readings.get(OTHER_WORKSPACE_ID), {
@@ -107,7 +148,7 @@ test("a workspace absent from a truncated breakdown stays unobserved", () => {
     // cut off. Reading it as zero would report a measurement nobody made.
     const readings = lookup({
         kind: "observed",
-        breakdown: breakdown([{ workspace: WORKSPACE_ID, count: 7 }], true)
+        breakdown: breakdown([{ workspace: PROJECT_ID, count: 7 }], true)
     });
 
     assert.deepEqual(readings.get(OTHER_WORKSPACE_ID), {
@@ -123,7 +164,7 @@ test("requests without workspace attribution are counted in no workspace", () =>
     const readings = lookup({
         kind: "observed",
         breakdown: breakdown([
-            { workspace: WORKSPACE_ID, count: 7 },
+            { workspace: PROJECT_ID, count: 7 },
             { workspace: null, count: 3 }
         ])
     });
@@ -178,7 +219,7 @@ test("a reading that has not arrived is pending, and pending is not zero", () =>
 });
 
 test("the rows are pending until the breakdown arrives", () => {
-    const pending = workspaceRequestReadings({ status: "pending" }, [WORKSPACE_ID, OTHER_WORKSPACE_ID]);
+    const pending = workspaceRequestReadings({ status: "pending" }, REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG);
 
     assert.deepEqual(pending.get(WORKSPACE_ID), { kind: "pending" });
     assert.deepEqual(pending.get(OTHER_WORKSPACE_ID), { kind: "pending" });
@@ -187,7 +228,7 @@ test("the rows are pending until the breakdown arrives", () => {
 test("a read that failed leaves every row unavailable, not empty", () => {
     // A source the Console could not read is a source that reported nothing.
     // The rows must say so rather than render a zero.
-    const unavailable = workspaceRequestReadings({ status: "unavailable" }, [WORKSPACE_ID, OTHER_WORKSPACE_ID]);
+    const unavailable = workspaceRequestReadings({ status: "unavailable" }, REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG);
 
     assert.deepEqual(unavailable.get(WORKSPACE_ID), { kind: "unavailable" });
     assert.deepEqual(unavailable.get(OTHER_WORKSPACE_ID), {
@@ -198,7 +239,7 @@ test("a read that failed leaves every row unavailable, not empty", () => {
 test("the breakdown the endpoint answered with resolves every row", () => {
     const readings = readyTelemetry({
         kind: "observed",
-        breakdown: breakdown([{ workspace: WORKSPACE_ID, count: 7 }])
+        breakdown: breakdown([{ workspace: PROJECT_ID, count: 7 }])
     });
 
     assert.deepEqual(readings.get(WORKSPACE_ID), {
@@ -246,17 +287,47 @@ test("the workspace detail page does not await a Usage read", () => {
     );
 });
 
+test("a near path, same basename, or remote repository ID does not map request counts", () => {
+    const source = {
+        kind: "observed" as const,
+        breakdown: breakdown([{ workspace: PROJECT_ID, count: 7 }])
+    };
+    const nonmatchingWorkspaces = [
+        { id: WORKSPACE_ID, localPath: `${WORKSPACE_ROOT}/` },
+        { id: OTHER_WORKSPACE_ID, localPath: "/other/fixture" },
+        { id: "SimulatorLife/RemoteFixture" }
+    ];
+    const readings = workspaceRequestLookup(source, nonmatchingWorkspaces, OBSERVED_PROJECT_CATALOG);
+
+    assert.deepEqual(readings.get(WORKSPACE_ID), { kind: "not-observed" });
+    assert.deepEqual(readings.get(OTHER_WORKSPACE_ID), { kind: "not-observed" });
+    assert.deepEqual(readings.get("SimulatorLife/RemoteFixture"), { kind: "not-observed" });
+});
+
+test("historical repository labels are not reassigned to physical projects", () => {
+    const readings = lookup({
+        kind: "observed",
+        breakdown: breakdown([
+            { workspace: WORKSPACE_ID, count: 50 },
+            { workspace: PROJECT_ID, count: 7 }
+        ])
+    });
+    assert.deepEqual(readings.get(WORKSPACE_ID), { kind: "observed", count: 7 });
+});
+
 function renderDetail(): string {
     return renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
             workspace: {
                 id: WORKSPACE_ID,
+                localPath: WORKSPACE_ROOT,
                 baseBranch: "main",
                 enabled: true,
                 agentRoles: null,
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             },
+            observedProjectCatalog: OBSERVED_PROJECT_CATALOG,
             playtestingGrant: null
         })
     );

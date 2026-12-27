@@ -2,7 +2,7 @@
 Zod-free Workspace Control API constants and operation names so Console browser
 bundles can validate envelopes without loading Zod.
 */
-export const CONTROL_API_WORKSPACES_SCHEMA_ID = "autodev-control-workspaces-v3" as const;
+export const CONTROL_API_WORKSPACES_SCHEMA_ID = "autodev-control-workspaces-v4" as const;
 export const CONTROL_API_WORKSPACES_OPERATION_NAME = "list-workspace-catalog" as const;
 export const CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID = "autodev-control-workspace-patch-v2" as const;
 export const CONTROL_API_WORKSPACE_PLAYTESTING_GRANT_SCHEMA_ID = "autodev-control-workspace-playtesting-grant-v1" as const;

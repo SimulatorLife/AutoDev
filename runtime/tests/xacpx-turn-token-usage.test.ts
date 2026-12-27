@@ -18,13 +18,15 @@ tokens.
 */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
@@ -189,18 +191,16 @@ test("a turn whose agent reported no usage publishes no token counts", async () 
 test("XACPX request and attempt spans use the canonical repository identity", async () => {
     const workspace = mkdtempSync(path.join(tmpdir(), "autodev-xacpx-workspace-"));
     try {
-        mkdirSync(path.join(workspace, ".git"));
+        execFileSync("git", ["-C", workspace, "init", "--quiet"]);
+        execFileSync("git", ["-C", workspace, "remote", "add", "origin", "https://github.com/acme/xacpx-fixture.git"]);
         const cwd = path.join(workspace, "nested");
         mkdirSync(cwd);
-        writeFileSync(
-            path.join(workspace, ".git", "config"),
-            '[core]\n\trepositoryformatversion = 0\n\n[remote "origin"]\n\turl = https://github.com/acme/xacpx-fixture.git\n'
-        );
 
         const published = await attemptSpanOf(null, cwd);
+        const projectId = identifyProject(cwd).projectId;
 
-        assert.equal(published.workspace, "acme/xacpx-fixture");
-        assert.equal(published.logicalWorkspace, "acme/xacpx-fixture");
+        assert.equal(published.workspace, projectId);
+        assert.equal(published.logicalWorkspace, projectId);
     } finally {
         rmSync(workspace, { recursive: true, force: true });
     }

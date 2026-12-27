@@ -66,9 +66,65 @@ test("workspaces contract validates configuration health and strict not-observed
                 runtime: { status: "not-observed" }
             }
         ],
+        observedProjectCatalog: {
+            readOnly: true,
+            status: "available",
+            projects: [
+                {
+                    projectId: "project_0123456789abcdef",
+                    repositoryIds: ["owner/repo"],
+                    checkouts: [
+                        {
+                            checkoutId: "checkout_0123456789abcdef",
+                            checkoutRoot: "/Users/example/repo",
+                            branch: "main",
+                            identityKind: "git"
+                        }
+                    ]
+                }
+            ]
+        },
         reconciliation: RECONCILIATION
     };
     assert.equal(controlApiWorkspacesResponseSchema.safeParse(valid).success, true);
+    assert.equal(
+        controlApiWorkspacesResponseSchema.safeParse({
+            ...valid,
+            observedProjectCatalog: {
+                readOnly: false,
+                status: "available",
+                projects: []
+            }
+        }).success,
+        false
+    );
+    assert.equal(
+        controlApiWorkspacesResponseSchema.safeParse({
+            ...valid,
+            observedProjectCatalog: {
+                readOnly: true,
+                status: "unavailable",
+                projects: valid.observedProjectCatalog.projects
+            }
+        }).success,
+        false
+    );
+    assert.equal(
+        controlApiWorkspacesResponseSchema.safeParse({
+            ...valid,
+            observedProjectCatalog: {
+                readOnly: true,
+                status: "available",
+                projects: [
+                    {
+                        ...valid.observedProjectCatalog.projects[0],
+                        commandProfile: "autodev"
+                    }
+                ]
+            }
+        }).success,
+        false
+    );
     assert.equal(
         controlApiWorkspacesResponseSchema.safeParse({
             ...valid,

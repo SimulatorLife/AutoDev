@@ -5,6 +5,7 @@ import {
     buildReconciliationView,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
+    CONTROL_API_WORKSPACES_SCHEMA_ID,
     type ControlApiLiveAgentCounts,
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
@@ -26,6 +27,7 @@ import {
 import {
     boundReconciliationError,
     ConfigRepository,
+    readObservedProjectCatalog,
     reconcileDiffSummary,
     reconcileDiffWithIdentifier,
     removeWorkspaceCatalogEntry,
@@ -99,12 +101,55 @@ function workspaceConfigDiff(arguments_: {
     });
 }
 
+function readObservedProjectCatalogResponse(): ControlApiWorkspacesResponse["observedProjectCatalog"] {
+    let catalog: ReturnType<typeof readObservedProjectCatalog>;
+    try {
+        catalog = readObservedProjectCatalog();
+    } catch {
+        return { readOnly: true, status: "unavailable", projects: [] };
+    }
+    if (catalog.status !== "valid") {
+        return { readOnly: true, status: catalog.status, projects: [] };
+    }
+    const projects = new Map<
+        string,
+        {
+            repositoryIds: Set<string>;
+            checkouts: Array<{ checkoutId: string; checkoutRoot: string; branch: string | null; identityKind: "git" | "directory" }>;
+        }
+    >();
+    for (const checkout of catalog.projects) {
+        let project = projects.get(checkout.projectId);
+        if (!project) {
+            project = { repositoryIds: new Set(), checkouts: [] };
+            projects.set(checkout.projectId, project);
+        }
+        if (checkout.remoteRepositoryId) project.repositoryIds.add(checkout.remoteRepositoryId);
+        project.checkouts.push({
+            checkoutId: checkout.checkoutId,
+            checkoutRoot: checkout.checkoutRoot,
+            branch: checkout.currentBranch,
+            identityKind: checkout.kind
+        });
+    }
+    const collator = new Intl.Collator("en");
+    return {
+        readOnly: true,
+        status: "available",
+        projects: Array.from(projects, ([projectId, project]) => ({
+            projectId,
+            repositoryIds: Array.from(project.repositoryIds).sort((left, right) => collator.compare(left, right)),
+            checkouts: project.checkouts.sort((left, right) => collator.compare(left.checkoutId, right.checkoutId))
+        })).sort((left, right) => collator.compare(left.projectId, right.projectId))
+    };
+}
+
 export function readWorkspaceCatalog(repositoryRoot: string): ControlApiWorkspacesResponse {
     const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
     const liveAgents = readControlApiLiveAgentCounts(Date.now());
     const knownRoles = Object.keys(getDefaultExecutionContract().roles ?? {});
     return controlApiWorkspacesResponseSchema.parse({
-        schema: "autodev-control-workspaces-v3",
+        schema: CONTROL_API_WORKSPACES_SCHEMA_ID,
         source: "config/workspaces.json",
         readOnly: false,
         catalogStatus: catalog.status,
@@ -121,7 +166,8 @@ export function readWorkspaceCatalog(repositoryRoot: string): ControlApiWorkspac
                       configuration: workspaceConfigHealth(workspace, knownRoles),
                       runtime: workspaceRuntimeAvailability(workspace.id, liveAgents)
                   }))
-                : []
+                : [],
+        observedProjectCatalog: readObservedProjectCatalogResponse()
     });
 }
 

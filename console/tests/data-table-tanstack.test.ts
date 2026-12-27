@@ -78,7 +78,7 @@ test("DataTable resolves column weights from TanStack meta and the last column a
     assert.deepEqual(widths, [33.33, 33.33, 33.34]);
 });
 
-test("DataTable carries header help from meta onto the marker and the label group", () => {
+test("DataTable carries header help through one described button inside the label group", () => {
     const html = render([
         {
             id: "state",
@@ -89,8 +89,15 @@ test("DataTable carries header help from meta onto the marker and the label grou
     ]);
     assert.match(html, /data-column-header="state"/u);
     assert.match(html, /data-column-label="state"/u);
-    assert.match(html, /data-column-help="state"/u);
-    assert.match(html, /aria-label="State: What it means"/u);
+    const button = /<button[^>]*data-column-help="state"[^>]*>[^<]*<\/button>/u.exec(html)?.[0];
+    assert.notEqual(button, undefined);
+    assert.match(html, /<th[^>]*aria-label="State"/u);
+    assert.match(button!, /aria-label="Help for State"/u);
+    assert.doesNotMatch(button!, /title=/u);
+    const descriptionId = button!.match(/aria-describedby="([^"]+)"/u)?.[1];
+    assert.notEqual(descriptionId, undefined);
+    assert.match(html, new RegExp(`id="${descriptionId}" class="sr-only">What it means</span>`, "u"));
+    assert.equal(html.split("What it means").length - 1, 1);
 });
 
 test("DataTable refuses a column whose header is not text", () => {

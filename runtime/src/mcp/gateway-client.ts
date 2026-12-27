@@ -12,6 +12,7 @@ grant, in `AUTODEV_MCP_GRANT`). Every relayed call carries the grant; the
 gateway runs it in backends confined to that workspace. Nothing else about
 the traffic changes, so the client sees the server's own name and tools.
 */
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,8 +28,17 @@ import {
     type RequestId
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
+import { autodevHome, resolveAutodevConfigDirectory } from "@simulatorlife/autodev-data";
+import {
+    isUserControlledProjectDirectory,
+    MAX_PROJECT_RESOLUTION_PATHS,
+    physicalProjectDirectoryIdentity,
+    type ProjectDirectoryIdentity,
+    type ProjectIdentity,
+    recordProjectObservation,
+    resolveProjectIdentities
+} from "@simulatorlife/autodev-data/workspaces";
 
-import { autodevHome } from "../shared/autodev-home.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
@@ -41,7 +51,8 @@ import {
     SESSION_GRANT_META_KEY,
     SESSION_GRANT_TTL_MS,
     verifySessionAttributionContext,
-    verifySessionGrant
+    verifySessionGrant,
+    workspaceAdmissionBoundaries
 } from "./session-grant.ts";
 import { discoverManagedMcpToolNames } from "./tool-inventory.ts";
 
@@ -57,6 +68,8 @@ const RENEW_BEFORE_EXPIRY_MS = 60 * 60 * 1000;
 // reported to the waiting call instead of holding every later one.
 const SESSION_RENEWAL_TIMEOUT_MS = 10_000;
 const ROOTS_LIST_TIMEOUT_MS = 5000;
+const ROOTS_REQUEST_ID_PREFIX = "autodev-roots-";
+const MAX_OBSERVATION_ATTEMPTS = 128;
 const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
 
 export interface GatewayClientContext {
@@ -81,13 +94,65 @@ interface ResolvedGatewaySurface {
     readonly key: string;
     readonly role: string;
     readonly handedOver?: string;
+    readonly handedOverWorkspace?: string;
     readonly attributionContext?: string;
     readonly threadSession?: string;
 }
 
 interface RenewableWorkspaceGrant {
     readonly workspace: string;
+    readonly identity: ProjectDirectoryIdentity | null;
     readonly grant: () => string;
+}
+
+/**
+The exact scope resolved for one forwarded request, captured before an await
+can let another Roots selection replace it.
+*/
+interface ScopedGrant {
+    readonly token: string | null;
+    readonly workspace?: string;
+    readonly identity?: ProjectDirectoryIdentity | null;
+    readonly rootsGeneration?: number;
+    readonly observation?: LocalProjectObservation;
+}
+
+/**
+The actual Roots response (or genuine no-Roots launch selection). This is
+bound to one local admission, not an external nomination or guessed project.
+*/
+interface LocalObservationRoot {
+    readonly reportedPath: string;
+    readonly workspace: string;
+    readonly identity: ProjectDirectoryIdentity;
+    readonly project: ProjectIdentity;
+}
+
+interface LocalProjectObservation {
+    readonly candidates: readonly LocalObservationRoot[];
+}
+
+function currentWorkspaceIdentity(workspace: string): ProjectDirectoryIdentity | null {
+    try {
+        return realpathSync(workspace) === workspace ? physicalProjectDirectoryIdentity(workspace) : null;
+    } catch {
+        return null;
+    }
+}
+
+function isSameWorkspaceIdentity(left: ProjectDirectoryIdentity | null | undefined, right: ProjectDirectoryIdentity | null | undefined): boolean {
+    return left != null && right != null && left.device === right.device && left.inode === right.inode;
+}
+
+function scopedGrant(grant: RenewableWorkspaceGrant | undefined, rootsGeneration?: number, observation?: LocalProjectObservation): ScopedGrant {
+    if (!grant) return { token: null };
+    return {
+        token: grant.grant(),
+        workspace: grant.workspace,
+        identity: grant.identity,
+        ...(rootsGeneration !== undefined && { rootsGeneration }),
+        ...(observation !== undefined && { observation })
+    };
 }
 
 function resolveGatewaySurface(context: GatewayClientContext): ResolvedGatewaySurface {
@@ -112,6 +177,7 @@ function resolveGatewaySurface(context: GatewayClientContext): ResolvedGatewaySu
             key: admission.key,
             role,
             handedOver,
+            handedOverWorkspace: handedOverClaims!.workspace,
             ...(attributionContext && { attributionContext })
         };
     }
@@ -130,6 +196,140 @@ function resolveGatewaySurface(context: GatewayClientContext): ResolvedGatewaySu
     };
 }
 
+function isOrdinaryLocalSelection(context: GatewayClientContext, surface: ResolvedGatewaySurface): boolean {
+    return (
+        surface.role === ROOT_ROLE &&
+        !surface.handedOver &&
+        [
+            "AUTODEV_AGENT_ROLE",
+            "AUTODEV_SESSION_ID",
+            "AUTODEV_MCP_WORKSPACE",
+            MCP_GRANT_ENV,
+            MCP_ATTRIBUTION_CONTEXT_ENV,
+            "AUTODEV_XACPX_COORDINATOR_SESSION"
+        ].every((name) => !context.env[name]?.trim())
+    );
+}
+
+function isTrustedObservationConfig(context: GatewayClientContext, surface: ResolvedGatewaySurface): boolean {
+    try {
+        const runtimeHome = realpathSync(autodevHome(context.env, surface.home));
+        const configRoot = realpathSync(resolveAutodevConfigDirectory(context.env, surface.home));
+        return (
+            configRoot === path.join(runtimeHome, "config") &&
+            isUserControlledProjectDirectory(runtimeHome) &&
+            isUserControlledProjectDirectory(configRoot)
+        );
+    } catch {
+        return false;
+    }
+}
+
+/**
+Capture the current physical Roots, before forwarding can yield.
+*/
+function captureObservationRoots(
+    candidates: readonly string[],
+    protectedRoots: ReturnType<typeof workspaceAdmissionBoundaries>,
+    context: GatewayClientContext,
+    surface: ResolvedGatewaySurface
+): LocalProjectObservation | null {
+    if (!isTrustedObservationConfig(context, surface)) return null;
+    const roots: Omit<LocalObservationRoot, "project">[] = [];
+    try {
+        for (const reportedPath of candidates) {
+            // Missing/inaccessible candidates are ambiguous, not proof that
+            // the selected first root is the only project.
+            realpathSync(reportedPath);
+            const admitted = admitWorkspace(reportedPath, protectedRoots);
+            if ("refused" in admitted) continue;
+            const identity = currentWorkspaceIdentity(admitted.workspace);
+            if (!identity) return null;
+            roots.push({ reportedPath, workspace: admitted.workspace, identity });
+        }
+        if (roots.length === 0) return null;
+        const projects = resolveProjectIdentities(
+            roots.map((root) => root.workspace),
+            { environment: context.env, home: surface.home }
+        );
+        if (new Set(projects.map((project) => project.projectId)).size !== 1) return null;
+        return { candidates: roots.map((root, index) => ({ ...root, project: projects[index]! })) };
+    } catch {
+        return null;
+    }
+}
+
+function isSameObservedProject(left: ProjectIdentity, right: ProjectIdentity): boolean {
+    return (
+        left.projectId === right.projectId &&
+        left.checkoutId === right.checkoutId &&
+        left.projectRoot === right.projectRoot &&
+        left.checkoutRoot === right.checkoutRoot
+    );
+}
+
+/**
+Best-effort local observation, after actual scoped forwarding. The Data
+catalogue owns the only durable write and rechecks expected selection.
+*/
+function recordLocallySelectedProject(context: GatewayClientContext, surface: ResolvedGatewaySurface, scope: ScopedGrant): void {
+    if (!scope.workspace || !scope.identity || !scope.observation) return;
+    try {
+        if (!isOrdinaryLocalSelection(context, surface) || !isSameWorkspaceIdentity(scope.identity, currentWorkspaceIdentity(scope.workspace)))
+            return;
+        const admission = readLocalAdmission(surface.codexHome);
+        const claims = admission && admission.key === surface.key ? verifySessionGrant(admission.secret, scope.token) : null;
+        if (
+            !claims ||
+            claims.workspace !== scope.workspace ||
+            claims.role !== ROOT_ROLE ||
+            claims.runtimeSession ||
+            claims.parentCoordinator ||
+            !isTrustedObservationConfig(context, surface)
+        )
+            return;
+
+        const protectedRoots = workspaceAdmissionBoundaries(surface.home, surface.codexHome, context.env);
+        const options = { environment: context.env, home: surface.home };
+        const selected = scope.observation.candidates.find(
+            (candidate) => candidate.workspace === scope.workspace && isSameWorkspaceIdentity(candidate.identity, scope.identity)
+        );
+        if (!selected) return;
+        const expected = selected.project;
+        const isAdmissibleDirectory = (directory: string): boolean => {
+            const admitted = admitWorkspace(directory, protectedRoots);
+            return "workspace" in admitted && admitted.workspace === directory && isUserControlledProjectDirectory(directory);
+        };
+        // Every physical and project identity captured before forwarding is
+        // still the same. A Git marker can redirect while the checkout's
+        // directory inode remains unchanged.
+        const currentProjects = resolveProjectIdentities(
+            scope.observation.candidates.map((candidate) => candidate.workspace),
+            options
+        );
+        for (const [index, candidate] of scope.observation.candidates.entries()) {
+            const admitted = admitWorkspace(candidate.reportedPath, protectedRoots);
+            if (
+                "refused" in admitted ||
+                admitted.workspace !== candidate.workspace ||
+                !isSameWorkspaceIdentity(candidate.identity, currentWorkspaceIdentity(candidate.workspace)) ||
+                !isAdmissibleDirectory(candidate.workspace) ||
+                !isSameObservedProject(candidate.project, currentProjects[index]!)
+            )
+                return;
+        }
+        if (!isAdmissibleDirectory(scope.workspace) || !isAdmissibleDirectory(expected.checkoutRoot) || !isAdmissibleDirectory(expected.projectRoot))
+            return;
+        recordProjectObservation(scope.workspace, options, {
+            isCanonicalProjectRootAdmissible: isAdmissibleDirectory,
+            expectedSelection: { directory: scope.workspace, identity: scope.identity, project: expected }
+        });
+    } catch {
+        // Never leak paths or interfere with the admitted tool result.
+        writeErrorLine("autodev mcp: local project observation was not confirmed. Ordinary tools remain available.");
+    }
+}
+
 function createRenewableWorkspaceGrant(
     context: GatewayClientContext,
     surface: ResolvedGatewaySurface,
@@ -145,6 +345,7 @@ function createRenewableWorkspaceGrant(
     let expiresAt = Date.now() + SESSION_GRANT_TTL_MS;
     return {
         workspace: issued.workspace,
+        identity: currentWorkspaceIdentity(issued.workspace),
         grant: () => {
             if (expiresAt - Date.now() < RENEW_BEFORE_EXPIRY_MS) {
                 grant = issued.renew();
@@ -195,14 +396,7 @@ function installTransportCallbacks(transport: Transport, callbacks: TransportCal
     Object.assign(transport, callbacks);
 }
 
-class WorkspaceAdmissionError extends Error {
-    readonly isRootsRefused: boolean;
-
-    constructor(message: string, isRootsRefused = false) {
-        super(message);
-        this.isRootsRefused = isRootsRefused;
-    }
-}
+class WorkspaceAdmissionError extends Error {}
 
 function missingWorkspaceHandoffMessage(launchRefusal?: string): string {
     const refusal = launchRefusal ?? "AutoDev MCP is unavailable here: no admissible workspace root was provided.";
@@ -305,24 +499,27 @@ connection and never sees the renewal.
 */
 export async function runGatewayClient(context: GatewayClientContext): Promise<void> {
     let surface = resolveGatewaySurface(context);
-    let fixedGrant: (() => string) | undefined;
+    let fixedGrant: RenewableWorkspaceGrant | undefined;
+    let launchObservation: LocalProjectObservation | undefined;
     let launchRefusal: string | undefined;
     if (surface.handedOver) {
         const handedOver = surface.handedOver;
-        fixedGrant = () => handedOver;
+        const workspace = surface.handedOverWorkspace!;
+        fixedGrant = { workspace, identity: currentWorkspaceIdentity(workspace), grant: () => handedOver };
     } else {
         const explicitWorkspace = context.env.AUTODEV_MCP_WORKSPACE?.trim();
         if (explicitWorkspace) {
-            fixedGrant = createRenewableWorkspaceGrant(context, surface, explicitWorkspace).grant;
+            fixedGrant = createRenewableWorkspaceGrant(context, surface, explicitWorkspace);
         } else {
             try {
-                fixedGrant = createRenewableWorkspaceGrant(context, surface, context.cwd).grant;
+                const launchFallback = createRenewableWorkspaceGrant(context, surface, context.cwd);
+                fixedGrant = launchFallback;
             } catch (error: unknown) {
                 // Desktop/IDE hosts (e.g. Antigravity IDE, Claude Desktop) can
                 // launch global MCP servers outside the selected project. Keep
                 // discovery available on the catalogue backend; for scoped
-                // requests, prefer an admitted MCP Root over this generic launch
-                // directory and use the latter only as a pre-binding fallback.
+                // requests, use an admitted MCP Root when the client advertises
+                // Roots and use this launch directory only when Roots is unsupported.
                 launchRefusal = errorMessage(error);
             }
         }
@@ -336,9 +533,67 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     let canQueryRoots = false;
     let hasRootChangeNotifications = false;
     let rootsGrant: RenewableWorkspaceGrant | undefined;
-    let hasResolvedRoots = false;
     let isRootsGrantStale = true;
-    let rootsLookup: Promise<string> | undefined;
+    let rootsLookup: Promise<ScopedGrant> | undefined;
+    let rootsGeneration = 0;
+    let rootsObservation: LocalProjectObservation | undefined;
+    let isGatewayInitialized = false;
+    let isClientInitialized = false;
+    let pendingObservation: { readonly scope: ScopedGrant; readonly timer: ReturnType<typeof setTimeout> } | undefined;
+    const attemptedObservations = new Set<string>();
+    const cancelPendingObservation = (): void => {
+        if (pendingObservation) clearTimeout(pendingObservation.timer);
+        pendingObservation = undefined;
+    };
+    const isCurrentObservation = (scope: ScopedGrant): boolean => {
+        if (isStopping || !isGatewayInitialized || !isClientInitialized || !scope.observation || !isOrdinaryLocalSelection(context, surface))
+            return false;
+        return scope.rootsGeneration === undefined
+            ? !canQueryRoots && scope.observation === launchObservation
+            : scope.rootsGeneration === rootsGeneration && scope.observation === rootsObservation && !isRootsGrantStale;
+    };
+    const observeAfterForward = (scope: ScopedGrant, message: JSONRPCMessage): void => {
+        if (
+            !("method" in message) ||
+            !("id" in message) ||
+            (message.method !== "tools/list" && message.method !== "tools/call") ||
+            !scope.workspace ||
+            !scope.identity ||
+            !isCurrentObservation(scope)
+        )
+            return;
+        const key = JSON.stringify([
+            scope.workspace,
+            scope.identity,
+            scope.observation?.candidates.map((candidate) => ({
+                workspace: candidate.workspace,
+                identity: candidate.identity,
+                projectId: candidate.project.projectId,
+                checkoutId: candidate.project.checkoutId
+            }))
+        ]);
+        if (
+            attemptedObservations.has(key) ||
+            pendingObservation?.scope.observation === scope.observation ||
+            attemptedObservations.size >= MAX_OBSERVATION_ATTEMPTS
+        )
+            return;
+        cancelPendingObservation();
+        const owner = {
+            scope,
+            timer: setTimeout(() => {
+                if (pendingObservation !== owner) return;
+                pendingObservation = undefined;
+                if (!isCurrentObservation(scope)) return;
+                recordLocallySelectedProject(context, surface, scope);
+                // Bound repeated best-effort work; a new local adapter can
+                // observe again. No durable suppression or authority is created.
+                attemptedObservations.add(key);
+            }, 0)
+        };
+        owner.timer.unref();
+        pendingObservation = owner;
+    };
     let nextLocalRequestId = 0;
     const pendingLocalRequests = new Map<
         RequestId,
@@ -358,6 +613,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     };
     const stop = (): void => {
         isStopping = true;
+        cancelPendingObservation();
         rejectPendingLocalRequests("The MCP client connection closed.");
         resolveClosed();
     };
@@ -366,7 +622,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         void Promise.try(() => local.send(message)).catch(stop);
     };
     const requestClientRoots = (): Promise<unknown> => {
-        const id: RequestId = `autodev-roots-${String(++nextLocalRequestId)}`;
+        const id: RequestId = `${ROOTS_REQUEST_ID_PREFIX}${String(++nextLocalRequestId)}`;
         const deferred = Promise.withResolvers<unknown>();
         const timer = setTimeout(() => {
             pendingLocalRequests.delete(id);
@@ -377,23 +633,36 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         sendLocal({ jsonrpc: "2.0", id, method: "roots/list" });
         return deferred.promise;
     };
-    const resolveRootsGrant = async (): Promise<string> => {
+    const resolveRootsGrant = async (): Promise<ScopedGrant> => {
         if (!isRootsGrantStale && hasRootChangeNotifications && rootsGrant) {
-            return rootsGrant.grant();
+            return scopedGrant(rootsGrant, rootsGeneration, rootsObservation);
         }
         if (rootsLookup) return rootsLookup;
-        const lookup = (async (): Promise<string> => {
-            const result = await requestClientRoots();
+        rootsObservation = undefined;
+        cancelPendingObservation();
+        const lookup = (async (): Promise<ScopedGrant> => {
+            let generation = rootsGeneration;
+            let result = await requestClientRoots();
+            if (generation !== rootsGeneration) {
+                generation = rootsGeneration;
+                result = await requestClientRoots();
+            }
+            if (generation !== rootsGeneration) {
+                throw new WorkspaceAdmissionError("The MCP client roots changed repeatedly while AutoDev was resolving its workspace.");
+            }
             const candidates = parseRootWorkspacePaths(result);
             if (candidates.length === 0) {
                 rootsGrant = undefined;
                 isRootsGrantStale = true;
                 throw new WorkspaceAdmissionError(missingWorkspaceHandoffMessage(launchRefusal));
             }
-            const protectedRoots = {
-                home: surface.home,
-                configuration: [surface.codexHome, autodevHome(context.env)]
-            };
+            const canObserve =
+                isOrdinaryLocalSelection(context, surface) &&
+                isRecord(result) &&
+                Array.isArray(result.roots) &&
+                result.roots.length === candidates.length &&
+                candidates.length <= MAX_PROJECT_RESOLUTION_PATHS;
+            const protectedRoots = workspaceAdmissionBoundaries(surface.home, surface.codexHome, context.env);
             let lastRefusal: string | undefined;
             for (const candidate of candidates) {
                 const admitted = admitWorkspace(candidate, protectedRoots);
@@ -402,22 +671,22 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                     continue;
                 }
                 if (rootsGrant?.workspace === admitted.workspace) {
-                    hasResolvedRoots = true;
+                    rootsObservation = canObserve ? (captureObservationRoots(candidates, protectedRoots, context, surface) ?? undefined) : undefined;
                     isRootsGrantStale = false;
-                    return rootsGrant.grant();
+                    return scopedGrant(rootsGrant, rootsGeneration, rootsObservation);
                 }
-                rootsGrant = createRenewableWorkspaceGrant(context, surface, admitted.workspace);
-                hasResolvedRoots = true;
+                const selectedGrant = createRenewableWorkspaceGrant(context, surface, admitted.workspace);
+                rootsGrant = selectedGrant;
+                rootsObservation = canObserve ? (captureObservationRoots(candidates, protectedRoots, context, surface) ?? undefined) : undefined;
                 isRootsGrantStale = false;
-                return rootsGrant.grant();
+                return scopedGrant(rootsGrant, rootsGeneration, rootsObservation);
             }
             rootsGrant = undefined;
             isRootsGrantStale = true;
             throw new WorkspaceAdmissionError(
                 lastRefusal
                     ? `AutoDev MCP is unavailable here: ${lastRefusal}`
-                    : "AutoDev MCP is unavailable here: no admissible workspace root was provided.",
-                lastRefusal !== undefined
+                    : "AutoDev MCP is unavailable here: no admissible workspace root was provided."
             );
         })();
         rootsLookup = lookup;
@@ -427,26 +696,35 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             if (rootsLookup === lookup) rootsLookup = undefined;
         }
     };
-    const resolveMessageGrant = async (message: JSONRPCMessage): Promise<string | null> => {
-        if (!isScopedMessage(message)) return null;
+    const resolveMessageGrant = async (message: JSONRPCMessage): Promise<ScopedGrant> => {
+        if (!isScopedMessage(message)) return { token: null };
         if ("method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
-            return rootsGrant?.grant() ?? fixedGrant?.() ?? null;
+            return scopedGrant(rootsGrant ?? fixedGrant);
         }
         const isToolListing = "method" in message && message.method === "tools/list";
         if (canQueryRoots && !surface.handedOver && !context.env.AUTODEV_MCP_WORKSPACE?.trim()) {
-            try {
-                return await resolveRootsGrant();
-            } catch (error: unknown) {
-                const isRootsRefusal = error instanceof WorkspaceAdmissionError && error.isRootsRefused;
-                if (fixedGrant && !hasResolvedRoots && !isRootsRefusal) {
-                    return fixedGrant();
+            if (isToolListing) {
+                try {
+                    return await resolveRootsGrant();
+                } catch {
+                    return { token: null };
                 }
-                if (isToolListing) return null;
-                throw error;
             }
+            return resolveRootsGrant();
         }
-        if (fixedGrant) return fixedGrant();
-        if (isToolListing) return null;
+        if (fixedGrant) {
+            if (!canQueryRoots && !launchObservation && isGatewayInitialized && isClientInitialized && isOrdinaryLocalSelection(context, surface)) {
+                launchObservation =
+                    captureObservationRoots(
+                        [context.cwd],
+                        workspaceAdmissionBoundaries(surface.home, surface.codexHome, context.env),
+                        context,
+                        surface
+                    ) ?? undefined;
+            }
+            return scopedGrant(fixedGrant, undefined, canQueryRoots ? undefined : launchObservation);
+        }
+        if (isToolListing) return { token: null };
         throw new WorkspaceAdmissionError(missingWorkspaceHandoffMessage(launchRefusal));
     };
     /**
@@ -481,7 +759,10 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         // Only the correlated initialize response can negotiate a version.
         if ("result" in message && message.id === initializeId) {
             const version = negotiatedVersion(message.result);
-            if (version) upstream.setProtocolVersion(version);
+            if (version) {
+                upstream.setProtocolVersion(version);
+                isGatewayInitialized = true;
+            }
             initializeId = undefined;
         }
         sendLocal(message);
@@ -529,9 +810,30 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             renewal = undefined;
         }
     };
+    const assertCurrentScope = (scope: ScopedGrant): void => {
+        if (isStopping || (scope.rootsGeneration !== undefined && scope.rootsGeneration !== rootsGeneration)) {
+            throw new WorkspaceAdmissionError("MCP Roots changed or the client closed before forwarding this request; retry explicitly.");
+        }
+    };
+    const assertSameRefusedScope = (original: ScopedGrant, renewed: ScopedGrant): void => {
+        if (
+            (original.token === null) !== (renewed.token === null) ||
+            (original.token !== null &&
+                (original.workspace === undefined ||
+                    original.workspace !== renewed.workspace ||
+                    original.rootsGeneration !== renewed.rootsGeneration ||
+                    !isSameWorkspaceIdentity(original.identity, renewed.identity) ||
+                    !isSameWorkspaceIdentity(original.identity, currentWorkspaceIdentity(original.workspace))))
+        )
+            throw new WorkspaceAdmissionError(
+                "The selected workspace changed or could not be verified while renewing the refused request; retry explicitly."
+            );
+    };
     const forward = async (message: JSONRPCMessage): Promise<void> => {
         await renewal;
-        const grant = await resolveMessageGrant(message);
+        const scope = await resolveMessageGrant(message);
+        const grant = scope.token;
+        assertCurrentScope(scope);
         if (!grant && "method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
             return;
         }
@@ -539,10 +841,14 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         const transport = upstream;
         try {
             await transport.send(outbound);
+            if (transport === upstream) observeAfterForward(scope, message);
         } catch (error) {
             if (!initializeRequest || !isExpiredSession(transport, error)) {
                 throw error;
             }
+            // A definitely refused request may not be repeated in another
+            // checkout, even if its old transport never reached a backend.
+            assertCurrentScope(scope);
             // Concurrent refusals share one renewal of the session they all used.
             if (upstream === transport) {
                 renewal ??= renew(transport, initializeRequest);
@@ -550,36 +856,58 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             }
             // The refused message never reached a backend, so sending it once
             // on the new session cannot repeat its effect.
-            const renewedGrant = await resolveMessageGrant(message);
+            assertCurrentScope(scope);
+            const renewed = await resolveMessageGrant(message);
+            assertCurrentScope(renewed);
+            assertSameRefusedScope(scope, renewed);
+            const renewedGrant = renewed.token;
             if (!renewedGrant && "method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
                 return;
             }
             await upstream.send(renewedGrant ? withGrant(message, renewedGrant, surface.attributionContext) : message);
         }
     };
+    const didHandlePrivateRootsResponse = (message: JSONRPCMessage): boolean => {
+        if (!("id" in message) || "method" in message || message.id === undefined) return false;
+        const pending = pendingLocalRequests.get(message.id);
+        if (pending) {
+            clearTimeout(pending.timer);
+            pendingLocalRequests.delete(message.id);
+            if ("error" in message) {
+                pending.reject(new WorkspaceAdmissionError(message.error.message || "The MCP client rejected roots/list."));
+            } else {
+                pending.resolve(message.result);
+            }
+            return true;
+        }
+        // A timed-out private Roots response must not become a
+        // foreign response on the upstream MCP connection.
+        if (typeof message.id === "string" && message.id.startsWith(ROOTS_REQUEST_ID_PREFIX)) {
+            const suffix = message.id.slice(ROOTS_REQUEST_ID_PREFIX.length);
+            const sequence = Number(suffix);
+            if (Number.isSafeInteger(sequence) && String(sequence) === suffix && sequence > 0 && sequence <= nextLocalRequestId) return true;
+        }
+        return false;
+    };
+    const invalidateRootsSelection = (): void => {
+        rootsGeneration += 1;
+        isRootsGrantStale = true;
+        rootsObservation = undefined;
+        cancelPendingObservation();
+    };
     installTransportCallbacks(local, {
         onclose: stop,
         onerror: stop,
         onmessage: (message) => {
-            if (isStopping) return;
-            if ("id" in message && !("method" in message) && message.id !== undefined) {
-                const pending = pendingLocalRequests.get(message.id);
-                if (pending) {
-                    clearTimeout(pending.timer);
-                    pendingLocalRequests.delete(message.id);
-                    if ("error" in message) {
-                        pending.reject(new WorkspaceAdmissionError(message.error.message || "The MCP client rejected roots/list."));
-                    } else {
-                        pending.resolve(message.result);
-                    }
-                    return;
-                }
-            }
+            if (isStopping || didHandlePrivateRootsResponse(message)) return;
             if (!("id" in message) && "method" in message && message.method === "notifications/roots/list_changed") {
-                isRootsGrantStale = true;
+                invalidateRootsSelection();
                 return;
             }
             if (isInitializeRequest(message) && "id" in message) {
+                invalidateRootsSelection();
+                isGatewayInitialized = false;
+                isClientInitialized = false;
                 initializeRequest = message as JSONRPCRequest;
                 initializeId = message.id as RequestId;
                 const capabilities = isRecord(message.params) && isRecord(message.params.capabilities) ? message.params.capabilities : undefined;
@@ -587,6 +915,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                 canQueryRoots = rootsCapability !== undefined;
                 hasRootChangeNotifications = rootsCapability?.listChanged === true;
             }
+            if (isGatewayInitialized && "method" in message && message.method === "notifications/initialized") isClientInitialized = true;
             // A synchronous grant-renewal failure belongs to the same request error
             // path as an asynchronous SDK send failure. Only a message the gateway
             // refused for an expired session is sent again; never an uncertain call.
@@ -617,6 +946,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         await closed;
     } finally {
         isStopping = true;
+        cancelPendingObservation();
         process.stdin.off("end", stop);
         process.stdin.off("close", stop);
         process.off("SIGINT", stop);

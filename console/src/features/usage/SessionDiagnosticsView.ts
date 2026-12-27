@@ -23,6 +23,7 @@ import {
     isNativeToolCallInFlight,
     type NativeObservedTurn,
     type NativeObservedTurnsStatus,
+    type NativeTranscriptEvidence,
     type SessionDelegatedTaskEvidence,
     type SessionDiagnosticsReport,
     type SessionLinkedGoalEvidence,
@@ -68,16 +69,16 @@ import { measureRepresentations, type MeasureUnit } from "../../components/ui/me
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import {
     agentDetailHref,
-    isWorkspaceId,
     mcpDetailHref,
     mcpToolPath,
     modelPath,
     providerPath,
     skillDetailHref,
     type UsageDetailScope,
-    usageScopeHref,
-    workspacePath
+    usageScopeHref
 } from "../../lib/routes.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../projects/observed-project-context.ts";
+import { ObservedProjectCheckoutContext } from "../projects/ObservedProjectCheckoutContext.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { spanTotals } from "./task-window.ts";
 
@@ -199,6 +200,7 @@ export interface SessionDiagnosticsViewProperties {
     readonly spansFailure: SessionDiagnosticsFailure | null;
     readonly childUsage?: SessionChildUsageSummary | null;
     readonly goalMcpUsage?: SessionLinkedGoalMcpUsageSummary | null;
+    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     readonly spanHrefFor: (offset: number) => string;
     /**
   The delegated task's own record, when the page answers for a task.
@@ -504,7 +506,40 @@ function liveState(report: SessionDiagnosticsReport, rootId: string | undefined,
     return NOT_OBSERVED_LABEL;
 }
 
-function renderContextHeader(report: SessionDiagnosticsReport, now: number): React.JSX.Element {
+function scopedNativeTranscript(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): NativeTranscriptEvidence | undefined {
+    return state.scope.kind === "session" && state.threadId === undefined && report.scope?.kind !== "task" && !scopedSessionPin(report)
+        ? report.nativeSession?.transcript
+        : undefined;
+}
+
+function renderHostVersionFields(
+    report: SessionDiagnosticsReport,
+    transcript: NativeTranscriptEvidence | undefined,
+    cliVersion: string | null | undefined
+): React.JSX.Element[] {
+    if (transcript?.host?.entrypoint === "claude-desktop") {
+        return [
+            React.createElement(DetailValue, { key: "desktop-version", label: "Desktop app version" }, NOT_OBSERVED_VALUE),
+            React.createElement(
+                DetailValue,
+                { key: "transcript-version", label: "Transcript runtime versions" },
+                transcript.host.transcriptVersions.join(", ") || NOT_OBSERVED_VALUE
+            )
+        ];
+    }
+    if (report.nativeSession && !scopedSessionPin(report) && report.clientSurface !== "chatgpt") {
+        return [React.createElement(DetailValue, { key: "host-version", label: "Host version" }, NOT_OBSERVED_VALUE)];
+    }
+    return [
+        React.createElement(
+            DetailValue,
+            { key: "cli-version", label: "CLI version" },
+            cliVersion ?? (report.clientSurface === "chatgpt" ? NOT_APPLICABLE_LABEL : NOT_OBSERVED_VALUE)
+        )
+    ];
+}
+
+function renderContextHeader(report: SessionDiagnosticsReport, now: number, state: SessionDiagnosticsViewState): React.JSX.Element {
     const pin = scopedSessionPin(report);
     const native = report.nativeSession;
     const root = report.threads.find((thread) => thread.parentId === null);
@@ -526,12 +561,12 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number): Rea
     // A native host has no rollout threads and, for ChatGPT, no CLI: those
     // fields do not apply rather than being unobserved.
     const isNativeWithoutThreads = native !== undefined && report.threads.length === 0;
-    const isHostWithoutCli = report.clientSurface === "chatgpt";
+    const transcript = scopedNativeTranscript(report, state);
     return React.createElement(
         DetailGrid,
         { columns: 3 },
         React.createElement(DetailValue, { label: "Session" }, report.rootSessionId ?? report.requestedId),
-        React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(workspace)),
+        React.createElement(DetailValue, { label: "Project" }, workspaceCell(workspace)),
         React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : String(report.aggregates.threadCount)),
         React.createElement(
             DetailValue,
@@ -545,12 +580,12 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number): Rea
                 ? lifecycleInstant("Ended", undefined, { value: native.lastObservedAt, note: "Last observed activity; no end reported" })
                 : React.createElement(InstantDisplay, { value: ended, label: "Ended" })
         ),
+        ...renderHostVersionFields(report, transcript, root?.cliVersion),
         React.createElement(
             DetailValue,
-            { label: "CLI version" },
-            root?.cliVersion ?? (isHostWithoutCli ? NOT_APPLICABLE_LABEL : NOT_OBSERVED_VALUE)
+            { label: "Client" },
+            transcript?.host?.entrypoint === "claude-desktop" ? "Claude Desktop" : formatClientSurface(report.clientSurface)
         ),
-        React.createElement(DetailValue, { label: "Client" }, formatClientSurface(report.clientSurface)),
         React.createElement(DetailValue, { label: "Live" }, React.createElement(Tag, { children: live })),
         ...(pin
             ? [
@@ -625,7 +660,7 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
     // limit allows.
     const roleValue = React.createElement(DetailValue, { label: "Role" }, roleCell(task.role));
     const agentValue = React.createElement(DetailValue, { label: "Agent" }, task.agent);
-    const workspaceValue = React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(task.workspace));
+    const workspaceValue = React.createElement(DetailValue, { label: "Project" }, workspaceCell(task.workspace));
     const sharedNotice = task.sharedWorker
         ? React.createElement(
               "p",
@@ -1048,9 +1083,115 @@ function renderNativeSummaryGrid(
             { label: "Model" },
             native.model ?? (clientSurface === "chatgpt" ? "Not reported by ChatGPT" : NOT_OBSERVED_VALUE)
         ),
-        React.createElement(DetailValue, { label: "Workspace" }, workspaceValue),
+        React.createElement(DetailValue, { label: "Project" }, workspaceValue),
         React.createElement(DetailValue, { label: FIRST_OBSERVED_LABEL }, firstObservedValue),
         React.createElement(DetailValue, { label: LAST_OBSERVED_LABEL }, lastObservedValue)
+    );
+}
+
+const NATIVE_TRANSCRIPT_TITLE = "Native Claude Desktop usage";
+
+function recordedCount(value: number, coverage: "observed" | "partial" | "unavailable"): string {
+    if (coverage === "unavailable") return NOT_OBSERVED_LABEL;
+    return coverage === "partial" ? `≥ ${count(value)}` : count(value);
+}
+
+type NativeRequestEvidence = NonNullable<NativeTranscriptEvidence["requests"]>;
+
+function renderNativeTokenField(field: NativeRequestEvidence["usage"]["input"], requests: NativeRequestEvidence): React.JSX.Element {
+    const isPartial = requests.coverage !== "observed" || field.observedRequests !== requests.requests;
+    const value = field.tokens === null ? NOT_OBSERVED_VALUE : recordedCount(field.tokens, isPartial ? "partial" : "observed");
+    return React.createElement(
+        "span",
+        { className: FLEX_COLUMN_GAP_CLASS },
+        React.createElement("span", null, value),
+        React.createElement(
+            "span",
+            { className: MUTED_META_CLASS },
+            `${count(field.observedRequests)} of ${count(requests.requests)} recorded requests`
+        )
+    );
+}
+
+function renderNativeTokenGrid(requests: NativeRequestEvidence): React.JSX.Element {
+    const { usage } = requests;
+    return React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        React.createElement(DetailValue, { label: "Native total tokens" }, count(usage.totalTokens)),
+        React.createElement(
+            DetailValue,
+            { label: "Token coverage" },
+            `${usage.coverage}: ${count(usage.completeRequests)} requests with all token fields`
+        ),
+        React.createElement(DetailValue, { label: "Reported input tokens" }, renderNativeTokenField(usage.input, requests)),
+        React.createElement(DetailValue, { label: "Output tokens" }, renderNativeTokenField(usage.output, requests)),
+        React.createElement(DetailValue, { label: "Cache-read input tokens" }, renderNativeTokenField(usage.cacheReadInput, requests)),
+        React.createElement(DetailValue, { label: "Cache-creation input tokens" }, renderNativeTokenField(usage.cacheCreationInput, requests))
+    );
+}
+
+function renderNativeEventGrid(requests: NativeRequestEvidence, userEvents: NonNullable<NativeTranscriptEvidence["userEvents"]>): React.JSX.Element {
+    return React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        React.createElement(DetailValue, { label: "Provider requests" }, recordedCount(requests.requests, requests.coverage)),
+        React.createElement(
+            DetailValue,
+            { label: "Terminal responses without API error" },
+            recordedCount(requests.successfulRequests, requests.coverage)
+        ),
+        React.createElement(DetailValue, { label: "API errors" }, recordedCount(requests.apiErrorRequests, requests.coverage)),
+        React.createElement(DetailValue, { label: "Unknown request outcomes" }, recordedCount(requests.unknownOutcomeRequests, requests.coverage)),
+        React.createElement(DetailValue, { label: "Human starts" }, recordedCount(userEvents.humanStarts, userEvents.coverage)),
+        React.createElement(
+            DetailValue,
+            { label: "Tool-result continuations" },
+            recordedCount(userEvents.toolResultContinuations, userEvents.coverage)
+        ),
+        React.createElement(DetailValue, { label: "Host-generated starts" }, recordedCount(userEvents.hostSyntheticStarts, userEvents.coverage)),
+        React.createElement(DetailValue, { label: "Task notifications" }, recordedCount(userEvents.taskNotificationStarts, userEvents.coverage)),
+        React.createElement(DetailValue, { label: "Peer starts" }, recordedCount(userEvents.peerStarts, userEvents.coverage)),
+        React.createElement(DetailValue, { label: "Unknown user starts" }, recordedCount(userEvents.unknownStarts, userEvents.coverage))
+    );
+}
+
+function renderNativeTranscriptPanel(transcript: NativeTranscriptEvidence | undefined): React.JSX.Element | null {
+    if (transcript === undefined) return null;
+    const { requests, userEvents } = transcript;
+    if (requests === null || userEvents === null || transcript.status === "unavailable") {
+        return panel(
+            "Claude Desktop transcript evidence",
+            React.createElement(
+                "p",
+                { className: MUTED_BODY_CLASS },
+                "Native transcript evidence is unavailable. No verified usage totals can be reported."
+            )
+        );
+    }
+    return panel(
+        NATIVE_TRANSCRIPT_TITLE,
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            React.createElement(
+                "p",
+                {
+                    className: transcript.status === "partial" ? CALLOUT_WARNING_CLASS : MUTED_BODY_CLASS,
+                    role: transcript.status === "partial" ? "status" : undefined
+                },
+                transcript.status === "partial"
+                    ? "Partial transcript snapshot. Values marked ≥ are recorded lower bounds; complete totals may be unavailable."
+                    : "Observed transcript snapshot. Provider requests, tool-result continuations and user starts are separate events, not completed human turns."
+            ),
+            renderNativeEventGrid(requests, userEvents),
+            renderNativeTokenGrid(requests),
+            React.createElement(
+                "p",
+                { className: MUTED_BODY_CLASS },
+                "Source: recorded native transcript, whole-session snapshot. Human turn completion, per-turn usage and provider billing are not measured here. Managed Router and MCP telemetry remain separate."
+            )
+        )
     );
 }
 
@@ -1118,9 +1259,7 @@ const DELEGATED_TASK_IDENTITY_COLUMNS: DataTableProperties<SessionDelegatedTaskE
 ];
 
 function workspaceCell(workspace: string | null | undefined): React.ReactNode {
-    if (!workspace) return NOT_OBSERVED_VALUE;
-    const href = isWorkspaceId(workspace) ? workspacePath(workspace) : undefined;
-    return React.createElement(EntityLink, { href }, workspace);
+    return workspace || NOT_OBSERVED_VALUE;
 }
 
 function mcpServerCell(server: string | null): React.ReactNode {
@@ -1405,7 +1544,7 @@ function renderDelegatedTasksPanel(
                       },
                       {
                           id: "workspace",
-                          header: "Workspace",
+                          header: "Project",
                           cell: ({ row: { original: task } }) => workspaceCell(task.workspace),
                           meta: { weight: 120, align: "tokens" }
                       },
@@ -1574,7 +1713,7 @@ function renderLinkedGoalsPanel(
                     ...(sessionGoalMcpUsageColumn === null ? [] : [sessionGoalMcpUsageColumn]),
                     {
                         id: "workspace",
-                        header: "Workspace",
+                        header: "Project",
                         cell: ({ row: { original: goal } }) => workspaceCell(goal.workspace),
                         meta: { weight: 150, align: "tokens" }
                     },
@@ -1812,21 +1951,73 @@ function renderAcpPinsPanel(
         : null;
 }
 
-function renderOverviewCharts(aggregates: SessionDiagnosticsReport["aggregates"], isNativeWithoutRollouts: boolean): React.ReactNode[] {
-    const byProvider = chartData(Object.fromEntries(Object.entries(aggregates.byProvider).map(([provider, stats]) => [provider, stats.requests])));
-    const failuresByCategory = chartData(aggregates.toolFailuresByCategory);
+function renderOverviewCharts(report: SessionDiagnosticsReport, isNativeWithoutRollouts: boolean): React.ReactNode[] {
+    const aggregates = report.aggregates;
+    const routerObserved = report.found && (report.router.length > 0 || aggregates.routerRequests > 0);
+    const byProvider = routerObserved
+        ? chartData(Object.fromEntries(Object.entries(aggregates.byProvider).map(([provider, stats]) => [provider, stats.requests])))
+        : null;
+    const hasRolloutEvidence = report.found && report.threads.length > 0;
+    const failuresByCategory = hasRolloutEvidence ? chartData(aggregates.toolFailuresByCategory) : null;
     const skippedByReason = chartData(aggregates.routerSkippedByReason);
-    const tools = chartData(aggregates.toolCallsByName);
-    const topTools = tools.slice(0, 10);
-    const turns = chartData(aggregates.turnsByOutcome);
+    const tools = report.found && aggregates.toolCallsCoverage === "observed" ? chartData(aggregates.toolCallsByName) : null;
+    const retainedTools = tools ?? [];
+    const topTools = retainedTools.slice(0, 10);
+    const toolCallsNotObservedMessage = "Tool call evidence is unavailable because no session rollout was observed.";
+    const toolCallsEmptyMessage = "No tool calls were recorded in observed session rollouts.";
+    const turns = hasRolloutEvidence ? chartData(aggregates.turnsByOutcome) : null;
+    const allToolsChart =
+        retainedTools.length > topTools.length
+            ? React.createElement(BarChart, {
+                  data: retainedTools,
+                  label: "All retained tool calls by name",
+                  notObservedMessage: toolCallsNotObservedMessage,
+                  emptyMessage: toolCallsEmptyMessage,
+                  barClass: CHART_PALETTE.series3.bar
+              })
+            : null;
+    const toolCallsDisclosure =
+        allToolsChart === null
+            ? null
+            : React.createElement(
+                  "details",
+                  { className: "flex flex-col gap-2", "data-retained-tool-expansion": "true" },
+                  React.createElement(
+                      "summary",
+                      {
+                          className: "cursor-pointer rounded text-sm text-fg-secondary"
+                      },
+                      `Show all ${String(retainedTools.length)} retained tool names`
+                  ),
+                  allToolsChart
+              );
+    const toolCallsChart = React.createElement(
+        React.Fragment,
+        null,
+        retainedTools.length === 0
+            ? null
+            : React.createElement(
+                  "p",
+                  { className: MUTED_BODY_CLASS, "data-retained-tool-count": String(retainedTools.length) },
+                  `Showing ${String(topTools.length)} of ${String(retainedTools.length)} retained tool names; the report does not state whether additional names were omitted upstream.`
+              ),
+        React.createElement(BarChart, {
+            data: tools === null ? null : topTools,
+            label: "Top tool calls",
+            notObservedMessage: toolCallsNotObservedMessage,
+            emptyMessage: toolCallsEmptyMessage,
+            barClass: CHART_PALETTE.series3.bar
+        }),
+        toolCallsDisclosure
+    );
     return [
         panel(
             "Requests by provider",
             React.createElement(BarChart, {
                 data: byProvider,
                 label: "Requests by provider",
-                notObservedMessage: "The router logs reported no request for this session.",
-                emptyMessage: "The router logs reported no request for this session.",
+                notObservedMessage: "Router request evidence is unavailable for this session.",
+                emptyMessage: "No requests were recorded in observed router evidence for this session.",
                 barClass: CHART_PALETTE.series1.bar
             })
         ),
@@ -1837,23 +2028,12 @@ function renderOverviewCharts(aggregates: SessionDiagnosticsReport["aggregates"]
                   React.createElement(BarChart, {
                       data: turns,
                       label: "Turns by outcome",
-                      notObservedMessage: "No turn outcome was observed.",
-                      emptyMessage: "No turn outcome was observed.",
+                      notObservedMessage: "Turn outcome evidence is unavailable because no session rollout was observed.",
+                      emptyMessage: "No turn outcomes were recorded in observed session rollouts.",
                       barClass: CHART_PALETTE.series2.bar
                   })
               ),
-        isNativeWithoutRollouts
-            ? null
-            : panel(
-                  "Top tool calls",
-                  React.createElement(BarChart, {
-                      data: topTools,
-                      label: "Top tool calls",
-                      notObservedMessage: "No tool call was observed.",
-                      emptyMessage: "No tool call was observed.",
-                      barClass: CHART_PALETTE.series3.bar
-                  })
-              ),
+        isNativeWithoutRollouts ? null : panel("Top tool calls", toolCallsChart),
         isNativeWithoutRollouts
             ? null
             : panel(
@@ -1861,8 +2041,8 @@ function renderOverviewCharts(aggregates: SessionDiagnosticsReport["aggregates"]
                   React.createElement(BarChart, {
                       data: failuresByCategory,
                       label: "Tool failures by category",
-                      notObservedMessage: NO_FAILURES_MESSAGE,
-                      emptyMessage: NO_FAILURES_MESSAGE,
+                      notObservedMessage: "Tool failure evidence is unavailable because no session rollout was observed.",
+                      emptyMessage: "No tool failures were recorded in observed session rollouts.",
                       barClass: CHART_PALETTE.series4.bar
                   })
               ),
@@ -1902,6 +2082,7 @@ function renderOverview(
     const sessionSkillColumns = skillUsageColumns(state);
     const isNativeWithoutRollouts = report.nativeSession !== undefined && report.threads.length === 0;
 
+    const transcript = scopedNativeTranscript(report, state);
     const nativeSessionPanel = report.nativeSession
         ? panel(
               scopedSessionPin(report) ? "Parent native session" : "Native session",
@@ -1909,11 +2090,13 @@ function renderOverview(
                   "div",
                   { className: PANEL_CONTENT_STACK_CLASS },
                   renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
-                  React.createElement(
-                      "p",
-                      { className: MUTED_BODY_CLASS },
-                      "Native session transcript, host model usage and turn completion are not observed. The session's MCP tool calls and linked delegated child sessions are reported separately below."
-                  )
+                  transcript === undefined
+                      ? React.createElement(
+                            "p",
+                            { className: MUTED_BODY_CLASS },
+                            "Native session transcript, host model usage and turn completion are not observed for this scope. The session's MCP tool calls and linked delegated child sessions are reported separately below."
+                        )
+                      : null
               )
           )
         : null;
@@ -1929,6 +2112,7 @@ function renderOverview(
             "div",
             { className: PAGE_SECTION_STACK_CLASS },
             nativeSessionPanel,
+            renderNativeTranscriptPanel(transcript),
             renderMcpActivityPanel(spans, spansFailure, state.scope),
             renderChildUsagePanel(childUsage),
             delegatedTasksPanel,
@@ -1951,7 +2135,7 @@ function renderOverview(
                 : null,
             isNativeWithoutRollouts ? null : panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
             panel("Delegation", delegationStats(report.delegation)),
-            ...renderOverviewCharts(aggregates, isNativeWithoutRollouts),
+            ...renderOverviewCharts(report, isNativeWithoutRollouts),
             isNativeWithoutRollouts
                 ? null
                 : panel(
@@ -2332,7 +2516,10 @@ function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosti
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
-        report.nativeSession ? renderNativeObservedTurnsPanel(report.nativeSession.observedTurns, report.nativeSession.observedTurnsStatus) : null,
+        renderNativeTranscriptPanel(scopedNativeTranscript(report, state)),
+        report.nativeSession && report.clientSurface === "chatgpt"
+            ? renderNativeObservedTurnsPanel(report.nativeSession.observedTurns, report.nativeSession.observedTurnsStatus)
+            : null,
         report.threads.length > 0
             ? React.createElement("nav", { "aria-label": "Thread filter", className: "flex flex-wrap gap-3" }, ...threadLinks)
             : null,
@@ -2669,6 +2856,13 @@ function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnost
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
+        scopedNativeTranscript(report, state)
+            ? React.createElement(
+                  "p",
+                  { className: MUTED_BODY_CLASS },
+                  "This tab shows managed Router requests. Native provider request evidence is separate on Overview."
+              )
+            : null,
         panel(
             "Per-thread router summary",
             React.createElement<DataTableProperties<SessionRouterSummary>>(DataTable, {
@@ -2927,6 +3121,7 @@ export function SessionDiagnosticsView({
     spansFailure,
     childUsage,
     goalMcpUsage,
+    observedProjectCatalog = unavailableObservedProjectCatalog(),
     spanHrefFor,
     task
 }: SessionDiagnosticsViewProperties): React.JSX.Element {
@@ -2940,7 +3135,9 @@ export function SessionDiagnosticsView({
         if (report === null) {
             return React.createElement("p", { className: MUTED_BODY_CLASS }, "The session diagnostics could not be read.");
         }
+        const transcript = scopedNativeTranscript(report, state);
         const hasExtendedEvidence =
+            (transcript !== undefined && transcript.status !== "unavailable") ||
             report.threads.length > 0 ||
             (report.acpPins?.length ?? 0) > 0 ||
             (report.delegatedTasks?.length ?? 0) > 0 ||
@@ -2956,11 +3153,13 @@ export function SessionDiagnosticsView({
                 "div",
                 { className: PANEL_CONTENT_STACK_CLASS },
                 renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
-                React.createElement(
-                    "p",
-                    { className: MUTED_BODY_CLASS },
-                    "Native session lifecycle was observed. Transcript, per-turn usage and managed router diagnostics are not observed for this session."
-                )
+                transcript === undefined
+                    ? React.createElement(
+                          "p",
+                          { className: MUTED_BODY_CLASS },
+                          "Native session lifecycle was observed. Transcript, per-turn usage and managed router diagnostics are not observed for this scope."
+                      )
+                    : renderNativeTranscriptPanel(transcript)
             );
         }
         switch (state.tab) {
@@ -3001,13 +3200,27 @@ export function SessionDiagnosticsView({
         }
     })();
 
+    const rootThread = report?.threads.find((thread) => thread.parentId === null);
+    const projectIdentity = rootThread?.cwd ?? report?.nativeSession?.workspace ?? task?.workspace;
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-session-diagnostics": "true" },
+        React.createElement(ObservedProjectCheckoutContext, {
+            catalog: observedProjectCatalog,
+            identityValue: projectIdentity,
+            heading: "Project and checkout context",
+            headingLevel: 3,
+            description: "Read-only physical project and checkout observations for this session."
+        }),
         task === null || task === undefined ? null : renderTaskScopePanel(task, state),
         report === null
             ? React.createElement("div")
-            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, renderContextHeader(report, renderedAt), ...renderAlerts(report)),
+            : React.createElement(
+                  "div",
+                  { className: PANEL_CONTENT_STACK_CLASS },
+                  renderContextHeader(report, renderedAt, state),
+                  ...renderAlerts(report)
+              ),
         React.createElement(TabNav, {
             navLabel: "Session diagnostics",
             basePath: "/usage",

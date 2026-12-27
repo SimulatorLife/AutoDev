@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, linkSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
@@ -18,7 +20,14 @@ import {
     setTestExporter,
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
-import { admitWorkspace, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
+import {
+    admitWorkspace,
+    issueSessionGrant,
+    newGrantSession,
+    SESSION_GRANT_META_KEY,
+    verifySessionGrant,
+    workspaceAdmissionBoundaries
+} from "../src/mcp/session-grant.ts";
 import { localAdmissionPaths, mcpGatewayLogsDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
@@ -104,11 +113,8 @@ test("catalogue discovery reuses the reviewed workspace, not the gateway secret 
     const reviewed = path.join(home, "reviewed");
     const adHoc = path.join(home, "ad-hoc");
     for (const directory of [codexHome, reviewed, adHoc]) mkdirSync(directory);
-    mkdirSync(path.join(adHoc, ".git"));
-    writeFileSync(
-        path.join(adHoc, ".git", "config"),
-        '[core]\n\trepositoryformatversion = 0\n\n[remote "origin"]\n\turl = https://github.com/acme/ad-hoc.git\n'
-    );
+    execFileSync("git", ["-C", adHoc, "init", "--quiet"]);
+    execFileSync("git", ["-C", adHoc, "remote", "add", "origin", "https://github.com/acme/ad-hoc.git"]);
     ensureLocalAdmission(codexHome);
     const provisioned: string[] = [];
     const admission = createGatewayAdmission({
@@ -127,8 +133,8 @@ test("catalogue discovery reuses the reviewed workspace, not the gateway secret 
     assert.equal(admission.provision("commands", "worker", reviewed).cwd, reviewed);
     const adHocProvision = admission.provision("commands", "worker", adHoc);
     assert.equal(adHocProvision.cwd, adHoc);
-    assert.equal(adHocProvision.env?.AUTODEV_MCP_WORKSPACE_ID, "acme/ad-hoc");
-    assert.equal(admission.workspaceKey(adHoc), "acme/ad-hoc");
+    assert.equal(adHocProvision.env?.AUTODEV_MCP_WORKSPACE_ID, undefined);
+    assert.equal(admission.workspaceKey(adHoc), identifyProject(adHoc).projectId);
     assert.deepEqual(provisioned, [reviewed, adHoc]);
 });
 
@@ -371,7 +377,7 @@ test("a session grant verifies only unaltered, unexpired and correctly signed", 
         assert.equal(verifySessionGrant(SECRET, malformed, 1200), null);
 });
 
-test("any project directory is admitted; home, its ancestors and AutoDev homes are not", () => {
+test("project directories under home are admitted outside protected host directories", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-admit-"));
     const base = realpathSync(root.path);
     const home = path.join(base, "home");
@@ -379,12 +385,42 @@ test("any project directory is admitted; home, its ancestors and AutoDev homes a
     const project = path.join(home, "Desktop", "something");
     mkdirSync(project, { recursive: true });
     mkdirSync(path.join(codexHome, "src"), { recursive: true });
-    const roots = { home, configuration: [codexHome] };
+    const roots = workspaceAdmissionBoundaries(home, codexHome, { HOME: home, CODEX_HOME: codexHome });
     assert.deepEqual(admitWorkspace(project, roots), { workspace: project });
     for (const refused of [home, base, codexHome, path.join(codexHome, "src"), path.join(base, "missing"), "relative"])
         assert.ok("refused" in admitWorkspace(refused, roots), refused);
     writeFileSync(path.join(project, "file"), "");
     assert.ok("refused" in admitWorkspace(path.join(project, "file"), roots));
+});
+
+test("credential and host configuration roots cannot be admitted as projects", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-admit-host-roots-"));
+    const home = path.join(realpathSync(root.path), "home");
+    const codexHome = path.join(home, ".codex");
+    const protectedNames = [
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".kube",
+        ".docker",
+        ".config",
+        "Library",
+        ".agents",
+        ".claude",
+        ".gemini",
+        ".minimax",
+        ".copilot",
+        ".github-copilot-cli"
+    ];
+    for (const name of protectedNames) mkdirSync(path.join(home, name), { recursive: true });
+    const roots = workspaceAdmissionBoundaries(home, codexHome, { HOME: home, CODEX_HOME: codexHome });
+
+    for (const name of [...protectedNames, ".codex", ".autodev"]) {
+        const protectedRoot = path.join(home, name);
+        mkdirSync(path.join(protectedRoot, "nested"), { recursive: true });
+        assert.ok("refused" in admitWorkspace(protectedRoot, roots), protectedRoot);
+        assert.ok("refused" in admitWorkspace(path.join(protectedRoot, "nested"), roots), path.join(protectedRoot, "nested"));
+    }
 });
 
 test("admission respects physical protected boundaries before configuration exists", () => {

@@ -99,6 +99,7 @@ test("UsagePage reads its historical snapshot through the canonical Runtime oper
                     observedAt: "2026-12-14T12:00:00.000Z"
                 });
             }
+            if (isControlOperationRequest(url, "list-workspace-catalog")) return new Response("unavailable", { status: 503 });
             throw new Error(`Unexpected Control API request: ${url}`);
         });
 
@@ -108,12 +109,16 @@ test("UsagePage reads its historical snapshot through the canonical Runtime oper
         assert.match(markup, /data-usage-telemetry="pending"/u);
         assert.match(markup, /Selected: openai/u);
         assert.doesNotMatch(markup, /Requests &amp; model usage|Recent provider attempts/u);
-        assert.equal(requests.length, 1, "the page makes one canonical snapshot read");
+        const snapshotRequests = requests.filter((request) =>
+            isControlOperationRequest(request.url, "get-usage", { scope: "snapshot", range: "7D" })
+        );
+        assert.equal(snapshotRequests.length, 1, "the page makes one canonical snapshot read");
         assert.ok(
-            isControlOperationRequest(requests[0]!.url, "get-usage", { scope: "snapshot", range: "7D" }),
+            isControlOperationRequest(snapshotRequests[0]!.url, "get-usage", { scope: "snapshot", range: "7D" }),
             "the page reads Usage from the generated Control API operation"
         );
-        assert.equal(requests[0]!.authorization, `Bearer ${controlApiToken}`);
+        assert.equal(snapshotRequests[0]!.authorization, `Bearer ${controlApiToken}`);
+        assert.equal(requests.filter((request) => isControlOperationRequest(request.url, "list-workspace-catalog")).length, 1);
         assert.doesNotMatch(markup, new RegExp(controlApiToken));
         assert.doesNotMatch(markup, new RegExp(usageToken));
     } finally {
@@ -1239,7 +1244,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         assert.match(observedMarkup, /data-session-native-tasks="sess-liv…4455">1 active<\/span>/u);
         assert.match(
             observedMarkup.replaceAll(/<[^>]+>/gu, ""),
-            /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
+            /commands \/ test — 1 working \(last reported\); role: validator; project: owner\/repository; session: sess-liv…4455/u
         );
 
         fetchMock.mock.mockImplementation(async (input: RequestInfo | URL) => {

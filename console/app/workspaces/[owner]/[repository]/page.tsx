@@ -105,6 +105,7 @@ export default async function WorkspaceDetailPage({
     });
     const detailView = React.createElement(WorkspaceDetailView, {
         workspace,
+        observedProjectCatalog: workspacesResult.data.observedProjectCatalog,
         codeGraphSection,
         playtestingGrant: grantResult.kind === "ok" ? grantResult.data.grant : null,
         playtestingGrantUnavailable:

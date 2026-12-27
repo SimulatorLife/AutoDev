@@ -689,6 +689,7 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
             {
                 label: "Tool filters",
                 action: TOOLS_LIST_PATH,
+                resetHref: narrowed || unappliedFilters.length > 0 ? TOOLS_LIST_PATH : undefined,
                 // The form rebuilds the query string from its own controls, so the
                 // facets the operator already chose have to be carried through it: a
                 // search submitted from a list narrowed to one source must not widen

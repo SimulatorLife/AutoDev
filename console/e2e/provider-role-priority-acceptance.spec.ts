@@ -152,7 +152,7 @@ test.describe("provider table column help", () => {
 
         await trigger.tap();
         await expect(tooltip).toHaveText(AGENT_LIMITS_HELP);
-        await page.getByRole("heading", { name: "Providers" }).tap();
+        await page.getByRole("heading", { name: "Providers", exact: true, level: 1 }).tap();
         await expect(tooltip).toHaveCount(0);
     });
 });

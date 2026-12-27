@@ -14,12 +14,18 @@ import { DETAIL_PANEL_SHAPE } from "../layout/Panel.ts";
 import { CopyTextButton } from "../ui/CopyTextButton.ts";
 import { MUTED_META_CLASS } from "../ui/text-classes.ts";
 import { ERROR_TONE_CLASS } from "../ui/tones.ts";
+import { ReadRetryAction } from "./ReadRetryAction.ts";
 
 export interface UnavailableProperties {
     readonly title: string;
     readonly code: string;
     readonly message: string;
     readonly hint?: string;
+    /**
+  Whether the shared action refreshes this route or a caller-owned read action
+  is already available nearby.
+  */
+    readonly retry?: "route" | "none" | undefined;
 }
 
 /**
@@ -61,6 +67,16 @@ them to repair the wrong thing.
 */
 const SERVICE_ABSENT_CODES: ReadonlySet<string> = new Set([
     "autodev_unreachable",
+    "autodev_control_api_disabled",
+    "autodev_usage_credentials_disabled",
+    "autodev_openlit_usage_unauthorized"
+]);
+
+/**
+Configuration failures need their corrective hint; retrying the same read
+cannot provide a missing or refused credential.
+*/
+const CONFIGURATION_FAILURE_CODES: ReadonlySet<string> = new Set([
     "autodev_control_api_disabled",
     "autodev_usage_credentials_disabled",
     "autodev_openlit_usage_unauthorized"
@@ -136,7 +152,7 @@ function breakableToken(value: string): React.ReactNode[] {
     return value.split(AFTER_UNDERSCORE).map((part, index) => React.createElement(React.Fragment, { key: index }, part, React.createElement("wbr")));
 }
 
-export function ResourceUnavailable({ title, code, message, hint }: UnavailableProperties): React.JSX.Element {
+export function ResourceUnavailable({ title, code, message, hint, retry = "route" }: UnavailableProperties): React.JSX.Element {
     const codeBadge = React.createElement(
         "span",
         {
@@ -198,6 +214,7 @@ export function ResourceUnavailable({ title, code, message, hint }: UnavailableP
                     : SERVICE_ABSENT_CODES.has(code)
                       ? "Configure the required server-side integration and restart the Console."
                       : READ_DID_NOT_COMPLETE_HINT)
-        )
+        ),
+        retry === "route" && !CONFIGURATION_FAILURE_CODES.has(code) ? React.createElement(ReadRetryAction) : null
     );
 }

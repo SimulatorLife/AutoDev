@@ -1654,7 +1654,8 @@ test("a path wraps between its segments and never inside one", () => {
             ],
             approvals: new Map(),
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
     assert.ok(workspaces.includes("SimulatorLife/<wbr/>Colourful-Life"), `workspaces should break after the separator, got: ${workspaces}`);
@@ -2932,7 +2933,8 @@ test("no column is narrower than its own header", () => {
                 ],
                 approvals: new Map(),
                 revision: "a".repeat(64),
-                catalogStatus: "valid"
+                catalogStatus: "valid",
+                observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
             })
         ),
         renderToStaticMarkup(
@@ -3250,7 +3252,10 @@ test("quota exhaustion changes Ready without overriding provider configuration o
             }
         }
     } as unknown as Parameters<typeof resolveProviderStatus>[0];
-    assert.equal(resolveProviderStatus(coolingProvider, quotaExhaustion).label, "Cooling down (quota_exhausted)");
+    const cooldown = resolveProviderStatus(coolingProvider, quotaExhaustion);
+    assert.equal(cooldown.label, "Quota cooldown");
+    assert.equal(cooldown.verdict, "cooling-down");
+    assert.match(cooldown.title ?? "", /holding this route until 2026-11-14T13:00:00.000Z/u);
 });
 
 test("a signed-out web-chat provider asks for a sign-in instead of reading Ready", () => {
@@ -4415,7 +4420,7 @@ test("UsageView auto-submits the single Active Sessions scope and stages histori
     assert.match(activeSessions, /name="range"/);
     assert.match(activeSessions, /data-submit-on-change="true"/);
     assert.doesNotMatch(activeSessions, /<button\b/);
-    assert.match(activeSessions, /Workspace, provider, model, role, and skill filters do not narrow live session state\./);
+    assert.match(activeSessions, /Project, provider, model, role, and skill filters do not narrow live session state\./);
 
     const historical = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -5852,7 +5857,8 @@ test("WorkspacesView keeps availability and unconfigured role scope explicit", (
             ],
             approvals: new Map(),
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
     assert.equal(markup.includes("Available"), false);
@@ -5911,7 +5917,8 @@ test("WorkspacesView reports measured availability and a broken role scope inste
             ],
             approvals: new Map(),
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
     // A workspace the runtime answered for reports its count; a workspace it
@@ -11628,7 +11635,7 @@ test("Pagination reports the rows on the page and offers only the directions tha
     // carry the way back.
     const pastEnd = renderToStaticMarkup(at(100, 12)) ?? "";
     assert.match(pastEnd, /No rows on this page/);
-    assert.match(pastEnd, /<a\b(?=[^>]*href="\/memory\?offset=50")(?=[^>]*rel="prev")[^>]*>/u);
+    assert.match(pastEnd, /<a\b(?=[^>]*href="\/memory\?offset=0")(?=[^>]*rel="prev")[^>]*>Last page<\/a>/u);
 });
 
 test("Agents responses fail closed rather than render an empty Configure surface", async () => {
@@ -12211,7 +12218,7 @@ test("the workspace catalog fetcher returns the canonical Incur operation result
     // The catalog result is passed to Console consumers in the shape defined
     // by the canonical operation.
     const catalog = {
-        schema: "autodev-control-workspaces-v3",
+        schema: "autodev-control-workspaces-v4",
         source: "config/workspaces.json",
         readOnly: true,
         catalogStatus: "valid",
@@ -12238,7 +12245,25 @@ test("the workspace catalog fetcher returns the canonical Incur operation result
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             }
-        ]
+        ],
+        observedProjectCatalog: {
+            readOnly: true,
+            status: "available",
+            projects: [
+                {
+                    projectId: "project_0123456789abcdef",
+                    repositoryIds: ["SimulatorLife/AutoDev"],
+                    checkouts: [
+                        {
+                            checkoutId: "checkout_0123456789abcdef",
+                            checkoutRoot: "/Users/example/AutoDev",
+                            branch: "main",
+                            identityKind: "git"
+                        }
+                    ]
+                }
+            ]
+        }
     };
     const listed = await fetchWorkspaces(config, serve(catalog));
     assert.deepEqual(listed, { kind: "ok", data: catalog });
@@ -12319,20 +12344,18 @@ test("ProvidersView renders configuration columns and live provider counts", () 
     const helped = Array.from(markup.matchAll(/data-column-help="([^"]*)"/gu), (match) => match[1]);
     assert.deepEqual(helped, ["roles", "agentLimits"]);
     for (const id of helped) {
-        // The help text must be on the affordance itself, and long enough to
-        // explain something. Attribute order is React's, not ours, so match the
-        // element and inspect it rather than assuming a sequence.
-        const glyph = new RegExp(`<span[^>]*data-column-help="${id}"[^>]*>|<span[^>]*title="([^"]*)"[^>]*data-column-help="${id}"[^>]*>`, "u").exec(
-            markup
-        );
-        assert.ok(glyph, `${id} must render a help affordance`);
-        const title = /title="([^"]*)"/u.exec(glyph[0])?.[1] ?? "";
-        assert.ok(title.length >= 40, `${id} must carry real help text, not a bare glyph: ${JSON.stringify(title)}`);
-        assert.match(
-            markup,
-            new RegExp(`aria-label="[^"]*${id === "roles" ? "Roles" : "Agent Limits"}:`, "u"),
-            `${id} must name itself to a screen reader, not announce a bare "?"`
-        );
+        const headerText = id === "roles" ? "Roles" : "Agent Limits";
+        const button = new RegExp(`<button[^>]*data-column-help="${id}"[^>]*>[^<]*</button>`, "u").exec(markup);
+        assert.ok(button, `${id} must render a keyboard-operable help button`);
+        assert.match(button[0], new RegExp(`aria-label="Help for ${headerText}"`, "u"));
+        assert.doesNotMatch(button[0], /title=/u, "the explanation must not be repeated in a native hover title");
+
+        const descriptionId = /aria-describedby="([^"]+)"/u.exec(button[0])?.[1];
+        assert.notEqual(descriptionId, undefined, `${id} must link its explanation to the help button`);
+        const explanation = new RegExp(`<span id="${descriptionId}" class="sr-only">([^<]+)</span>`, "u").exec(markup)?.[1] ?? "";
+        assert.ok(explanation.length >= 40, `${id} must carry real help text, not a bare glyph: ${JSON.stringify(explanation)}`);
+        assert.equal(markup.split(explanation).length - 1, 1, `${id} must have only one accessible explanation source`);
+        assert.match(markup, new RegExp(`<th[^>]*aria-label="${headerText}"`, "u"), `${id} must preserve the column's accessible name`);
     }
     for (const removed of ["Role enablement", "Health", "Credential", "Models", "Tier priority"]) {
         assert.ok(!headers.includes(removed), `the ${removed} column must not come back`);
@@ -15018,6 +15041,64 @@ test("BarChart keeps unobserved, empty and observed data three distinct things",
     assert.match(withZero, />0<\/span>/);
 });
 
+test("BarChart keeps exact tiny proportions and marks small positive values separately", () => {
+    const base = {
+        label: "Requests by role",
+        barClass: "bg-chart-1",
+        notObservedMessage: "Role telemetry not observed.",
+        emptyMessage: "No requests in range."
+    };
+    const ratios = renderToStaticMarkup(
+        React.createElement(BarChart, {
+            ...base,
+            data: [
+                { label: "one", value: 1, valueText: "1" },
+                { label: "hundred", value: 100, valueText: "100" },
+                { label: "maximum", value: 10_000, valueText: "10,000" }
+            ]
+        })
+    );
+
+    assert.match(ratios, /width:0\.01%/u);
+    assert.match(ratios, /width:1%/u);
+    assert.match(ratios, /width:100%/u);
+    assert.equal(Array.from(ratios.matchAll(/data-bar-value-marker="below-scale"/gu)).length, 2);
+    assert.equal(Array.from(ratios.matchAll(/below 1\.5% of chart maximum/gu)).length, 2);
+    assert.match(ratios, />10,000<\/span>/u);
+
+    const allZero = renderToStaticMarkup(
+        React.createElement(BarChart, {
+            ...base,
+            data: [{ label: "zero", value: 0, valueText: "0" }]
+        })
+    );
+    assert.match(allZero, /width:0%/u);
+    assert.doesNotMatch(allZero, /data-bar-value-marker/u);
+
+    const oneSeries = renderToStaticMarkup(
+        React.createElement(BarChart, {
+            ...base,
+            data: [{ label: "only", value: 7, valueText: "7" }]
+        })
+    );
+    assert.match(oneSeries, /width:100%/u);
+    assert.doesNotMatch(oneSeries, /data-bar-value-marker/u);
+
+    const signed = renderToStaticMarkup(
+        React.createElement(BarChart, {
+            ...base,
+            data: [
+                { label: "negative input", value: -1, valueText: "-1" },
+                { label: "positive input", value: 10, valueText: "10" }
+            ]
+        })
+    );
+    assert.match(signed, /width:0%/u);
+    assert.match(signed, /width:100%/u);
+    assert.match(signed, />-1<\/span>/u);
+    assert.doesNotMatch(signed, /data-bar-value-marker/u);
+});
+
 test("AutoSubmitSelectField is marked for the page-level submit and shows the server's value", () => {
     const markup = renderToStaticMarkup(
         React.createElement(AutoSubmitSelectField, {
@@ -15439,7 +15520,6 @@ test("FilterBar owns the form, the submit action and the state a filter must pre
     // a filter silently resets the tab and drops the list out of its workspace.
     assert.match(markup, /<input type="hidden" name="tab" value="records"/);
     assert.match(markup, /<input type="hidden" name="workspaceId" value="SimulatorLife\/AutoDev"/);
-
     // The submit control is the shared primary Button, not a hand-typed button:
     // PRIMARY_BUTTON_CLASS markers are asserted so a re-typed submit fails here.
     const submitTag = markup.slice(markup.lastIndexOf("<button"), markup.indexOf(">", markup.lastIndexOf("<button")) + 1);
@@ -16563,6 +16643,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "components", "runtime-live", "RuntimeLiveProjectionProvider.ts"),
             "Owns the shared five-second live-projection poll for one surface: it reads the Console's own live-projection endpoint while the page is visible, keeps the last observed projection when a read fails, and never drives the router."
+        ],
+        [
+            join("src", "components", "status", "ReadRetryAction.ts"),
+            "Lets an operator retry a repeatable route read in place; the shared route owner preserves the route and query, and the control reports pending and repeated failure."
         ],
         [
             join("src", "features", "runtime-live", "LiveAgentCount.ts"),

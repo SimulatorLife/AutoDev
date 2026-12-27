@@ -63,6 +63,8 @@ export function createProcessFixtureScope(root: string): ResolvedCommandsScope {
         role: "worker",
         workspace,
         workspaceId: null,
+        isGithubWorkspace: false,
+        observedProjectId: null,
         commandProfile: null,
         scope: {
             workspace,

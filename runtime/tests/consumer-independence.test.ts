@@ -75,7 +75,7 @@ test("command profile auto-detection keeps AutoDev scripts isolated from consume
         const catalogue = parseCommandCatalogueText(
             execFileSync("cat", [path.join(repositoryRoot, "config", "commands.json")], { encoding: "utf8" })
         );
-        assert.equal(detectWorkspaceCommandProfile(repositoryRoot, catalogue), "autodev");
+        assert.equal(detectWorkspaceCommandProfile(repositoryRoot, catalogue), "pnpm-node");
 
         const npmRepository = path.join(temporary, "npm-repo");
         mkdirSync(npmRepository, { recursive: true });

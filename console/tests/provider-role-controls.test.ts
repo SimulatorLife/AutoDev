@@ -258,8 +258,43 @@ test("ProviderRoleControls carries preserved reasoningEffort hidden input when r
     // orchestrator role is disabled
     assert.match(markup, /name="reasoningEffort" value="low"/);
     assert.match(markup, /title="This role is set to Disabled\. Choose a priority to change its reasoning effort\."/);
+    assert.match(
+        markup,
+        /id="select-model-claude-orchestrator-reason"[^>]*data-select-disabled-reason="role-model-claude-orchestrator"[^>]*>This role is set to Disabled\. Choose a priority to change its model or reasoning effort\.</u
+    );
 });
 
+test("unavailable model discovery explains disabled model controls in either layout", () => {
+    const modelDiscovery = {
+        status: "unavailable",
+        message: "The Runtime provider listing is unavailable."
+    } as const;
+    const reason = "Provider model availability is not observed. Existing assignments are preserved. The Runtime provider listing is unavailable.";
+
+    for (const subagentLayout of ["rows", "hierarchical"] as const) {
+        const markup = renderToStaticMarkup(
+            React.createElement(ProviderRoleControls, {
+                subagentLayout,
+                provider: mockClaudeProvider,
+                modelDiscovery,
+                returnTo: "/providers"
+            })
+        );
+        const form = roleForm(markup, "subagent");
+
+        assert.match(form, /<select[^>]*id="select-priority-claude-subagent"[^>]*>/u);
+        assert.doesNotMatch(form, /<select[^>]*id="select-priority-claude-subagent"[^>]*disabled=""/u);
+        if (subagentLayout === "rows") {
+            assert.match(form, /data-role-model="subagent"/u);
+            assert.match(form, /<select[^>]*id="select-model-claude-subagent"[^>]*disabled=""/u);
+            assert.match(form, /id="select-model-claude-subagent-reason"[^>]*data-select-disabled-reason="role-model-claude-subagent"[^>]*>/u);
+        } else {
+            assert.match(form, /id="select-model-claude-subagent"[^>]*aria-disabled="true"/u);
+            assert.match(form, /data-hierarchical-disabled-reason="select-model-claude-subagent"/u);
+        }
+        assert.ok(form.includes(reason), "The " + subagentLayout + " layout visibly explains the unavailable model");
+    }
+});
 type RoleAssignment = ControlApiProviderRecord["roles"]["orchestrator"];
 
 /**
@@ -348,7 +383,10 @@ test("ProviderRoleControls says a model has no effort control, and submits none 
         })
     );
     const form = roleForm(markup, "orchestrator");
-    assert.match(form, /title="sonnet has no reasoning-effort control\."[^>]*data-role-effort-unsupported="claude-orchestrator"[^>]*>None</u);
+    assert.match(
+        form,
+        /title="sonnet has no reasoning-effort control\."[^>]*data-role-effort-unsupported="claude-orchestrator"[^>]*>No effort control</u
+    );
     assert.doesNotMatch(form, /data-role-effort-unobserved|data-role-effort-placeholder|<select id="select-effort-/u);
     assert.doesNotMatch(form, new RegExp(NOT_OBSERVED_LABEL, "u"));
     // The Runtime refuses an effort the model does not support, which would block every other change to the row.
@@ -389,6 +427,7 @@ test("every role select is submitted by the page-level listener and shows the Ru
     }
     // The rendered selection is the Runtime's assignment for the role.
     assert.match(subagent, /<option value="high" selected="">High<\/option>/u);
+    assert.doesNotMatch(subagent, /data-select-disabled-reason|data-hierarchical-disabled-reason/u);
 });
 
 test("POST /api/providers/[provider]/roles/[role] rejects non-same-origin requests", async () => {

@@ -1,9 +1,10 @@
-// Canonical owner/repository keys share the metric label's 100-character
-// bound. A path-derived basename stays at 64 so an arbitrary directory name
-// is not promoted into a broader telemetry attribute.
+// Canonical owner/repository keys are bounded to 100 characters. Physical
+// project IDs are fixed-width and path-derived labels stay at 64.
 const MAX_PATH_WORKSPACE_LABEL_LENGTH = 64;
 const MAX_CANONICAL_WORKSPACE_KEY_LENGTH = 100;
+const MAX_PHYSICAL_PROJECT_ID_LENGTH = 72;
 const CANONICAL_WORKSPACE_KEY_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
+const PHYSICAL_PROJECT_ID_PATTERN = /^project-[0-9a-f]{64}$/u;
 const WINDOWS_ABSOLUTE_PATH_PATTERN = /^[A-Za-z]:[\\/]/u;
 const URI_VALUE_PATTERN = /^(?:file|https?):\/\//iu;
 
@@ -17,7 +18,12 @@ export function safeAutoDevelopmentWorkspaceKey(value: unknown): string | null {
     if (typeof value !== "string") return null;
     const key = value.trim();
     const isCanonicalWorkspaceKey = CANONICAL_WORKSPACE_KEY_PATTERN.test(key);
-    const maxLength = isCanonicalWorkspaceKey ? MAX_CANONICAL_WORKSPACE_KEY_LENGTH : MAX_PATH_WORKSPACE_LABEL_LENGTH;
+    const isPhysicalProjectId = PHYSICAL_PROJECT_ID_PATTERN.test(key);
+    const maxLength = isCanonicalWorkspaceKey
+        ? MAX_CANONICAL_WORKSPACE_KEY_LENGTH
+        : isPhysicalProjectId
+          ? MAX_PHYSICAL_PROJECT_ID_LENGTH
+          : MAX_PATH_WORKSPACE_LABEL_LENGTH;
     if (
         !key ||
         key.length > maxLength ||

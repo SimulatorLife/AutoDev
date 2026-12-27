@@ -37,7 +37,8 @@ function listMarkup(revision: string | null = REVISION): string {
             workspaces: [WORKSPACE],
             approvals: new Map(),
             revision,
-            catalogStatus: revision === null ? "unavailable" : "valid"
+            catalogStatus: revision === null ? "unavailable" : "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
 }

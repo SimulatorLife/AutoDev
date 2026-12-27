@@ -181,7 +181,8 @@ function renderWorkspaces(workspaces: readonly ControlApiWorkspaceRecord[], appr
             workspaces,
             approvals,
             revision: "a".repeat(64),
-            catalogStatus: "valid"
+            catalogStatus: "valid",
+            observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
         })
     );
 }

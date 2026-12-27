@@ -9,6 +9,7 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { countValue, scopedCount } from "../../components/status/observed-count.ts";
+import { ResourceUnavailable } from "../../components/status/ResourceUnavailable.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
@@ -23,6 +24,7 @@ import {
 } from "./approval-status.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
+import { type ObservedProjectCatalog, ObservedProjectsSection } from "./ObservedProjectsSection.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 
@@ -32,6 +34,20 @@ distinct from null: the Control API failing to answer this workspace's read is
 not the same claim as it answering "no grant was approved".
 */
 export type WorkspaceApprovalLookup = ReadonlyMap<string, "unavailable" | { readonly revokedAt: string | null } | null>;
+
+/**
+The operator's workspace catalogue could not be read.
+
+The page owns the wording of that failure, and the view owns where it
+sits: a catalogue that could not be read is shown instead of the
+configured workspaces, because a count or a row drawn from a catalogue
+nobody read would be a claim the Runtime never made.
+*/
+export interface WorkspaceCatalogFailure {
+    readonly title: string;
+    readonly code: string;
+    readonly message: string;
+}
 
 /**
 One workspace's approval state, read the way the table row reads it.
@@ -78,6 +94,14 @@ expensive read the Console makes and it answers a historical question, so
 it has no place on the path that renders the catalogue: the rows are on
 screen with their numbers still to come, and each one says so until the
 breakdown arrives.
+
+The observed projects are a fifth fact, and a read-only one: they are the
+checkouts this machine has seen, grouped by the logical project each of
+them belongs to. They come from a different authority than the configured
+catalogue, so they are rendered as their own section with their own state
+-- and they stay visible when the configured catalogue cannot be read,
+because an invalid catalogue is a fact about the configuration and not
+about what was observed.
 */
 
 export interface WorkspacesViewProperties {
@@ -95,6 +119,24 @@ export interface WorkspacesViewProperties {
   The status of the canonical catalog the read came from.
   */
     readonly catalogStatus: "valid" | "invalid" | "unavailable";
+    /**
+  The failure that stopped the canonical catalog from being read.
+
+  When it is present the view shows the failure instead of the configured
+  workspaces: a row or a count drawn from a catalogue nobody read would be
+  a claim the Runtime never made. The observed projects beside it are
+  unaffected -- they are a different read, and one of them being
+  unavailable never takes the other one away.
+  */
+    readonly catalogFailure?: WorkspaceCatalogFailure | undefined;
+    /**
+  The projects this machine has observed, read-only.
+
+  They are a different fact from the configured workspaces, from a
+  different authority, so they are rendered as their own section rather
+  than as another column of the configured table.
+  */
+    readonly observedProjectCatalog: ObservedProjectCatalog;
     /**
   The Runtime's desired-vs-actual view of the canonical catalog.
   
@@ -122,6 +164,8 @@ export function WorkspacesView({
     approvals,
     revision,
     catalogStatus,
+    catalogFailure,
+    observedProjectCatalog,
     reconciliation,
     saveOutcome,
     savedWorkspace
@@ -138,8 +182,6 @@ export function WorkspacesView({
         (status) => status === "active"
     );
     const approvedValue = countValue(approvedCount);
-    const workspaceIds = workspaces.map((workspace) => workspace.id);
-
     const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [
         {
             id: "id",
@@ -243,7 +285,7 @@ export function WorkspacesView({
             cell: ({ row: { original: ws } }) => React.createElement(WorkspaceRequestCell, { workspaceId: ws.id }),
             meta: {
                 headerHelp:
-                    "Logical routed requests attributed to this workspace in the last 24 hours. A request that carried no workspace attribution is not counted in any workspace, so these counts do not have to add up to the total.",
+                    "Logical routed requests attributed to the observed project whose checkout root exactly matches this workspace’s configured local path, in the last 24 hours. Requests without that exact match are not attributed to this row.",
                 // The label needs 71px and its help marker 16px more, and the cell adds
                 // 32px of shared inset, so 125px is the floor. At 118 the marker fell to
                 // a line of its own under the label it explains, and the header row grew
@@ -255,7 +297,8 @@ export function WorkspacesView({
     ];
 
     const workspaceTable = React.createElement(WorkspaceRequestTelemetryProvider, {
-        workspaceIds,
+        workspaces,
+        observedProjectCatalog,
         children: React.createElement<DataTableProperties<ControlApiWorkspaceRecord>>(DataTable, {
             data: workspaces,
             columns,
@@ -263,6 +306,50 @@ export function WorkspacesView({
             emptyMessage: "No workspaces are configured."
         })
     });
+
+    const statGrid = React.createElement(
+        StatGrid,
+        { columns: 3 },
+        React.createElement(StatCard, {
+            title: "Enabled Workspaces",
+            value: enabledCount,
+            subtitle: "Configuration, not runtime availability"
+        }),
+        React.createElement(StatCard, {
+            title: "Approved for Playtesting",
+            value: approvedValue,
+            subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state was not observed"
+        }),
+        React.createElement(StatCard, {
+            title: "Tenancy Model",
+            value: "Single-user"
+        })
+    );
+    const configuredWorkspaces = React.createElement(
+        "div",
+        null,
+        workspaceConfigSaveNotice(saveOutcome, savedWorkspace),
+        reconciliation === undefined
+            ? null
+            : React.createElement(ReconciliationPanel, {
+                  status: reconciliation.status,
+                  history: reconciliation.history
+              }),
+        React.createElement(
+            "h2",
+            {
+                className: SECTION_HEADING_CLASS
+            },
+            "Configured Workspaces"
+        ),
+        workspaceTable
+    );
+    // A catalogue nobody read is shown as the failure it is, rather than as
+    // an empty table of workspaces.
+    const operatorContent =
+        catalogFailure === undefined
+            ? React.createElement(React.Fragment, null, statGrid, configuredWorkspaces)
+            : React.createElement(ResourceUnavailable, catalogFailure);
 
     return React.createElement(
         PageBody,
@@ -275,42 +362,11 @@ export function WorkspacesView({
                 "data-workspace-availability-observed": workspaces.some((workspace) => workspace.runtime.status === "observed") ? "true" : "false"
             }
         },
-        React.createElement(
-            StatGrid,
-            { columns: 3 },
-            React.createElement(StatCard, {
-                title: "Enabled Workspaces",
-                value: enabledCount,
-                subtitle: "Configuration, not runtime availability"
-            }),
-            React.createElement(StatCard, {
-                title: "Approved for Playtesting",
-                value: approvedValue,
-                subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state was not observed"
-            }),
-            React.createElement(StatCard, {
-                title: "Tenancy Model",
-                value: "Single-user"
-            })
-        ),
-        React.createElement(
-            "div",
-            null,
-            workspaceConfigSaveNotice(saveOutcome, savedWorkspace),
-            reconciliation === undefined
-                ? null
-                : React.createElement(ReconciliationPanel, {
-                      status: reconciliation.status,
-                      history: reconciliation.history
-                  }),
-            React.createElement(
-                "h2",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                "Configured Workspaces"
-            ),
-            workspaceTable
-        )
+        operatorContent,
+        // The observed projects are their own section, and they are rendered
+        // whatever the configured catalogue says: an invalid configured
+        // catalogue is a fact about the configuration, not about what was
+        // observed on this machine.
+        React.createElement(ObservedProjectsSection, { catalog: observedProjectCatalog })
     );
 }

@@ -62,10 +62,11 @@ export interface BarChartProperties {
 }
 
 /**
-A bar narrower than this is invisible and reads as a missing bar rather than a
-small one, so it is floored — the exact value is printed beside it either way.
+Below this share of the chart maximum, a proportional bar may not be visible on
+a narrow track. Keep its exact width and show a separate marker for the
+nonzero value.
 */
-const MIN_BAR_WIDTH_PERCENT = 1.5;
+const BELOW_SCALE_MARKER_THRESHOLD_PERCENT = 1.5;
 
 /**
 The chart palette, named once for every chart in the Console.
@@ -100,14 +101,25 @@ export function BarChart({ data, label, notObservedMessage, emptyMessage, barCla
         });
     }
 
-    // The longest bar is the axis maximum, so the shape stays readable whatever
-    // the absolute totals are. Every observed value is non-negative, so the
-    // guard only fires on a source that reported nothing usable.
+    // The longest positive value is the axis maximum. Nonpositive inputs keep
+    // zero geometry; positive values retain their exact proportion of that axis.
     const max = data.reduce((highest, item) => Math.max(highest, item.value), 0);
-    const scale = (value: number): number => (value === 0 || max <= 0 ? 0 : Math.max(MIN_BAR_WIDTH_PERCENT, (value / max) * 100));
+    const scale = (value: number): number => (value <= 0 || max <= 0 ? 0 : (value / max) * 100);
+    const belowScaleDescription = ` (nonzero, below ${String(BELOW_SCALE_MARKER_THRESHOLD_PERCENT)}% of chart maximum)`;
 
     const bars = data.map((item) => {
-        const width = `${scale(item.value)}%`;
+        const widthPercent = scale(item.value);
+        const width = `${widthPercent}%`;
+        const hasBelowScaleMarker = item.value > 0 && widthPercent < BELOW_SCALE_MARKER_THRESHOLD_PERCENT;
+        const belowScaleMarker = hasBelowScaleMarker
+            ? React.createElement("span", {
+                  className: `absolute left-0 top-1/2 h-1 w-1 -translate-y-1/2 rounded-full ${barClass}`,
+                  "aria-hidden": true,
+                  "data-bar-value-marker": "below-scale"
+              })
+            : null;
+        const accessibleScaleNote = hasBelowScaleMarker ? React.createElement("span", { className: "sr-only" }, belowScaleDescription) : null;
+        const displayedValue = React.createElement(React.Fragment, null, item.valueText, accessibleScaleNote);
         return React.createElement(
             "li",
             {
@@ -126,20 +138,21 @@ export function BarChart({ data, label, notObservedMessage, emptyMessage, barCla
             React.createElement(
                 "span",
                 {
-                    className: "h-2 overflow-hidden rounded-sm bg-surface-raised",
+                    className: "relative h-2 overflow-hidden rounded-sm bg-surface-raised",
                     "aria-hidden": true
                 },
                 React.createElement("span", {
                     className: `block h-full rounded-sm ${barClass}`,
                     style: { width }
-                })
+                }),
+                belowScaleMarker
             ),
             React.createElement(
                 "span",
                 {
                     className: `text-right tabular-nums font-semibold ${valueClass}`
                 },
-                item.valueText
+                displayedValue
             )
         );
     });

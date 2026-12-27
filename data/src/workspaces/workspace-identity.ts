@@ -1,9 +1,9 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 
 import { ConfigRepository, type WorkspaceCatalogRead } from "../config/config-repository.ts";
 import { isPathWithin } from "../files/path-containment.ts";
-import { readRepositoryWorkspaceId } from "./repository-identity.ts";
+import { nearestRepositoryBoundary, readRepositoryCommonDirectory, readRepositoryWorkspaceId } from "./repository-identity.ts";
 
 export interface WorkspaceIdentityOptions {
     readonly repositoryRoot?: string;
@@ -25,22 +25,18 @@ function physicalPath(directory: string): string {
     }
 }
 
-function nearestRepositoryRoot(directory: string): string {
-    for (let candidate = directory; ; candidate = path.dirname(candidate)) {
-        if (existsSync(path.join(candidate, ".git"))) return candidate;
-        const parent = path.dirname(candidate);
-        if (parent === candidate) return directory;
-    }
-}
-
-function registeredWorkspaceId(directory: string, catalog: WorkspaceCatalogRead, shouldIncludeParent: boolean): string | null {
+function registeredWorkspaceId(directory: string, catalog: WorkspaceCatalogRead, containingRoot?: string): string | null {
     if (catalog.status !== "valid") return null;
     let containing: { readonly id: string; readonly pathLength: number } | null = null;
     for (const workspace of catalog.workspaces) {
         if (!workspace.localPath) continue;
         const configuredPath = physicalPath(workspace.localPath);
         if (configuredPath === directory) return workspace.id;
-        if (shouldIncludeParent && isPathWithin(configuredPath, directory) && (!containing || configuredPath.length > containing.pathLength)) {
+        if (
+            (containingRoot === undefined || isPathWithin(containingRoot, configuredPath)) &&
+            isPathWithin(configuredPath, directory) &&
+            (!containing || configuredPath.length > containing.pathLength)
+        ) {
             containing = { id: workspace.id, pathLength: configuredPath.length };
         }
     }
@@ -55,7 +51,8 @@ label without repeating repository discovery.
 */
 export function resolveWorkspaceIdentity(workspacePath: string, options: WorkspaceIdentityOptions = {}): WorkspaceIdentity {
     const directory = physicalPath(workspacePath);
-    const repositoryRoot = nearestRepositoryRoot(directory);
+    const { root: repositoryRoot, status: boundaryStatus } = nearestRepositoryBoundary(directory);
+    const hasGitBoundary = boundaryStatus !== "absent";
     const catalogOptions = {
         ...(options.environment !== undefined && { environment: options.environment }),
         ...(options.home !== undefined && { home: options.home })
@@ -68,19 +65,24 @@ export function resolveWorkspaceIdentity(workspacePath: string, options: Workspa
         return { workspaceId: null, repositoryRoot };
     }
 
-    const exactWorkspaceId = registeredWorkspaceId(directory, catalog, false);
-    if (exactWorkspaceId) return { workspaceId: exactWorkspaceId, repositoryRoot };
+    const containingWorkspaceId = registeredWorkspaceId(directory, catalog, hasGitBoundary ? repositoryRoot : undefined);
+    if (containingWorkspaceId) return { workspaceId: containingWorkspaceId, repositoryRoot };
 
-    if (repositoryRoot !== directory) {
-        const repositoryWorkspaceId = registeredWorkspaceId(repositoryRoot, catalog, false);
-        if (repositoryWorkspaceId) return { workspaceId: repositoryWorkspaceId, repositoryRoot };
+    // A registered canonical repository may deliberately have no remote or a
+    // different catalog ID. Linked checkouts still report their own execution
+    // root and match only a physically verified common Git directory.
+    const commonDirectory = readRepositoryCommonDirectory(repositoryRoot);
+    if (commonDirectory !== null && catalog.status === "valid") {
+        const registered = catalog.workspaces.filter(
+            (entry) => entry.localPath !== undefined && readRepositoryCommonDirectory(physicalPath(entry.localPath)) === commonDirectory
+        );
+        if (registered.length > 1) return { workspaceId: null, repositoryRoot };
+        const project = registered[0];
+        if (project) return { workspaceId: project.id, repositoryRoot };
     }
 
     const remoteWorkspaceId = readRepositoryWorkspaceId(repositoryRoot);
     if (remoteWorkspaceId) return { workspaceId: remoteWorkspaceId, repositoryRoot };
 
-    return {
-        workspaceId: registeredWorkspaceId(directory, catalog, true),
-        repositoryRoot
-    };
+    return { workspaceId: null, repositoryRoot };
 }

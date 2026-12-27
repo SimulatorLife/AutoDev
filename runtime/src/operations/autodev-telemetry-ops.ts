@@ -42,6 +42,7 @@ import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
 import {
     AutoDevelopmentDiagnosticsError,
+    type AutoDevelopmentDiagnosticsOptions,
     lookupAutoDevelopmentTaskEvidence,
     readAutoDevelopmentDiagnostics,
     resolveAutoDevelopmentCodexHome
@@ -197,16 +198,20 @@ export type AutoDevelopmentDiagnosticsQuery =
 
 export interface TelemetryOperationsContext {
     readonly environment: NodeJS.ProcessEnv;
-    readonly diagnostics: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
+    readonly diagnostics: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
 }
 
 export function createSessionDiagnosticsReader(
     environment: NodeJS.ProcessEnv,
     diagnostics: TelemetryOperationsContext["diagnostics"] = readAutoDevelopmentDiagnostics
 ) {
-    return async <T extends z.ZodType>(query: AutoDevelopmentDiagnosticsQuery, outputSchema: T): Promise<z.output<T>> => {
+    return async <T extends z.ZodType>(
+        query: AutoDevelopmentDiagnosticsQuery,
+        outputSchema: T,
+        { includeNativeTranscript = false }: Pick<AutoDevelopmentDiagnosticsOptions, "includeNativeTranscript"> = {}
+    ): Promise<z.output<T>> => {
         resolveAutoDevelopmentMcpScope(environment);
-        return outputSchema.parse(await diagnostics(query, { environment }));
+        return outputSchema.parse(await diagnostics(query, { environment, includeNativeTranscript }));
     };
 }
 
@@ -297,7 +302,9 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const { sessionId, ...queryOptions } = options;
-                    return readDiagnostics({ kind: "session", sessionId, ...queryOptions }, sessionDiagnosticsReportSchema);
+                    return readDiagnostics({ kind: "session", sessionId, ...queryOptions }, sessionDiagnosticsReportSchema, {
+                        includeNativeTranscript: true
+                    });
                 })
         })
         .command("list-recent-sessions", {

@@ -161,7 +161,8 @@ function renderPendingRead(failure: RefreshFailure | null): React.JSX.Element {
                 title: failure.title,
                 code: failure.code,
                 message: failure.message,
-                ...(failure.hint !== null && { hint: failure.hint })
+                ...(failure.hint !== null && { hint: failure.hint }),
+                retry: "none"
             })
         );
     }

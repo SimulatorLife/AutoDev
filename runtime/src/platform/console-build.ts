@@ -1,12 +1,29 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+    closeSync,
+    existsSync,
+    fstatSync,
+    mkdirSync,
+    mkdtempSync,
+    openSync,
+    readdirSync,
+    readFileSync,
+    readSync,
+    renameSync,
+    rmSync,
+    unlinkSync,
+    writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { isProcessAlive, runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
+import { redactSecrets } from "@simulatorlife/autodev-data/diagnostics";
+import { commandFailureMessage, isProcessAlive, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { privateWrite } from "../shared/private-service-files.ts";
 import { computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
 
 export interface ConsoleBuildOptions {
@@ -28,6 +45,7 @@ export interface ConsoleBuildDependencies {
     readonly readFile: (filePath: string) => string;
     readonly writeFile: (filePath: string, content: string) => void;
     readonly run: (executable: string, arguments_: readonly string[], cwd: string, environment: NodeJS.ProcessEnv) => void;
+    readonly recordFailure?: (repositoryRoot: string, inputFingerprint: string, phase: string, error: unknown) => void;
 }
 
 function didCreateDirectory(directoryPath: string): boolean {
@@ -57,14 +75,126 @@ function defaultDependencies(): ConsoleBuildDependencies {
         rename: renameSync,
         readFile: (filePath) => readFileSync(filePath, "utf8"),
         writeFile: (filePath, content) => writeFileSync(filePath, content, "utf8"),
-        run: (executable, arguments_, cwd, environment) => {
-            runCheckedCommandSync(executable, arguments_, {
-                cwd,
-                env: environment,
-                stdio: "inherit"
-            });
-        }
+        run: runConsoleNextBuild,
+        recordFailure: recordConsoleFailure
     };
+}
+
+// The raw stream is disk-backed and never becomes a new child output limit.
+// Only a complete bounded input is read for redaction; very large output is
+// reported as omitted instead of risking disclosure through split credentials.
+const MAX_STDERR_REDACTION_BYTES = 1024 * 1024;
+const MAX_CONSOLE_DIAGNOSTIC_CHARS = 32 * 1024;
+const LAST_CONSOLE_FAILURE_LOG = ".next-build-last-failure.log";
+
+function boundedConsoleDiagnostic(redacted: string): string {
+    if (redacted.length <= MAX_CONSOLE_DIAGNOSTIC_CHARS) return redacted;
+    const half = MAX_CONSOLE_DIAGNOSTIC_CHARS / 2;
+    const headEnd = redacted.lastIndexOf("\n", half);
+    const tailStart = redacted.indexOf("\n", redacted.length - half);
+    const head = headEnd === -1 ? "" : redacted.slice(0, headEnd + 1);
+    const tail = tailStart === -1 ? "" : redacted.slice(tailStart + 1);
+    return `${head}[Console diagnostic shortened after redaction]\n${tail}`;
+}
+
+interface ConsoleStderrCapture {
+    readonly directory: string;
+    readonly descriptor: number;
+}
+
+function disposeConsoleStderrCapture(capture: { readonly directory: string; readonly descriptor?: number }): void {
+    try {
+        if (capture.descriptor !== undefined) closeSync(capture.descriptor);
+    } catch {
+        writeErrorLine("Could not close the temporary Console stderr capture.");
+    } finally {
+        try {
+            rmSync(capture.directory, { recursive: true, force: true });
+        } catch {
+            writeErrorLine("Could not remove the owner-only temporary Console stderr capture:", capture.directory);
+        }
+    }
+}
+
+function tryCaptureConsoleStderr(): ConsoleStderrCapture | null {
+    let directory: string | undefined;
+    let descriptor: number | undefined;
+    try {
+        directory = mkdtempSync(path.join(tmpdir(), "autodev-console-diagnostic-"));
+        const file = path.join(directory, "stderr");
+        descriptor = openSync(file, "wx+", 0o600);
+        // On POSIX the descriptor remains usable by Next even after unlinking;
+        // an interrupted installer cannot leave a named raw diagnostics file.
+        if (process.platform !== "win32") unlinkSync(file);
+        return { directory, descriptor };
+    } catch {
+        if (directory !== undefined) disposeConsoleStderrCapture({ directory, ...(descriptor !== undefined && { descriptor }) });
+        return null;
+    }
+}
+
+function readConsoleStderr(capture: ConsoleStderrCapture): string {
+    try {
+        const size = fstatSync(capture.descriptor).size;
+        if (size > MAX_STDERR_REDACTION_BYTES) {
+            return `Console stderr omitted: ${size} bytes exceeded the safe complete-redaction capacity.`;
+        }
+        const bytes = Buffer.alloc(size);
+        let count = 0;
+        while (count < size) {
+            const read = readSync(capture.descriptor, bytes, count, size - count, count);
+            if (read === 0) return "Console stderr could not be read completely.";
+            count += read;
+        }
+        return boundedConsoleDiagnostic(redactSecrets(bytes.toString("utf8")));
+    } catch {
+        return "Console stderr could not be read from its temporary capture.";
+    }
+}
+
+function runConsoleNextBuild(executable: string, arguments_: readonly string[], cwd: string, environment: NodeJS.ProcessEnv): void {
+    const capture = tryCaptureConsoleStderr();
+    if (capture === null) writeErrorLine("Console stderr capture is unavailable; the Next diagnostic will be printed directly.");
+    try {
+        const result = runCommandSync(executable, arguments_, {
+            cwd,
+            env: environment,
+            stdio: ["inherit", "inherit", capture?.descriptor ?? "inherit"]
+        });
+        if (result.status === 0) {
+            if (capture !== null) {
+                const stderr = readConsoleStderr(capture);
+                if (stderr.length > 0) writeErrorLine(stderr);
+            }
+            return;
+        }
+        const stderr =
+            capture === null ? "Console stderr capture was unavailable; the Next diagnostic was printed directly." : readConsoleStderr(capture);
+        const message = commandFailureMessage(executable, arguments_, { ...result, stderr });
+        throw new Error(boundedConsoleDiagnostic(redactSecrets(message)));
+    } finally {
+        if (capture !== null) disposeConsoleStderrCapture(capture);
+    }
+}
+
+function readBuildStartFingerprint(repositoryRoot: string): string {
+    try {
+        return computeConsoleBuildFingerprint(repositoryRoot);
+    } catch {
+        return "unavailable";
+    }
+}
+
+function recordConsoleFailure(repositoryRoot: string, inputFingerprint: string, phase: string, error: unknown): void {
+    const file = path.join(repositoryRoot, "console", LAST_CONSOLE_FAILURE_LOG);
+    // A single owner-only record of the last failed attempt, independent
+    // of staged build/cache cleanup. The fingerprint describes build start.
+    const diagnostic = boundedConsoleDiagnostic(redactSecrets(errorMessage(error)));
+    privateWrite(
+        file,
+        `Console build failed at ${new Date().toISOString()}\nPhase: ${phase}\nBuild-start input fingerprint: ${inputFingerprint}\n${diagnostic}\n`
+    );
+    writeErrorLine(`Last failed Console build diagnostic: ${file}`);
 }
 
 const PRODUCTION_DIST_DIR = ".next";
@@ -335,18 +465,27 @@ export function buildConsole(options: ConsoleBuildOptions, dependencies: Console
         const previousNextEnvironment = dependencies.fileExists(nextEnvironmentPath) ? dependencies.readFile(nextEnvironmentPath) : null;
         const movedCacheSubdirs = seedStagingBuildCache(buildPath, stagingPath, dependencies);
 
+        const inputFingerprint = dependencies.recordFailure === undefined ? "unavailable" : readBuildStartFingerprint(options.repositoryRoot);
+        let phase = "next build";
         try {
             dependencies.run(options.nodeBin ?? process.execPath, [nextCli, "build"], consoleRoot, {
                 ...process.env,
                 AUTODEV_CONSOLE_BUILD_DIST_DIR: stagingDistributionDirectory
             });
+            phase = "validate staged artifact";
             if (!dependencies.fileExists(buildIdPath)) {
                 throw new Error("Next.js completed without producing the staged Console BUILD_ID.");
             }
             normalizeGeneratedTypeReference(consoleRoot, stagingDistributionDirectory, dependencies);
             dependencies.writeFile(path.join(stagingPath, CONSOLE_BUILD_STAMP_FILE), `${computeConsoleBuildFingerprint(options.repositoryRoot)}\n`);
+            phase = "publish staged artifact";
             publishStagedBuild(stagingPath, buildPath, previousPath, dependencies);
         } catch (error) {
+            try {
+                dependencies.recordFailure?.(options.repositoryRoot, inputFingerprint, phase, error);
+            } catch {
+                writeErrorLine("Could not retain the last failed Console build diagnostic.");
+            }
             restoreBuildCacheOnFailure(buildPath, stagingPath, movedCacheSubdirs, dependencies);
             restoreOptionalFile(nextEnvironmentPath, previousNextEnvironment, dependencies);
             throw error;
@@ -363,11 +502,7 @@ export function runConsoleBuildCli(arguments_: readonly string[] = process.argv.
     if (environment.AUTODEV_CONSOLE_BUILD_DIST_DIR) {
         const consoleRoot = path.join(repositoryRoot, "console");
         const nextCli = path.join(consoleRoot, "node_modules", "next", "dist", "bin", "next");
-        runCheckedCommandSync(process.execPath, [nextCli, "build", ...arguments_], {
-            cwd: consoleRoot,
-            env: environment,
-            stdio: "inherit"
-        });
+        runConsoleNextBuild(process.execPath, [nextCli, "build", ...arguments_], consoleRoot, environment);
         return;
     }
     buildConsole({

@@ -469,7 +469,7 @@ test("external workspace admissions use the generated list, admit and revoke ope
 test("workspace catalog reads and writes use their generated Incur operations", async () => {
     const workspaceId = "SimulatorLife/AutoDev";
     const catalog = {
-        schema: "autodev-control-workspaces-v3",
+        schema: "autodev-control-workspaces-v4",
         source: "config/workspaces.json",
         readOnly: true,
         catalogStatus: "valid",
@@ -496,7 +496,25 @@ test("workspace catalog reads and writes use their generated Incur operations", 
                 configuration: { status: "configured" },
                 runtime: { status: "not-observed" }
             }
-        ]
+        ],
+        observedProjectCatalog: {
+            readOnly: true,
+            status: "available",
+            projects: [
+                {
+                    projectId: "project_0123456789abcdef",
+                    repositoryIds: ["SimulatorLife/AutoDev"],
+                    checkouts: [
+                        {
+                            checkoutId: "checkout_0123456789abcdef",
+                            checkoutRoot: "/Users/example/AutoDev",
+                            branch: "main",
+                            identityKind: "git"
+                        }
+                    ]
+                }
+            ]
+        }
     };
     const listFetch = stubbedFetch(incurSuccess(catalog));
     const listed = await fetchWorkspaces(CONFIG, { fetchImpl: listFetch.fetchImpl });

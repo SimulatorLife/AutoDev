@@ -19,6 +19,8 @@ import { DataTable, type DataTableProperties } from "../../components/tables/Dat
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { PROVIDERS_PATH, providersPath } from "../../lib/routes.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../projects/observed-project-context.ts";
+import { ObservedProjectCheckoutContext } from "../projects/ObservedProjectCheckoutContext.ts";
 import { LiveActiveAgentsStatCard } from "../runtime-live/LiveActiveAgentsStatCard.ts";
 import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState } from "./provider-cli-version.ts";
@@ -73,6 +75,7 @@ export interface ProvidersViewProperties {
   */
     readonly cliVersions?: ProviderCliVersionState | undefined;
     readonly runtime?: ControlApiRuntimeResponse | undefined;
+    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     /**
   Raw `?tab=` value; unknown values fall back to the Providers tab.
   */
@@ -412,6 +415,7 @@ export function ProvidersView({
     modelDiscovery,
     cliVersions,
     runtime,
+    observedProjectCatalog = unavailableObservedProjectCatalog(),
     activeTab,
     controlFailed,
     controlRefusal
@@ -438,6 +442,11 @@ export function ProvidersView({
                   modelDiscovery,
                   cliVersions,
                   runtime
-              })
+              }),
+        React.createElement(ObservedProjectCheckoutContext, {
+            catalog: observedProjectCatalog,
+            heading: "Observed project and checkout context",
+            description: "Project observations are independent of provider configuration; no provider-to-project relationship is published."
+        })
     );
 }

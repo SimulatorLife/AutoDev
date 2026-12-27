@@ -11,9 +11,8 @@ import { ConfigRepository, readConsumerConfig, readRepositoryWorkspaceId } from 
 import { isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
-import { autodevHome } from "../shared/autodev-home.ts";
 import { privateRead } from "../shared/private-service-files.ts";
-import { admitWorkspace } from "./session-grant.ts";
+import { admitWorkspace, workspaceAdmissionBoundaries } from "./session-grant.ts";
 
 export interface ExternalProjectPolicyContext {
     readonly home: string;
@@ -99,18 +98,7 @@ function directories(parent: string, budget: { remaining: number }): string[] {
 
 export function createExternalProjectPolicy(context: ExternalProjectPolicyContext) {
     const home = realpathSync(context.home);
-    const protectedRoots = {
-        home,
-        configuration: [
-            context.codexHome,
-            autodevHome({
-                ...process.env,
-                HOME: home,
-                CODEX_HOME: context.codexHome
-            }),
-            ...[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", "Library"].map((name) => path.join(home, name))
-        ]
-    };
+    const protectedRoots = workspaceAdmissionBoundaries(home, context.codexHome, process.env);
     const trustedRepository = physicalDirectory(context.repositoryRoot);
     const policyFile = path.join(context.codexHome, "mcp-gateway", STANDING_ROOTS_FILE);
 

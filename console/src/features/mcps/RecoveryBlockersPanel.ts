@@ -32,51 +32,131 @@ function recoveryStatus(report: RecoveryDiagnosticsReportContract | null): {
     };
 }
 
+const RETAINED_DETAIL_PREVIEW_LIMIT = 12;
+
+function renderRetainedList<T>(
+    entries: readonly T[],
+    name: string,
+    label: string,
+    singularItemLabel: string,
+    renderEntry: (entry: T) => React.ReactNode
+): React.ReactNode {
+    if (entries.length === 0) return null;
+
+    const preview = entries.slice(0, RETAINED_DETAIL_PREVIEW_LIMIT);
+    const additional = entries.slice(RETAINED_DETAIL_PREVIEW_LIMIT);
+    const additionalLabel = `Show ${additional.length} more retained ${singularItemLabel}${additional.length === 1 ? "" : "s"}`;
+    const renderItems = (items: readonly T[], suffix: string, listLabel: string): React.JSX.Element => {
+        const renderedItems = items.map(renderEntry);
+        return React.createElement(
+            "ul",
+            {
+                className: FLEX_COLUMN_GAP_2_CLASS,
+                "aria-label": listLabel,
+                "data-retained-list": `${name}-${suffix}`
+            },
+            ...renderedItems
+        );
+    };
+
+    return React.createElement(
+        React.Fragment,
+        null,
+        renderItems(preview, "preview", `${label} preview`),
+        additional.length === 0
+            ? null
+            : React.createElement(
+                  "details",
+                  { className: FLEX_COLUMN_GAP_2_CLASS, "data-retained-expansion": name },
+                  React.createElement(
+                      "summary",
+                      {
+                          className: "cursor-pointer rounded text-sm text-fg-secondary"
+                      },
+                      additionalLabel
+                  ),
+                  renderItems(additional, "additional", `${label} additional retained details`)
+              )
+    );
+}
+
+function renderCoordinatorEntry(coordinator: RecoveryDiagnosticsReportContract["xacpxCoordinators"][number]): React.ReactNode {
+    return React.createElement(
+        "li",
+        { key: coordinator.directoryHash, className: MUTED_META_CLASS },
+        `${coordinator.coordinatorSession} — state: ${coordinator.recoveryState}; owner: ${coordinator.liveOwner ? "live" : "offline"}; tickets: ${String(coordinator.settledTickets ?? 0)}/${String(coordinator.recoveryTickets ?? 0)}; action: ${coordinator.recommendedAction}`
+    );
+}
+
+function renderLeaseEntry(lease: RecoveryDiagnosticsReportContract["commandLeases"][number]): React.ReactNode {
+    return React.createElement(
+        "li",
+        { key: lease.workspaceKey, className: MUTED_META_CLASS },
+        `${lease.workspaceKey} — state: ${lease.state}; settlement: ${lease.settlement}; holder: ${lease.isHolderAlive ? "alive" : "gone"}; ${lease.supervised ? "supervisor" : "command"}: ${lease.isCommandAlive ? "alive" : "gone"}`
+    );
+}
+
+function renderTurnEntry(entry: RecoveryDiagnosticsReportContract["specializedTurns"]["reservations"][number]): React.ReactNode {
+    return React.createElement(
+        "li",
+        { key: entry.id, className: MUTED_META_CLASS },
+        `${entry.id} — `,
+        React.createElement(EntityLink, { href: providerPath(entry.provider) }, entry.provider),
+        "/",
+        React.createElement(EntityLink, { href: modelPath(entry.provider, entry.model) }, entry.model),
+        `; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: ${entry.recommendedAction}`
+    );
+}
+
 function renderCoordinatorBlockers(report: RecoveryDiagnosticsReportContract): React.JSX.Element | null {
     const blocked = report.xacpxCoordinators.filter((entry) => entry.recoveryState !== "none");
-    if (blocked.length === 0) return null;
-    const items = blocked
-        .slice(0, 12)
-        .map((coordinator) =>
-            React.createElement(
-                "li",
-                { key: coordinator.directoryHash, className: MUTED_META_CLASS },
-                `${coordinator.coordinatorSession} — state: ${coordinator.recoveryState}; owner: ${coordinator.liveOwner ? "live" : "offline"}; tickets: ${String(coordinator.settledTickets ?? 0)}/${String(coordinator.recoveryTickets ?? 0)}; action: ${coordinator.recommendedAction}`
-            )
-        );
+    if (blocked.length === 0 && report.summary.blockedCoordinators === 0) return null;
+    const retainedPreviewCount = Math.min(blocked.length, RETAINED_DETAIL_PREVIEW_LIMIT);
+    const retainedSummary = `Showing ${retainedPreviewCount} of ${blocked.length} retained blocked XACPX coordinator details; ${report.summary.blockedCoordinators} blocked coordinators reported.`;
+    const retainedDetails = renderRetainedList(
+        blocked,
+        "coordinators",
+        "Blocked XACPX coordinators",
+        "blocked XACPX coordinator detail",
+        renderCoordinatorEntry
+    );
     return React.createElement(
         "div",
         { className: FLEX_COLUMN_GAP_2_CLASS },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Blocked XACPX coordinators"),
-        React.createElement("ul", { className: FLEX_COLUMN_GAP_2_CLASS, "aria-label": "Blocked XACPX coordinators" }, ...items)
+        React.createElement("p", { className: MUTED_BODY_CLASS, "data-retained-count": "coordinators" }, retainedSummary),
+        retainedDetails
     );
 }
 
 function renderLeaseBlockers(report: RecoveryDiagnosticsReportContract): React.JSX.Element | null {
     const blocked = report.commandLeases.filter((lease) => lease.state === "unverifiable");
-    if (blocked.length === 0) return null;
-    const items = blocked
-        .slice(0, 12)
-        .map((lease) =>
-            React.createElement(
-                "li",
-                { key: lease.workspaceKey, className: MUTED_META_CLASS },
-                `${lease.workspaceKey} — state: ${lease.state}; settlement: ${lease.settlement}; holder: ${lease.isHolderAlive ? "alive" : "gone"}; ${lease.supervised ? "supervisor" : "command"}: ${lease.isCommandAlive ? "alive" : "gone"}`
-            )
-        );
+    if (blocked.length === 0 && report.summary.blockedCommandLeases === 0) return null;
+    const retainedPreviewCount = Math.min(blocked.length, RETAINED_DETAIL_PREVIEW_LIMIT);
+    const retainedSummary = `Showing ${retainedPreviewCount} of ${blocked.length} retained unverifiable Command workspace lease details; ${report.summary.blockedCommandLeases} blocked command leases reported.`;
+    const retainedDetails = renderRetainedList(
+        blocked,
+        "leases",
+        "Blocked Commands workspace leases",
+        "unverifiable Command workspace lease detail",
+        renderLeaseEntry
+    );
     return React.createElement(
         "div",
         { className: FLEX_COLUMN_GAP_2_CLASS },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Blocked Commands workspace leases"),
-        React.createElement("ul", { className: FLEX_COLUMN_GAP_2_CLASS, "aria-label": "Blocked Commands workspace leases" }, ...items)
+        React.createElement("p", { className: MUTED_BODY_CLASS, "data-retained-count": "leases" }, retainedSummary),
+        retainedDetails
     );
 }
 
 function renderSpecializedTurns(report: RecoveryDiagnosticsReportContract): React.JSX.Element {
     const { status, reservations } = report.specializedTurns;
+    const retainedDetails = renderRetainedList(reservations, "turns", "Retained execution turns", "execution turn reservation", renderTurnEntry);
+    const retainedPreviewCount = Math.min(reservations.length, RETAINED_DETAIL_PREVIEW_LIMIT);
     const details =
         status === "observed"
-            ? `${String(reservations.length)} retained reservations`
+            ? `Showing ${retainedPreviewCount} of ${reservations.length} retained execution turn reservations; the report does not state whether more exist.`
             : status === "not_initialized"
               ? "Turn recovery has not been initialized."
               : "Turn recovery evidence could not be read.";
@@ -85,25 +165,7 @@ function renderSpecializedTurns(report: RecoveryDiagnosticsReportContract): Reac
         { className: FLEX_COLUMN_GAP_2_CLASS },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Execution turn recovery"),
         React.createElement("p", { className: MUTED_BODY_CLASS }, details),
-        reservations.length === 0
-            ? null
-            : React.createElement(
-                  "ul",
-                  { className: FLEX_COLUMN_GAP_2_CLASS, "aria-label": "Retained execution turns" },
-                  ...reservations
-                      .slice(0, 12)
-                      .map((entry) =>
-                          React.createElement(
-                              "li",
-                              { key: entry.id, className: MUTED_META_CLASS },
-                              `${entry.id} — `,
-                              React.createElement(EntityLink, { href: providerPath(entry.provider) }, entry.provider),
-                              "/",
-                              React.createElement(EntityLink, { href: modelPath(entry.provider, entry.model) }, entry.model),
-                              `; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: ${entry.recommendedAction}`
-                          )
-                      )
-              )
+        retainedDetails
     );
 }
 

@@ -88,8 +88,24 @@ test("the list offers the Console's own filter bar", () => {
     assert.match(markup, /type="search"/u);
     // The submit is the shared vocabulary's.
     assert.match(markup, /data-button="prompts-filter"/u);
+    // A default list has no action that resets state it does not hold.
+    assert.doesNotMatch(markup, /data-filter-reset/u);
     // An unfiltered list has one number, so it has no summary to give.
     assert.doesNotMatch(markup, /of 76 prompts and commands/u);
+});
+
+test("a whitespace-only query has no reset action", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(PromptsView, {
+            commands: CATALOG,
+            query: " ".repeat(3),
+            commandSourceValidity: true,
+            rolePromptsObserved: true,
+            validationIssues: []
+        })
+    );
+
+    assert.doesNotMatch(markup, /data-filter-reset/u);
 });
 
 test("a narrowed list says how much of the catalog is in view", () => {
@@ -169,6 +185,8 @@ test("an empty narrowed list says the query excluded everything", () => {
     );
 
     assert.match(markup, /No canonical prompts or commands found matching the current criteria\./u);
+    assert.match(markup, /data-filter-reset="true"/u);
+    assert.match(markup, /href="\/prompts"/u);
     // Not "no prompts are configured": the catalog holds 76 of them, and the
     // query is what removed them.
     assert.doesNotMatch(markup, /No canonical prompts or commands are configured\./u);

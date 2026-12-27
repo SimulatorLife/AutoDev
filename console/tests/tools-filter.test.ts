@@ -197,6 +197,8 @@ test("the list offers the Console's own filter bar", () => {
     assert.match(markup, /type="search"/u);
     // The submit is the shared vocabulary's.
     assert.match(markup, /data-button="tools-filter"/u);
+    // A default list has no action that resets state it does not hold.
+    assert.doesNotMatch(markup, /data-filter-reset/u);
     // An unfiltered list has one number, so it has no summary to give: the
     // catalogue's size is already in the stat row above it.
     assert.doesNotMatch(markup, /Showing 3 of 3 tool entries/u);
@@ -214,16 +216,26 @@ test("a search submitted from a narrowed list keeps the facets", () => {
     assert.match(markup, /value=""/u);
 });
 
-test("a narrowed list says how much of the catalogue is in view", () => {
+test("a narrowed list reports its count and links to the default address", () => {
     const markup = renderTools({ source: "mcp" });
 
     assert.match(markup, /Showing 1 of 3 tool entries/u);
+    assert.match(markup, /data-filter-reset="true"/u);
+    assert.match(markup, /href="\/tools"/u);
+});
+
+test("an invalid source filter can be cleared", () => {
+    const markup = renderTools({ source: "unknown-source" });
+
+    assert.match(markup, /data-filter-reset="true"/u);
+    assert.match(markup, /href="\/tools"/u);
 });
 
 test("an empty narrowed list says the query excluded everything", () => {
     const markup = renderTools({ query: "nothing here" });
 
     assert.match(markup, /No tool entries found matching the current criteria\./u);
+    assert.match(markup, /data-filter-reset="true"/u);
     // The catalogue holds three entries; the query is what removed them.
     assert.doesNotMatch(markup, /No tools are configured\./u);
 });

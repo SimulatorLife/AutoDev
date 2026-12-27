@@ -126,6 +126,7 @@ export function PromptsView({
     // two meet: the rows are what the query selects, and the counts are what
     // the catalogue holds.
     const matching = filterPrompts(commands, query);
+    const isNarrowed = query.trim().length > 0;
     const sourceIssues = React.createElement(SourceValidationIssues, {
         issues: validationIssues,
         testId: "command-validation-issues",
@@ -290,6 +291,7 @@ export function PromptsView({
             {
                 label: "Prompt filters",
                 action: PROMPTS_LIST_PATH,
+                resetHref: isNarrowed ? PROMPTS_LIST_PATH : undefined,
                 submitTestId: "prompts-filter",
                 // Only a narrowed list has two numbers to report. An unfiltered list
                 // saying "76 of 76 prompts and commands" is noise, and the stat row
@@ -301,12 +303,11 @@ export function PromptsView({
                 // catalogue whose role prompts were not read holds the commands that
                 // were, and their number is exactly right for what arrived and
                 // incomplete for what the unread source would have contributed.
-                summary:
-                    query.length > 0
-                        ? catalogueObserved
-                            ? `Showing ${matching.length} of ${commands.length} prompts and commands`
-                            : `Showing ${matching.length} prompts and commands`
-                        : undefined,
+                summary: isNarrowed
+                    ? catalogueObserved
+                        ? `Showing ${matching.length} of ${commands.length} prompts and commands`
+                        : `Showing ${matching.length} prompts and commands`
+                    : undefined,
                 dataAttributes: { "data-feature-filter": "prompts" }
             },
             React.createElement(FilterSearchField, {

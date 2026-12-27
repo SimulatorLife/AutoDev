@@ -1,66 +1,73 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempDisposableSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
+
 import { workspaceTelemetryKey } from "../src/telemetry/otel-resource-context.ts";
+import { safeAutoDevelopmentWorkspaceKey } from "../src/telemetry/resource-context/index.ts";
 
-const unavailableCatalog = {
-    status: "unavailable" as const,
-    workspaces: [],
-    revision: null
-};
+function initializeRepository(directory: string): void {
+    mkdirSync(directory, { recursive: true });
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", directory]);
+    execFileSync("git", [
+        "-C",
+        directory,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fixture"
+    ]);
+    execFileSync("git", ["-C", directory, "remote", "add", "origin", "https://github.com/fixture/shared.git"]);
+}
 
-test("a nested working directory resolves to its repository remote identity", () => {
-    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-workspace-identity-"));
-    try {
-        mkdirSync(path.join(workspace, ".git"));
-        const nested = path.join(workspace, "src", "runtime");
-        mkdirSync(nested, { recursive: true });
-        writeFileSync(
-            path.join(workspace, ".git", "config"),
-            '[core]\n\trepositoryformatversion = 0\n\n[remote "origin"]\n\turl = https://github.com/acme/telemetry-fixture.git\n'
-        );
+test("nested Git paths and linked worktrees use the physical project identity", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-workspace-identity-"));
+    const root = realpathSync(temporary.path);
+    const repository = path.join(root, "project");
+    const linked = path.join(root, "project-linked");
+    initializeRepository(repository);
+    execFileSync("git", ["-C", repository, "worktree", "add", "--quiet", "-b", "feature", linked]);
+    const nested = path.join(repository, "src", "runtime");
+    mkdirSync(nested, { recursive: true });
 
-        assert.equal(workspaceTelemetryKey(nested, { workspaceCatalog: unavailableCatalog }), "acme/telemetry-fixture");
-    } finally {
-        rmSync(workspace, { recursive: true, force: true });
-    }
+    const expected = identifyProject(repository).projectId;
+    assert.match(expected, /^project-[0-9a-f]{64}$/u);
+    assert.equal(workspaceTelemetryKey(repository), expected);
+    assert.equal(workspaceTelemetryKey(nested), expected);
+    assert.equal(workspaceTelemetryKey(linked), expected);
+    assert.equal(safeAutoDevelopmentWorkspaceKey(expected), expected);
 });
 
-test("a registered local workspace owns nested paths without a repository remote", () => {
-    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-local-workspace-"));
-    try {
-        const nested = path.join(workspace, "src");
-        mkdirSync(nested);
-        const catalog = {
-            status: "valid" as const,
-            workspaces: [
-                {
-                    id: "local/telemetry-fixture",
-                    baseBranch: "main",
-                    enabled: true,
-                    agentRoles: null,
-                    kind: "local" as const,
-                    localPath: workspace
-                }
-            ],
-            revision: null
-        };
+test("independent clones and same-basename non-Git directories remain distinct", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-workspace-identity-"));
+    const root = realpathSync(temporary.path);
+    const firstClone = path.join(root, "first", "same");
+    const secondClone = path.join(root, "second", "same");
+    initializeRepository(firstClone);
+    initializeRepository(secondClone);
 
-        assert.equal(workspaceTelemetryKey(nested, { workspaceCatalog: catalog }), "local/telemetry-fixture");
-    } finally {
-        rmSync(workspace, { recursive: true, force: true });
-    }
+    const firstDirectory = path.join(root, "directory-one", "shared");
+    const secondDirectory = path.join(root, "directory-two", "shared");
+    mkdirSync(firstDirectory, { recursive: true });
+    mkdirSync(secondDirectory, { recursive: true });
+
+    assert.notEqual(workspaceTelemetryKey(firstClone), workspaceTelemetryKey(secondClone));
+    assert.notEqual(workspaceTelemetryKey(firstDirectory), workspaceTelemetryKey(secondDirectory));
+    assert.equal(workspaceTelemetryKey(firstDirectory), identifyProject(firstDirectory).projectId);
 });
 
-test("telemetry uses a bounded directory label when no canonical workspace ID is available", () => {
-    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-unregistered-workspace-"));
-    mkdirSync(path.join(workspace, ".git"));
-    try {
-        assert.equal(workspaceTelemetryKey(workspace, { workspaceCatalog: unavailableCatalog }), path.basename(workspace));
-    } finally {
-        rmSync(workspace, { recursive: true, force: true });
-    }
+test("missing workspace paths stay unattributed instead of falling back to a basename", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-workspace-identity-"));
+    const missing = path.join(realpathSync(temporary.path), "not-created");
+    assert.equal(workspaceTelemetryKey(missing), null);
+    assert.equal(safeAutoDevelopmentWorkspaceKey(`project-${"a".repeat(64)}`), `project-${"a".repeat(64)}`);
+    assert.equal(safeAutoDevelopmentWorkspaceKey(`project-${"A".repeat(64)}`), null);
 });

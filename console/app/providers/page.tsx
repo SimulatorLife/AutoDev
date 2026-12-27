@@ -7,10 +7,10 @@ import { ResourceUnavailable } from "../../src/components/status/ResourceUnavail
 import { ProvidersHeaderActions, ProvidersView } from "../../src/features/providers/ProvidersView.ts";
 import { isControlFailure, readControlRefusal } from "../../src/lib/control-failure.ts";
 import { providersPath } from "../../src/lib/routes.ts";
-import { controlApiFailureCode } from "../../src/lib/server/control-api.ts";
+import { controlApiFailureCode, fetchWorkspaces } from "../../src/lib/server/control-api.ts";
 import { runtimeLiveReadFromResult } from "../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
-import { readProvidersSurface } from "./providers-reads.ts";
+import { PROVIDERS_CONTROL_API_TIMEOUT_MS, readProvidersSurface } from "./providers-reads.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -29,16 +29,20 @@ export default async function ProvidersPage({ searchParams }: ProvidersPagePrope
     }
     const query = (await searchParams) ?? {};
     const tab = Array.isArray(query.tab) ? query.tab[0] : query.tab;
+    const [surface, workspacesResult] = await Promise.all([
+        readProvidersSurface(config, {
+            includeModels: tab === "models",
+            includeProviderVersions: true
+        }),
+        fetchWorkspaces(config, { timeoutMs: PROVIDERS_CONTROL_API_TIMEOUT_MS })
+    ]);
     const {
         providers: providersResult,
         models: modelsResult,
         modelDiscovery: discoveryResult,
         providerVersions: versionsResult,
         runtime: runtimeResult
-    } = await readProvidersSurface(config, {
-        includeModels: tab === "models",
-        includeProviderVersions: true
-    });
+    } = surface;
     if (providersResult.kind !== "ok") {
         return React.createElement(
             ConsolePageShell,
@@ -50,6 +54,14 @@ export default async function ProvidersPage({ searchParams }: ProvidersPagePrope
             })
         );
     }
+    const observedProjectCatalog =
+        workspacesResult.kind === "ok"
+            ? workspacesResult.data.observedProjectCatalog
+            : {
+                  readOnly: true as const,
+                  status: workspacesResult.kind === "invalid-response" ? ("invalid" as const) : ("unavailable" as const),
+                  projects: [] as const
+              };
     const liveRead = runtimeLiveReadFromResult(runtimeResult);
     const liveProjection = liveRead === undefined ? undefined : runtimeLiveProjectionFromRead(liveRead);
     const providersView = React.createElement(ProvidersView, {
@@ -73,6 +85,7 @@ export default async function ProvidersPage({ searchParams }: ProvidersPagePrope
                 ? { status: "available", data: versionsResult.data }
                 : { status: "unavailable", message: versionsResult.message },
         runtime: runtimeResult.kind === "ok" ? runtimeResult.data : undefined,
+        observedProjectCatalog,
         activeTab: tab,
         controlFailed: isControlFailure(query.control),
         controlRefusal: readControlRefusal(query.refusal)

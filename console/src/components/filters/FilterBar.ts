@@ -2,7 +2,9 @@ import React from "react";
 
 import { Button } from "../forms/Button.ts";
 import { FILTER_PANEL_CLASS } from "../layout/Panel.ts";
+import { NavigationLink } from "../navigation/NavigationLink.ts";
 import { TEXT_CONTROL_CLASS } from "../ui/field-classes.ts";
+import { ACTION_LINK_CLASS } from "../ui/text-classes.ts";
 
 /**
 The Console's filter bar.
@@ -26,6 +28,7 @@ and trusting each caller to reassemble them:
 - the query state that must survive the submit (`tab`, workspace scope);
 - the explicit submit button from the shared Button vocabulary, or no
   button when a single-choice child owns immediate submission;
+- an optional reset link to the feature's complete default-state destination;
 - the result-count summary, aligned to the trailing edge.
 
 It deliberately does NOT own the controls themselves. A filter bar holds
@@ -64,6 +67,12 @@ export interface FilterBarProperties {
   Query state preserved across the submission.
   */
     readonly preserved?: readonly FilterBarField[] | undefined;
+    /**
+  Feature-owned destination for clearing the current narrowing. Include any
+  tab or workspace state that remains meaningful; omit the filters and page
+  offset being cleared. When omitted, the bar has no reset action.
+  */
+    readonly resetHref?: string | undefined;
     /**
   Controls: `SelectField`, `FilterSearchField`, custom range inputs.
   
@@ -111,6 +120,7 @@ export function FilterBar({
     label,
     action,
     preserved,
+    resetHref,
     children,
     summary,
     submitMode = "explicit",
@@ -138,6 +148,17 @@ export function FilterBar({
         ),
         children,
         submitMode === "explicit" ? React.createElement(Button, { type: "submit", variant: "primary", testId: submitTestId }, submitLabel) : null,
+        resetHref === undefined
+            ? null
+            : React.createElement(
+                  NavigationLink,
+                  {
+                      href: resetHref,
+                      className: `inline-flex min-h-6 items-center ${ACTION_LINK_CLASS}`,
+                      dataAttributes: { "data-filter-reset": "true" }
+                  },
+                  "Clear filters"
+              ),
         summary === undefined ? null : React.createElement("span", { className: FILTER_SUMMARY_CLASS }, summary)
     );
 }

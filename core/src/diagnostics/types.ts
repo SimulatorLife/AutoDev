@@ -21,6 +21,7 @@ import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
 import { type SessionChangeAttributionReport, sessionChangeAttributionReportSchema } from "./change-attribution.ts";
 import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
+import { type NativeTranscriptEvidence, nativeTranscriptEvidenceSchema } from "./native-transcript.ts";
 import { TASK_FAILURE_KINDS, type TaskFailureKind } from "./task-diagnostics.ts";
 
 /**
@@ -625,7 +626,7 @@ export interface NativeObservedTurn {
 export type NativeObservedTurnsStatus = "observed" | "partial" | "unavailable";
 
 /**
-Bounded lifecycle evidence; no claim of native transcript or token coverage.
+Bounded lifecycle evidence and separately qualified native observation sources.
 */
 export interface NativeSessionEvidence {
     readonly firstObservedAt?: string | null;
@@ -642,6 +643,7 @@ export interface NativeSessionEvidence {
     readonly workspaceHistory?: readonly string[];
     readonly observedTurnsStatus?: NativeObservedTurnsStatus;
     readonly observedTurns?: readonly NativeObservedTurn[];
+    readonly transcript?: NativeTranscriptEvidence;
 }
 
 /**
@@ -1454,7 +1456,8 @@ const nativeSessionEvidenceSchema = z.object({
     workspace: nullableStringSchema,
     workspaceHistory: stringListSchema.optional(),
     observedTurnsStatus: z.enum(["observed", "partial", "unavailable"]).optional(),
-    observedTurns: z.array(nativeObservedTurnSchema).optional()
+    observedTurns: z.array(nativeObservedTurnSchema).optional(),
+    transcript: nativeTranscriptEvidenceSchema.optional()
 });
 
 const sessionDelegatedTaskEvidenceSchema = z.object({

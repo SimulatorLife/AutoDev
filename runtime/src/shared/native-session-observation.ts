@@ -13,6 +13,8 @@ import {
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
+import { resolveObservedProjectId } from "./observed-project-identity.ts";
+
 export const NATIVE_SESSION_EVENTS_PATH = "/v1/agent-events/native-session";
 export const NATIVE_SESSION_EVENT_LIMIT = 4096;
 
@@ -27,7 +29,7 @@ A bounded label a hook may report: a model, role or provider name.
 export const OBSERVED_LABEL = /^[A-Za-z0-9_.:/-]{1,128}$/u;
 
 /**
-A bounded workspace key a hook may report: its directory's name.
+A bounded project or workspace key a source may report.
 */
 export const OBSERVED_WORKSPACE = /^[A-Za-z0-9_. -]{1,128}$/u;
 
@@ -39,13 +41,13 @@ export function observedLabel(value: string | null): string | null {
 }
 
 /**
-The workspace key of an absolute working directory, or null when there is
-none or its name is not a bounded key.
+The physical project key of an absolute working directory, or null when its
+project identity cannot be established safely.
 */
-export function observedWorkspace(cwd: string | null): string | null {
+export function observedProjectId(cwd: string | null): string | null {
     if (cwd === null || !path.isAbsolute(cwd)) return null;
-    const name = path.basename(cwd);
-    return OBSERVED_WORKSPACE.test(name) ? name : null;
+    const projectId = resolveObservedProjectId(cwd);
+    return projectId !== null && OBSERVED_WORKSPACE.test(projectId) ? projectId : null;
 }
 
 export const nativeSessionObservationSchema = z

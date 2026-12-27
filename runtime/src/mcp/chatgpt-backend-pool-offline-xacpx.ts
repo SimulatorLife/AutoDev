@@ -48,6 +48,9 @@ Never return arbitrary upstream stderr, which can include private paths,
 coordinator identifiers or credential material.
 */
 export function classifyXacpxStartupFailure(stderr: string): string {
+    // The stderr buffer spans multiple startup observations. An explicit
+    // unknown outcome must dominate a later or earlier no-worker report.
+    if (XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(stderr)) return "The XACPX worker did not confirm the coordinator request";
     if (NO_LIVE_ROUTER_GENERATION_PATTERN.test(stderr)) {
         return "Router has no live XACPX worker generation. The reported request was rejected before forwarding; other pending operations may be uncertain. Continue independent work or, if a delegated role is required for an open goal, set providerWaitRole with update_goal and wait for authoritative readiness. Never replay uncertain operations.";
     }
@@ -55,7 +58,6 @@ export function classifyXacpxStartupFailure(stderr: string): string {
     if (XACPX_IPC_PERMISSION_DENIED_PATTERN.test(stderr)) return "Router XACPX IPC connection was denied";
     if (XACPX_WORKSPACE_UNCONFIGURED_PATTERN.test(stderr)) return "XACPX coordinator workspace configuration was rejected";
     if (XACPX_SESSION_CONFLICT_PATTERN.test(stderr)) return "XACPX coordinator identity conflicts with its registered workspace";
-    if (XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(stderr)) return "The XACPX worker did not confirm the coordinator request";
     if (XACPX_SESSION_AFFINITY_UNAVAILABLE_PATTERN.test(stderr)) return "The Router could not record XACPX coordinator ownership";
     if (XACPX_SESSION_GENERATION_LOST_PATTERN.test(stderr)) return "The Router worker that owned this XACPX coordinator is gone";
     if (XACPX_ORCHESTRATION_UNAVAILABLE_PATTERN.test(stderr)) return "Router XACPX orchestration is unavailable";
@@ -64,35 +66,35 @@ export function classifyXacpxStartupFailure(stderr: string): string {
 }
 
 export function isXacpxUnavailableText(text: string): boolean {
-    return XACPX_UNAVAILABLE_PATTERN.test(text);
+    return !XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text) && XACPX_UNAVAILABLE_PATTERN.test(text);
 }
 
-/**
-Whether an upstream XACPX MCP response indicates that live worker execution is unavailable.
-*/
+/** Collect all error evidence before classifying any particular reply. An
+explicit ambiguous outcome must not be masked by a contradictory text block. */
+function xacpxFailureTexts(response: JsonRecord): readonly string[] {
+    const texts: string[] = [];
+    if (isRecord(response.error) && typeof response.error.message === "string") texts.push(response.error.message);
+    const result = isRecord(response.result) ? response.result : null;
+    if (result?.isError === true && Array.isArray(result.content)) {
+        for (const entry of result.content) {
+            if (isRecord(entry) && typeof entry.text === "string") texts.push(entry.text);
+        }
+    }
+    return texts;
+}
+
+/** Only a consistent live-worker-unavailable response permits retained
+read-only evidence in place of the live response. */
 export function isXacpxUnavailableResponse(response: JsonRecord): boolean {
-    if (isRecord(response.error) && typeof response.error.message === "string" && isXacpxUnavailableText(response.error.message)) {
-        return true;
-    }
-    const result = isRecord(response.result) ? response.result : null;
-    if (!result || result.isError !== true || !Array.isArray(result.content)) {
-        return false;
-    }
-    return result.content.some((entry) => isRecord(entry) && typeof entry.text === "string" && isXacpxUnavailableText(entry.text));
+    const texts = xacpxFailureTexts(response);
+    return texts.every((text) => !XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text)) && texts.some(isXacpxUnavailableText);
 }
 
-/**
-Whether an upstream XACPX MCP response indicates that the owning Router worker generation was replaced.
-*/
+/** Only a consistent pre-forward generation-loss response permits the caller
+to recycle the frontend and reissue the operation. Unknown outcomes are never replayed. */
 export function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
-    if (isRecord(response.error) && typeof response.error.message === "string" && XACPX_GENERATION_LOST_PATTERN.test(response.error.message)) {
-        return true;
-    }
-    const result = isRecord(response.result) ? response.result : null;
-    if (!result || result.isError !== true || !Array.isArray(result.content)) {
-        return false;
-    }
-    return result.content.some((entry) => isRecord(entry) && typeof entry.text === "string" && XACPX_GENERATION_LOST_PATTERN.test(entry.text));
+    const texts = xacpxFailureTexts(response);
+    return texts.every((text) => !XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text)) && texts.some((text) => XACPX_GENERATION_LOST_PATTERN.test(text));
 }
 
 function xacpxJournalRootForEnvironment(environment: Readonly<Record<string, string>> | undefined): string {

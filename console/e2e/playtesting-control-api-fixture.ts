@@ -4792,7 +4792,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
     }
     if (url.pathname === operationPath("list-workspace-catalog")) {
         sendOperationSuccess(response, "list-workspace-catalog", {
-            schema: "autodev-control-workspaces-v3",
+            schema: "autodev-control-workspaces-v4",
             source: "fixture",
             readOnly: false,
             catalogStatus: "valid",
@@ -4808,7 +4808,25 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                     configuration: { status: "configured" },
                     runtime: { status: "not-observed" }
                 }
-            ]
+            ],
+            observedProjectCatalog: {
+                readOnly: true,
+                status: "available",
+                projects: [
+                    {
+                        projectId: "project_0123456789abcdef",
+                        repositoryIds: [workspaceConfig.id],
+                        checkouts: [
+                            {
+                                checkoutId: "checkout_0123456789abcdef",
+                                checkoutRoot: "/fixture/workspace",
+                                branch: workspaceConfig.baseBranch,
+                                identityKind: "git"
+                            }
+                        ]
+                    }
+                ]
+            }
         });
         return;
     }

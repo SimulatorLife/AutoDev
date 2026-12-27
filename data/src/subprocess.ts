@@ -21,11 +21,12 @@ import { execa, execaSync } from "execa";
 Where a command's output goes.
 
 One value applies to every stream; an array names each stream separately, so a
-command can keep its diagnostics on the terminal while its ordinary output
-stays out of the way.
+command can keep ordinary output live while directing diagnostics elsewhere.
+A numeric array entry names an already-open native file descriptor.
 */
-export type CommandStdio =
-    "ignore" | "pipe" | "inherit" | readonly ["ignore" | "pipe" | "inherit", "ignore" | "pipe" | "inherit", "ignore" | "pipe" | "inherit"];
+type CommandStdioTarget = "ignore" | "pipe" | "inherit";
+
+export type CommandStdio = CommandStdioTarget | readonly [CommandStdioTarget, CommandStdioTarget | number, CommandStdioTarget | number];
 
 export interface CommandOptions {
     /**
@@ -239,12 +240,17 @@ function execaMaxBuffer(maxOutput: NonNullable<CommandOptions["maxOutput"]>): No
 }
 
 function execaOptions(options: CommandOptions) {
+    // Execa 10.2's declarations enumerate descriptors 1–9, although its native
+    // stdio path (and Node's spawn) accept arbitrary open output descriptors. Keep
+    // that declaration gap at this adapter boundary, not in the caller.
+    type ExecaTypedOutputTarget = CommandStdioTarget | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+    type ExecaTypedCommandStdio = CommandStdioTarget | readonly [CommandStdioTarget, ExecaTypedOutputTarget, ExecaTypedOutputTarget];
     const allLimit = typeof options.maxOutput === "object" ? options.maxOutput?.all : undefined;
     return {
         ...(options.cwd !== undefined && { cwd: options.cwd }),
         ...(options.env !== undefined && { env: options.env, extendEnv: false }),
         ...(options.windowsHide !== undefined && { windowsHide: options.windowsHide }),
-        ...(options.stdio !== undefined && { stdio: options.stdio }),
+        ...(options.stdio !== undefined && { stdio: options.stdio as ExecaTypedCommandStdio }),
         ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs }),
         ...(options.input !== undefined && { input: options.input }),
         ...(options.stripFinalNewline !== undefined && { stripFinalNewline: options.stripFinalNewline }),

@@ -48,7 +48,6 @@ import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
-const UNAVAILABLE_WORKSPACE_CATALOG = { status: "unavailable" as const, workspaces: [], revision: null };
 
 /**
 A routing policy that knows which models the scripted providers offer, so the
@@ -320,7 +319,7 @@ test("the compaction the agent reported reaches its span and bounded counter exa
     assert.equal(compaction.attributes["autodev.compaction.status"], "completed");
     assert.equal(compaction.attributes["autodev.compaction.id"], "cmp-turn-1");
     assert.equal(compaction.attributes["autodev.agent.role"], "worker");
-    assert.equal(compaction.attributes["autodev.workspace"], workspaceTelemetryKey(REPO_ROOT, { workspaceCatalog: UNAVAILABLE_WORKSPACE_CATALOG }));
+    assert.equal(compaction.attributes["autodev.workspace"], workspaceTelemetryKey(REPO_ROOT));
     assert.equal(compaction.attributes["autodev.session.id"], "child-worker-compaction-turn");
     assert.equal(compaction.attributes["autodev.compaction.summary_chars"], "the earlier conversation".length);
 

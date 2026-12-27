@@ -39,8 +39,15 @@ function run(t: TestContext, script: string): unknown {
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const scriptPath = path.join(directory, "probe.cjs");
     writeFileSync(scriptPath, script);
+    const temporaryDirectory = tmpdir();
     const output = execFileSync(process.execPath, [scriptPath], {
-        env: { PATH: process.env.PATH, NODE_OPTIONS: listenLoopbackNodeOptions(file) },
+        env: {
+            PATH: process.env.PATH,
+            TMPDIR: temporaryDirectory,
+            TMP: temporaryDirectory,
+            TEMP: temporaryDirectory,
+            NODE_OPTIONS: listenLoopbackNodeOptions(file)
+        },
         encoding: "utf8",
         timeout: 20_000
     });

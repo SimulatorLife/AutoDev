@@ -7,6 +7,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
+
 import { reportSkillRead } from "../src/hooks/skill-read-telemetry.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { handleRequest } from "../src/router/http.ts";
@@ -16,6 +18,7 @@ import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { reportGatewaySkillReads, SKILL_READ_EVENTS_PATH } from "../src/shared/skill-read-observation.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const REPO_PROJECT_ID = identifyProject(REPO_ROOT).projectId;
 const SKILL_PATH = path.relative(REPO_ROOT, path.join(REPO_ROOT, ".rulesync", "skills", "orchestration", "SKILL.md"));
 
 /**
@@ -64,7 +67,7 @@ test("the hook reports an AutoDev session's read with its own attribution, once 
             role: "orchestrator",
             provider: null,
             model: "gpt-6-luna",
-            workspace: path.basename(REPO_ROOT)
+            workspace: REPO_PROJECT_ID
         });
         // One turn's repeated read carries one identity.
         assert.deepEqual(posts[1]?.body, posts[0]?.body);
@@ -118,7 +121,7 @@ test("the gateway reports each skill a served filesystem read names, with its ve
             return new Response("{}", { status: 200 });
         });
         const environment = { CODEX_HOME: codexHome, HOME: codexHome };
-        const attribution = { sessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa", role: "orchestrator", workspace: "AutoDev" };
+        const attribution = { sessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa", role: "orchestrator", workspace: REPO_PROJECT_ID };
         const orchestration = path.join(REPO_ROOT, ".rulesync", "skills", "orchestration", "SKILL.md");
         const ccc = path.join(REPO_ROOT, ".rulesync", "skills", "ccc", "SKILL.md");
         await reportGatewaySkillReads(
@@ -145,7 +148,7 @@ test("the gateway reports each skill a served filesystem read names, with its ve
                     role: "orchestrator",
                     provider: null,
                     model: null,
-                    workspace: "AutoDev"
+                    workspace: REPO_PROJECT_ID
                 },
                 {
                     sessionId: attribution.sessionId,
@@ -154,7 +157,7 @@ test("the gateway reports each skill a served filesystem read names, with its ve
                     role: "orchestrator",
                     provider: null,
                     model: null,
-                    workspace: "AutoDev"
+                    workspace: REPO_PROJECT_ID
                 },
                 {
                     sessionId: attribution.sessionId,
@@ -163,7 +166,7 @@ test("the gateway reports each skill a served filesystem read names, with its ve
                     role: "orchestrator",
                     provider: null,
                     model: null,
-                    workspace: "AutoDev"
+                    workspace: REPO_PROJECT_ID
                 }
             ]
         );
@@ -200,12 +203,12 @@ test("the Runtime records an authenticated read once and refuses an unauthentica
         role: "orchestrator",
         provider: null,
         model: "gpt-6-luna",
-        workspace: "AutoDev"
+        workspace: REPO_PROJECT_ID
     };
     try {
         // The read is counted under its workspace's skill uses.
         const skillUsed = () => {
-            const bucket = getDefaultUsageTracker().usageTelemetry.byWorkspace[safePrivacyWorkspace("AutoDev")];
+            const bucket = getDefaultUsageTracker().usageTelemetry.byWorkspace[safePrivacyWorkspace(REPO_PROJECT_ID)];
             return [bucket?.skillUses ?? 0, bucket?.skills?.get("orchestration")?.uses ?? 0];
         };
         const [beforeUses = 0, beforeSkill = 0] = skillUsed();

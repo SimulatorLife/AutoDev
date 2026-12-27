@@ -211,7 +211,8 @@ const VIEWS: readonly { readonly name: string; readonly render: () => React.Reac
                 workspaces: [WORKSPACE],
                 approvals: new Map(),
                 revision: "a".repeat(64),
-                catalogStatus: "valid"
+                catalogStatus: "valid",
+                observedProjectCatalog: { readOnly: true, status: "available", projects: [] }
             })
     }
 ];

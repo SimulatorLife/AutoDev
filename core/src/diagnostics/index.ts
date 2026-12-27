@@ -3,6 +3,7 @@ export * from "./change-attribution.ts";
 export * from "./client-surface.ts";
 export * from "./execution-ids.ts";
 export * from "./format.ts";
+export * from "./native-transcript.ts";
 export * from "./recovery.ts";
 export * from "./task-diagnostics.ts";
 export * from "./types.ts";

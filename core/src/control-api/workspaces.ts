@@ -66,6 +66,32 @@ export const controlApiWorkspaceRecordSchema = z
     })
     .readonly();
 
+export const controlApiObservedProjectCheckoutSchema = z
+    .strictObject({
+        checkoutId: z.string().min(1).max(128),
+        checkoutRoot: z.string().min(1).max(4096),
+        branch: z.string().min(1).max(256).nullable(),
+        identityKind: z.enum(["git", "directory"])
+    })
+    .readonly();
+
+export const controlApiObservedProjectSchema = z
+    .strictObject({
+        projectId: z.string().min(1).max(128),
+        repositoryIds: z.array(z.string().min(1).max(256)).readonly(),
+        checkouts: z.array(controlApiObservedProjectCheckoutSchema).readonly()
+    })
+    .readonly();
+
+export const controlApiObservedProjectCatalogSchema = z
+    .strictObject({
+        readOnly: z.literal(true),
+        status: z.enum(["available", "invalid", "unavailable"]),
+        projects: z.array(controlApiObservedProjectSchema).readonly()
+    })
+    .refine((catalog) => catalog.status === "available" || catalog.projects.length === 0)
+    .readonly();
+
 export const controlApiWorkspacesResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_WORKSPACES_SCHEMA_ID),
@@ -75,6 +101,7 @@ export const controlApiWorkspacesResponseSchema = z
         revision: z.string().nullable(),
         totalWorkspaces: z.number().nullable(),
         workspaces: z.array(controlApiWorkspaceRecordSchema).readonly(),
+        observedProjectCatalog: controlApiObservedProjectCatalogSchema,
         reconciliation: reconciliationViewSchema
     })
     .readonly();
@@ -346,6 +373,9 @@ export type WorkspacePlaytestingGrantApproveInput = z.input<typeof workspacePlay
 export type WorkspacePlaytestingGrantRevokeInput = z.input<typeof workspacePlaytestingGrantRevokeInputSchema>;
 
 export type ControlApiWorkspaceRecord = z.infer<typeof controlApiWorkspaceRecordSchema>;
+export type ControlApiObservedProjectCheckout = z.infer<typeof controlApiObservedProjectCheckoutSchema>;
+export type ControlApiObservedProject = z.infer<typeof controlApiObservedProjectSchema>;
+export type ControlApiObservedProjectCatalog = z.infer<typeof controlApiObservedProjectCatalogSchema>;
 export type ControlApiWorkspacesResponse = z.infer<typeof controlApiWorkspacesResponseSchema>;
 export type WorkspaceCatalogUpdateInput = z.infer<typeof workspaceCatalogUpdateInputSchema>;
 export type ControlApiWorkspacePatchResponse = z.infer<typeof controlApiWorkspacePatchResponseSchema>;

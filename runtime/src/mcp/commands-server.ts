@@ -213,9 +213,13 @@ async function runAuthorizedGitHubPush(
 export interface CommandsServerGrant {
     readonly role: string;
     /**
-  The canonical workspace id (`owner/repository`), when the caller has one.
+  The host-authorized workspace id, when the checkout holds an entitlement.
   */
     readonly workspaceId: string | null;
+    /**
+  Observation only. Never used by a role, profile, recovery or push grant.
+  */
+    readonly observedProjectId?: string | null;
     readonly commandProfile?: string | null;
     readonly catalogue: CommandCatalogue;
     readonly catalogueRevision?: string;
@@ -450,7 +454,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     const directExecutions = new Map<AbortController, Promise<void>>();
     const scheduler = grant.scheduler ?? new CommandScheduler();
     const catalogueRevision = grant.catalogueRevision ?? createHash("sha256").update(JSON.stringify(grant.catalogue)).digest("hex");
-    const admittedContext = grant.scheduler ? { role: grant.role, workspace: grant.workspaceId } : undefined;
+    const admittedContext = grant.scheduler ? { role: grant.role, workspace: grant.observedProjectId ?? grant.workspaceId } : undefined;
     let consecutiveAuthErrors = 0;
     const isAuthorized = (): boolean => {
         if (!isRevoked) {

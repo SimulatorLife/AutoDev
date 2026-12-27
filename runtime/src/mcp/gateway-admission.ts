@@ -16,11 +16,8 @@ import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
-import { resolveWorkspaceIdentity } from "@simulatorlife/autodev-data/workspaces";
 
-import { autodevHome } from "../shared/autodev-home.ts";
 import { createChatgptConversationRoleStore } from "../shared/chatgpt-conversation-roles.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
@@ -42,7 +39,14 @@ import {
     selectExternalWorkspace
 } from "./external-workspace-state.ts";
 import { createGatewayGoalStore } from "./gateway-goal-store.ts";
-import { admitWorkspace, issueSessionAttributionContext, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
+import {
+    admitWorkspace,
+    issueSessionAttributionContext,
+    issueSessionGrant,
+    newGrantSession,
+    type SessionGrantClaims,
+    workspaceAdmissionBoundaries
+} from "./session-grant.ts";
 
 /**
 The role and server name shapes a local surface URL is built from.
@@ -126,10 +130,7 @@ export function issueLaunchGrant(options: {
     const codexHome = options.env.CODEX_HOME?.trim() || path.join(home, ".codex");
     const admission = readLocalAdmission(codexHome);
     if (!admission) throw new Error("The AutoDev MCP gateway is not installed; run `pnpm run install:autodev`.");
-    const admitted = admitWorkspace(options.launchDirectory, {
-        home,
-        configuration: [codexHome, autodevHome(options.env)]
-    });
+    const admitted = admitWorkspace(options.launchDirectory, workspaceAdmissionBoundaries(home, codexHome, options.env));
     if ("refused" in admitted) throw new Error(`AutoDev MCP is unavailable here: ${admitted.refused}`);
     const claims = {
         workspace: admitted.workspace,
@@ -197,16 +198,6 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
     // Resolve once, not on each lazy provision. An installer can repoint
     // the installed src symlink while this gateway is still serving traffic.
     const runtimeSource = realpathSync(context.runtimeSource);
-    const consumerEnvironment = {
-        ...process.env,
-        HOME: context.home,
-        CODEX_HOME: context.codexHome
-    };
-    const workspaceIdentityOptions = {
-        repositoryRoot: context.repositoryRoot,
-        environment: consumerEnvironment,
-        home: context.home
-    };
     const selection = {
         codexHome: context.codexHome,
         home: context.home,
@@ -270,7 +261,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
     return {
         secret: admission.secret,
         catalogueWorkspace: context.catalogueWorkspace,
-        workspaceKey: (workspace: string) => workspaceTelemetryKey(workspace, workspaceIdentityOptions),
+        workspaceKey: (workspace: string) => workspaceTelemetryKey(workspace),
         resolveExternal,
         resolveDelegatedGoal,
         delegatedCommandWorkspaces(scope) {
@@ -336,23 +327,6 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 context.codexHome,
                 { role, readOnly: isReadOnly, runtimeSource, surface }
             );
-            const configRepository = new ConfigRepository(context.repositoryRoot, {
-                environment: consumerEnvironment,
-                home: context.home
-            });
-            const catalog = configRepository.readWorkspaceCatalog();
-            const resolvedWorkspaceId = resolveWorkspaceIdentity(workspace, {
-                ...workspaceIdentityOptions,
-                workspaceCatalog: catalog
-            }).workspaceId;
-            let commandProfile =
-                resolvedWorkspaceId && catalog.status === "valid"
-                    ? (catalog.workspaces.find((entry) => entry.id === resolvedWorkspaceId)?.commandProfile ?? null)
-                    : null;
-            if (!commandProfile) {
-                const consumer = loadEffectiveConsumerConfig({ environment: consumerEnvironment, home: context.home });
-                commandProfile = consumer.commandProfile;
-            }
             return {
                 server,
                 command: backend.command,
@@ -362,8 +336,6 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     AUTODEV_AGENT_ROLE: role,
                     AUTODEV_MCP_WORKSPACE: workspace,
                     AUTODEV_XACPX_WORKSPACE: workspace,
-                    ...(resolvedWorkspaceId && { AUTODEV_MCP_WORKSPACE_ID: resolvedWorkspaceId }),
-                    ...(commandProfile && { AUTODEV_MCP_COMMAND_PROFILE: commandProfile }),
                     ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
                     ...((server === MCP_SERVER_XACPX || server === MCP_SERVER_AUTODEV) && {
                         AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)

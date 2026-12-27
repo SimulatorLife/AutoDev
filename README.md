@@ -110,7 +110,7 @@ pnpm autodev -- operations list-workspace-catalog
 
 ### 5. Run Your First Local Task and Open the Console
 
-1. Open any registered workspace directory in your configured AI coding client (`codex`, `claude`, `gemini`, or `mcode`)—AutoDev's installed hooks and MCP servers admit that directory, detect its command profile, and keep edits isolated to that workspace.
+1. Open a workspace directory in your configured AI coding client (`codex`, `claude`, `gemini`, or `mcode`)—AutoDev's installed hooks and MCP servers admit eligible selected directories, detect a generic toolchain profile, and keep edits isolated to that workspace. Special profiles require trusted host configuration; project-scoped command or GitHub push authority requires an exact host-registered checkout. Linked worktrees and remote identities inform telemetry, not privilege.
 2. Start or open the operator Console:
     - Development UI + Router helpers: `pnpm run dev`
     - Ensure the managed Router is running: `pnpm autodev -- router ensure`

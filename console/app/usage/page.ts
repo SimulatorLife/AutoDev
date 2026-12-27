@@ -30,6 +30,8 @@ import type { BreadcrumbsProperties } from "../../src/components/navigation/Brea
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/chatgpt-goals/index.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../src/features/projects/observed-project-context.ts";
+import { ObservedProjectCheckoutContext } from "../../src/features/projects/ObservedProjectCheckoutContext.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
 import { GoalMcpActivityPanel } from "../../src/features/usage/GoalMcpActivityPanel.ts";
@@ -61,7 +63,8 @@ import {
     fetchMcps,
     fetchSearch,
     fetchSessionDiagnostics,
-    fetchUsageOperation
+    fetchUsageOperation,
+    fetchWorkspaces
 } from "../../src/lib/server/control-api.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import {
@@ -445,6 +448,25 @@ function lookupNotice(message: string): React.JSX.Element {
     return React.createElement("p", { className: "text-sm text-warning", role: "status" }, message);
 }
 
+async function readObservedProjectCatalog(config: ControlApiConfig | null): Promise<ObservedProjectCatalog> {
+    if (config === null) return { readOnly: true, status: "unavailable", projects: [] };
+    const result = await fetchWorkspaces(config);
+    if (result.kind === "ok") return result.data.observedProjectCatalog;
+    return {
+        readOnly: true,
+        status: result.kind === "invalid-response" ? "invalid" : "unavailable",
+        projects: []
+    };
+}
+
+function usageProjectContext(catalog: ObservedProjectCatalog): React.JSX.Element {
+    return React.createElement(ObservedProjectCheckoutContext, {
+        catalog,
+        heading: "Observed project and checkout context",
+        description: "Usage’s project dimension is the physical project ID recorded by Runtime."
+    });
+}
+
 /**
 The delegated task's own record, and the scope it puts the page in.
 
@@ -479,7 +501,8 @@ before it renders, so the panel is what states the task's scope.
 async function renderTaskScopedPage(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     task: DelegatedTaskEvidence,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
     const scope = taskDetailScope(task.taskId, task.workerSession);
     const viewState: SessionDiagnosticsViewState = {
@@ -529,6 +552,7 @@ async function renderTaskScopedPage(
         spansFailure: spansFailureValue,
         childUsage: null,
         task,
+        observedProjectCatalog,
         spanHrefFor: (offset: number): string =>
             usageScopeHref(scope, viewState, {
                 tab: "spans",
@@ -581,7 +605,8 @@ async function renderGoalDetail(
     goalId: string,
     goal: ChatgptGoalOperatorView,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
     const goalMcpRequest = config
         ? fetchUsageOperation({ ...sessionUsageOperationQuery(sessionQuerySelection(state.selection), "goal-usage"), goalId }, config)
@@ -596,6 +621,13 @@ async function renderGoalDetail(
         "div",
         { className: "flex flex-col gap-4" },
         React.createElement(ChatgptGoalDetail, { goal }),
+        React.createElement(ObservedProjectCheckoutContext, {
+            catalog: observedProjectCatalog,
+            identityValue: goal.workspace,
+            heading: "Goal project and checkout context",
+            headingLevel: 3,
+            description: "This read-only context uses an exact project ID, checkout ID, or checkout root when the goal records one."
+        }),
         React.createElement(GoalMcpActivityPanel, {
             evidence: goalMcpUsage.evidence,
             unavailableMessage: goalMcpUsage.unavailableMessage
@@ -646,11 +678,12 @@ async function executionDetail(
     scope: ExecutionScope,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog,
     goalLookup?: GoalLookup
 ): Promise<React.JSX.Element> {
     if (scope.kind === "goal") {
         const result = goalLookup ?? (await readGoalLookup(scope.id, config));
-        if (result.kind === "found") return renderGoalDetail(scope.id, result.goal, state, config);
+        if (result.kind === "found") return renderGoalDetail(scope.id, result.goal, state, config, observedProjectCatalog);
         return lookupNotice(
             result.kind === "missing"
                 ? "No retained goal matches this ID."
@@ -661,7 +694,7 @@ async function executionDetail(
     }
     const lookup = await readTaskLookup(scope.id, config);
     if (lookup.kind !== "resolved") return lookupNotice(lookup.message);
-    return renderTaskScopedPage(state, lookup.task, config);
+    return renderTaskScopedPage(state, lookup.task, config, observedProjectCatalog);
 }
 
 function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelection, content: React.ReactNode): React.JSX.Element {
@@ -682,10 +715,11 @@ async function renderTypedGoalScope(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     typedGoal: string,
     goalLookup: GoalLookup,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
     const scope = { kind: "goal", id: typedGoal } as const;
-    return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config, goalLookup));
+    return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config, observedProjectCatalog, goalLookup));
 }
 
 /**
@@ -704,7 +738,8 @@ async function renderSessionScopedUsagePage(
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     const scope = await resolveSessionScope(state, config ?? null);
-    const view = await renderSessionScopedPage(parameters, state, scope, config ?? null);
+    const observedProjectCatalog = "message" in scope ? unavailableObservedProjectCatalog() : await readObservedProjectCatalog(config);
+    const view = await renderSessionScopedPage(parameters, state, scope, config ?? null, observedProjectCatalog);
     const sessionId =
         "message" in scope
             ? (state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null))
@@ -730,7 +765,8 @@ async function renderLiveUsagePage(
     section: CanonicalNavSection,
     selection: UsageFilterSelection,
     query: UsageRefreshQuery,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
     const [live, mcpRuntimeResult] = await Promise.all([
         loadUsageActiveSessions(config ?? null),
@@ -747,6 +783,7 @@ async function renderLiveUsagePage(
                 message: "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state.",
                 hint: "Active sessions come from the generated get-runtime-status operation."
             }),
+            usageProjectContext(observedProjectCatalog),
             React.createElement(UsageView, {
                 selection,
                 freshness: {
@@ -768,6 +805,7 @@ async function renderLiveUsagePage(
                 message: live.message,
                 hint: "An unavailable read is not an idle Runtime; no session count is shown until the Runtime reports one."
             }),
+            usageProjectContext(observedProjectCatalog),
             React.createElement(UsageView, {
                 selection,
                 freshness: {
@@ -784,6 +822,7 @@ async function renderLiveUsagePage(
         {
             section
         },
+        usageProjectContext(observedProjectCatalog),
         React.createElement(UsageView, {
             selection,
             activeSessions: live.activeSessions,
@@ -813,7 +852,8 @@ async function renderHistoricalUsagePage(
     selection: UsageFilterSelection,
     query: UsageRefreshQuery,
     parameters: UsageSearchParameters,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
     const selectedSpanId = selectedUsageSpanId(parameters);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
@@ -841,6 +881,7 @@ async function renderHistoricalUsagePage(
             section,
             breadcrumbs
         },
+        usageProjectContext(observedProjectCatalog),
         React.createElement(UsageView, {
             ...(snapshot !== null && {
                 metrics: snapshot.data.metrics,
@@ -880,16 +921,19 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const taskId = explicitTask ?? (isTypedLookup ? exactTaskId(state.rawSessionId) : null);
     if (taskId) {
         const scope = { kind: "task", id: taskId } as const;
-        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
+        const observedProjectCatalog = await readObservedProjectCatalog(config);
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config, observedProjectCatalog));
     }
     if (explicitGoal) {
         const scope = { kind: "goal", id: explicitGoal } as const;
-        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
+        const observedProjectCatalog = await readObservedProjectCatalog(config);
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config, observedProjectCatalog));
     }
     const typedGoal = isTypedLookup ? exactGoalId(state.rawSessionId) : null;
     const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
     if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
-        return renderTypedGoalScope(state, typedGoal, goalLookup, config);
+        const observedProjectCatalog = await readObservedProjectCatalog(config);
+        return renderTypedGoalScope(state, typedGoal, goalLookup, config, observedProjectCatalog);
     }
     if (isTypedLookup && config !== null && state.rawSessionId.length > 0 && !isExactExecutionReference(state.rawSessionId)) {
         const searchResult = await fetchSearch(state.rawSessionId, config, { limit: 1 });
@@ -900,12 +944,13 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     if (state.rawSessionId.length > 0) {
         return renderSessionScopedUsagePage(section, state, parameters, goalLookup, config);
     }
+    const observedProjectCatalog = await readObservedProjectCatalog(config);
     const selection: UsageFilterSelection = state.selection;
     if (!isHistoricalUsageSelection(selection)) {
-        return renderLiveUsagePage(section, selection, { scope: "active-sessions-refresh" }, config);
+        return renderLiveUsagePage(section, selection, { scope: "active-sessions-refresh" }, config, observedProjectCatalog);
     }
     const query = usageOperationQueryForSelection(selection, "dashboard-refresh");
-    return renderHistoricalUsagePage(section, state, selection, query, parameters, config);
+    return renderHistoricalUsagePage(section, state, selection, query, parameters, config, observedProjectCatalog);
 }
 /**
 MCP server inventory and Runtime usage observations for the Usage page.
@@ -1454,7 +1499,8 @@ async function renderSessionScopedPage(
     parameters: UsageSearchParameters,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     scope: SessionScopeResolution,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
     if ("message" in scope) return renderSessionLookupFailure(state, scope.message, scope.unresolvedUuid);
     const {
@@ -1473,10 +1519,22 @@ async function renderSessionScopedPage(
     const sessionScope = { sessionId, invalid: false, rawSessionId: resolvedState.rawSessionId };
     const { hasUsage } = sessionUsageEvidence(scope);
     if (!hasUsage && diagnosticsFailureValue === null && spansFailureValue === null) {
+        const rootThread = report?.threads.find((thread) => thread.parentId === null);
         return React.createElement(UsageView, {
             selection: resolvedState.selection,
             sessionScope,
-            sessionView: React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "No matching usage found.")
+            sessionView: React.createElement(
+                "div",
+                { className: "flex flex-col gap-4" },
+                React.createElement(ObservedProjectCheckoutContext, {
+                    catalog: observedProjectCatalog,
+                    identityValue: rootThread?.cwd ?? report?.nativeSession?.workspace,
+                    heading: "Project and checkout context",
+                    headingLevel: 3,
+                    description: "Read-only physical project and checkout observations for this session."
+                }),
+                React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "No matching usage found.")
+            )
         });
     }
 
@@ -1500,6 +1558,7 @@ async function renderSessionScopedPage(
             spansFailure: spansFailureValue,
             childUsage,
             goalMcpUsage,
+            observedProjectCatalog,
             spanHrefFor
         }),
         ...(traceResult !== undefined && {

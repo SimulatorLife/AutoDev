@@ -166,6 +166,7 @@ import {
     controlApiWorkspaceCodeGraphStatusResponseSchema,
     type ControlApiWorkspacePlaytestingGrantResponse,
     controlApiWorkspacePlaytestingGrantResponseSchema,
+    type ControlApiWorkspacesResponse,
     controlApiWorkspacesResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
@@ -1899,8 +1900,18 @@ export async function patchMcpServer(
         : invalidResponse("MCP server mutation", CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID);
 }
 
-type ListWorkspaceCatalogOperation = AutoDevelopmentOperations["getListWorkspaceCatalog"];
-export type WorkspaceCatalogResponse = ListWorkspaceCatalogOperation["responses"][200]["content"]["application/json"]["data"];
+/**
+The workspace catalogue the Control API answers with.
+
+It is the Core contract rather than the generated operation's own shape.
+The Console validates every answer against the Core schema before it
+hands it on, so the type a caller sees has to be the schema's own type:
+the generated operation types describe the wire, and Core is what
+publishes it. A caller that reached for the generated shape instead
+would read the catalogue against a contract the Runtime had never
+declared.
+*/
+export type WorkspaceCatalogResponse = ControlApiWorkspacesResponse;
 
 type UpdateWorkspaceCatalogEntryOperation = AutoDevelopmentOperations["patchUpdateWorkspaceCatalogEntry"];
 export type UpdateWorkspaceCatalogEntryInput = UpdateWorkspaceCatalogEntryOperation["requestBody"]["content"]["application/json"];
@@ -1963,7 +1974,7 @@ export async function fetchWorkspaces(
     if (result.kind !== "ok") return result;
     const parsed = controlApiWorkspacesResponseSchema.safeParse(result.data);
     if (!parsed.success) return invalidResponse("Workspaces", CONTROL_API_WORKSPACES_SCHEMA_ID);
-    return { kind: "ok", data: parsed.data as WorkspaceCatalogResponse };
+    return { kind: "ok", data: parsed.data };
 }
 
 /**

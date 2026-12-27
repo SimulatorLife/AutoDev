@@ -9,10 +9,10 @@ import { ProviderUsagePanel } from "../../../src/features/providers/provider-usa
 import { ProviderDetailView } from "../../../src/features/providers/ProviderDetailView.ts";
 import { providerQuotaView } from "../../../src/features/providers/ProviderQuota.ts";
 import { isControlFailure } from "../../../src/lib/control-failure.ts";
-import { controlApiFailureCode } from "../../../src/lib/server/control-api.ts";
+import { controlApiFailureCode, fetchWorkspaces } from "../../../src/lib/server/control-api.ts";
 import { runtimeLiveReadFromResult } from "../../../src/lib/server/runtime-live-projection.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../_console.ts";
-import { readProvidersSurface } from "../providers-reads.ts";
+import { PROVIDERS_CONTROL_API_TIMEOUT_MS, readProvidersSurface } from "../providers-reads.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -46,16 +46,20 @@ export default async function ProviderDetailPage({
     // than about the page, so the browser reads it and the panel fills in when
     // it answers. The page itself is about the provider, and the Control API
     // answers that in milliseconds.
+    const [surface, workspacesResult] = await Promise.all([
+        readProvidersSurface(config, {
+            includeModels: true,
+            includeProviderVersions: true
+        }),
+        fetchWorkspaces(config, { timeoutMs: PROVIDERS_CONTROL_API_TIMEOUT_MS })
+    ]);
     const {
         providers: providersResult,
         models: modelsResult,
         modelDiscovery: discoveryResult,
         providerVersions: versionsResult,
         runtime: runtimeResult
-    } = await readProvidersSurface(config, {
-        includeModels: true,
-        includeProviderVersions: true
-    });
+    } = surface;
     if (providersResult.kind !== "ok") {
         return React.createElement(
             ConsolePageShell,
@@ -67,6 +71,14 @@ export default async function ProviderDetailPage({
             })
         );
     }
+    const observedProjectCatalog =
+        workspacesResult.kind === "ok"
+            ? workspacesResult.data.observedProjectCatalog
+            : {
+                  readOnly: true as const,
+                  status: workspacesResult.kind === "invalid-response" ? ("invalid" as const) : ("unavailable" as const),
+                  projects: [] as const
+              };
     const provider = providersResult.data.providers.find((entry) => entry.id === id);
     if (!provider) notFound();
     const quotaExhaustion = providerQuotaView(providersResult.data.quotaAxi).exhaustion.get(provider.id);
@@ -87,6 +99,7 @@ export default async function ProviderDetailPage({
                 : { status: "unavailable", message: versionsResult.message },
         usagePanel: React.createElement(ProviderUsagePanel, { provider }),
         runtime: runtimeResult.kind === "ok" ? runtimeResult.data : undefined,
+        observedProjectCatalog,
         ...(quotaExhaustion !== undefined && { quotaExhaustion }),
         controlFailed: isControlFailure(query.control)
     });

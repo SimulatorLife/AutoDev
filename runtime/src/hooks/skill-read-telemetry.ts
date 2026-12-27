@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import process from "node:process";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { observedLabel, observedWorkspace } from "../shared/native-session-observation.ts";
+import { observedLabel, observedProjectId } from "../shared/native-session-observation.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { SKILL_READ_EVENTS_PATH, skillReadObservationSchema } from "../shared/skill-read-observation.ts";
 import { identifySkillRead } from "../shared/skill-reads.ts";
@@ -56,7 +56,7 @@ export async function reportSkillRead(
         role: observedLabel(context.role),
         provider: observedLabel(context.provider),
         model: observedLabel(context.model),
-        workspace: observedWorkspace(context.cwd)
+        workspace: observedProjectId(context.cwd)
     });
     if (!observation.success) return;
     // Repeated requests carry the same event ID, so the Runtime counts a

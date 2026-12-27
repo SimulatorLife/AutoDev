@@ -191,7 +191,7 @@ function roleModelDisabledReason(
 ): string | undefined {
     if (!assignment.mutable) return "This provider is disabled. Enable it to change its roles.";
     if (assignment.canServe === false) return assignment.cannotServeReason ?? "This provider cannot serve this role.";
-    if (assignment.priority === "disabled") return "This role is set to Disabled. Choose a priority to change its model.";
+    if (assignment.priority === "disabled") return "This role is set to Disabled. Choose a priority to change its model or reasoning effort.";
     return modelDiscoveryDisabledReason(discovery, provider) ?? undefined;
 }
 
@@ -237,7 +237,7 @@ function RoleModelSelect({
             "data-dimmed": isRoleDisabled ? "true" : "false"
         },
         defaultValue: assignment.model ?? "",
-        ...(disabledReason !== undefined && { disabled: true, disabledReason }),
+        ...(disabledReason !== undefined && { disabled: true, disabledReason, showDisabledReason: true }),
         options: modelSelectOptions(discovery, provider, models, assignment.model, "Auto")
     });
 }
@@ -274,7 +274,7 @@ function RoleEffortSelect({
                 title: `${assignment.model ?? "This model"} has no reasoning-effort control.`,
                 "data-role-effort-unsupported": `${provider}-${role}`
             },
-            "None"
+            "No effort control"
         );
     }
 
@@ -611,7 +611,7 @@ function AgentModelRow({
                 "data-dimmed": subagent.priority === "disabled" ? "true" : "false"
             },
             defaultValue: entry.model ?? "",
-            ...(disabledReason !== undefined && { disabled: true, disabledReason }),
+            ...(disabledReason !== undefined && { disabled: true, disabledReason, showDisabledReason: true }),
             options: modelSelectOptions(discovery, provider, models, entry.model, `Auto (${entry.tierModel ?? NOT_OBSERVED_LABEL})`)
         }),
         // A natively `disabled` select is not submitted, and the route requires

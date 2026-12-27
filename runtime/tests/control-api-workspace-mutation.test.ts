@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_WORKSPACES_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { errorCode, makeAuthorizedRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
@@ -93,7 +93,7 @@ test("the workspaces read publishes the revision a write is compared against", a
     const options = fixture();
     const result = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     assert.equal(result.statusCode, 200);
-    assert.equal(result.body?.schema, "autodev-control-workspaces-v3");
+    assert.equal(result.body?.schema, CONTROL_API_WORKSPACES_SCHEMA_ID);
     assert.equal(result.body?.source, "config/workspaces.json");
     assert.equal(result.body?.readOnly, false);
     assert.equal(result.body?.catalogStatus, "valid");

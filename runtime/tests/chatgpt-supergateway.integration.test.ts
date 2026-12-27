@@ -40,7 +40,7 @@ import {
     type GatewayAdmission,
     startChatgptBackendPool
 } from "../src/mcp/chatgpt-backend-pool.ts";
-import { classifyXacpxStartupFailure } from "../src/mcp/chatgpt-backend-pool-offline-xacpx.ts";
+import { classifyXacpxStartupFailure, isXacpxUnavailableResponse, isXacpxUnavailableText } from "../src/mcp/chatgpt-backend-pool-offline-xacpx.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
@@ -4362,6 +4362,14 @@ test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
         ["connect EPERM /private/socket", "Router XACPX IPC connection was denied"],
         ['workspace "/private/workspace" is not configured', "XACPX coordinator workspace configuration was rejected"],
         ["ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN", "The XACPX worker did not confirm the coordinator request"],
+        [
+            "No live router worker generation is available for XACPX orchestration.\nORCHESTRATION_REQUEST_OUTCOME_UNKNOWN",
+            "The XACPX worker did not confirm the coordinator request"
+        ],
+        [
+            "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN\nNo live router worker generation is available for XACPX orchestration.",
+            "The XACPX worker did not confirm the coordinator request"
+        ],
         ["ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE", "The Router could not record XACPX coordinator ownership"],
         ["ORCHESTRATION_SESSION_GENERATION_LOST", "The Router worker that owned this XACPX coordinator is gone"],
         ["The Router worker that owned this XACPX coordinator is gone.", "The Router worker that owned this XACPX coordinator is gone"],
@@ -4369,6 +4377,21 @@ test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
         ["unrecognized startup error", "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"]
     ] as const) {
         assert.equal(classifyXacpxStartupFailure(stderr + "\n" + secret), expected);
+    }
+});
+
+test("contradictory XACPX evidence cannot replace uncertainty with offline availability", () => {
+    const unavailable = "No live router worker generation is available for XACPX orchestration.";
+    const unknown = "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN";
+    assert.equal(isXacpxUnavailableText(unavailable), true);
+    assert.equal(isXacpxUnavailableText(`${unavailable}\n${unknown}`), false);
+    assert.equal(isXacpxUnavailableResponse({ error: { message: unavailable } }), true);
+    for (const content of [
+        [unavailable, unknown],
+        [unknown, unavailable]
+    ]) {
+        const response = { result: { isError: true, content: content.map((text) => ({ type: "text", text })) } };
+        assert.equal(isXacpxUnavailableResponse(response), false);
     }
 });
 

@@ -20,7 +20,7 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { agentDetailHref, isWorkspaceId, mcpDetailHref, mcpToolPath, usageSessionEntryHref, workspacePath } from "../../lib/routes.ts";
+import { agentDetailHref, mcpDetailHref, mcpToolPath, usageSessionEntryHref } from "../../lib/routes.ts";
 
 export const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
 
@@ -56,14 +56,13 @@ function scopeAttributionLinks(
 ): React.ReactElement {
     const sessionLabel = sessionId === null ? NOT_OBSERVED_LABEL : formatSessionId ? formatSessionId(sessionId) : sessionId;
     const sessionHref = formatSessionId === undefined && sessionId !== null && sessionId.length > 0 ? usageSessionEntryHref(sessionId) : undefined;
-    const workspaceHref = workspace !== null && isWorkspaceId(workspace) ? workspacePath(workspace) : undefined;
     return React.createElement(
         React.Fragment,
         null,
         "role: ",
         role === null || role.length === 0 ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: agentDetailHref(role) }, role),
-        "; workspace: ",
-        workspace === null ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: workspaceHref }, workspace),
+        "; project: ",
+        workspace === null ? NOT_OBSERVED_LABEL : workspace,
         "; session: ",
         sessionId === null ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: sessionHref }, sessionLabel)
     );
@@ -236,7 +235,7 @@ export function McpNativeTaskEvidence({
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
-            "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Scoped counts reflect the original admitted invocation's verified server, tool, role, workspace and Runtime session."
+            "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Scoped counts reflect the original admitted invocation's verified server, tool, role, project and Runtime session."
         ),
         counts && taskScopes
             ? React.createElement(

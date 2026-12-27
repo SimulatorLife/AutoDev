@@ -532,6 +532,8 @@ test("[host] a warm script tool admits current manifest additions and withdrawal
         {
             role: "orchestrator",
             workspaceId: "owner/repo",
+            isGithubWorkspace: true,
+            observedProjectId: "project-identity",
             commandProfile: "p",
             catalogue: parseCommandCatalogue({ version: 1, commands: {}, profiles: { p: { [RUN_SCRIPT_COMMAND_ID]: shellRunner } } }),
             scope,
