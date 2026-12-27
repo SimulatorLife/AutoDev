@@ -57,7 +57,7 @@ episode tool timeline and the launch logs; the Data migration promotes
 earlier visual rows onto them.
 */
 export const PLAYTESTS_BATCH_SCHEMA = "autodev-playtest-batch-v7" as const;
-export const PLAYTESTS_EPISODE_SCHEMA = "autodev-playtest-episode-v11" as const;
+export const PLAYTESTS_EPISODE_SCHEMA = "autodev-playtest-episode-v12" as const;
 
 /**
 Runtime-owned reason an episode stopped, separate from its execution state.

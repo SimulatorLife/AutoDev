@@ -15,6 +15,7 @@ import {
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_REPLAY_STATUSES
 } from "./artifacts.ts";
+import { playtestEpisodeInputCountsSchema, playtestPageSignalsSchema } from "./episode-observations.ts";
 import { type PlaytestArtifactReference, playtestEvidenceLocatorSchema } from "./evidence-locator.ts";
 import {
     assertPlaytestEpisodeIdentity,
@@ -209,6 +210,19 @@ const highlightClipSchema: z.ZodType<PlaytestHighlightClip> = z
     })
     .readonly();
 
+const refusalCountSchema = z.strictObject({
+    refusal: z.custom<PlaytestEpisodeToolRefusal>((value) => isPlaytestEpisodeToolRefusal(value)),
+    count: z.number().int().positive()
+});
+
+const playtestEpisodeToolCountsSchema = z.strictObject({
+    inputs: playtestEpisodeInputCountsSchema,
+    refusals: z
+        .array(refusalCountSchema)
+        .readonly()
+        .refine((refusals) => new Set(refusals.map((entry) => entry.refusal)).size === refusals.length, { error: "Each refusal is counted once." })
+});
+
 const playtestEpisodeShapeSchema = z
     .object({
         schema: z.literal(PLAYTESTS_EPISODE_SCHEMA),
@@ -248,6 +262,8 @@ const playtestEpisodeShapeSchema = z
         trace: playtestEvidenceLocatorSchema.nullable(),
         toolTimeline: playtestArtifactReferenceSchema.nullable(),
         launchLogs: z.array(z.strictObject({ logId: nonEmptyStringSchema, artifact: playtestArtifactReferenceSchema }).readonly()).readonly(),
+        pageSignals: playtestPageSignalsSchema.nullable(),
+        toolCounts: playtestEpisodeToolCountsSchema.nullable(),
         frames: z.array(playtestEvidenceLocatorSchema).readonly(),
         highlightClips: z.array(highlightClipSchema).readonly().optional(),
         stepCount: nonNegativeIntegerSchema,

@@ -6,7 +6,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { compareStrings, type PlaytestLaunchAttemptResult, type PlaytestVisualObservation } from "@simulatorlife/autodev-core";
+import {
+    compareStrings,
+    EMPTY_PLAYTEST_PAGE_SIGNALS,
+    type PlaytestLaunchAttemptResult,
+    type PlaytestVisualObservation
+} from "@simulatorlife/autodev-core";
 
 import { PlaytestArtifactStore } from "../../src/playtesting/artifact-store.ts";
 import {
@@ -89,6 +94,11 @@ export function fakeBrowser(store: PlaytestArtifactStore, inputs: PlaytestEpisod
         consoleMessages: () => [{ index: 0, at: new Date(0).toISOString(), type: "log", text: "hello" }],
         pageErrors: () => [],
         networkRequests: () => [],
+        pageSignals: () => ({
+            ...EMPTY_PLAYTEST_PAGE_SIGNALS,
+            consoleErrors: { count: 1, samples: [{ at: new Date(0).toISOString(), type: "error", text: "boom" }] },
+            observedMs: 1000
+        }),
         close: () => Promise.resolve({ events: null, eventMissingReason: null, browserProfileCleanup: "removed" as const }),
         currentViewport: () => ({ width: 640, height: 480, deviceScaleFactor: 1 })
     };

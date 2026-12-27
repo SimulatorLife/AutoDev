@@ -9,17 +9,22 @@ import path from "node:path";
 import {
     assertPlaytestVisualObservation,
     assertPlaytestVisualScope,
+    EMPTY_PLAYTEST_PAGE_SIGNALS,
+    PLAYTEST_PAGE_SIGNAL_TEXT_LIMIT,
     PLAYTEST_VISUAL_CONTROL_ROLES,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
     type PlaytestEpisodeToolRefusal,
     playtestLaunchUrlOrigin,
+    type PlaytestPageSignalEntry,
+    type PlaytestPageSignals,
     PLAYTESTS_GRANT_REVOKED_REFUSAL,
     PLAYTESTS_VISUAL_LOADING_WARNING,
     type PlaytestVisualControl,
     type PlaytestVisualControlRole,
     type PlaytestVisualObservation,
     type PlaytestVisualScope,
-    type PlaytestVisualViewport
+    type PlaytestVisualViewport,
+    withPlaytestPageSignalEntry
 } from "@simulatorlife/autodev-core";
 import { type Browser, type BrowserContext, chromium, type Dialog, type ElementHandle, type Page, type Request } from "playwright-core";
 
@@ -304,7 +309,7 @@ const MAX_HELD_KEYS = 4;
 The longest text one call may type.
 */
 export const MAX_TYPED_TEXT_LENGTH = 200;
-const PAGE_ENTRY_TEXT_LENGTH = 500;
+const PAGE_ENTRY_TEXT_LENGTH = PLAYTEST_PAGE_SIGNAL_TEXT_LIMIT;
 
 /**
 The keys a player may press. Printable characters are one character; named
@@ -395,6 +400,12 @@ function requestUrlForEvidence(value: string): string {
     } catch {
         return "unreadable-url";
     }
+}
+
+const HTTP_ERROR_STATUS = 400;
+
+function pageSignalEntry(entry: PlaytestEpisodePageEntry): PlaytestPageSignalEntry {
+    return { at: entry.at, type: entry.type, text: entry.text };
 }
 
 function pushBounded<T>(entries: T[], entry: T): void {
@@ -1018,6 +1029,8 @@ export class PlaytestVisualBrowserDriver {
     private readonly proxy: VisualOriginProxy;
     private readonly browserProfileRoot: string;
     private readonly startedAt: number;
+    private closedAt: number | null = null;
+    private signals: PlaytestPageSignals = EMPTY_PLAYTEST_PAGE_SIGNALS;
     private readonly events: PlaytestVisualBrowserEvent[] = [];
     private lastObservation: PlaytestVisualObservation | null = null;
     private controlIndexes = new Map<string, { readonly identity: string; readonly ordinal: number }>();
@@ -1215,21 +1228,35 @@ export class PlaytestVisualBrowserDriver {
     }
 
     private recordConsole(type: string, text: string): void {
-        pushBounded(this.consoleEntries, {
+        const entry = {
             index: this.consoleEntries.at(-1) === undefined ? 0 : (this.consoleEntries.at(-1)?.index ?? 0) + 1,
             at: new Date(this.now()).toISOString(),
             type: pageEntryText(type),
             text: pageEntryText(text)
-        });
+        };
+        pushBounded(this.consoleEntries, entry);
+        if (type === "error") {
+            this.signals = { ...this.signals, consoleErrors: withPlaytestPageSignalEntry(this.signals.consoleErrors, pageSignalEntry(entry)) };
+        }
     }
 
     private recordPageError(error: Error): void {
-        pushBounded(this.pageErrorEntries, {
+        const entry = {
             index: this.pageErrorEntries.at(-1) === undefined ? 0 : (this.pageErrorEntries.at(-1)?.index ?? 0) + 1,
             at: new Date(this.now()).toISOString(),
             type: pageEntryText(error.name || "Error"),
             text: pageEntryText(error.message)
-        });
+        };
+        pushBounded(this.pageErrorEntries, entry);
+        this.signals = { ...this.signals, pageErrors: withPlaytestPageSignalEntry(this.signals.pageErrors, pageSignalEntry(entry)) };
+    }
+
+    private recordFailedRequest(entry: PlaytestEpisodeRequestEntry): void {
+        const { at, method, url, resourceType, status } = entry;
+        this.signals = {
+            ...this.signals,
+            failedRequests: withPlaytestPageSignalEntry(this.signals.failedRequests, { at, method, url, resourceType, status })
+        };
     }
 
     private recordRequest(request: Request, outcome: "finished" | "failed"): void {
@@ -1243,24 +1270,32 @@ export class PlaytestVisualBrowserDriver {
             status: null,
             outcome
         });
-        if (outcome === "failed") return;
+        if (outcome === "failed") {
+            const failed = this.requestEntries.at(-1);
+            if (failed !== undefined) this.recordFailedRequest(failed);
+            return;
+        }
         const index = this.requestEntries.length - 1;
-        void this.recordResponseStatus(request, index, previous === undefined ? 0 : previous.index + 1);
+        const recorded = this.requestEntries[index];
+        if (recorded !== undefined) void this.recordResponseStatus(request, index, recorded);
     }
 
     /**
   A dialog stays open until the player dismisses it, and nothing else is sent
   to the page while it is: the player has to see it first.
   */
-    private async recordResponseStatus(request: Request, index: number, entryIndex: number): Promise<void> {
+    private async recordResponseStatus(request: Request, index: number, recorded: PlaytestEpisodeRequestEntry): Promise<void> {
         let response: Awaited<ReturnType<Request["response"]>>;
         try {
             response = await request.response();
         } catch {
             return;
         }
-        const entry = this.requestEntries[index];
-        if (response !== null && entry?.index === entryIndex) this.requestEntries[index] = { ...entry, status: response.status() };
+        if (response === null) return;
+        const status = response.status();
+        // The bounded log may have moved on; the request is still the one recorded.
+        if (this.requestEntries[index]?.index === recorded.index) this.requestEntries[index] = { ...recorded, status };
+        if (status >= HTTP_ERROR_STATUS) this.recordFailedRequest({ ...recorded, status });
     }
 
     private holdDialog(dialog: Dialog): void {
@@ -1770,6 +1805,14 @@ export class PlaytestVisualBrowserDriver {
         return this.pendingDialog === null ? null : { type: this.pendingDialog.type, message: this.pendingDialog.message };
     }
 
+    /**
+  The page's own errors, console errors and failed requests since the browser
+  opened, counted in full, and how long it has been open.
+  */
+    pageSignals(): PlaytestPageSignals {
+        return { ...this.signals, observedMs: (this.closedAt ?? this.now()) - this.startedAt };
+    }
+
     consoleMessages(since: number): readonly PlaytestEpisodePageEntry[] {
         return this.consoleEntries.filter((entry) => entry.index >= since);
     }
@@ -1824,6 +1867,7 @@ export class PlaytestVisualBrowserDriver {
     }> {
         if (this.closeResult) return this.closeResult;
         this.closed = true;
+        this.closedAt = this.now();
         const pending = this.pendingDialog;
         this.pendingDialog = null;
         if (pending !== null) await ignoreFailure(pending.dialog.dismiss());

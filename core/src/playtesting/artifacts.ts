@@ -1,5 +1,6 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import type { PlaytestEpisodeToolCounts, PlaytestPageSignals } from "./episode-observations.ts";
 import type { PlaytestArtifactReference, PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
@@ -117,6 +118,17 @@ export interface PlaytestEpisode {
   game, keyed by the log id the launch receipt names.
   */
     readonly launchLogs: readonly { readonly logId: string; readonly artifact: PlaytestArtifactReference }[];
+    /**
+  The page's own errors, console errors and failed requests while the episode
+  browser was open; null when no browser was opened or the episode predates
+  them.
+  */
+    readonly pageSignals: PlaytestPageSignals | null;
+    /**
+  How the player's inputs were handled and which refusals ended its calls;
+  null when the episode predates them or no tool session ran.
+  */
+    readonly toolCounts: PlaytestEpisodeToolCounts | null;
     readonly frames: readonly PlaytestEvidenceLocator[];
     /**
   Bounded animated highlight GIFs synthesized from recorded step frames.

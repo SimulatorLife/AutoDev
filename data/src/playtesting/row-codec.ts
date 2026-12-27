@@ -1098,9 +1098,23 @@ function promotedPlayerDebrief(value: unknown): unknown {
     return report;
 }
 
+/**
+The schema whose rows already carry the player, the tool timeline and the
+launch logs.
+*/
+const PLAYTEST_EPISODE_V11_SCHEMA = "autodev-playtest-episode-v11";
+
 export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestIndexedEpisodeRow | null {
     const payload = storedPayload(row);
     if (payload === null) return null;
+    // No episode before this schema recorded the page's signals or its tool
+    // counts: they are unrecorded, never a clean page or an episode without input.
+    const unrecordedObservations = { pageSignals: null, toolCounts: null };
+    if (payload.schema === PLAYTEST_EPISODE_V11_SCHEMA) {
+        return encodedOrNull(() =>
+            encodeEpisode({ ...payload, ...unrecordedObservations, schema: PLAYTESTS_EPISODE_SCHEMA } as unknown as PlaytestEpisode)
+        );
+    }
     const episode = withoutKeys(payload, [...RETIRED_EPISODE_KEYS, "strategy", "policyInferenceMs", "stuckPolicy"]);
     const identity = withoutKeys(payload.identity, [...RETIRED_EPISODE_IDENTITY_KEYS, "policyId", "policyVersion"]);
     if (episode === null || identity === null) return null;
@@ -1116,6 +1130,7 @@ export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestInde
             identity: { ...identity, player: null },
             toolTimeline: null,
             launchLogs: [],
+            ...unrecordedObservations,
             playerDebrief: promotedPlayerDebrief(payload.playerDebrief)
         } as unknown as PlaytestEpisode)
     );

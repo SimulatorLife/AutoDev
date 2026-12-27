@@ -20106,7 +20106,7 @@ export interface operations {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-playtest-episode-v11";
+                                schema: "autodev-playtest-episode-v12";
                                 episodeId: string;
                                 revision: number;
                                 batchId: string;
@@ -20608,6 +20608,62 @@ export interface operations {
                                         revision?: number;
                                     };
                                 }[];
+                                pageSignals: {
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-page-signals-v1";
+                                    pageErrors: {
+                                        count: number;
+                                        readonly samples: {
+                                            /**
+                                            Format: date-time
+                                            */
+                                            at: string;
+                                            type: string;
+                                            text: string;
+                                        }[];
+                                    };
+                                    consoleErrors: {
+                                        count: number;
+                                        readonly samples: {
+                                            /**
+                                            Format: date-time
+                                            */
+                                            at: string;
+                                            type: string;
+                                            text: string;
+                                        }[];
+                                    };
+                                    failedRequests: {
+                                        count: number;
+                                        readonly samples: {
+                                            /**
+                                            Format: date-time
+                                            */
+                                            at: string;
+                                            method: string;
+                                            url: string;
+                                            resourceType: string;
+                                            status: number | null;
+                                        }[];
+                                    };
+                                    observedMs: number;
+                                } | null;
+                                toolCounts: {
+                                    inputs: {
+                                        attempted: number;
+                                        admitted: number;
+                                        refused: number;
+                                        unacknowledged: number;
+                                        unchanged: number;
+                                        changeUnknown: number;
+                                    };
+                                    readonly refusals: {
+                                        refusal: unknown;
+                                        count: number;
+                                    }[];
+                                } | null;
                                 readonly frames: {
                                     /**
                                     @enum {string}

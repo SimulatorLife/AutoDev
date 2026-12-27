@@ -34,6 +34,8 @@ addEventListener("keyup", (event) => { held.delete(event.key); report("up=" + ev
 document.getElementById("alert").addEventListener("click", () => { alert("Hello player"); report("after-alert"); });
 document.getElementById("name").addEventListener("input", (event) => report("typed=" + encodeURIComponent(event.target.value)));
 console.log("game booted");
+console.error("sprite sheet missing");
+fetch("/missing-sprite.png");
 setTimeout(() => { throw new Error("late failure"); }, 10);
 </script></body></html>`;
 
@@ -44,6 +46,10 @@ async function serveGame(): Promise<{ readonly origin: string; readonly reports:
         if (url.pathname === "/report") {
             reports.push(url.search.slice(1).replace(/&secret=.*$/u, ""));
             response.writeHead(204).end();
+            return;
+        }
+        if (url.pathname === "/missing-sprite.png") {
+            response.writeHead(404).end();
             return;
         }
         if (url.pathname === "/changes") {
@@ -178,6 +184,13 @@ test("[host] console messages, page errors and requests are read redacted, and a
         const reports = driver.networkRequests(0).filter((entry) => entry.url.endsWith("/report"));
         assert.ok(reports.length > 0);
         assert.ok(reports.every((entry) => !entry.url.includes("token-123") && !entry.url.includes("?")));
+        // The page's own signals are counted whether or not the player reads them.
+        const signals = driver.pageSignals();
+        assert.ok(signals.pageErrors.samples.some((entry) => entry.text === "late failure"));
+        assert.ok(signals.consoleErrors.samples.some((entry) => entry.text === "sprite sheet missing"));
+        assert.ok(signals.failedRequests.samples.some((entry) => entry.url.endsWith("/missing-sprite.png") && entry.status === 404));
+        assert.equal(signals.consoleErrors.count, signals.consoleErrors.samples.length);
+        assert.ok(signals.observedMs > 0);
 
         const observed = await driver.observe();
         assert.equal(observed.status, "observed");

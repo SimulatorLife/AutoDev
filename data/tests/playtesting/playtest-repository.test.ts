@@ -123,6 +123,8 @@ function episode(index: number, workspaceId = "workspace-a/game"): PlaytestEpiso
         trace: { kind: "episode", id: `sha256:${String(index).padStart(64, "0")}` },
         toolTimeline: null,
         launchLogs: [],
+        pageSignals: null,
+        toolCounts: null,
         frames: [],
         stepCount: 0,
         findingIds: [],
@@ -1441,6 +1443,10 @@ A visual episode exactly as the release that wrote its version stored it.
 */
 function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: unknown = "http://localhost:5173"): Record<string, unknown> {
     const current = episode(episodeIndex);
+    if (version === 11) {
+        const { pageSignals: _pageSignals, toolCounts: _toolCounts, ...v11 } = current;
+        return storedRow(encodeEpisode(current), { ...v11, schema: "autodev-playtest-episode-v11" });
+    }
     const {
         playerDebrief,
         launchSource,
@@ -1449,6 +1455,8 @@ function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: un
         launchReceipt,
         toolTimeline: _toolTimeline,
         launchLogs: _launchLogs,
+        pageSignals: _pageSignals,
+        toolCounts: _toolCounts,
         identity: { player: _player, ...identity },
         ...recorded
     } = current;
@@ -1560,13 +1568,14 @@ test("schema warmup keeps every visual episode and removes the retired ones", as
             later,
             ...visualVersions.map((version) => storedVisualEpisode(version, version)),
             storedVisualEpisode(10, 10),
+            storedVisualEpisode(11, 11),
             ...retired
         ]
     });
 
     const [keptCurrent, keptLater, ...promotedRows] = rows("playtest_episodes");
     const promoted = promotedRows.slice(0, visualVersions.length);
-    const promotedDecisionEpisode = promotedRows.at(-1)!;
+    const [promotedDecisionEpisode, promotedPlayerEpisode] = promotedRows.slice(visualVersions.length);
     assert.deepEqual([keptCurrent, keptLater], [current, later]);
     assert.deepEqual(
         promoted.map((row) => decodeEpisode(row)),
@@ -1579,7 +1588,11 @@ test("schema warmup keeps every visual episode and removes the retired ones", as
             identity: { ...episode(version).identity, player: null }
         }))
     );
-    assert.deepEqual(decodeEpisode(promotedDecisionEpisode), { ...episode(10), identity: { ...episode(10).identity, player: null } });
+    assert.deepEqual(decodeEpisode(promotedDecisionEpisode!), { ...episode(10), identity: { ...episode(10).identity, player: null } });
+    // A v11 episode keeps its player, tool timeline and launch logs; only the
+    // page signals and tool counts it never recorded are unrecorded.
+    assert.deepEqual(decodeEpisode(promotedPlayerEpisode!), episode(11));
+    assert.equal(promotedRows.length, visualVersions.length + 2);
 });
 
 test("a decision policy's debrief promotes to the report it was, naming no player", async () => {

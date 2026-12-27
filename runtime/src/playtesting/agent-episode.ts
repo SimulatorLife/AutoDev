@@ -85,6 +85,8 @@ export interface AgentEpisodeResult {
     readonly toolTimeline: PlaytestArtifactReference | null;
     readonly launchReceipt: PlaytestLaunchReceipt | null;
     readonly launchLogs: PlaytestEpisode["launchLogs"];
+    readonly pageSignals: PlaytestEpisode["pageSignals"];
+    readonly toolCounts: NonNullable<PlaytestEpisode["toolCounts"]>;
     readonly playerDebrief: PlaytestPlayerDebrief;
     readonly toolCallCount: number;
 }
@@ -304,6 +306,8 @@ export async function runAgentEpisode(input: AgentEpisodeInput): Promise<AgentEp
         ...(input.source.kind === "snapshot"
             ? episodeLaunchEvidence(input.source.game, input.artifacts, input.episodeId)
             : { launchReceipt: null, launchLogs: [] }),
+        pageSignals: session.pageSignals(),
+        toolCounts: session.toolCounts(),
         playerDebrief: debriefFor({ session, frames: trace.frames, player: input.player.identity, exit }),
         toolCallCount: session.timeline().length
     };

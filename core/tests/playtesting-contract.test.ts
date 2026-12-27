@@ -494,6 +494,8 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         trace: null,
         toolTimeline: null,
         launchLogs: [],
+        pageSignals: null,
+        toolCounts: null,
         frames: [],
         stepCount: 0,
         findingIds: [],

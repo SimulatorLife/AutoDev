@@ -124,6 +124,8 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
         trace: { kind: "replay-segment", id: "trace-visual-1" },
         toolTimeline: null,
         launchLogs: [],
+        pageSignals: null,
+        toolCounts: null,
         frames: [
             { kind: "frame", id: "frame-visual-0", step: 0, frameIndex: 0 },
             { kind: "frame", id: "frame-visual-1", step: 1, frameIndex: 1 }

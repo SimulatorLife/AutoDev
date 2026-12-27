@@ -122,6 +122,33 @@ test("inputs are gated on the grant, the input kinds granted and an open game, a
     }
 });
 
+test("the episode counts how its inputs were handled and keeps the page's signals", async () => {
+    const { session, grant, cleanup } = harness({ inputKinds: ["keyboard"] });
+    try {
+        await session.call("playtest.pressKey", { key: "ArrowUp" });
+        await session.call("playtest.launchGame", LAUNCH);
+        await session.call("playtest.click", { target: { ref: "c-start" } });
+        await session.call("playtest.pressKey", { key: "ArrowUp" });
+        grant.live = false;
+        await session.call("playtest.pressKey", { key: "ArrowUp" });
+        assert.deepEqual(session.toolCounts(), {
+            inputs: { attempted: 4, admitted: 1, refused: 3, unacknowledged: 0, unchanged: 0, changeUnknown: 0 },
+            refusals: [
+                { refusal: "game-not-ready", count: 1 },
+                { refusal: "grant-revoked", count: 1 },
+                { refusal: "input-kind-not-granted", count: 1 }
+            ]
+        });
+        // The page's signals are the browser's, complete once it has closed.
+        assert.equal(session.pageSignals(), null);
+        await session.close();
+        assert.equal(session.pageSignals()?.consoleErrors.count, 1);
+        assert.equal(session.pageSignals()?.observedMs, 1000);
+    } finally {
+        cleanup();
+    }
+});
+
 test("a point can only be cited on a frame this episode captured", async () => {
     const { session, inputs, cleanup } = harness();
     try {

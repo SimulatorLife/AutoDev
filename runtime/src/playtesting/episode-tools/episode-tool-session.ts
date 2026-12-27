@@ -12,15 +12,19 @@ episode, grant, persona, launch source and budgets come from Runtime and
 never from the caller.
 */
 import {
+    compareStrings,
     isPlaytestEpisodeToolName,
+    mergePlaytestPageSignals,
     PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA,
     PLAYTEST_EPISODE_TOOLS,
     type PlaytestEpisodeNote,
+    type PlaytestEpisodeToolCounts,
     type PlaytestEpisodeToolEvent,
     type PlaytestEpisodeToolName,
     type PlaytestEpisodeToolOutcome,
     type PlaytestEpisodeToolRefusal,
     type PlaytestLaunchAttemptResult,
+    type PlaytestPageSignals,
     type PlaytestPersona,
     type PlaytestPlayerEvidenceReference,
     type PlaytestPlayerFocusOutcome,
@@ -92,6 +96,7 @@ export type EpisodeBrowser = Pick<
     | "consoleMessages"
     | "pageErrors"
     | "networkRequests"
+    | "pageSignals"
     | "close"
     | "currentViewport"
 >;
@@ -290,6 +295,7 @@ export class PlaytestEpisodeToolSession {
     private readonly recentCalls: number[] = [];
     private readonly withdrawn = new Set<PlaytestEpisodeToolName>();
     private browser: EpisodeBrowser | null = null;
+    private signals: PlaytestPageSignals | null = null;
     private finishRecord: PlaytestEpisodeFinish | null = null;
     private ended = false;
     private queue: Promise<void> = Promise.resolve();
@@ -323,7 +329,9 @@ export class PlaytestEpisodeToolSession {
     private async closeBrowser(): Promise<void> {
         const browser = this.browser;
         this.browser = null;
-        await browser?.close();
+        if (browser === null) return;
+        await browser.close();
+        this.signals = mergePlaytestPageSignals(this.signals, browser.pageSignals());
     }
 
     private async runAfter(
@@ -930,6 +938,39 @@ export class PlaytestEpisodeToolSession {
 
     observations(): readonly PlaytestEpisodeObservation[] {
         return [...this.observationList];
+    }
+
+    /**
+  The page's own signals over every time the episode browser was open; null
+  when it never was. Complete once the session is closed.
+  */
+    pageSignals(): PlaytestPageSignals | null {
+        return this.signals;
+    }
+
+    /**
+  How the player's inputs were handled, and how many calls each refusal ended.
+  */
+    toolCounts(): PlaytestEpisodeToolCounts {
+        const inputs = this.events.filter((event) => event.tool !== null && PLAYTEST_EPISODE_TOOLS[event.tool].input !== null);
+        const admitted = inputs.filter((event) => event.outcome === "completed");
+        const refusals = new Map<PlaytestEpisodeToolRefusal, number>();
+        for (const event of this.events) {
+            if (event.refusal !== null) refusals.set(event.refusal, (refusals.get(event.refusal) ?? 0) + 1);
+        }
+        return {
+            inputs: {
+                attempted: inputs.length,
+                admitted: admitted.length,
+                refused: inputs.filter((event) => event.outcome === "refused").length,
+                unacknowledged: inputs.filter((event) => event.outcome === "failed").length,
+                unchanged: admitted.filter((event) => event.frameBefore !== null && event.frameBefore === event.frameAfter).length,
+                changeUnknown: admitted.filter((event) => event.frameBefore === null || event.frameAfter === null).length
+            },
+            refusals: Array.from(refusals, ([refusal, count]) => ({ refusal, count })).toSorted((first, second) =>
+                compareStrings(first.refusal, second.refusal)
+            )
+        };
     }
 
     finish(): PlaytestEpisodeFinish | null {

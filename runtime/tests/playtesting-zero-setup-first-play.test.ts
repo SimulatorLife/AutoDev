@@ -283,6 +283,11 @@ function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: str
     assert.ok(watched.revision < episode.revision);
     assert.deepEqual(watched.launchLogs, episode.launchLogs, "a log stored while the episode ran is the one the final revision names");
     assert.ok(episode.toolTimeline);
+    // The measures' facts are Runtime's own: the page was watched while the
+    // browser was open, and every input the player sent was delivered.
+    assert.ok(episode.pageSignals !== null && episode.pageSignals.observedMs > 0);
+    assert.ok((episode.toolCounts?.inputs.attempted ?? 0) > 0);
+    assert.equal(episode.toolCounts?.inputs.admitted, episode.toolCounts?.inputs.attempted);
     assert.equal(episode.stepCount, 2, "one trace step per observation");
     assert.equal(episode.playerDebrief.status, "complete");
     assert.notEqual(run.played.framesSeen[0], run.played.framesSeen[1]);

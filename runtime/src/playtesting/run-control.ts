@@ -1266,6 +1266,8 @@ interface EpisodeRevision {
     readonly toolTimeline: PlaytestArtifactReference | null;
     readonly launchReceipt: PlaytestEpisode["launchReceipt"];
     readonly launchLogs: PlaytestEpisode["launchLogs"];
+    readonly pageSignals: PlaytestEpisode["pageSignals"];
+    readonly toolCounts: PlaytestEpisode["toolCounts"];
     readonly frames: readonly PlaytestEvidenceLocator[];
     readonly stepCount: number;
     readonly startedAt: string | null;
@@ -1296,6 +1298,8 @@ function unstartedRevision(
         toolTimeline: null,
         launchReceipt: null,
         launchLogs: [],
+        pageSignals: null,
+        toolCounts: null,
         frames: [],
         stepCount: 0,
         startedAt: null,
@@ -1618,6 +1622,8 @@ async function runBatchEpisode(context: {
             trace: fields.trace,
             toolTimeline: fields.toolTimeline,
             launchLogs: fields.launchLogs,
+            pageSignals: fields.pageSignals,
+            toolCounts: fields.toolCounts,
             frames: fields.frames,
             stepCount: fields.stepCount,
             findingIds: [],
@@ -1740,6 +1746,8 @@ async function runBatchEpisode(context: {
             toolTimeline: result.toolTimeline,
             launchReceipt: result.launchReceipt,
             launchLogs: result.launchLogs,
+            pageSignals: result.pageSignals,
+            toolCounts: result.toolCounts,
             frames: result.frames,
             stepCount: result.steps.length,
             startedAt,
