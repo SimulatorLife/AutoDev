@@ -16,7 +16,7 @@ Within a class:
 - Never compute an opaque weighted LLM priority score.
 */
 
-import type { PlaytestFinding, PlaytestSeverity } from "./types.ts";
+import type { PlaytestFinding, PlaytestFindingEvidenceStatus, PlaytestSeverity } from "./types.ts";
 
 export interface PlaytestFindingTriageOverride {
     readonly findingId: string;
@@ -41,11 +41,16 @@ const SEVERITY_ORDER: Record<PlaytestSeverity, number> = {
     informational: 3
 };
 
-const EVIDENCE_ORDER: Record<string, number> = {
-    verified: 0,
+/**
+Reproduced evidence first, then corroborated, then a hypothesis; a finding
+whose evidence was insufficient or refuted last.
+*/
+const EVIDENCE_ORDER: Readonly<Record<PlaytestFindingEvidenceStatus, number>> = {
+    reproducible: 0,
     corroborated: 1,
     hypothesis: 2,
-    "not observed": 3
+    insufficient: 3,
+    refuted: 4
 };
 
 /**
@@ -88,9 +93,9 @@ export function comparePlaytestFindings(
     if (sevDiff !== 0) return sevDiff;
 
     // Within the same severity class:
-    // Verified / corroborated evidence comes before unverified hypothesis
-    const eventA = EVIDENCE_ORDER[a.evidenceStatus] ?? 3;
-    const eventB = EVIDENCE_ORDER[b.evidenceStatus] ?? 3;
+    // Reproduced / corroborated evidence comes before an unconfirmed hypothesis
+    const eventA = EVIDENCE_ORDER[a.evidenceStatus];
+    const eventB = EVIDENCE_ORDER[b.evidenceStatus];
     if (eventA !== eventB) return eventA - eventB;
 
     // Higher exposure rate when exposed comes first. An unmeasured rate is not
@@ -168,7 +173,7 @@ export function triagePlaytestFindings(
             effectiveSeverity,
             // The exposure component is the measured complement, or the word
             // `unmeasured` -- never a number derived from an absence.
-            priorityScoreKey: `${SEVERITY_ORDER[effectiveSeverity]}_${EVIDENCE_ORDER[finding.evidenceStatus] ?? 3}_${
+            priorityScoreKey: `${SEVERITY_ORDER[effectiveSeverity]}_${EVIDENCE_ORDER[finding.evidenceStatus]}_${
                 expRate === null ? "unmeasured" : (1 - expRate).toFixed(4)
             }`,
             explanation: explanation.trim(),

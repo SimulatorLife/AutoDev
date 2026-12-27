@@ -6,10 +6,10 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-    buildPlaytestFindingIdentity,
     type PlaytestBatch,
     type PlaytestCompletionCounts,
     type PlaytestFinding,
+    playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     type PlaytestRunAssignmentOutcome,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
@@ -581,12 +581,8 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
         });
         const episodes = [linkedEpisode, unlinkedEpisode];
 
-        const findingIdentity = buildPlaytestFindingIdentity({
-            workspaceId: WORKSPACE_ID,
-            mechanicKey: "collision-stuck",
-            failureSignature: { events: ["collision"], action: "advance", witness: "witness-collision-stuck" },
-            scope: { phase: "phase-1", modality: "browser" }
-        });
+        const findingSymptom = { kind: "page-error", text: "car is stuck on the barrier" } as const;
+        const findingIdentity = playtestFindingIdentity(WORKSPACE_ID, findingSymptom);
         const findingFingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(findingIdentity)).digest("hex");
         const finding: PlaytestFinding = {
             identity: findingIdentity,
@@ -595,10 +591,11 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
             version: 1,
             title: "Major collision defect",
             description: "Collision stuck on barrier",
+            symptom: findingSymptom,
             severity: "major",
-            status: "open",
+            investigationStatus: "new",
             verificationStage: "not-yet-validated",
-            evidenceStatus: "verified",
+            evidenceStatus: "reproducible",
             affectedEpisodes: 1,
             totalEligibleEpisodes: 1,
             affectedOpportunities: 1,

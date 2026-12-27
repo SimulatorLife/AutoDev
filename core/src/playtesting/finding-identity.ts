@@ -1,66 +1,51 @@
 /**
-Stable `PlaytestFinding` identity/fingerprint contract
-(measurement-contract §11's missed-known-issue/duplicate-flood gate;
-normative design in docs/playtesting-target-state.md, "Finding identity
-and ownership").
+Stable `PlaytestFinding` identity, and findings created from reproduced
+episodes (docs/playtesting-measurement-contract.md §9).
 
-The identity is the dedup/correlation key that lets Root recognize a new
-report as the *same* previously known issue across builds and policies
-(the missed-known-issue gate) and refuses to let many superficially
-distinct reports of one underlying defect masquerade as many unrelated
-findings (the duplicate-flood gate). Per the target-state design, the
-identity is built only from:
+A finding's identity is the workspace, the symptom class and a normalized
+signature of the evidence that showed it -- here, the shape of the error
+message, the request that failed or the way the launch ended, exactly as the
+episode's Runtime record shows it. Build, batch, model, persona and run IDs
+are provenance, not identity: two sightings of one symptom on different builds
+or by different personas are the same finding.
 
-- the target workspace/game (`workspaceId`);
-- the game-owned invariant or design-mechanic key (`mechanicKey`);
-- a normalized failure signature (observed events, the triggering
-  action if any, and a reproducible witness key); and
-- the reproducible scope the failure was observed in (phase and
-  modality, each "as applicable").
+Runtime derives the identity from persisted evidence; no caller supplies one.
+Its only input is a symptom an episode's own record shows
+(`playtestEpisodeSymptoms`), so there is no field slot through which an
+excluded provenance value could enter it.
 
-Batch, episode/run ID, build SHA, policy ID, model ID, timestamps and
-incidental free-form prose are explicitly *provenance*, not identity: they
-stay out of the stable dedup key and are preserved as evidence/provenance. This module enforces that boundary structurally:
-`PlaytestFindingIdentityInput` has no field slot for any excluded
-value, and every normalizer below rejects unknown fields outright rather
-than silently ignoring them, so an excluded field can never enter the
-contract -- not even by accident.
+This module builds and canonically serializes the identity. Runtime computes
+the SHA-256 fingerprint over the canonical JSON it returns.
 
-Normalization is deliberately narrow. Every identity field is a stable,
-workspace/game-owned identifier (mechanic keys, event labels,
-phase/modality names), never free prose, so this module:
-
-- Unicode-NFKC-normalizes and trims the raw string (compatibility-width or presentation
-  variant forms such as fullwidth Latin letters, and composed vs.
-  decomposed input must not change identity), then case-folds to
-  lowercase (case is not semantic for these identifiers, matching the
-  lowercase-kebab convention used by every other identifier in this
-  package);
-- then requires the result to fully match a closed identifier charset
-  (lowercase ASCII letters/digits separated by `-`, `_`, `.`, `:`
-  or `/`). Embedded whitespace, punctuation, sentences or non-ASCII
-  glyphs are rejected rather than silently collapsed -- a value that
-  needs lossy rewriting to look like an identifier is not actually a
-  stable identifier.
-
-This module only builds and canonically serializes the identity payload.
-Runtime, not Core, computes the actual SHA-256 fingerprint over the
-canonical JSON this module returns.
+A suspected defect becomes a finding only when a separate reproduction episode
+showed the same symptom on the same snapshot. Its evidence is the source
+episode and every reproduction episode that showed it. A later reproduction of
+the same symptom appends a revision with the evidence unioned; it never forks a
+second finding. Severity follows the symptom's class, in the order §9 gives:
+a game that cannot start is blocking harm, an uncaught page error is major
+harm, a console error or failed request is minor friction until someone shows
+more. Nothing here is a model's judgement.
 */
 
 import { isRecord } from "../shared/object-guards.ts";
+import type { PlaytestEpisode } from "./artifacts.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
+import type { PlaytestReproductionSymptom } from "./episode-observations.ts";
+import type { PlaytestEvidenceLocator } from "./evidence-locator.ts";
+import type { PlaytestFinding, PlaytestSeverity } from "./types.ts";
 
 /**
-Observation channels a finding can be scoped to.
+Bumping this constant deliberately invalidates every prior fingerprint; it is
+part of the hashed payload, not a free-standing version field callers can set.
 */
-export const PLAYTESTS_FINDING_MODALITIES = ["browser", "human-post-play"] as const;
-export type PlaytestFindingModality = (typeof PLAYTESTS_FINDING_MODALITIES)[number];
+export const PLAYTESTS_FINDING_IDENTITY_SCHEMA = "autodev-playtest-finding-identity-v3" as const;
 
 /**
-Bumping this constant deliberately invalidates every prior fingerprint; it is part of the hashed payload, not a free-standing version field callers can set.
+The symptom classes a finding can carry: the visible-play symptoms an episode's
+Runtime record shows and a reproduction can look for again.
 */
-export const PLAYTESTS_FINDING_IDENTITY_SCHEMA = "autodev-playtest-finding-identity-v2" as const;
+export const PLAYTESTS_FINDING_SYMPTOM_CLASSES = ["launch-failure", "page-error", "console-error", "failed-request"] as const;
+export type PlaytestFindingSymptomClass = (typeof PLAYTESTS_FINDING_SYMPTOM_CLASSES)[number] & PlaytestReproductionSymptom["kind"];
 
 /**
 Canonical public ID namespace for a SHA-256 finding fingerprint.
@@ -90,44 +75,17 @@ export function isPlaytestFindingId(value: unknown): value is string {
 }
 
 /**
-Closed identifier charset: lowercase ASCII letters/digits with single-character separators. No whitespace, sentence punctuation or non-ASCII glyphs.
-*/
-const IDENTIFIER_SEPARATORS = new Set(["-", "_", ".", ":", "/"]);
-const MAX_IDENTIFIER_LENGTH = 200;
-
-function isAsciiLowerLetterOrDigit(code: number): boolean {
-    return (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
-}
-
-function hasValidIdentifierSeparators(value: string): boolean {
-    let isSeparatorPending = false;
-    for (let index = 0; index < value.length; index += 1) {
-        const character = value[index]!;
-        if (isAsciiLowerLetterOrDigit(value.charCodeAt(index))) {
-            isSeparatorPending = false;
-            continue;
-        }
-        if (isSeparatorPending || index === 0 || index === value.length - 1 || !IDENTIFIER_SEPARATORS.has(character)) {
-            return false;
-        }
-        isSeparatorPending = true;
-    }
-    return !isSeparatorPending;
-}
-
-/**
-Named provenance fields the measurement contract explicitly bars from
-the identity payload. Present for documentation and test enumeration
-only -- `PlaytestFindingIdentityInput` has no field slot for any of
-these, so listing them here does not grant them one.
+Provenance the measurement contract keeps out of a finding's identity. Listed
+for documentation and test enumeration only: the identity has no field slot
+for any of them.
 */
 export const PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS = [
     "batchId",
     "episodeId",
     "runId",
     "buildSha",
-    "policyId",
     "modelId",
+    "persona",
     "generatedAt",
     "timestamp",
     "notes",
@@ -135,159 +93,261 @@ export const PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS = [
 ] as const;
 
 /**
-Normalized failure signature: events/action/witness, never free prose.
-*/
-export interface PlaytestFindingFailureSignature {
-    readonly events: readonly string[];
-    readonly action: string | null;
-    readonly witness: string;
-}
-
-/**
-Reproducible scope the failure was observed in; each field "as applicable".
-*/
-export interface PlaytestFindingScope {
-    readonly phase: string | null;
-    readonly modality: PlaytestFindingModality | null;
-}
-
-/**
 The frozen, canonically-serializable identity Runtime hashes with SHA-256.
 */
 export interface PlaytestFindingIdentity {
     readonly identitySchema: typeof PLAYTESTS_FINDING_IDENTITY_SCHEMA;
     readonly workspaceId: string;
-    readonly mechanicKey: string;
-    readonly failureSignature: PlaytestFindingFailureSignature;
-    readonly scope: PlaytestFindingScope;
+    readonly symptomClass: PlaytestFindingSymptomClass;
+    /**
+  The normalized shape of the evidence: an error message with its numbers,
+  addresses and long hexadecimal runs masked; a request's method, path shape
+  and status; or the launch result.
+  */
+    readonly signature: string;
 }
 
+const MAX_SIGNATURE_LENGTH = 500;
+const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
+
 /**
-Strict, unknown-field-rejecting input shape for `buildPlaytestFindingIdentity`.
+A URL inside message text: a scheme, then everything up to a space, quote or
+bracket. The scheme's characters and the rest are disjoint classes, so the
+match is linear.
 */
-export interface PlaytestFindingIdentityInput {
-    readonly workspaceId: string;
-    readonly mechanicKey: string;
-    readonly failureSignature: {
-        readonly events: readonly string[];
-        readonly action?: string | null;
-        readonly witness: string;
-    };
-    readonly scope: {
-        readonly phase?: string | null;
-        readonly modality?: PlaytestFindingModality | null;
-    };
-}
-
-function assertOnlyKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
-    const allowed = new Set<string>(keys);
-    const extra = Object.keys(value).filter((key) => !allowed.has(key));
-    if (extra.length > 0) {
-        throw new TypeError(
-            label +
-                " contains unsupported field(s): " +
-                extra.join(", ") +
-                ". Provenance such as batch/episode/run ID/build SHA/policy ID/model ID/timestamps must never enter the identity contract."
-        );
-    }
-}
+const URL_IN_TEXT = /\b[a-z][\w+.-]*:\/\/[^\s'"`()<>]+/gu;
+const HEX_RUN = /\b(?:0x)?[a-f\d]{8,}\b/gu;
+const NUMBER = /\d+/gu;
+const WHITESPACE_RUN = /\s+/gu;
+const QUERY_OR_FRAGMENT = /[?#]/u;
+const ID_SEGMENT = /^(?:\d+|[a-f\d]{8,}|[a-f\d-]{36})$/u;
 
 /**
-Unicode-NFKC-normalize, trim, case-fold, then require a closed identifier charset.
+Mask the parts of a message that vary between sightings of one defect --
+addresses, long hexadecimal runs and numbers -- and collapse whitespace and
+case, so the remaining text is the message's shape.
 */
-function normalizeIdentifier(value: unknown, label: string): string {
-    if (typeof value !== "string") {
-        throw new TypeError(label + " must be a string.");
-    }
-    const normalized = value.normalize("NFKC").trim().toLowerCase();
-    if (normalized.length === 0) {
-        throw new TypeError(label + " must not be empty.");
-    }
-    if (normalized.length > MAX_IDENTIFIER_LENGTH) {
-        throw new TypeError(label + " exceeds the maximum identifier length.");
-    }
-    if (!hasValidIdentifierSeparators(normalized)) {
-        throw new TypeError(
-            label + " must be a stable identifier (lowercase ASCII letters/digits separated by -, _, ., : or /), not free-form prose."
-        );
-    }
-    return normalized;
+function messageShape(text: string): string {
+    return text
+        .normalize("NFKC")
+        .toLowerCase()
+        .replaceAll(URL_IN_TEXT, "<url>")
+        .replaceAll(HEX_RUN, "<hex>")
+        .replaceAll(NUMBER, "<n>")
+        .replaceAll(WHITESPACE_RUN, " ")
+        .trim()
+        .slice(0, MAX_SIGNATURE_LENGTH);
 }
-
-function normalizeOptionalIdentifier(value: unknown, label: string): string | null {
-    if (value === null || value === undefined) return null;
-    return normalizeIdentifier(value, label);
-}
-
-function normalizeEvents(value: unknown, label: string): readonly string[] {
-    if (!Array.isArray(value)) {
-        throw new TypeError(label + " must be an array.");
-    }
-    // Order is semantic (e.g. "jump then fall then clip" differs from "fall
-    // then jump"), so entries are normalized in place, not sorted or
-    // deduplicated.
-    return value.map((entry, index) => normalizeIdentifier(entry, label + "[" + String(index) + "]"));
-}
-
-function normalizeModality(value: unknown, label: string): PlaytestFindingModality | null {
-    if (value === null || value === undefined) return null;
-    if (typeof value !== "string") {
-        throw new TypeError(label + " must be a string or null.");
-    }
-    const normalized = value.normalize("NFKC").trim().toLowerCase();
-    if (!(PLAYTESTS_FINDING_MODALITIES as readonly string[]).includes(normalized)) {
-        throw new TypeError(label + " must be one of " + PLAYTESTS_FINDING_MODALITIES.join(", ") + ", or null.");
-    }
-    return normalized as PlaytestFindingModality;
-}
-
-const TOP_LEVEL_KEYS = ["workspaceId", "mechanicKey", "failureSignature", "scope"] as const;
-const FAILURE_SIGNATURE_KEYS = ["events", "action", "witness"] as const;
-const SCOPE_KEYS = ["phase", "modality"] as const;
 
 /**
-Build the frozen, normalized identity payload from a strict input. Any
-field outside the declared shape -- including every name in
-`PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS` -- throws rather than being
-silently dropped, so excluded provenance cannot enter the contract even
-when a caller mixes it into the same object by mistake.
+A request URL's path with numeric and hexadecimal segments masked, without
+its origin's port, query or fragment.
 */
-export function buildPlaytestFindingIdentity(input: PlaytestFindingIdentityInput): PlaytestFindingIdentity {
-    if (!isRecord(input)) {
-        throw new TypeError("Finding identity input must be an object.");
+function requestPathShape(url: string): string {
+    let pathname: string;
+    try {
+        const parsed = new URL(url);
+        pathname = parsed.hostname + parsed.pathname;
+    } catch {
+        pathname = url.split(QUERY_OR_FRAGMENT, 1)[0] ?? url;
     }
-    assertOnlyKeys(input, TOP_LEVEL_KEYS, "Finding identity");
-    if (!isRecord(input.failureSignature)) {
-        throw new TypeError("Finding identity failureSignature must be an object.");
-    }
-    assertOnlyKeys(input.failureSignature, FAILURE_SIGNATURE_KEYS, "Finding identity failureSignature");
-    if (!isRecord(input.scope)) {
-        throw new TypeError("Finding identity scope must be an object.");
-    }
-    assertOnlyKeys(input.scope, SCOPE_KEYS, "Finding identity scope");
-
-    const workspaceId = normalizeIdentifier(input.workspaceId, "Finding identity workspaceId");
-    const mechanicKey = normalizeIdentifier(input.mechanicKey, "Finding identity mechanicKey");
-    const events = normalizeEvents(input.failureSignature.events, "Finding identity failureSignature.events");
-    const action = normalizeOptionalIdentifier(input.failureSignature.action, "Finding identity failureSignature.action");
-    const witness = normalizeIdentifier(input.failureSignature.witness, "Finding identity failureSignature.witness");
-    const phase = normalizeOptionalIdentifier(input.scope.phase, "Finding identity scope.phase");
-    const modality = normalizeModality(input.scope.modality, "Finding identity scope.modality");
-
-    return {
-        identitySchema: PLAYTESTS_FINDING_IDENTITY_SCHEMA,
-        workspaceId,
-        mechanicKey,
-        failureSignature: { events, action, witness },
-        scope: { phase, modality }
-    };
+    return pathname
+        .normalize("NFKC")
+        .toLowerCase()
+        .split("/")
+        .map((segment) => (ID_SEGMENT.test(segment) ? "<id>" : segment))
+        .join("/")
+        .slice(0, MAX_SIGNATURE_LENGTH);
 }
 
 /**
-Canonical, key-order-independent JSON for an already-built identity.
-Runtime hashes this string with SHA-256 to produce the actual finding
-fingerprint; Core never computes the digest itself.
+The normalized signature of one recorded symptom.
+*/
+export function playtestFindingSignature(symptom: PlaytestReproductionSymptom): string {
+    switch (symptom.kind) {
+        case "launch-failure": {
+            return symptom.result;
+        }
+        case "failed-request": {
+            return `${symptom.method.toUpperCase()} ${requestPathShape(symptom.url)} ${symptom.status === null ? "no-response" : String(symptom.status)}`;
+        }
+        default: {
+            return messageShape(symptom.text);
+        }
+    }
+}
+
+/**
+The identity of the finding a recorded symptom belongs to.
+*/
+export function playtestFindingIdentity(workspaceId: string, symptom: PlaytestReproductionSymptom): PlaytestFindingIdentity {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        throw new TypeError("Finding identity workspaceId must be a canonical owner/repository workspace id.");
+    }
+    const signature = playtestFindingSignature(symptom);
+    if (signature.length === 0) {
+        throw new TypeError("Finding identity signature must not be empty.");
+    }
+    return { identitySchema: PLAYTESTS_FINDING_IDENTITY_SCHEMA, workspaceId, symptomClass: symptom.kind, signature };
+}
+
+const IDENTITY_KEYS = ["identitySchema", "workspaceId", "symptomClass", "signature"] as const;
+
+/**
+Validate a stored identity: exactly the identity fields, nothing else.
+*/
+export function assertPlaytestFindingIdentity(value: unknown): asserts value is PlaytestFindingIdentity {
+    if (
+        !isRecord(value) ||
+        Object.keys(value).length !== IDENTITY_KEYS.length ||
+        IDENTITY_KEYS.some((key) => !Object.hasOwn(value, key)) ||
+        value.identitySchema !== PLAYTESTS_FINDING_IDENTITY_SCHEMA ||
+        typeof value.workspaceId !== "string" ||
+        !WORKSPACE_ID_PATTERN.test(value.workspaceId) ||
+        !(PLAYTESTS_FINDING_SYMPTOM_CLASSES as readonly unknown[]).includes(value.symptomClass) ||
+        typeof value.signature !== "string" ||
+        value.signature.length === 0 ||
+        value.signature.length > MAX_SIGNATURE_LENGTH
+    ) {
+        throw new TypeError("Finding identity must carry exactly the identity schema, workspace, symptom class and signature.");
+    }
+}
+
+/**
+Canonical, key-order-independent JSON for an identity. Runtime hashes this
+string with SHA-256 to produce the finding fingerprint.
 */
 export function playtestFindingIdentityHashInput(identity: PlaytestFindingIdentity): string {
     return canonicalPlaytestJson(identity);
+}
+
+const SYMPTOM_SEVERITY: Readonly<Record<PlaytestReproductionSymptom["kind"], PlaytestSeverity>> = {
+    "launch-failure": "catastrophic",
+    "page-error": "major",
+    "console-error": "minor",
+    "failed-request": "minor"
+};
+
+const TITLE_TEXT_LENGTH = 120;
+
+function clip(text: string): string {
+    return text.length > TITLE_TEXT_LENGTH ? text.slice(0, TITLE_TEXT_LENGTH - 1) + "…" : text;
+}
+
+/**
+A deterministic one-line title for a symptom, and the sentence that says what
+the record showed.
+*/
+function symptomText(symptom: PlaytestReproductionSymptom): { readonly title: string; readonly description: string } {
+    switch (symptom.kind) {
+        case "launch-failure": {
+            return { title: `The game does not start (${symptom.result})`, description: `The launch ended ${symptom.result}.` };
+        }
+        case "failed-request": {
+            return {
+                title: `Request fails: ${symptom.method} ${clip(symptom.url)} (${symptom.status === null ? "no response" : String(symptom.status)})`,
+                description: `${symptom.method} ${symptom.url} ${symptom.status === null ? "received no response" : `answered ${String(symptom.status)}`}.`
+            };
+        }
+        default: {
+            const prefix = symptom.kind === "page-error" ? "Uncaught page error" : "Console error";
+            return { title: `${prefix}: ${clip(symptom.text)}`, description: `The page recorded: ${symptom.text}` };
+        }
+    }
+}
+
+/**
+Episodes a finding cites, in first-cited order, each once.
+*/
+function unionEpisodeReferences(previous: readonly PlaytestEvidenceLocator[], added: readonly string[]): readonly PlaytestEvidenceLocator[] {
+    const references = [...previous];
+    for (const episodeId of added) {
+        if (references.every((reference) => reference.kind !== "episode" || reference.id !== episodeId))
+            references.push({ kind: "episode", id: episodeId });
+    }
+    return references;
+}
+
+export type PlaytestReproducedFindingEpisode = Pick<PlaytestEpisode, "episodeId" | "identity" | "reproduction">;
+
+/**
+Why an episode cannot become a finding, or null when it can.
+*/
+export function playtestFindingRefusal(episode: PlaytestReproducedFindingEpisode): string | null {
+    if (episode.reproduction === null) return "Only a reproduction episode can become a finding.";
+    if (episode.reproduction.outcome !== "reproduced") {
+        return `The reproduction did not show the symptom on matched conditions (${episode.reproduction.outcome}).`;
+    }
+    return null;
+}
+
+/**
+The identity of the finding a reproduced episode supports.
+*/
+export function playtestReproducedFindingIdentity(episode: PlaytestReproducedFindingEpisode): PlaytestFindingIdentity {
+    const refusal = playtestFindingRefusal(episode);
+    if (refusal !== null) throw new TypeError(refusal);
+    return playtestFindingIdentity(episode.identity.workspaceId, episode.reproduction!.symptom);
+}
+
+/**
+The next revision of the finding a reproduced episode supports: a new finding,
+or the previous revision with this reproduction's evidence added. A
+reproduction the previous revision already cites returns that revision
+unchanged.
+
+`fingerprint` is the SHA-256 of the identity's canonical JSON, computed by the
+caller; `previous` is the latest stored revision with that fingerprint.
+*/
+export function playtestFindingFromReproduction(input: {
+    readonly episode: PlaytestReproducedFindingEpisode;
+    readonly fingerprint: string;
+    readonly previous: PlaytestFinding | null;
+}): PlaytestFinding {
+    const { episode, previous } = input;
+    const identity = playtestReproducedFindingIdentity(episode);
+    const findingId = playtestFindingIdFromFingerprint(input.fingerprint);
+    const reproduction = episode.reproduction!;
+    const cited = [reproduction.source.episodeId, episode.episodeId];
+    if (previous !== null) {
+        if (previous.findingId !== findingId) throw new TypeError("The previous revision belongs to another finding.");
+        // A reproduction the finding already cites adds nothing; asking again is not a new sighting.
+        if (previous.evidenceRefs.some((reference) => reference.kind === "episode" && reference.id === episode.episodeId)) return previous;
+        return {
+            ...previous,
+            version: previous.version + 1,
+            // A refuted or insufficient finding that reproduced again is reproducible.
+            evidenceStatus: "reproducible",
+            // A reproduced recurrence reopens the internal investigation.
+            investigationStatus: previous.investigationStatus === "closed" ? "new" : previous.investigationStatus,
+            evidenceRefs: unionEpisodeReferences(previous.evidenceRefs, cited)
+        };
+    }
+    const symptom = reproduction.symptom;
+    const text = symptomText(symptom);
+    return {
+        identity,
+        fingerprint: input.fingerprint,
+        findingId,
+        version: 1,
+        title: text.title,
+        description:
+            text.description +
+            ` Episode ${reproduction.source.episodeId} showed it, and reproduction episode ${episode.episodeId} showed it again on the same snapshot by replaying that episode's admitted calls.`,
+        symptom,
+        severity: SYMPTOM_SEVERITY[symptom.kind],
+        investigationStatus: "new",
+        verificationStage: "not-yet-validated",
+        evidenceStatus: "reproducible",
+        // Nobody measured how many eligible episodes show it, so exposure is unknown, not zero.
+        affectedEpisodes: null,
+        totalEligibleEpisodes: null,
+        affectedOpportunities: null,
+        totalEligibleOpportunities: null,
+        affectedCohorts: [],
+        evidenceRefs: unionEpisodeReferences([], cited),
+        issueRefs: [],
+        lastVerifiedBuild: null,
+        nextReviewAt: null
+    };
 }

@@ -636,6 +636,9 @@ export type PlaytestingActiveRunsOutput = PlaytestingActiveRunsOpenApiOutput;
 export type PlaytestingAnalystRunsOutput = PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingAnalysisDispatchInput = PlaytestingDispatchAnalystReviewOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingAnalysisDispatchOutput = PlaytestingDispatchAnalystReviewOperation["responses"][200]["content"]["application/json"]["data"];
+type PlaytestingCreateFindingOperation = AutoDevelopmentOperations["postPlaytestingCreateFinding"];
+export type PlaytestingCreateFindingInput = PlaytestingCreateFindingOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingCreateFindingOutput = PlaytestingCreateFindingOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
@@ -1021,6 +1024,31 @@ export async function dispatchPlaytestingAnalysis(
         return invalidResponse("Playtesting analysis", CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
     }
     return { kind: "ok", data: result.data };
+}
+
+/**
+Ask Runtime for the finding a reproduction episode supports. Runtime derives
+the identity, title and severity from the episode's own record; the Console
+names only the episode.
+*/
+export async function createPlaytestingFinding(
+    request: PlaytestingCreateFindingInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingCreateFindingOutput>> {
+    const result = await fetchIncurOperation<PlaytestingCreateFindingOutput>(
+        (client, signal) => client.POST("/playtesting/createFinding", { body: request, signal }),
+        config,
+        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+    if (
+        result.data.identity.workspaceId !== request.workspaceId ||
+        result.data.evidenceRefs.every((reference) => reference.id !== request.episodeId)
+    ) {
+        return invalidResponse("Playtesting finding", "playtest.createFinding", "autodev_control_playtesting_invalid_response");
+    }
+    return result;
 }
 
 export function startPlaytestingRun(

@@ -4,12 +4,12 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
-    buildPlaytestFindingIdentity,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
+    playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     type PlaytestingReadWindowOutput,
     type PlaytestJsonValue,
@@ -22,10 +22,20 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-url.ts";
+import type { PlaytestingRunSetup } from "../src/features/playtesting/PlaytestingRunControls.ts";
 import { PlaytestingSessionsWorkspace } from "../src/features/playtesting/PlaytestingSessionsWorkspace.ts";
 import { PlaytestingSessionView } from "../src/features/playtesting/PlaytestingSessionView.ts";
 import { PlaytestingView } from "../src/features/playtesting/PlaytestingView.ts";
 
+/**
+Session detail as a workspace without launch capabilities renders it: the
+reproduce offer states why it cannot start.
+*/
+const NO_RUN_SETUP: PlaytestingRunSetup = {
+    kind: "unavailable",
+    code: "autodev_control_playtesting_capabilities_unavailable",
+    message: "Fixture: launch capabilities were not read."
+};
 const WORKSPACE = "owner/game";
 const workspace: WorkspaceEntry = {
     id: WORKSPACE,
@@ -155,6 +165,7 @@ test("the player is named as the dispatched agent, never as a raw digest", () =>
     const player = { agentRole: "playtester" as const, skillVersion: "c".repeat(64), toolSurfaceVersion: "d".repeat(64) };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail({ ...played, identity: { ...played.identity, player } }),
             scope: scope({ view: "sessions" }),
             window: null
@@ -164,6 +175,7 @@ test("the player is named as the dispatched agent, never as a raw digest", () =>
     assert.doesNotMatch(html, /c{64}/u);
     const migrated = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail({ ...played, identity: { ...played.identity, player: null } }),
             scope: scope({ view: "sessions" }),
             window: null
@@ -241,19 +253,8 @@ test("session rows own analyst selection and link directly to diagnosis", () => 
 });
 
 test("finding witness links open the exact cited step while execution and outcome remain distinct", () => {
-    const identity = buildPlaytestFindingIdentity({
-        workspaceId: WORKSPACE,
-        mechanicKey: "action-execution",
-        failureSignature: {
-            events: ["legal-action-rejected"],
-            action: "advance",
-            witness: "tutorial-step-2"
-        },
-        scope: {
-            phase: "tutorial",
-            modality: "browser"
-        }
-    });
+    const symptom = { kind: "page-error", text: "Uncaught TypeError: advance is not a function" } as const;
+    const identity = playtestFindingIdentity(WORKSPACE, symptom);
     const fingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(identity)).digest("hex");
     const finding: PlaytestFinding = {
         identity,
@@ -262,10 +263,11 @@ test("finding witness links open the exact cited step while execution and outcom
         version: 1,
         title: "A legal choice is rejected",
         description: "Synthetic fixture only.",
+        symptom,
         severity: "major",
-        status: "open",
+        investigationStatus: "new",
         verificationStage: "not-yet-validated",
-        evidenceStatus: "hypothesis",
+        evidenceStatus: "reproducible",
         affectedEpisodes: 1,
         totalEligibleEpisodes: 4,
         affectedOpportunities: 1,
@@ -318,6 +320,7 @@ test("finding witness links open the exact cited step while execution and outcom
 test("inspector renders only recorded structured evidence and labels missing frames and review", () => {
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", cursor: "page-2", step: "1" }),
             window: null
@@ -341,6 +344,7 @@ test("inspector step window shows an exact recorded event and preserves episode 
     const window = traceWindow([{ type: "event", event: { step: 1, eventId: "event-1", type: "choice-applied" } }], { fromStep: 1, toStep: 1 });
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
             window
@@ -359,6 +363,7 @@ test("recorded frame references render lazy same-origin authorized image routes"
     } as PlaytestEpisode;
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(record),
             scope: scope({ view: "sessions", step: "1" }),
             window: null
@@ -373,6 +378,7 @@ test("recorded frame references render lazy same-origin authorized image routes"
 test("inspector renders each recorded step as a summary of the fields that line records", () => {
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -405,6 +411,7 @@ test("a loop-guard stop explains the repeated decision and opens its stop step b
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -436,6 +443,7 @@ test("a no-progress stop says the game stopped advancing and opens its stop step
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -463,6 +471,7 @@ test("a step-limit stop says how many decisions ran without inventing a game out
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -484,6 +493,7 @@ test("a usage-budget stop says the approved budget ran out, not that the step ca
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -496,6 +506,7 @@ test("a usage-budget stop says the approved budget ran out, not that the step ca
 test("step details open only for the addressed step and raw trace JSON stays collapsed", () => {
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -541,6 +552,7 @@ test("RacingGame-shaped trace lines summarize recorded events and keep JSON clos
     );
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions" }),
             window: racingWindow
@@ -561,6 +573,7 @@ test("RacingGame-shaped trace lines summarize recorded events and keep JSON clos
 test("step navigation moves within the fetched window and preserves list state", () => {
     const selected = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", cursor: "page-2", step: "1" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -573,6 +586,7 @@ test("step navigation moves within the fetched window and preserves list state",
     assert.match(selected, /href="\/playtesting\/sessions\/episode-17\?view=sessions&amp;workspaceId=owner%2Fgame&amp;cursor=page-2&amp;step=2"/u);
     const last = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", step: "2" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -588,6 +602,7 @@ test("step navigation moves within the fetched window and preserves list state",
 test("session status strip stays scannable and keeps exact tokens in a disclosure", () => {
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -746,6 +761,7 @@ test("visualGameSpectatorStage renders live game screen, AI intentions, scrubber
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -793,6 +809,7 @@ test("a step that recorded no intention, prediction or action says so instead of
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -850,6 +867,7 @@ test("the cockpit says how much of the screen the decision was made from", () =>
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -892,6 +910,7 @@ test("the cockpit says nothing about the offer when the whole screen was offered
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -933,6 +952,7 @@ test("a run the runtime ended says which failure it recorded, not only that it f
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: failedEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -972,6 +992,7 @@ test("a recorded failure the Console does not recognise is shown as it was recor
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: failedEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -1011,6 +1032,7 @@ test("the visible controls are listed one name per line and the overflow is coun
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window
@@ -1046,6 +1068,7 @@ test("visual spectator derives the latest step from frames, follows live and say
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(visualEpisode),
             scope: scope({ view: "sessions" }),
             window: null
@@ -1124,6 +1147,7 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: {
                 ...detail(visual),
                 latestDiscoveryReview: discoveryReview,
@@ -1192,6 +1216,7 @@ test("player debrief renders persisted self-report and exact stored frame/trace 
     );
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(visual),
             scope: scope({ view: "sessions" }),
             window
@@ -1226,6 +1251,7 @@ test("an episode renders a debrief its player did not author", () => {
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(record),
             scope: scope({ view: "sessions" }),
             window: null
@@ -1247,6 +1273,7 @@ test("visual spectator surfaces the Follow live jump link when the operator navi
     };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: { ...detail(), record: visualEpisode },
             scope: scope({ view: "sessions", step: "0" }),
             window: null
@@ -1264,6 +1291,7 @@ test("the session page names the limit that cut a truncated episode short", () =
     } as PlaytestEpisode;
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(truncated),
             scope: scope({ view: "sessions", step: "1" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -1284,6 +1312,7 @@ test("the session page says the runtime refused the action", () => {
     } as PlaytestEpisode;
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(refused),
             scope: scope({ view: "sessions", step: "2" }),
             window: traceWindow(DEFAULT_TRACE_ENTRIES)
@@ -1454,6 +1483,7 @@ test("session detail and session list render recorded highlight GIFs and thumbna
 
     const detailHtml = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: {
                 schema: "autodev-control-playtesting-detail-v6",
                 workspaceId: WORKSPACE,
@@ -1499,6 +1529,7 @@ test("single-pass trace window decoding handles out-of-order duplicate steps, fa
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
+            setup: NO_RUN_SETUP,
             detail: detail(failedEpisode),
             scope: scope({ step: "2" }),
             window

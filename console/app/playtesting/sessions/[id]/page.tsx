@@ -20,7 +20,7 @@ import {
     fetchWorkspaces
 } from "../../../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
-import { fetchPlaytestingEpisode, fetchPlaytestingWindow, playtestingReadinessFailure } from "../../playtesting-server.ts";
+import { fetchPlaytestingEpisode, fetchPlaytestingRunSetup, fetchPlaytestingWindow, playtestingReadinessFailure } from "../../playtesting-server.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -166,7 +166,11 @@ export default async function PlaytestingSessionPage({ params, searchParams }: P
         );
     }
 
-    const [workspaces, result] = await Promise.all([fetchWorkspaces(config), fetchPlaytestingEpisode(scope.workspaceId, id, config)]);
+    const [workspaces, result, setup] = await Promise.all([
+        fetchWorkspaces(config),
+        fetchPlaytestingEpisode(scope.workspaceId, id, config),
+        fetchPlaytestingRunSetup(scope.workspaceId, config)
+    ]);
     if (workspaces.kind !== "ok") {
         return React.createElement(
             ConsolePageShell,
@@ -232,6 +236,7 @@ export default async function PlaytestingSessionPage({ params, searchParams }: P
             detail,
             scope,
             window: window?.kind === "ok" ? window.data : null,
+            setup,
             ...(windowUnavailable !== undefined && { windowUnavailable })
         })
     );

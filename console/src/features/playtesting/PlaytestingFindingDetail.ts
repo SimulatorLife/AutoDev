@@ -30,7 +30,14 @@ import {
     type StatusBadgeVariant
 } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
-import { evidenceKindLabel, evidenceStatusLabel, findingSeverityLabel, findingStatusLabel, verificationStageLabel } from "./playtesting-labels.ts";
+import {
+    evidenceKindLabel,
+    findingEvidenceStatusLabel,
+    findingInvestigationStatusLabel,
+    findingSeverityLabel,
+    playtestReproductionSymptomLabel,
+    verificationStageLabel
+} from "./playtesting-labels.ts";
 import {
     PLAYTESTING_FINDING_DETAIL_ANCHOR_ID,
     playtestingEpisodeHref,
@@ -74,14 +81,14 @@ function findingSeverityVariant(severity: PlaytestFinding["severity"]): StatusBa
 /**
 How well the evidence supports the claim.
 
-A verified claim and a hypothesis are different facts about the same
+A reproducible claim and a hypothesis are different facts about the same
 subject, and reading one as the other is the mistake the whole distinction
 exists to prevent. So the evidence status gets a tone of its own rather
 than sharing one with the workflow status.
 */
 function evidenceStatusVariant(status: PlaytestFinding["evidenceStatus"]): StatusBadgeVariant {
     switch (status) {
-        case "verified": {
+        case "reproducible": {
             return "valid";
         }
         case "corroborated": {
@@ -90,7 +97,10 @@ function evidenceStatusVariant(status: PlaytestFinding["evidenceStatus"]): Statu
         case "hypothesis": {
             return "pending";
         }
-        case "not observed": {
+        case "refuted": {
+            return "invalid";
+        }
+        case "insufficient": {
             return NOT_OBSERVED_STATUS;
         }
         default: {
@@ -141,7 +151,6 @@ export interface PlaytestingFindingDetailProperties {
 
 export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingDetailProperties): React.JSX.Element {
     const identity = finding.identity;
-    const signature = identity.failureSignature;
 
     const badgeRow = React.createElement(
         "span",
@@ -152,7 +161,7 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
         }),
         React.createElement(StatusBadge, {
             status: evidenceStatusVariant(finding.evidenceStatus),
-            label: evidenceStatusLabel(finding.evidenceStatus)
+            label: findingEvidenceStatusLabel(finding.evidenceStatus)
         })
     );
 
@@ -164,12 +173,12 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
             children: findingSeverityLabel(finding.severity)
         }),
         React.createElement(DetailValue, {
-            label: "Status",
-            children: findingStatusLabel(finding.status)
+            label: "Investigation",
+            children: findingInvestigationStatusLabel(finding.investigationStatus)
         }),
         React.createElement(DetailValue, {
             label: "Evidence",
-            children: evidenceStatusLabel(finding.evidenceStatus)
+            children: findingEvidenceStatusLabel(finding.evidenceStatus)
         }),
         React.createElement(DetailValue, {
             label: "Verification",
@@ -242,20 +251,12 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
         DetailGrid,
         { columns: 3, className: "mt-2" },
         React.createElement(DetailValue, {
-            label: "Mechanic key",
-            children: identity.mechanicKey
+            label: "Symptom",
+            children: playtestReproductionSymptomLabel(finding.symptom)
         }),
         React.createElement(DetailValue, {
-            label: "Phase",
-            children: identity.scope.phase === null ? NOT_OBSERVED_VALUE : identity.scope.phase
-        }),
-        React.createElement(DetailValue, {
-            label: "Action",
-            children: signature.action === null ? NOT_OBSERVED_VALUE : signature.action
-        }),
-        React.createElement(DetailValue, {
-            label: "Witness",
-            children: signature.witness
+            label: "Signature",
+            children: identity.signature
         }),
         React.createElement(DetailValue, {
             label: "Fingerprint",

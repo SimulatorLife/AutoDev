@@ -26,6 +26,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import type { PlaytestingFilterKey } from "../../src/features/playtesting/playtesting-url.ts";
+import type { PlaytestingRunSetup } from "../../src/features/playtesting/PlaytestingRunControls.ts";
 import {
     CONTROL_API_PATHS,
     type ControlApiBinaryData,
@@ -35,6 +36,7 @@ import {
     fetchControlApiBinary,
     type FetchControlApiOptions,
     fetchPlaytestingBatches,
+    fetchPlaytestingCapabilities,
     fetchPlaytestingDataReadinessOperation,
     fetchPlaytestingEpisodeDetail,
     fetchPlaytestingEpisodes,
@@ -184,8 +186,8 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 ...(request.filters?.severity && {
                     severity: request.filters.severity as NonNullable<PlaytestingFindingsQuery["severity"]>
                 }),
-                ...(request.filters?.status && {
-                    status: request.filters.status as NonNullable<PlaytestingFindingsQuery["status"]>
+                ...(request.filters?.investigationStatus && {
+                    investigationStatus: request.filters.investigationStatus as NonNullable<PlaytestingFindingsQuery["investigationStatus"]>
                 }),
                 ...(request.filters?.verificationStage && {
                     verificationStage: request.filters.verificationStage as NonNullable<PlaytestingFindingsQuery["verificationStage"]>
@@ -382,4 +384,15 @@ export async function fetchPlaytestingHumanValidation(
         CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
         (data) => data.workspaceId === workspaceId && data.studyId === studyId && data.buildSha === buildSha
     );
+}
+
+/**
+What an operator may launch in this workspace, read from Runtime: the
+capabilities a launch is built from, or why none can be started.
+*/
+export async function fetchPlaytestingRunSetup(workspaceId: string, config: ControlApiConfig): Promise<PlaytestingRunSetup> {
+    const result = await fetchPlaytestingCapabilities(workspaceId, config);
+    return result.kind === "ok"
+        ? { kind: "available", capabilities: result.data }
+        : { kind: "unavailable", code: controlApiFailureCode(result), message: result.message };
 }

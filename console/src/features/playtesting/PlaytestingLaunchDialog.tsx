@@ -9,7 +9,7 @@ import React, { useEffect, useRef } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
 import { PlaytestingLaunchForm, PlaytestingLaunchReadinessNotice } from "./PlaytestingLaunchForm.ts";
-import { type PlaytestingRunSetup, usePlaytestingLaunchRecovery } from "./PlaytestingRunControls.tsx";
+import { type PlaytestingRunSetup, usePlaytestingLaunchRecovery } from "./PlaytestingRunControls.ts";
 
 function RecoverableLaunch({
     setup,

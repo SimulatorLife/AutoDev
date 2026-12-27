@@ -34,7 +34,8 @@ import {
     PLAYTESTS_BATCH_STATES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
-    PLAYTESTS_FINDING_STATUSES,
+    PLAYTESTS_FINDING_EVIDENCE_STATUSES,
+    PLAYTESTS_FINDING_INVESTIGATION_STATUSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_HUMAN_INSTRUMENTS,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
@@ -56,19 +57,20 @@ import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-met
 import { writeErrorLine } from "../shared/output.ts";
 import { type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
+import { createPlaytestFindingFromReproduction, PLAYTEST_FINDING_HTTP_ERROR_STATUSES } from "./findings.ts";
 import {
     type PlaytestingHumanStudyOperationOptions,
     type PlaytestingHumanStudyRepository,
     registerPlaytestingHumanStudyOperations
 } from "./human-study-operations.ts";
 import {
-    PLAYTEST_EVIDENCE_STATUSES,
     playtestActiveRunsOutputSchema,
     playtestCapabilitiesOutputSchema,
     playtestDiscoverySessionReviewOutputSchema,
     playtestEpisodePageOutputSchema,
     playtestEpisodeReadOutputSchema,
     playtestEvidencePacketPreparationOutputSchema,
+    playtestFindingOutputSchema,
     playtestFindingTriageOutputSchema,
     playtestRunCancellationOutputSchema,
     playtestRunRequestLookupOutputSchema,
@@ -481,9 +483,9 @@ const listReviewsOptionsSchema = z.strictObject({
 const findingsOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN).optional(),
     severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
-    status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
+    investigationStatus: z.enum([...PLAYTESTS_FINDING_INVESTIGATION_STATUSES]).optional(),
     verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
-    evidenceStatus: z.enum([...PLAYTEST_EVIDENCE_STATUSES]).optional(),
+    evidenceStatus: z.enum([...PLAYTESTS_FINDING_EVIDENCE_STATUSES]).optional(),
     findingId: z.string().refine(isPlaytestFindingId, "Invalid finding id.").optional(),
     cursor: z
         .string()
@@ -496,7 +498,7 @@ const findingsOptionsSchema = z.strictObject({
 type PlaytestFindingQuery = Parameters<PlaytestingRepositoryOps["listFindings"]>[0];
 type PlaytestFindingListOptions = {
     readonly severity?: PlaytestFindingQuery["severity"] | undefined;
-    readonly status?: PlaytestFindingQuery["status"] | undefined;
+    readonly investigationStatus?: PlaytestFindingQuery["investigationStatus"] | undefined;
     readonly verificationStage?: PlaytestFindingQuery["verificationStage"] | undefined;
     readonly evidenceStatus?: PlaytestFindingQuery["evidenceStatus"] | undefined;
     readonly findingId?: PlaytestFindingQuery["findingId"] | undefined;
@@ -513,7 +515,7 @@ function listPlaytestFindings(
         {
             workspaceId,
             ...(options.severity && { severity: options.severity }),
-            ...(options.status && { status: options.status }),
+            ...(options.investigationStatus && { investigationStatus: options.investigationStatus }),
             ...(options.verificationStage && { verificationStage: options.verificationStage }),
             ...(options.evidenceStatus && { evidenceStatus: options.evidenceStatus }),
             ...(options.findingId && { findingId: options.findingId })
@@ -524,10 +526,14 @@ function listPlaytestFindings(
         }
     );
 }
+const createFindingOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    episodeId: z.string().min(1).max(EPISODE_FILTER_MAX_LENGTH)
+});
 const triageFindingsOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
-    status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
+    investigationStatus: z.enum([...PLAYTESTS_FINDING_INVESTIGATION_STATUSES]).optional(),
     verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
     overrides: findingOverridesSchema,
     cursor: z.string().max(2048).optional(),
@@ -1345,6 +1351,56 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
 
                 return playtestingPageEnvelope("findings", targetWorkspaceId, page);
+            })
+    });
+
+    // 10b. playtest.createFinding
+    cli.command("createFinding", {
+        description:
+            "Create the finding a reproduction episode supports, or add that episode's evidence to the finding with the same identity. Runtime derives the finding from the reproduction's own record: it must have shown the source episode's symptom again on the same snapshot. The caller names only the episode, never an identity, title or severity; requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(createFindingOptionsSchema, {
+            requiredRole: "operator",
+            httpErrorStatuses: { ...PLAYTEST_PAGE_HTTP_ERROR_STATUSES, ...PLAYTEST_FINDING_HTTP_ERROR_STATUSES },
+            audit: {
+                action: "create_playtest_finding",
+                resource: (input) =>
+                    typeof input === "object" && input !== null && "episodeId" in input && typeof input.episodeId === "string"
+                        ? `/control/playtesting/episodes/${input.episodeId}`
+                        : "/control/playtesting/findings",
+                workspaceId: (input) =>
+                    typeof input === "object" && input !== null && "workspaceId" in input && typeof input.workspaceId === "string"
+                        ? input.workspaceId
+                        : undefined,
+                changes: null,
+                failureReason: (status, code) =>
+                    status === 403 || code === "playtest_forbidden"
+                        ? "forbidden"
+                        : status >= 500
+                          ? "runtime_unavailable"
+                          : status >= 400
+                            ? "invalid_request"
+                            : null,
+                transportFailureReason: "runtime_unavailable"
+            }
+        }),
+        mcp: { name: "playtest.createFinding", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: playtestFindingOutputSchema,
+        run: ({ options: { workspaceId, episodeId }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_OWNER_ROLES, "playtest.createFinding");
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    workspaceId,
+                    session,
+                    "Playtest data repository is not configured for creating findings."
+                );
+                const targetWorkspaceId = authorizeReadinessWorkspace(
+                    authorizeWorkspace(workspaceId, session),
+                    session,
+                    options.readWorkspaceCatalog
+                );
+                return createPlaytestFindingFromReproduction(playtestRepository, targetWorkspaceId, episodeId);
             })
     });
 

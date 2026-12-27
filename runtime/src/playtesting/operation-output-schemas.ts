@@ -16,14 +16,16 @@ import {
     playtestPlayerDebriefSchema,
     playtestPlayerIdentitySchema,
     playtestRecordedLaunchSourceSchema,
+    playtestReproductionSymptomSchema,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_OMISSION_REASONS,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EPISODE_TERMINATION_REASONS,
+    PLAYTESTS_FINDING_EVIDENCE_STATUSES,
     PLAYTESTS_FINDING_IDENTITY_SCHEMA,
-    PLAYTESTS_FINDING_MODALITIES,
-    PLAYTESTS_FINDING_STATUSES,
+    PLAYTESTS_FINDING_INVESTIGATION_STATUSES,
+    PLAYTESTS_FINDING_SYMPTOM_CLASSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_LOCATOR_KINDS,
     PLAYTESTS_MISSING_REASONS,
@@ -41,7 +43,6 @@ import {
 } from "./run-control.ts";
 
 const PLAYTEST_ANALYST_ROLE = "playtest-analyst" as const;
-export const PLAYTEST_EVIDENCE_STATUSES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
 
 const nonEmptyStringSchema = z.string().min(1);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
@@ -57,43 +58,31 @@ const evidenceLocatorOutputSchema = z.object({
     phaseId: z.string().exactOptional()
 });
 
-const findingFailureSignatureOutputSchema = z.object({
-    events: readonlyArray(z.string()),
-    action: z.string().nullable(),
-    witness: nonEmptyStringSchema
-});
-
-const findingScopeOutputSchema = z.object({
-    phase: z.string().nullable(),
-    modality: z.enum(PLAYTESTS_FINDING_MODALITIES).nullable()
-});
-
 const findingIdentityOutputSchema = z.object({
     identitySchema: z.literal(PLAYTESTS_FINDING_IDENTITY_SCHEMA),
     workspaceId: nonEmptyStringSchema,
-    mechanicKey: nonEmptyStringSchema,
-    failureSignature: findingFailureSignatureOutputSchema,
-    scope: findingScopeOutputSchema
+    symptomClass: z.enum(PLAYTESTS_FINDING_SYMPTOM_CLASSES),
+    signature: nonEmptyStringSchema
 });
 
-const findingOutputSchema: z.ZodType<PlaytestFinding> = z.object({
+export const playtestFindingOutputSchema: z.ZodType<PlaytestFinding> = z.object({
     identity: findingIdentityOutputSchema,
     fingerprint: z.string().regex(/^[a-f\d]{64}$/iu),
     findingId: nonEmptyStringSchema,
     version: nonNegativeIntegerSchema,
     title: nonEmptyStringSchema,
     description: z.string(),
+    symptom: playtestReproductionSymptomSchema,
     severity: z.enum(PLAYTESTS_SEVERITIES),
-    status: z.enum(PLAYTESTS_FINDING_STATUSES),
+    investigationStatus: z.enum(PLAYTESTS_FINDING_INVESTIGATION_STATUSES),
     verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
-    evidenceStatus: z.enum(PLAYTEST_EVIDENCE_STATUSES),
+    evidenceStatus: z.enum(PLAYTESTS_FINDING_EVIDENCE_STATUSES),
     affectedEpisodes: nonNegativeIntegerSchema.nullable(),
     totalEligibleEpisodes: nonNegativeIntegerSchema.nullable(),
     affectedOpportunities: nonNegativeIntegerSchema.nullable(),
     totalEligibleOpportunities: nonNegativeIntegerSchema.nullable(),
     affectedCohorts: readonlyArray(z.string()),
     evidenceRefs: readonlyArray(evidenceLocatorOutputSchema),
-    experimentIds: readonlyArray(z.string()),
     issueRefs: readonlyArray(z.string()),
     lastVerifiedBuild: z.string().nullable(),
     nextReviewAt: z.string().nullable()
@@ -340,7 +329,7 @@ export const playtestDiscoverySessionReviewOutputSchema = z
 
 const triagedFindingOutputSchema = z.object({
     rank: z.number().int().positive(),
-    finding: findingOutputSchema,
+    finding: playtestFindingOutputSchema,
     effectiveSeverity: z.enum(PLAYTESTS_SEVERITIES),
     priorityScoreKey: nonEmptyStringSchema,
     explanation: z.string(),

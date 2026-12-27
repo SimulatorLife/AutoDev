@@ -16508,7 +16508,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Holds the source, player, focus and budgets an operator is choosing, offering only what the server-supplied capabilities allow; Runtime checks the request again."
         ],
         [
-            join("src", "features", "playtesting", "PlaytestingRunControls.tsx"),
+            join("src", "features", "playtesting", "PlaytestingRunControls.ts"),
             "Starts one suggested typed run or customized batch; the shared run owner, not local form state, supplies status and cancellation."
         ],
         [
@@ -16518,6 +16518,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "features", "playtesting", "PlaytestingSessionLiveWatch.ts"),
             "Refreshes the selected session's workspace-scoped live trace window while keeping persisted episode data server-owned."
+        ],
+        [
+            join("src", "features", "playtesting", "PlaytestingReproduceActions.ts"),
+            "Asks Runtime to replay a session against one of its recorded symptoms through the shared launch recovery, and to create the finding a reproduced symptom supports; Runtime admits both and renders only its confirmed result."
         ],
         [
             join("src", "features", "playtesting", "PlaytestingSpectatorAnalystButton.ts"),

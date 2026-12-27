@@ -62,7 +62,7 @@ test("finding replay links preserve exact episode step and filtered cursor-page 
         view: "findings",
         workspaceId: "owner/game",
         severity: "major",
-        status: "open",
+        investigationStatus: "new",
         cursor: "page-3"
     });
     const findingId = "finding-" + "7".repeat(64);
@@ -72,7 +72,7 @@ test("finding replay links preserve exact episode step and filtered cursor-page 
     assert.equal(url.searchParams.get("view"), "findings");
     assert.equal(url.searchParams.get("workspaceId"), "owner/game");
     assert.equal(url.searchParams.get("severity"), "major");
-    assert.equal(url.searchParams.get("status"), "open");
+    assert.equal(url.searchParams.get("investigationStatus"), "new");
     assert.equal(url.searchParams.get("returnFinding"), findingId);
     assert.equal(url.searchParams.get("cursor"), "page-3");
     assert.equal(url.searchParams.get("step"), "23");
@@ -84,7 +84,7 @@ test("finding replay links preserve exact episode step and filtered cursor-page 
     assert.equal(backUrl.searchParams.get("view"), "findings");
     assert.equal(backUrl.searchParams.get("cursor"), "page-3");
     assert.equal(backUrl.searchParams.get("severity"), "major");
-    assert.equal(backUrl.searchParams.get("status"), "open");
+    assert.equal(backUrl.searchParams.get("investigationStatus"), "new");
     assert.equal(backUrl.hash, "#finding-" + encodeURIComponent(findingId));
     assert.equal(backUrl.searchParams.has("step"), false);
 });
@@ -219,7 +219,7 @@ test("view changes and replay selection stay fast on a saturated filter set", ()
         view: "findings",
         workspaceId: "owner/game",
         severity: "major",
-        status: "open",
+        investigationStatus: "new",
         cohort: "novice",
         gameOutcome: "loss",
         cursor: "page-3"

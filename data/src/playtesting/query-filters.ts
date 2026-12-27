@@ -111,9 +111,9 @@ export function buildFindingWhereClause(filter: PlaytestFindingFilter): BoundWhe
         clauses.push("severity = {severity:String}");
         parameters.severity = filter.severity;
     }
-    if (filter.status !== undefined) {
-        clauses.push("status = {status:String}");
-        parameters.status = filter.status;
+    if (filter.investigationStatus !== undefined) {
+        clauses.push("investigation_status = {investigationStatus:String}");
+        parameters.investigationStatus = filter.investigationStatus;
     }
     if (filter.verificationStage !== undefined) {
         clauses.push("verification_stage = {verificationStage:String}");

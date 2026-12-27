@@ -16,7 +16,7 @@ import { cancellationAvailability, isTerminal, usePlaytestingActiveRuns } from "
 import type { PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingLaunchDialog, type PlaytestingLaunchDialogProperties } from "./PlaytestingLaunchDialog.tsx";
 import { PlaytestingLiveRuns } from "./PlaytestingLiveRuns.ts";
-import type { PlaytestingRunSetup } from "./PlaytestingRunControls.tsx";
+import type { PlaytestingRunSetup } from "./PlaytestingRunControls.ts";
 
 /**
 What the live-run disclosure says while it is closed.

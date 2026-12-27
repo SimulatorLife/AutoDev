@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 import {
-    buildPlaytestFindingIdentity,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
@@ -55,6 +54,7 @@ import {
     PENDING_NOT_APPLIED_EXPLANATION,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
+    playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     playtestLaunchRequestSchema,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
@@ -189,19 +189,8 @@ const SYNTHETIC_PLAYTESTING_GRANT = playtestingGrant(WORKSPACE_ID, {
 const TRACE_ID = "trace-window-1";
 const FRAME_ID = "frame-1";
 const FRAME_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4nQAAAAASUVORK5CYII=", "base64");
-const findingIdentity = buildPlaytestFindingIdentity({
-    workspaceId: WORKSPACE_ID,
-    mechanicKey: "action-execution",
-    failureSignature: {
-        events: ["legal-action-noop"],
-        action: "advance",
-        witness: "tutorial-step-2"
-    },
-    scope: {
-        phase: "tutorial",
-        modality: "browser"
-    }
-});
+const findingSymptom = { kind: "page-error", text: "Uncaught TypeError: advance is not a function" } as const;
+const findingIdentity = playtestFindingIdentity(WORKSPACE_ID, findingSymptom);
 const findingFingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(findingIdentity)).digest("hex");
 const findingId = "finding-" + findingFingerprint;
 
@@ -451,10 +440,11 @@ const finding = {
     version: 1,
     title: "A legal action produces no visible progress",
     description: "Synthetic UI fixture finding; it is not evidence about a real game.",
+    symptom: findingSymptom,
     severity: "major",
-    status: "open",
+    investigationStatus: "new",
     verificationStage: "not-yet-validated",
-    evidenceStatus: "hypothesis",
+    evidenceStatus: "reproducible",
     affectedEpisodes: 1,
     totalEligibleEpisodes: 3,
     affectedOpportunities: 1,

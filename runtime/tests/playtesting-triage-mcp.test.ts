@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { buildPlaytestFindingIdentity, type PlaytestFinding } from "@simulatorlife/autodev-core";
+import { type PlaytestFinding, playtestFindingIdentity } from "@simulatorlife/autodev-core";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
@@ -24,23 +24,16 @@ const WORKSPACE_ID = "owner/triage-fixture";
 
 function finding(overrides: Partial<PlaytestFinding> & { findingId: string }): PlaytestFinding {
     return {
-        identity: buildPlaytestFindingIdentity({
-            workspaceId: WORKSPACE_ID,
-            mechanicKey: "action-execution",
-            failureSignature: {
-                events: ["action.rejected"],
-                witness: overrides.findingId
-            },
-            scope: {}
-        }),
+        identity: playtestFindingIdentity(WORKSPACE_ID, { kind: "console-error", text: overrides.findingId }),
         fingerprint: "a".repeat(64),
         version: 1,
         title: overrides.findingId,
-        description: "A freshly advertised action was refused by the engine.",
+        description: "The page logged a console error after a click.",
+        symptom: { kind: "console-error", text: overrides.findingId },
         severity: "major",
-        status: "open",
+        investigationStatus: "new",
         verificationStage: "not-yet-validated",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: 5,
         totalEligibleEpisodes: 100,
         affectedOpportunities: null,

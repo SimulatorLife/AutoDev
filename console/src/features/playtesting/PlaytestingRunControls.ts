@@ -12,7 +12,7 @@ import {
     type PlaytestLaunchSource,
     playtestLaunchUrlOrigin
 } from "@simulatorlife/autodev-core";
-import { useRouter } from "next/navigation";
+import { useRouter } from "next/navigation.js";
 import React, { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
@@ -68,6 +68,55 @@ function isLaunchSource(value: unknown): value is PlaytestLaunchSource {
         : Object.keys(value).length === 1 && (value.kind === "commit" || value.kind === "working-tree");
 }
 
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+    return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+/**
+A batch or episode id as a launch request bounds it.
+*/
+function isEntityId(value: unknown): value is string {
+    return typeof value === "string" && value.length > 0 && value.length <= 256;
+}
+
+/**
+The shape of a saved reproduction: the source episode and the symptom it
+looks for. Runtime checks the symptom against the source's record again.
+*/
+function isReproductionRequest(value: unknown): boolean {
+    if (!isRecord(value) || !hasExactKeys(value, ["source", "symptom"])) return false;
+    const { source, symptom } = value;
+    if (
+        !isRecord(source) ||
+        !hasExactKeys(source, ["batchId", "episodeId"]) ||
+        !isEntityId(source.batchId) ||
+        !isEntityId(source.episodeId) ||
+        !isRecord(symptom)
+    ) {
+        return false;
+    }
+    switch (symptom.kind) {
+        case "page-error":
+        case "console-error": {
+            return hasExactKeys(symptom, ["kind", "text"]) && typeof symptom.text === "string";
+        }
+        case "failed-request": {
+            return (
+                hasExactKeys(symptom, ["kind", "method", "url", "status"]) &&
+                typeof symptom.method === "string" &&
+                typeof symptom.url === "string" &&
+                (symptom.status === null || typeof symptom.status === "number")
+            );
+        }
+        case "launch-failure": {
+            return hasExactKeys(symptom, ["kind", "result"]) && typeof symptom.result === "string" && symptom.result !== "ready";
+        }
+        default: {
+            return false;
+        }
+    }
+}
+
 function restorePendingLaunch(serialized: string, workspaceId: string): PlaytestLaunchRequest | null {
     let value: unknown;
     try {
@@ -87,8 +136,8 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Playtest
         !isPlaytestPersona(value.persona) ||
         (value.areasOfFocus !== null && (typeof value.areasOfFocus !== "string" || value.areasOfFocus.length > 2000)) ||
         !isWorkspacePlaytestingLimits(value.limits) ||
-        // The Play dialog launches playtests; a reproduction is not launched from it.
-        value.reproduction !== null ||
+        // A playtest from the Play dialog, or a reproduction from session detail.
+        (value.reproduction !== null && !isReproductionRequest(value.reproduction)) ||
         Object.keys(value).length !== LAUNCH_REQUEST_FIELDS.size ||
         Object.keys(value).some((key) => !LAUNCH_REQUEST_FIELDS.has(key))
     ) {
@@ -558,7 +607,7 @@ export function usePlaytestingLaunchRecovery({
             refresh: () => router.refresh()
         });
 
-    const withLaunchLock = <Result,>(operation: () => Promise<Result>) => withPlaytestLaunchLock(workspaceId, operation);
+    const withLaunchLock = <Result>(operation: () => Promise<Result>) => withPlaytestLaunchLock(workspaceId, operation);
 
     const startLaunch = (launchPayload: PlaytestLaunchRequestDraft) => {
         if (!recoveryReady || pendingLaunch) return Promise.resolve();

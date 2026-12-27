@@ -10,7 +10,7 @@ import {
     type PlaytestingScope
 } from "../../src/features/playtesting/playtesting-url.ts";
 import { PlaytestingReadiness } from "../../src/features/playtesting/PlaytestingReadiness.tsx";
-import type { PlaytestingRunSetup } from "../../src/features/playtesting/PlaytestingRunControls.tsx";
+import type { PlaytestingRunSetup } from "../../src/features/playtesting/PlaytestingRunControls.ts";
 import { PlaytestingRunDashboard } from "../../src/features/playtesting/PlaytestingRunDashboard.tsx";
 import { PlaytestingSessionsWorkspace } from "../../src/features/playtesting/PlaytestingSessionsWorkspace.ts";
 import {
@@ -24,7 +24,6 @@ import {
     type ControlApiConfig,
     controlApiFailureCode,
     type ControlApiResult,
-    fetchPlaytestingCapabilities,
     fetchWorkspaces,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS
 } from "../../src/lib/server/control-api.ts";
@@ -36,6 +35,7 @@ import {
     fetchPlaytestingPage,
     fetchPlaytestingReadiness,
     fetchPlaytestingReviews,
+    fetchPlaytestingRunSetup,
     type PlaytestingPageRequest,
     playtestingReadinessFailure
 } from "./playtesting-server.ts";
@@ -113,16 +113,6 @@ function firstFailure(results: readonly ControlApiResult<unknown>[]): ViewLoadFa
     return { kind: "unavailable", result };
 }
 
-function runSetupFrom(result: Awaited<ReturnType<typeof fetchPlaytestingCapabilities>>): PlaytestingRunSetup {
-    return result.kind === "ok"
-        ? { kind: "available", capabilities: result.data }
-        : {
-              kind: "unavailable",
-              code: controlApiFailureCode(result),
-              message: result.message
-          };
-}
-
 async function waitForPlaytestingReadiness(
     scope: PlaytestingScope,
     config: ControlApiConfig
@@ -137,12 +127,12 @@ async function waitForPlaytestingReadiness(
 async function loadOverview(scope: PlaytestingScope, config: ControlApiConfig): Promise<ViewLoadResult> {
     const readiness = await waitForPlaytestingReadiness(scope, config);
     if (readiness !== null) return readiness;
-    const [batches, episodes, findings, reviews, capabilities, humanValidation] = await Promise.all([
+    const [batches, episodes, findings, reviews, runSetup, humanValidation] = await Promise.all([
         fetchPlaytestingPage("batches", pageRequest(scope, "batches", 5), config),
         fetchPlaytestingEpisodesPage(pageRequest(scope, "episodes", 5), config),
         fetchPlaytestingPage("findings", pageRequest(scope, "findings", 1), config),
         fetchPlaytestingReviews(scope.workspaceId!, config, {}, OVERVIEW_REVIEW_LIMIT),
-        fetchPlaytestingCapabilities(scope.workspaceId!, config),
+        fetchPlaytestingRunSetup(scope.workspaceId!, config),
         loadHumanValidation(scope.workspaceId!, config)
     ]);
     const failure = firstFailure([batches, episodes, findings, reviews]);
@@ -169,7 +159,7 @@ async function loadOverview(scope: PlaytestingScope, config: ControlApiConfig): 
             latestEpisodes: episodes.data.page.rows,
             humanValidation
         },
-        runSetup: runSetupFrom(capabilities)
+        runSetup
     };
 }
 
@@ -221,15 +211,15 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
     const readiness = await waitForPlaytestingReadiness(scope, config);
     if (readiness !== null) return readiness;
     if (scope.view === "sessions") {
-        const [result, reviews, capabilities] = await Promise.all([
+        const [result, reviews, runSetup] = await Promise.all([
             fetchPlaytestingEpisodesPage(pageRequest(scope, "episodes"), config),
             fetchPlaytestingReviews(scope.workspaceId!, config),
-            fetchPlaytestingCapabilities(scope.workspaceId!, config)
+            fetchPlaytestingRunSetup(scope.workspaceId!, config)
         ]);
         if (result.kind !== "ok") return { kind: "unavailable", result };
         return {
             kind: "list",
-            runSetup: runSetupFrom(capabilities),
+            runSetup,
             data: {
                 resource: "episodes",
                 rows: result.data.page.rows,
@@ -243,17 +233,17 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
             }
         };
     }
-    const [result, reviews, capabilities, selected] = await Promise.all([
+    const [result, reviews, runSetup, selected] = await Promise.all([
         fetchPlaytestingPage("findings", pageRequest(scope, "findings"), config),
         fetchPlaytestingReviews(scope.workspaceId!, config),
-        fetchPlaytestingCapabilities(scope.workspaceId!, config),
+        fetchPlaytestingRunSetup(scope.workspaceId!, config),
         scope.selectedFindingId === null ? Promise.resolve(null) : fetchPlaytestingFinding(scope.workspaceId!, scope.selectedFindingId, config)
     ]);
     if (result.kind !== "ok") return { kind: "unavailable", result };
     if (reviews.kind !== "ok") return { kind: "unavailable", result: reviews };
     return {
         kind: "list",
-        runSetup: runSetupFrom(capabilities),
+        runSetup,
         data: {
             resource: "findings",
             rows: result.data.page.rows,

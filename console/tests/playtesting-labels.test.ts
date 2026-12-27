@@ -40,15 +40,10 @@ counts that say how often it has been seen.
 function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
     return {
         identity: {
-            identitySchema: "autodev-playtest-finding-identity-v2",
+            identitySchema: "autodev-playtest-finding-identity-v3",
             workspaceId: WORKSPACE,
-            mechanicKey: "pit-stop-window",
-            failureSignature: {
-                events: ["pit-stop-requested", "pit-stop-rejected"],
-                action: "pit-stop",
-                witness: "The pit-stop countdown reads zero while the car keeps racing."
-            },
-            scope: { phase: "lap", modality: null }
+            symptomClass: "console-error",
+            signature: "pit stop rejected at lap <n>"
         },
         fingerprint: "a".repeat(64),
         findingId: FINDING_ID,
@@ -56,8 +51,9 @@ function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
         title: "The pit-stop control is offered during the race and does nothing.",
         description:
             "The pit-stop control is present on the race screen, and choosing it leaves the countdown at zero while the lap counter keeps running.",
+        symptom: { kind: "console-error", text: "Pit stop rejected at lap 3" },
         severity: "major",
-        status: "open",
+        investigationStatus: "new",
         verificationStage: "not-yet-validated",
         evidenceStatus: "corroborated",
         affectedEpisodes: 2,
@@ -389,8 +385,9 @@ test("a finding opens as its own detail, with the facts a reader needs about it"
     assert.match(html, /Evidence cited \(1\)/u);
     assert.match(html, /data-finding-evidence-link/u);
     // The identity that makes it the same finding in another build.
-    assert.match(html, /Mechanic key/u);
-    assert.match(html, /pit-stop-window/u);
+    assert.match(html, /Signature/u);
+    assert.match(html, /pit stop rejected at lap &lt;n&gt;/u);
+    assert.match(html, /Console error: Pit stop rejected at lap 3/u);
     assert.match(html, /How this finding is tracked/u);
 });
 

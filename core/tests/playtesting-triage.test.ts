@@ -1,30 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildPlaytestFindingIdentity, type PlaytestFinding } from "../src/playtesting/index.ts";
+import { type PlaytestFinding, playtestFindingIdentity } from "../src/playtesting/index.ts";
 import { triagePlaytestFindings } from "../src/playtesting/triage.ts";
 
 function createFinding(partial: Partial<PlaytestFinding> & { findingId: string }): PlaytestFinding {
-    const identity = buildPlaytestFindingIdentity({
-        workspaceId: "game-workspace",
-        mechanicKey: "mechanic-1",
-        failureSignature: {
-            events: ["event-1"],
-            witness: partial.findingId
-        },
-        scope: {
-            phase: "standard"
-        }
-    });
+    const symptom = { kind: "page-error" as const, text: partial.findingId };
+    const identity = playtestFindingIdentity("fixture/game-workspace", symptom);
 
     return {
         identity,
         fingerprint: "a".repeat(64),
         version: 1,
+        symptom,
         title: partial.title ?? partial.findingId,
         description: "test description",
         severity: partial.severity ?? "minor",
-        status: partial.status ?? "open",
+        investigationStatus: partial.investigationStatus ?? "new",
         verificationStage: partial.verificationStage ?? "not-yet-validated",
         evidenceStatus: partial.evidenceStatus ?? "hypothesis",
         affectedEpisodes: partial.affectedEpisodes ?? 1,
@@ -75,7 +67,7 @@ test("triage ranks catastrophic harm before major harm, and major before minor",
     assert.equal(triaged[2]!.rank, 3);
 });
 
-test("verified evidence outranks hypothesis within the same severity class", () => {
+test("reproduced evidence outranks a hypothesis within the same severity class", () => {
     const fHypo = createFinding({
         findingId: "f-hypo",
         severity: "major",
@@ -87,7 +79,7 @@ test("verified evidence outranks hypothesis within the same severity class", () 
     const fVersion = createFinding({
         findingId: "f-ver",
         severity: "major",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: 10,
         totalEligibleEpisodes: 100
     });
@@ -102,7 +94,7 @@ test("higher exposure rate ranks first within the same severity and evidence cla
     const fLowExp = createFinding({
         findingId: "f-low",
         severity: "major",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedOpportunities: 2,
         totalEligibleOpportunities: 100
     });
@@ -110,7 +102,7 @@ test("higher exposure rate ranks first within the same severity and evidence cla
     const fHighExp = createFinding({
         findingId: "f-high",
         severity: "major",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedOpportunities: 80,
         totalEligibleOpportunities: 100
     });
@@ -162,7 +154,7 @@ test("an unmeasured exposure rate is reported unmeasured, not as zero", () => {
     const unmeasured = createFinding({
         findingId: "finding-unmeasured-exposure",
         title: "Exposure never observed",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: null,
         totalEligibleEpisodes: null,
         affectedOpportunities: null,
@@ -172,7 +164,7 @@ test("an unmeasured exposure rate is reported unmeasured, not as zero", () => {
     const measured = createFinding({
         findingId: "finding-measured-exposure",
         title: "Exposure observed",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: 5,
         totalEligibleEpisodes: 100
     });
@@ -197,7 +189,7 @@ test("an unmeasured exposure rate is reported unmeasured, not as zero", () => {
 test("two unmeasured-exposure findings fall through to breadth, then the id tie-break", () => {
     const narrow = createFinding({
         findingId: "finding-narrow",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: null,
         totalEligibleEpisodes: null,
         affectedOpportunities: null,
@@ -206,7 +198,7 @@ test("two unmeasured-exposure findings fall through to breadth, then the id tie-
     });
     const broad = createFinding({
         findingId: "finding-broad",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: null,
         totalEligibleEpisodes: null,
         affectedOpportunities: null,
@@ -220,4 +212,15 @@ test("two unmeasured-exposure findings fall through to breadth, then the id tie-
     for (const row of ranked) {
         assert.match(row.priorityScoreKey, /_unmeasured$/u);
     }
+});
+
+test("within a class, reproducible evidence leads and refuted evidence trails", () => {
+    const statuses = ["refuted", "hypothesis", "insufficient", "reproducible", "corroborated"] as const;
+    const triaged = triagePlaytestFindings(
+        statuses.map((evidenceStatus) => createFinding({ findingId: `f-${evidenceStatus}`, severity: "major", evidenceStatus }))
+    );
+    assert.deepEqual(
+        triaged.map((entry) => entry.finding.evidenceStatus),
+        ["reproducible", "corroborated", "hypothesis", "insufficient", "refuted"]
+    );
 });

@@ -11,6 +11,7 @@ import {
     assertPlaytestEpisodeModeFacts,
     assertPlaytestEvidenceLocator,
     assertPlaytestExecutionProvenance,
+    assertPlaytestFindingIdentity,
     type HumanPlaytestStudy,
     isPlaytestEvidencePacketId,
     isPlaytestLaunchOrigin,
@@ -33,6 +34,7 @@ import {
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_HUMAN_STUDY_SCHEMA,
+    REVIEW_EVIDENCE_STATUS_VALUES,
     SHA256_PATTERN
 } from "@simulatorlife/autodev-core";
 
@@ -91,7 +93,7 @@ export interface PlaytestIndexedFindingRow extends Record<string, unknown> {
     readonly version: number;
     readonly fingerprint: string;
     readonly severity: string;
-    readonly status: string;
+    readonly investigation_status: string;
     readonly verification_stage: string;
     readonly evidence_status: string;
     readonly affected_episodes: number | null;
@@ -301,7 +303,7 @@ export function encodeFinding(workspaceId: string, artifact: PlaytestFinding): P
         version: artifact.version,
         fingerprint,
         severity: artifact.severity,
-        status: artifact.status,
+        investigation_status: artifact.investigationStatus,
         verification_stage: artifact.verificationStage,
         evidence_status: artifact.evidenceStatus,
         affected_episodes: artifact.affectedEpisodes,
@@ -550,14 +552,16 @@ export function decodeEpisode(row: Record<string, unknown>): PlaytestEpisode {
 
 export function decodeFinding(row: Record<string, unknown>): PlaytestFinding {
     const artifact = decodePayload<PlaytestFinding>(row, "findingId", "version");
-    if (artifact.identity === null || typeof artifact.identity !== "object" || typeof artifact.identity.workspaceId !== "string") {
-        throw new PlaytestSourceUnavailableError("ClickHouse finding payload is missing its stable identity");
+    try {
+        assertPlaytestFindingIdentity(artifact.identity);
+    } catch (error) {
+        throw new PlaytestSourceUnavailableError("ClickHouse finding payload is missing its stable identity", error);
     }
     assertIndexMatches(row, "workspace_id", artifact.identity.workspaceId);
     assertIndexMatches(row, "finding_id", artifact.findingId);
     assertIndexMatches(row, "version", artifact.version);
     assertIndexMatches(row, "severity", artifact.severity);
-    assertIndexMatches(row, "status", artifact.status);
+    assertIndexMatches(row, "investigation_status", artifact.investigationStatus);
     assertIndexMatches(row, "verification_stage", artifact.verificationStage);
     assertIndexMatches(row, "evidence_status", artifact.evidenceStatus);
     // Fingerprint is a server-derived invariant; reject rows where the
@@ -666,7 +670,7 @@ A status outside this set is not a status the product knows, and it is
 read as "not observed" rather than as anything stronger: an unknown label
 must never upgrade a finding into a verified defect.
 */
-const REVIEW_FINDING_EVIDENCE_STATUSES = new Set<PlaytestFinding["evidenceStatus"]>(["verified", "corroborated", "hypothesis", REVIEW_NOT_OBSERVED]);
+const REVIEW_FINDING_EVIDENCE_STATUSES = new Set<PlaytestReviewFindingSummary["evidenceStatus"]>(REVIEW_EVIDENCE_STATUS_VALUES);
 
 /**
 The findings the review carries, with the evidence status each one holds.
@@ -684,8 +688,8 @@ function decodeReviewFindings(value: unknown): readonly PlaytestReviewFindingSum
         if (findingId === "" && title === "") continue;
         const rawStatus = entry.evidenceStatus;
         const evidenceStatus =
-            typeof rawStatus === "string" && REVIEW_FINDING_EVIDENCE_STATUSES.has(rawStatus as PlaytestFinding["evidenceStatus"])
-                ? (rawStatus as PlaytestFinding["evidenceStatus"])
+            typeof rawStatus === "string" && REVIEW_FINDING_EVIDENCE_STATUSES.has(rawStatus as PlaytestReviewFindingSummary["evidenceStatus"])
+                ? (rawStatus as PlaytestReviewFindingSummary["evidenceStatus"])
                 : REVIEW_NOT_OBSERVED;
         findings.push({ findingId, title, evidenceStatus });
     }

@@ -21,12 +21,15 @@ import {
     type ControlApiPlaytestingReview,
     type PlaytestEpisode,
     type PlaytestExecutionProvenance,
+    type PlaytestFindingEvidenceStatus,
+    type PlaytestFindingInvestigationStatus,
     type PlaytestGameOutcomeKind,
     type PlaytestLaunchSourceKind,
     type PlaytestMissingReason,
     type PlaytestPersona,
     type PlaytestPlayerIdentity,
-    type PlaytestRecordedLaunchSource
+    type PlaytestRecordedLaunchSource,
+    type PlaytestReproductionSymptom
 } from "@simulatorlife/autodev-core";
 
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
@@ -516,24 +519,51 @@ export function findingSeverityLabel(severity: "catastrophic" | "major" | "minor
 }
 
 /**
-The operator-facing label for a finding's lifecycle status.
+The operator-facing label for where an investigation of a finding stands.
+It says nothing about how well the finding is supported: that is its
+evidence status.
 */
-export function findingStatusLabel(status: "open" | "fixed" | "regressed" | "withdrawn" | "stale"): string {
+export function findingInvestigationStatusLabel(status: PlaytestFindingInvestigationStatus): string {
     switch (status) {
-        case "open": {
-            return "Open";
+        case "new": {
+            return "New";
         }
-        case "fixed": {
-            return "Fixed";
+        case "triaged": {
+            return "Triaged";
         }
-        case "regressed": {
-            return "Regressed";
+        case "testing": {
+            return "Testing";
         }
-        case "withdrawn": {
-            return "Withdrawn";
+        case "closed": {
+            return "Closed";
         }
-        case "stale": {
-            return "Stale";
+        default: {
+            return UNRECOGNISED_LABEL;
+        }
+    }
+}
+
+/**
+The operator-facing label for how well a finding is supported. A finding's
+evidence is a reproduced symptom, so its words are not a review's: a
+reproducible finding was seen again on a replay, a refuted one was not.
+*/
+export function findingEvidenceStatusLabel(status: PlaytestFindingEvidenceStatus): string {
+    switch (status) {
+        case "hypothesis": {
+            return "Hypothesis";
+        }
+        case "corroborated": {
+            return "Corroborated";
+        }
+        case "reproducible": {
+            return "Reproducible";
+        }
+        case "refuted": {
+            return "Refuted";
+        }
+        case "insufficient": {
+            return "Insufficient evidence";
         }
         default: {
             return UNRECOGNISED_LABEL;
@@ -573,7 +603,7 @@ export function verificationStageLabel(
 }
 
 /**
-The operator-facing label for how well a claim is supported.
+The operator-facing label for how well a review's claim is supported.
 
 "Verified" and "corroborated" are different from "hypothesis" and
 "not observed", and the difference is the whole point of the label.
@@ -715,4 +745,25 @@ export function reviewSummaryLine(review: ControlApiPlaytestingReview): string {
         `${String(review.interpretationCount)} ${review.interpretationCount === 1 ? "hypothesis" : "hypotheses"}`,
         `${String(review.observationCount)} ${review.observationCount === 1 ? "observation" : "observations"}`
     ].join(" · ");
+}
+
+/**
+A reproduction symptom as the operator reads it: what Runtime recorded, word
+for word, with what kind of signal it was.
+*/
+export function playtestReproductionSymptomLabel(symptom: PlaytestReproductionSymptom): string {
+    switch (symptom.kind) {
+        case "launch-failure": {
+            return `Launch ended ${symptom.result}`;
+        }
+        case "failed-request": {
+            return `${symptom.method} ${symptom.url} ${symptom.status === null ? "failed" : `answered ${String(symptom.status)}`}`;
+        }
+        case "page-error": {
+            return `Uncaught page error: ${symptom.text}`;
+        }
+        default: {
+            return `Console error: ${symptom.text}`;
+        }
+    }
 }

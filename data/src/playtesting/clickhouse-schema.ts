@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_FINDINGS_TABLE} (
   version UInt32,
   fingerprint String,
   severity String,
-  status String,
+  investigation_status String,
   verification_stage String,
   evidence_status String,
   affected_episodes Nullable(UInt32),
@@ -311,6 +311,23 @@ policy.
 export const PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS: readonly string[] = [`ALTER TABLE ${PLAYTEST_EPISODES_TABLE} DROP COLUMN IF EXISTS policy`];
 
 /**
+The ledger id of {@link PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS}.
+*/
+export const PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID = "retire-finding-identity-v2" as const;
+
+/**
+One-time, idempotent retirement of findings keyed by a game-owned mechanic
+key. A finding's identity is now its workspace, symptom class and evidence
+signature, which an earlier identity cannot be mapped onto, so those rows are
+deleted; the finding's lifecycle column becomes its investigation status.
+*/
+export const PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS: readonly string[] = [
+    `DELETE FROM ${PLAYTEST_FINDINGS_TABLE} WHERE JSONExtractString(payload_json, 'identity', 'identitySchema') IN ` +
+        sqlStrings(["autodev-playtest-finding-identity-v2"]),
+    `ALTER TABLE ${PLAYTEST_FINDINGS_TABLE} RENAME COLUMN IF EXISTS status TO investigation_status`
+];
+
+/**
 Idempotent DDL initialization; errors fail closed as typed unavailability.
 */
 export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof fetch): Promise<void> {
@@ -380,6 +397,7 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
     );
     await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, fetchImpl);
     await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS, fetchImpl);
+    await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID, PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS, fetchImpl);
 }
 
 /**

@@ -49,6 +49,7 @@ import { playtestingAnalyzeEpisodeHref, playtestingEpisodeHref, playtestingInspe
 import { PlaytestingLaunchReceipt } from "./PlaytestingLaunchReceipt.ts";
 import { PlaytestingMeasures } from "./PlaytestingMeasures.ts";
 import { PlaytestingReproduction } from "./PlaytestingReproduction.ts";
+import type { PlaytestingRunSetup } from "./PlaytestingRunControls.ts";
 import { PlaytestingSessionLiveWatch } from "./PlaytestingSessionLiveWatch.ts";
 import { PlaytestingSpectatorAnalystButton } from "./PlaytestingSpectatorAnalystButton.ts";
 
@@ -116,6 +117,11 @@ export interface PlaytestingSessionViewProperties {
     readonly scope: PlaytestingScope;
     readonly window: PlaytestingReadWindowOutput | null;
     readonly windowUnavailable?: string | undefined;
+    /**
+  What an operator may launch in this workspace: the capabilities a
+  reproduction is launched with, or why none can be started.
+  */
+    readonly setup: PlaytestingRunSetup;
 }
 
 function heading(id: string, title: string): React.JSX.Element {
@@ -1973,7 +1979,7 @@ function recordedFramesPanel(episode: PlaytestEpisode, workspaceId: string): Rea
     return React.createElement("section", { className: LIST_PANEL_CLASS, "aria-labelledby": "episode-media-heading" }, title, content);
 }
 
-export function PlaytestingSessionView({ detail, scope, window, windowUnavailable }: PlaytestingSessionViewProperties): React.JSX.Element {
+export function PlaytestingSessionView({ detail, scope, window, windowUnavailable, setup }: PlaytestingSessionViewProperties): React.JSX.Element {
     const episode = detail.record;
     const defaultStep = defaultEpisodeInspectionStep(episode);
     const traceScope = defaultStep !== null && scope.step === null ? { ...scope, step: defaultStep } : scope;
@@ -1993,7 +1999,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);
     const launchReceipt = React.createElement(PlaytestingLaunchReceipt, { episode, workspaceId: detail.workspaceId });
     const observationalMeasures = React.createElement(PlaytestingMeasures, { episodes: [episode] });
-    const reproduction = React.createElement(PlaytestingReproduction, { episode, scope });
+    const reproduction = React.createElement(PlaytestingReproduction, { episode, scope, workspaceId: detail.workspaceId, setup });
     const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
     const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);
     const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);

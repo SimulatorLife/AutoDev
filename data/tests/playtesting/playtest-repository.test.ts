@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
-    buildPlaytestFindingIdentity,
     type HumanPlaytestStudy,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     type PlaytestAssignmentManifest,
@@ -12,6 +11,7 @@ import {
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
+    playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     type PlaytestPlayerIdentity,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
@@ -26,7 +26,9 @@ import {
     PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID,
     PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS,
     PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS,
-    PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID
+    PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID,
+    PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID,
+    PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS
 } from "../../src/playtesting/clickhouse-schema.ts";
 import { encodePlaytestCursor } from "../../src/playtesting/cursor.ts";
 import {
@@ -233,43 +235,32 @@ function visualBatch(launch: Partial<PlaytestAssignmentManifest> = {}): Playtest
 }
 
 function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
-    const identity = buildPlaytestFindingIdentity({
-        workspaceId: "workspace-a/game",
-        mechanicKey: "collision-clip",
-        failureSignature: {
-            events: ["collision", "fall", "clip"],
-            action: "jump",
-            witness: "witness-collision-1"
-        },
-        scope: {
-            phase: "phase-2",
-            modality: "browser"
-        }
-    });
+    const symptom = { kind: "page-error", text: "car clips through the barrier" } as const;
+    const identity = playtestFindingIdentity("workspace-a/game", symptom);
     const fingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(identity)).digest("hex");
     return {
         identity,
         fingerprint,
         findingId: `finding-${fingerprint}`,
         version: 2,
-        title: "Verified synthetic finding",
+        title: "Reproduced synthetic finding",
         description: "The content remains in the full canonical artifact payload.",
+        symptom,
         severity: "major",
-        status: "open",
+        investigationStatus: "triaged",
         verificationStage: "fixed-on-reproduced-case",
-        evidenceStatus: "verified",
+        evidenceStatus: "reproducible",
         affectedEpisodes: 2,
         totalEligibleEpisodes: 10,
         affectedOpportunities: 2,
         totalEligibleOpportunities: 8,
         affectedCohorts: ["novice"],
         evidenceRefs: [{ kind: "episode", id: "episode-1", step: 2 }],
-        experimentIds: [],
         issueRefs: [],
         lastVerifiedBuild: "a".repeat(40),
         nextReviewAt: null,
         ...overrides
-    } as PlaytestFinding;
+    };
 }
 
 function discoveryReview(): PlaytestDiscoverySessionReview {
@@ -425,6 +416,7 @@ const SYNTHETIC_FILTER_COLUMNS: readonly (readonly [string, string])[] = [
     ["gameOutcome", "game_outcome"],
     ["severity", "severity"],
     ["findingId", "finding_id"],
+    ["investigationStatus", "investigation_status"],
     ["verificationStage", "verification_stage"],
     ["evidenceStatus", "evidence_status"],
     ["instrument", "instrument"],
@@ -866,19 +858,7 @@ test("a finding can be read by its own id, so a link that names it resolves", as
         fetchImpl: fake.fetchImpl
     });
     const named = finding();
-    const otherIdentity = buildPlaytestFindingIdentity({
-        workspaceId: "workspace-a/game",
-        mechanicKey: "pit-stop-window",
-        failureSignature: {
-            events: ["pit-stop-requested"],
-            action: "pit-stop",
-            witness: "witness-pit-stop-1"
-        },
-        scope: {
-            phase: "phase-2",
-            modality: "browser"
-        }
-    });
+    const otherIdentity = playtestFindingIdentity("workspace-a/game", { kind: "console-error", text: "pit-stop window closed early" });
     const otherFingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(otherIdentity)).digest("hex");
     const other = finding({
         identity: otherIdentity,
@@ -1049,7 +1029,7 @@ test("latest-version lists share workspace scope, latest filtering, and keyset p
     const cursorDate = "2026-10-01T00:00:00.000Z";
     const cursor = encodePlaytestCursor({ orderedAt: cursorDate, tiebreakId: "cursor-row" });
     const pages = await Promise.all([
-        repository.listFindings({ workspaceId: "workspace-a/game", status: "open" }, { cursor }),
+        repository.listFindings({ workspaceId: "workspace-a/game", investigationStatus: "new" }, { cursor }),
         repository.listReviews({ workspaceId: "workspace-a/game", episodeId: "episode-filter" }, { cursor }),
         repository.listHumanStudies({ workspaceId: "workspace-a/game", approved: true }, { cursor })
     ]);
@@ -1059,7 +1039,12 @@ test("latest-version lists share workspace scope, latest filtering, and keyset p
     );
 
     const specifications = [
-        { table: "playtest_findings", partitionBy: "workspace_id, finding_id", idColumn: "finding_id", filter: "status = {status:String}" },
+        {
+            table: "playtest_findings",
+            partitionBy: "workspace_id, finding_id",
+            idColumn: "finding_id",
+            filter: "investigation_status = {investigationStatus:String}"
+        },
         {
             table: "playtest_reviews",
             partitionBy: "workspace_id, episode_id, review_id",
@@ -1514,12 +1499,17 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
     const fake = makeWarmupClickHouseFetch(seed);
     const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
     await repository.ensureSchema();
-    for (const statement of [...PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, ...PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS]) {
+    const oneTimeStatements = [
+        ...PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS,
+        ...PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS,
+        ...PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS
+    ];
+    for (const statement of oneTimeStatements) {
         assert.ok(fake.statements.includes(statement), `missing cleanup statement: ${statement}`);
     }
     assert.deepEqual(
         (fake.tables.get("playtest_schema_migrations") ?? []).map((row) => row.migration_id),
-        [PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID]
+        [PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID, PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID]
     );
     const afterFirstWarmup = new Map(Array.from(fake.tables, ([table, rows]) => [table, [...rows]]));
     const statementsBeforeRerun = fake.statements.length;
@@ -1527,9 +1517,7 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
     assert.deepEqual(fake.tables, afterFirstWarmup, "a rerun changes nothing");
     const rerun = fake.statements.slice(statementsBeforeRerun);
     assert.ok(
-        [...PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, ...PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS].every(
-            (statement) => !rerun.includes(statement)
-        ),
+        oneTimeStatements.every((statement) => !rerun.includes(statement)),
         "a recorded migration is never reissued"
     );
     return (table: string): readonly Record<string, unknown>[] => fake.tables.get(table) ?? [];
@@ -1629,10 +1617,11 @@ test("schema warmup keeps discovery reviews and current findings and removes the
     const laterReview = storedRow(review, { schema: "autodev-playtest-discovery-session-review-v2" });
     const retiredReviews = [1, 2, 3, 4, 5, 6].map((version) => storedRow(review, { schema: `autodev-playtest-session-review-v${String(version)}` }));
     const currentFinding = encodeFinding("workspace-a/game", finding());
-    const laterFinding = storedRow(currentFinding, { identity: { identitySchema: "autodev-playtest-finding-identity-v3" } });
-    const retiredFindings = [{}, { identity: { identitySchema: "autodev-playtest-finding-identity-v1" } }].map((payload) =>
-        storedRow(currentFinding, payload)
-    );
+    const laterFinding = storedRow(currentFinding, { identity: { identitySchema: "autodev-playtest-finding-identity-v4" } });
+    const retiredFindings = [
+        {},
+        ...[1, 2].map((version) => ({ identity: { identitySchema: `autodev-playtest-finding-identity-v${String(version)}` } }))
+    ].map((payload) => storedRow(currentFinding, payload));
 
     const rows = await warmedTables({
         playtest_reviews: [review, laterReview, ...retiredReviews],

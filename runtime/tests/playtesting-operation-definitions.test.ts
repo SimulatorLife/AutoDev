@@ -10,8 +10,10 @@ import {
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     type HumanPlaytestStudy,
+    PLAYTEST_REPRODUCTION_SCHEMA,
     type PlaytestBatch,
     type PlaytestEpisode,
+    type PlaytestFinding,
     type PlaytestLaunchRequest,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
     playtestVisualEpisodeRecordId
@@ -109,6 +111,7 @@ const FIXTURE_NOW = "2026-10-17T12:00:00.000Z";
 const DISCOVERY_BATCH_ID = "batch-operation-parity-discovery";
 const DISCOVERY_ASSIGNMENT_ID = "visual-assignment-operation-parity";
 const DISCOVERY_EPISODE_ID = playtestVisualEpisodeRecordId(DISCOVERY_BATCH_ID, DISCOVERY_ASSIGNMENT_ID);
+const REPRODUCTION_EPISODE_ID = "episode-operation-parity-reproduction";
 const DISCOVERY_FRAME_ID = "frame-operation-parity";
 const DISCOVERY_TRACE_ID = "trace-operation-parity";
 
@@ -212,7 +215,26 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     });
     const discoveryFixtures = makeDiscoveryFixtures(artifacts);
     const batches = new Map<string, PlaytestBatch>([[discoveryFixtures.batch.batchId, discoveryFixtures.batch]]);
-    const episodes = new Map<string, PlaytestEpisode>([[discoveryFixtures.episode.episodeId, discoveryFixtures.episode]]);
+    // A reproduction that showed the discovery episode's symptom again: the one
+    // episode a finding can be created from.
+    const reproductionEpisode: PlaytestEpisode = {
+        ...discoveryFixtures.episode,
+        episodeId: REPRODUCTION_EPISODE_ID,
+        reproduction: {
+            schema: PLAYTEST_REPRODUCTION_SCHEMA,
+            source: { batchId: DISCOVERY_BATCH_ID, episodeId: DISCOVERY_EPISODE_ID },
+            symptom: { kind: "page-error", text: "operation parity page error" },
+            conditions: "matched",
+            outcome: "reproduced",
+            replayedCalls: 1,
+            admittedCalls: 1
+        }
+    };
+    const episodes = new Map<string, PlaytestEpisode>([
+        [discoveryFixtures.episode.episodeId, discoveryFixtures.episode],
+        [REPRODUCTION_EPISODE_ID, reproductionEpisode]
+    ]);
+    const findings: PlaytestFinding[] = [];
     const discoveryReviews = new Map<string, unknown>();
     const calls: Array<{ readonly workspaceId: string; readonly actor: string; readonly role: string }> = [];
     const episodeQueries: Array<{
@@ -287,8 +309,12 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         getEpisode: async (_workspaceId: string, episodeId: string) => episodes.get(episodeId) ?? null,
         getBatch: async (_workspaceId: string, batchId: string) => batches.get(batchId) ?? null,
         getLatestDiscoveryReviewForEpisode: async (_workspaceId: string, episodeId: string) => discoveryReviews.get(episodeId) ?? null,
-        getLatestFindingByFingerprint: async () => null,
+        getLatestFindingByFingerprint: async (_workspaceId: string, fingerprint: string) =>
+            findings.findLast((finding) => finding.fingerprint === fingerprint) ?? null,
         getFinding: async () => null,
+        insertFinding: async (_workspaceId: string, finding: PlaytestFinding) => {
+            findings.push(finding);
+        },
         insertBatch: async (batch: PlaytestBatch) => {
             batches.set(batch.batchId, batch);
         },
@@ -913,6 +939,12 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             controlCall: "listAnalystReviewRuns"
         },
         {
+            command: "createFinding",
+            mcpName: "playtest.createFinding",
+            input: { workspaceId: WORKSPACE_ID, episodeId: REPRODUCTION_EPISODE_ID },
+            role: "operator"
+        },
+        {
             command: "dispatchAnalystReview",
             mcpName: "playtest.dispatchAnalystReview",
             input: { workspaceId: WORKSPACE_ID, episodeIds: ["episode-parity"] },
@@ -935,7 +967,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             input: {
                 workspaceId: WORKSPACE_ID,
                 findingId: "finding-" + "a".repeat(64),
-                evidenceStatus: "verified",
+                evidenceStatus: "reproducible",
                 limit: 10
             },
             role: "control-viewer"
@@ -1276,7 +1308,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             ["batches", { buildSha: "f".repeat(40), status: "completed" }],
             ["human-studies", { instrument: humanStudyDefinition.instrument, approved: true }],
             ["reviews", { episodeId: DISCOVERY_EPISODE_ID }],
-            ["findings", { findingId: "finding-" + "a".repeat(64), evidenceStatus: "verified" }]
+            ["findings", { findingId: "finding-" + "a".repeat(64), evidenceStatus: "reproducible" }]
         ] as const) {
             assert.ok(
                 operationPageQueries.some(

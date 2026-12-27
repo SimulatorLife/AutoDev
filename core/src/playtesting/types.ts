@@ -14,6 +14,7 @@ evidence logic lives in its own files and is consumed through `./index.ts`.
 */
 
 import type { WorkspacePlaytestingLimits } from "../workspaces/playtesting-grant-contract.ts";
+import type { PlaytestReproductionSymptom } from "./episode-observations.ts";
 import type { PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestFindingIdentity } from "./finding-identity.ts";
 import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
@@ -156,10 +157,18 @@ export const PLAYTESTS_SEVERITIES = ["catastrophic", "major", "minor", "informat
 export type PlaytestSeverity = (typeof PLAYTESTS_SEVERITIES)[number];
 
 /**
-Fix-lineage lifecycle states; shared by validators, Data and Control API.
+How well a finding's evidence supports it (measurement §9). `reproducible`
+means a separate reproduction episode showed the same symptom.
 */
-export const PLAYTESTS_FINDING_STATUSES = ["open", "fixed", "regressed", "withdrawn", "stale"] as const;
-export type PlaytestFindingStatus = (typeof PLAYTESTS_FINDING_STATUSES)[number];
+export const PLAYTESTS_FINDING_EVIDENCE_STATUSES = ["hypothesis", "corroborated", "reproducible", "refuted", "insufficient"] as const;
+export type PlaytestFindingEvidenceStatus = (typeof PLAYTESTS_FINDING_EVIDENCE_STATUSES)[number];
+
+/**
+Where the operator's investigation of a finding stands, separate from its
+evidence status and from any GitHub issue state.
+*/
+export const PLAYTESTS_FINDING_INVESTIGATION_STATUSES = ["new", "triaged", "testing", "closed"] as const;
+export type PlaytestFindingInvestigationStatus = (typeof PLAYTESTS_FINDING_INVESTIGATION_STATUSES)[number];
 
 /**
 Schema-allowed change-detection answer sources.
@@ -317,11 +326,11 @@ export interface PlaytestNumericInterval {
 }
 
 /**
-A finding is a testable, evidence-linked design or defect claim.
+A finding is a testable, evidence-linked defect claim.
 */
 export interface PlaytestFinding {
     /**
-  Stable workspace/game/mechanic identity shared across builds and policies.
+  Stable workspace/symptom identity shared across builds, personas and runs.
   */
     readonly identity: PlaytestFindingIdentity;
     /**
@@ -332,10 +341,14 @@ export interface PlaytestFinding {
     readonly version: number;
     readonly title: string;
     readonly description: string;
+    /**
+  The symptom as the first episode that showed it recorded it, word for word.
+  */
+    readonly symptom: PlaytestReproductionSymptom;
     readonly severity: PlaytestSeverity;
-    readonly status: PlaytestFindingStatus;
+    readonly investigationStatus: PlaytestFindingInvestigationStatus;
     readonly verificationStage: PlaytestVerificationStage;
-    readonly evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+    readonly evidenceStatus: PlaytestFindingEvidenceStatus;
     readonly affectedEpisodes: number | null;
     readonly totalEligibleEpisodes: number | null;
     readonly affectedOpportunities: number | null;

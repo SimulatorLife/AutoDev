@@ -1752,6 +1752,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/createFinding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Create the finding a reproduction episode supports, or add that episode's evidence to the finding with the same identity. Runtime derives the finding from the reproduction's own record: it must have shown the source episode's symptom again on the same snapshot. The caller names only the episode, never an identity, title or severity; requires an operator.
+        */
+        post: operations["postPlaytestingCreateFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/triageFindings": {
         parameters: {
             query?: never;
@@ -21698,7 +21717,7 @@ export interface operations {
                     /**
                     @enum {string}
                     */
-                    status?: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                    investigationStatus?: "new" | "triaged" | "testing" | "closed";
                     /**
                     @enum {string}
                     */
@@ -21707,7 +21726,7 @@ export interface operations {
                     /**
                     @enum {string}
                     */
-                    evidenceStatus?: "verified" | "corroborated" | "hypothesis" | "not observed";
+                    evidenceStatus?: "hypothesis" | "corroborated" | "reproducible" | "refuted" | "insufficient";
                     findingId?: string;
                     cursor?: string;
                     /**
@@ -21812,6 +21831,182 @@ export interface operations {
             };
         };
     };
+    postPlaytestingCreateFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    episodeId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            identity: {
+                                /**
+                                @constant
+                                */
+                                identitySchema: "autodev-playtest-finding-identity-v3";
+                                workspaceId: string;
+                                /**
+                                @enum {string}
+                                */
+                                symptomClass: "launch-failure" | "page-error" | "console-error" | "failed-request";
+                                signature: string;
+                            };
+                            fingerprint: string;
+                            findingId: string;
+                            version: number;
+                            title: string;
+                            description: string;
+                            symptom:
+                                | {
+                                      /**
+                                @enum {string}
+                                */
+                                      kind: "page-error" | "console-error";
+                                      text: string;
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "failed-request";
+                                      method: string;
+                                      url: string;
+                                      status: number | null;
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "launch-failure";
+                                      /**
+                                @enum {string}
+                                */
+                                      result: "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                  };
+                            /**
+                            @enum {string}
+                            */
+                            severity: "catastrophic" | "major" | "minor" | "informational";
+                            /**
+                            @enum {string}
+                            */
+                            investigationStatus: "new" | "triaged" | "testing" | "closed";
+                            /**
+                            @enum {string}
+                            */
+                            verificationStage:
+                                | "not-yet-validated"
+                                | "fixed-on-reproduced-case"
+                                | "sustained-improvement"
+                                | "regressed-elsewhere"
+                                | "insufficient-evidence";
+                            /**
+                            @enum {string}
+                            */
+                            evidenceStatus: "hypothesis" | "corroborated" | "reproducible" | "refuted" | "insufficient";
+                            affectedEpisodes: number | null;
+                            totalEligibleEpisodes: number | null;
+                            affectedOpportunities: number | null;
+                            totalEligibleOpportunities: number | null;
+                            readonly affectedCohorts: string[];
+                            readonly evidenceRefs: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            }[];
+                            readonly issueRefs: string[];
+                            lastVerifiedBuild: string | null;
+                            nextReviewAt: string | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     postPlaytestingTriageFindings: {
         parameters: {
             query?: never;
@@ -21830,7 +22025,7 @@ export interface operations {
                     /**
                     @enum {string}
                     */
-                    status?: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                    investigationStatus?: "new" | "triaged" | "testing" | "closed";
                     /**
                     @enum {string}
                     */
@@ -21875,24 +22070,46 @@ export interface operations {
                                         /**
                                         @constant
                                         */
-                                        identitySchema: "autodev-playtest-finding-identity-v2";
+                                        identitySchema: "autodev-playtest-finding-identity-v3";
                                         workspaceId: string;
-                                        mechanicKey: string;
-                                        failureSignature: {
-                                            readonly events: string[];
-                                            action: string | null;
-                                            witness: string;
-                                        };
-                                        scope: {
-                                            phase: string | null;
-                                            modality: ("browser" | "human-post-play") | null;
-                                        };
+                                        /**
+                                        @enum {string}
+                                        */
+                                        symptomClass: "launch-failure" | "page-error" | "console-error" | "failed-request";
+                                        signature: string;
                                     };
                                     fingerprint: string;
                                     findingId: string;
                                     version: number;
                                     title: string;
                                     description: string;
+                                    symptom:
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              kind: "page-error" | "console-error";
+                                              text: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "failed-request";
+                                              method: string;
+                                              url: string;
+                                              status: number | null;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "launch-failure";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              result: "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                          };
                                     /**
                                     @enum {string}
                                     */
@@ -21900,7 +22117,7 @@ export interface operations {
                                     /**
                                     @enum {string}
                                     */
-                                    status: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                                    investigationStatus: "new" | "triaged" | "testing" | "closed";
                                     /**
                                     @enum {string}
                                     */
@@ -21913,7 +22130,7 @@ export interface operations {
                                     /**
                                     @enum {string}
                                     */
-                                    evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                    evidenceStatus: "hypothesis" | "corroborated" | "reproducible" | "refuted" | "insufficient";
                                     affectedEpisodes: number | null;
                                     totalEligibleEpisodes: number | null;
                                     affectedOpportunities: number | null;
@@ -21930,7 +22147,6 @@ export interface operations {
                                         frameIndex?: number;
                                         phaseId?: string;
                                     }[];
-                                    readonly experimentIds: string[];
                                     readonly issueRefs: string[];
                                     lastVerifiedBuild: string | null;
                                     nextReviewAt: string | null;

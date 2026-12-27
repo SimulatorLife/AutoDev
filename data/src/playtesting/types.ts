@@ -9,7 +9,8 @@ import type {
     PlaytestEpisode,
     PlaytestEpisodeState,
     PlaytestEvidenceLocator,
-    PlaytestFinding
+    PlaytestFinding,
+    REVIEW_EVIDENCE_STATUS_VALUES
 } from "@simulatorlife/autodev-core";
 
 /**
@@ -68,7 +69,7 @@ export interface PlaytestFindingFilter {
   */
     readonly findingId?: string;
     readonly severity?: PlaytestFinding["severity"];
-    readonly status?: PlaytestFinding["status"];
+    readonly investigationStatus?: PlaytestFinding["investigationStatus"];
     readonly verificationStage?: PlaytestFinding["verificationStage"];
     readonly evidenceStatus?: PlaytestFinding["evidenceStatus"];
 }
@@ -95,7 +96,7 @@ candidate from a verified defect without opening the archive.
 export interface PlaytestReviewFindingSummary {
     readonly findingId: string;
     readonly title: string;
-    readonly evidenceStatus: PlaytestFinding["evidenceStatus"];
+    readonly evidenceStatus: (typeof REVIEW_EVIDENCE_STATUS_VALUES)[number];
 }
 
 /**

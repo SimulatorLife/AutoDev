@@ -1,10 +1,12 @@
-import type {
-    ControlApiPlaytestingHumanValidationResponse,
-    ControlApiPlaytestingReview,
-    PlaytestBatch,
-    PlaytestEpisode,
-    PlaytestFinding,
-    WorkspaceEntry
+import {
+    type ControlApiPlaytestingHumanValidationResponse,
+    type ControlApiPlaytestingReview,
+    type PlaytestBatch,
+    type PlaytestEpisode,
+    type PlaytestFinding,
+    PLAYTESTS_FINDING_EVIDENCE_STATUSES,
+    PLAYTESTS_FINDING_INVESTIGATION_STATUSES,
+    type WorkspaceEntry
 } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
@@ -31,8 +33,9 @@ import { executionStatusBadge, gameOutcomeBadge, sessionMetaLine } from "./playt
 import {
     batchStateLabel,
     evidenceStatusLabel,
+    findingEvidenceStatusLabel,
+    findingInvestigationStatusLabel,
     findingSeverityLabel,
-    findingStatusLabel,
     launchSourceLabel,
     reviewClaimStatusLabel,
     reviewHeadlineText,
@@ -239,10 +242,10 @@ function filterFields(scope: PlaytestingScope): {
             selectFilter("Game outcome", "gameOutcome", scope.filters.gameOutcome, ["win", "loss", "dnf", "other", "unknown"])
         );
     } else if (scope.view === "findings") {
-        editable.push("severity", "status", "verificationStage", "evidenceStatus");
+        editable.push("severity", "investigationStatus", "verificationStage", "evidenceStatus");
         children.push(
             selectFilter("Severity", "severity", scope.filters.severity, ["catastrophic", "major", "minor", "informational"]),
-            selectFilter("Finding status", "status", scope.filters.status, ["open", "fixed", "regressed", "withdrawn", "stale"]),
+            selectFilter("Investigation", "investigationStatus", scope.filters.investigationStatus, [...PLAYTESTS_FINDING_INVESTIGATION_STATUSES]),
             selectFilter("Verification", "verificationStage", scope.filters.verificationStage, [
                 "not-yet-validated",
                 "fixed-on-reproduced-case",
@@ -250,7 +253,7 @@ function filterFields(scope: PlaytestingScope): {
                 "regressed-elsewhere",
                 "insufficient-evidence"
             ]),
-            selectFilter("Evidence", "evidenceStatus", scope.filters.evidenceStatus, ["verified", "corroborated", "hypothesis", "not observed"])
+            selectFilter("Evidence", "evidenceStatus", scope.filters.evidenceStatus, [...PLAYTESTS_FINDING_EVIDENCE_STATUSES])
         );
     }
     children.push(
@@ -1067,9 +1070,9 @@ function findingsTable(
             }
         },
         {
-            id: "status",
-            header: "Status",
-            cell: ({ row: { original: finding } }) => findingStatusLabel(finding.status),
+            id: "investigation",
+            header: "Investigation",
+            cell: ({ row: { original: finding } }) => findingInvestigationStatusLabel(finding.investigationStatus),
             meta: {
                 weight: 100
             }
@@ -1077,7 +1080,7 @@ function findingsTable(
         {
             id: "evidence",
             header: "Evidence",
-            cell: ({ row: { original: finding } }) => evidenceStatusLabel(finding.evidenceStatus),
+            cell: ({ row: { original: finding } }) => findingEvidenceStatusLabel(finding.evidenceStatus),
             meta: {
                 weight: 160
             }
