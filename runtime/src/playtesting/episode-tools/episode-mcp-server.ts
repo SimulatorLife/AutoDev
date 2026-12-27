@@ -66,7 +66,7 @@ async function boundedJson(response: Response): Promise<unknown> {
 /**
 A client for one episode's tools.
 */
-export function episodeToolClient(endpoint: EpisodeToolEndpoint): {
+function episodeToolClient(endpoint: EpisodeToolEndpoint): {
     list(): Promise<readonly PlaytestEpisodeToolName[]>;
     call(tool: string, input: unknown): Promise<PlaytestEpisodeToolResult>;
 } {

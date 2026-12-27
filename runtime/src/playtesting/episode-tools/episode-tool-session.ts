@@ -52,7 +52,7 @@ export const EPISODE_TOOL_CALLS_PER_SECOND = 20;
 The most calls one episode can record. A call that could not be recorded is
 not carried out, so this also bounds the call budget.
 */
-export const EPISODE_TOOL_EVENT_CAPACITY = PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS;
+const EPISODE_TOOL_EVENT_CAPACITY = PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS;
 const MAX_LISTED_FILES = 200;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_READ_CHARACTERS = 32_000;
@@ -73,7 +73,7 @@ export type EpisodeGameSession = Pick<
     "snapshot" | "declarations" | "readSnapshotFile" | "launch" | "conclude" | "stop" | "readLog" | "served" | "receipt"
 >;
 
-export type EpisodeSource = { readonly kind: "url"; readonly entryUrl: string } | { readonly kind: "snapshot"; readonly game: EpisodeGameSession };
+type EpisodeSource = { readonly kind: "url"; readonly entryUrl: string } | { readonly kind: "snapshot"; readonly game: EpisodeGameSession };
 
 /**
 The parts of the visual browser driver the tools use.
@@ -100,7 +100,7 @@ export type EpisodeBrowser = Pick<
 Open the episode browser on a page of the origin the launch serves. The
 driver binds itself to that origin through the origin proxy.
 */
-export type EpisodeBrowserOpener = (entryUrl: string) => Promise<EpisodeBrowser>;
+type EpisodeBrowserOpener = (entryUrl: string) => Promise<EpisodeBrowser>;
 
 export interface PlaytestEpisodeToolSessionOptions {
     readonly identity: { readonly workspaceId: string; readonly batchId: string; readonly episodeId: string };

@@ -68,7 +68,7 @@ export type LiveProjectionResponse<Schema extends string, Projection> =
     | { readonly schema: Schema; readonly status: "not-configured"; readonly code: string; readonly message: string }
     | { readonly schema: Schema; readonly status: "unavailable"; readonly code: string; readonly message: string };
 
-export type LiveProjectionFailureStatus = "not-configured" | "unavailable";
+type LiveProjectionFailureStatus = "not-configured" | "unavailable";
 
 /**
 A live projection's response and failure lifecycle.

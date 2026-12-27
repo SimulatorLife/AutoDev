@@ -26,7 +26,7 @@ export const commandsServiceOriginSchema = z.discriminatedUnion("kind", [
     }),
     z.strictObject({ kind: z.literal("discovery"), nonce: z.string().uuid() })
 ]);
-export type CommandsServiceOrigin = z.infer<typeof commandsServiceOriginSchema>;
+type CommandsServiceOrigin = z.infer<typeof commandsServiceOriginSchema>;
 
 const DISCOVERY_LIFETIME_MS = 60_000;
 
