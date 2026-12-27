@@ -18,7 +18,6 @@ import {
     playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     type PlaytestLaunchRequest,
-    PLAYTESTS_MAX_ANALYSIS_SESSIONS,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
 import { PlaytestInvalidCursorError, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
@@ -1466,24 +1465,22 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         assert.ok(dispatchOperation);
         assert.ok(analystListOperation);
         sessionState.current = { ...sessionState.current, role: "operator" };
+        // A malformed session identifier is refused by the schema. How many
+        // sessions a selection names, and whether they repeat, is the run
+        // owner's to refuse once it has authorized the caller and workspace
+        // (runtime/tests/playtesting-discovery-review.test.ts).
         const callsBeforeInvalidDispatch = controlCalls.length;
-        for (const episodeIds of [
-            ["episode-duplicate", "episode-duplicate"],
-            Array.from({ length: PLAYTESTS_MAX_ANALYSIS_SESSIONS + 1 }, (_, index) => "episode-" + String(index + 1)),
-            ["invalid/episode"]
-        ]) {
-            const invalid = await registeredTools[dispatchOperation.mcpName]!.handler({
-                workspaceId: WORKSPACE_ID,
-                episodeIds
-            });
-            assert.equal(invalid.isError, true, "canonical dispatch schema rejects invalid selection " + JSON.stringify(episodeIds));
-        }
+        const invalid = await registeredTools[dispatchOperation.mcpName]!.handler({
+            workspaceId: WORKSPACE_ID,
+            episodeIds: ["invalid/episode"]
+        });
+        assert.equal(invalid.isError, true, "canonical dispatch schema rejects a malformed session identifier");
         const invalidGatewayDispatch = await gatewayOperationResult(
-            { ...dispatchOperation, input: { workspaceId: WORKSPACE_ID, episodeIds: ["episode-duplicate", "episode-duplicate"] } },
+            { ...dispatchOperation, input: { workspaceId: WORKSPACE_ID, episodeIds: ["invalid/episode"] } },
             400
         );
         assert.equal(invalidGatewayDispatch.statusCode, 400);
-        assert.equal(controlCalls.length, callsBeforeInvalidDispatch, "invalid dispatch inputs never reach Runtime ownership");
+        assert.equal(controlCalls.length, callsBeforeInvalidDispatch, "a malformed session identifier never reaches Runtime ownership");
 
         sessionState.current = { ...sessionState.current, role: "playtest-analyst" };
         sessionState.current = { ...sessionState.current, workspaceId: "missing/game" };

@@ -464,6 +464,65 @@ test("one analyst reviews sibling sessions as one packet and cites them together
     }
 });
 
+test("analyst dispatch authorizes the caller and workspace before it reads the selection", async () => {
+    // Nothing behind authorization may run: a request that gets that far
+    // reaches the repository or the analyst launcher and fails the test.
+    const unreachable = (): never => {
+        throw new Error("dispatch went past authorization");
+    };
+    const repository = { getEpisode: unreachable, getBatch: unreachable } as unknown as PlaytestingRepositoryOps;
+    const runControl = createPlaytestRunControl({
+        artifactStoreForWorkspace: unreachable,
+        playtestRepository: repository,
+        readWorkspaceCatalog: catalog,
+        launchAnalystProcess: unreachable
+    });
+    const tooMany = ["ep-1", "ep-2", "ep-3", "ep-4", "ep-5"];
+    const repeated = ["ep-1", "ep-1"];
+    const countError = /between 1 and 4 distinct sessions/u;
+    const operator = { workspaceId: WORKSPACE, role: "operator", actor: "operator-1" };
+
+    // The run owner: a caller that is not an owner, or whose trusted session
+    // identity is invalid, is refused for that, whatever it selected.
+    for (const selection of [tooMany, repeated, []]) {
+        await assert.rejects(
+            async () => runControl.dispatchAnalystReview({ ...operator, role: "playtest-analyst" }, WORKSPACE, selection),
+            /not available to the trusted session role/u
+        );
+        await assert.rejects(
+            async () => runControl.dispatchAnalystReview({ ...operator, workspaceId: "not a workspace" }, WORKSPACE, selection),
+            /session identity is invalid/u
+        );
+        await assert.rejects(async () => runControl.dispatchAnalystReview(operator, WORKSPACE, selection), countError);
+    }
+
+    // The operation: the workspace is authorized against the catalog before
+    // the run owner sees the selection.
+    const dispatchThrough = async (session: typeof operator, workspaceId: string, episodeIds: readonly string[]): Promise<string> => {
+        const mcp = createPlaytestMcpServer({
+            sessionProvider: { current: () => session },
+            playtestRepository: repository,
+            playtestRunControl: runControl,
+            artifactStoreForWorkspace: unreachable,
+            readWorkspaceCatalog: catalog
+        });
+        const result = await (mcp as any)._registeredTools["playtest.dispatchAnalystReview"].handler({ workspaceId, episodeIds });
+        assert.equal(result.isError, true, "the dispatch is refused");
+        return String(result.content?.[0]?.text);
+    };
+    for (const selection of [tooMany, repeated]) {
+        assert.match(await dispatchThrough({ ...operator, role: "playtest-analyst" }, WORKSPACE, selection), /"code":"playtest_forbidden"/u);
+        assert.match(
+            await dispatchThrough(operator, "SimulatorLife/MissingGame", selection),
+            /"code":"autodev_control_playtesting_workspace_not_found"/u
+        );
+        // An authorized operator is told what was wrong with the selection.
+        const refused = await dispatchThrough(operator, WORKSPACE, selection);
+        assert.match(refused, /"code":"playtest_analysis_selection_invalid"/u);
+        assert.match(refused, countError);
+    }
+});
+
 test("an analyst that submits no review reports its own words in the failure", async () => {
     // A clean exit is not a success: the Runtime has to say how many reviews
     // were submitted, and the analyst's own account of why it submitted none

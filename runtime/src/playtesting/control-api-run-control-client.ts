@@ -23,6 +23,7 @@ import {
 } from "./operation-output-schemas.ts";
 import {
     isPlaytestLaunchRefusal,
+    PlaytestAnalysisSelectionError,
     type PlaytestAnalystDispatchReceipt,
     type PlaytestAnalystPacketReference,
     type PlaytestAnalystReviewBudget,
@@ -147,6 +148,7 @@ function errorForResponse(status: number, value: unknown): Error {
     const code = typeof details?.code === "string" ? details.code : "";
     const message = typeof details?.message === "string" ? details.message : "The Runtime Control API request failed.";
     if (isPlaytestLaunchRefusal(code)) return new PlaytestLaunchRefusedError(code, message);
+    if (code === "playtest_analysis_selection_invalid") return new PlaytestAnalysisSelectionError();
     if (status === 403 || code.includes("forbidden") || code.includes("operator_required")) {
         return new PlaytestMcpAuthorizationError(message);
     }

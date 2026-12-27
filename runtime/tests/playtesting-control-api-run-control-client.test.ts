@@ -16,6 +16,7 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestControlApiRunClient, playtestControlApiRunClientFromEnvironment } from "../src/playtesting/control-api-run-control-client.ts";
 import {
+    PlaytestAnalysisSelectionError,
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
     type PlaytestMcpSession,
@@ -375,6 +376,29 @@ test("analyst listing and dispatch use their canonical operations", async () => 
         body: { workspaceId: WORKSPACE, episodeIds: ["episode-1"] },
         authorization: "Bearer operator-service-token"
     });
+
+    // The run owner's reason for refusing a selection reaches the caller.
+    const refusingClient = createPlaytestControlApiRunClient({
+        baseUrl: "http://127.0.0.1:4101",
+        serviceToken: "operator-service-token",
+        actor: "playtest-runtime",
+        sessionRole: "operator",
+        fetcher: async () =>
+            jsonResponse(
+                {
+                    ok: false,
+                    error: {
+                        code: "playtest_analysis_selection_invalid",
+                        message: "A discovery review covers between 1 and 4 distinct sessions."
+                    }
+                },
+                400
+            )
+    });
+    await assert.rejects(
+        async () => refusingClient.dispatchAnalystReview(operatorSession, WORKSPACE, ["episode-1", "episode-1"]),
+        (error: unknown) => error instanceof PlaytestAnalysisSelectionError && /between 1 and 4 distinct sessions/u.test(error.message)
+    );
 });
 
 test("Playtest Control API client fails closed for non-loopback URLs and incomplete host credentials", () => {

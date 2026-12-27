@@ -1705,7 +1705,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Dispatch one bounded analyst review of one persisted session. Runtime owns packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.
+        Dispatch one bounded analyst review of 1 to 4 distinct persisted sessions over one packet. Runtime authorizes the caller and workspace first, then owns the selection's limits, packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.
         */
         post: operations["postPlaytestingDispatchAnalystReview"];
         delete?: never;

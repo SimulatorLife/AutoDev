@@ -512,11 +512,12 @@ const prepareReviewOptionsSchema = z.object({
 const listAnalystReviewRunsOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN)
 });
-const analystDispatchEpisodeIdsSchema = z
-    .array(controlApiPlaytestingSessionReferenceSchema.unwrap().shape.episodeId)
-    .min(1)
-    .max(PLAYTESTS_MAX_ANALYSIS_SESSIONS)
-    .refine((episodeIds) => new Set(episodeIds).size === episodeIds.length, "Selected sessions must be distinct.");
+/**
+The sessions one analyst dispatch names. Their count and distinctness are
+the run owner's to check, after it has authorized the caller and the
+workspace; the schema checks only that each is a session identifier.
+*/
+const analystDispatchEpisodeIdsSchema = z.array(controlApiPlaytestingSessionReferenceSchema.unwrap().shape.episodeId);
 const dispatchAnalystReviewOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
     episodeIds: analystDispatchEpisodeIdsSchema
@@ -1256,8 +1257,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     });
 
     cli.command("dispatchAnalystReview", {
-        description:
-            "Dispatch one bounded analyst review of one persisted session. Runtime owns packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.",
+        description: `Dispatch one bounded analyst review of 1 to ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct persisted sessions over one packet. Runtime authorizes the caller and workspace first, then owns the selection's limits, packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.`,
         options: registerAutoDevelopmentOperationPolicy(dispatchAnalystReviewOptionsSchema, {
             requiredRole: "operator",
             maxRequestBodyBytes: 65_536,
@@ -1267,6 +1267,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 autodev_control_playtesting_workspace_not_found: 404,
                 playtest_forbidden: 403,
                 playtest_invalid_request: 400,
+                playtest_analysis_selection_invalid: 400,
                 autodev_control_playtesting_unavailable: 503,
                 playtest_data_source_unavailable: 503,
                 playtest_unavailable: 503

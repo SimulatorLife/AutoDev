@@ -156,6 +156,28 @@ export class PlaytestReviewNarrativeValidationError extends Error {
     }
 }
 
+/**
+An analyst dispatch whose selection the run owner refuses: too few or too
+many sessions, or one named twice. The caller is already authorized, so the
+reason is its to read.
+*/
+export class PlaytestAnalysisSelectionError extends Error {
+    constructor() {
+        super(`A discovery review covers between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions.`);
+        this.name = "PlaytestAnalysisSelectionError";
+    }
+}
+
+/**
+Refuse a selection one analyst cannot review: no sessions, more than the
+packet holds, or one named twice.
+*/
+function assertAnalysisSelection(episodeIds: readonly string[]): void {
+    if (episodeIds.length === 0 || episodeIds.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS || new Set(episodeIds).size !== episodeIds.length) {
+        throw new PlaytestAnalysisSelectionError();
+    }
+}
+
 class PlaytestReviewGroundingValidationError extends Error {
     constructor(detail: string) {
         super(`Review narrative is not grounded in the selected packet: ${detail}`);
@@ -2449,13 +2471,12 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             );
         },
         dispatchAnalystReview(session, workspaceId, episodeIds) {
+            // Who may dispatch, and for which workspace, is settled before
+            // anything about the request is: an unauthorized caller learns
+            // nothing from the selection it sent.
             assertPlaytestToolRole(session.role, PLAYTEST_OWNER_ROLES, "Console playtest analyst dispatch");
-            if (episodeIds.length === 0 || episodeIds.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS || new Set(episodeIds).size !== episodeIds.length) {
-                throw new PlaytestMcpValidationError(
-                    `A discovery review covers between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions.`
-                );
-            }
             const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
+            assertAnalysisSelection(episodeIds);
             return assignmentQueue("analyst-review-dispatch", async () => {
                 if (!launchAnalystProcess) {
                     throw new PlaytestMcpUnavailableError("Runtime analyst dispatch is not configured.");
@@ -2816,6 +2837,14 @@ export function playtestMcpErrorDetails(error: unknown): {
     if (error instanceof PlaytestReviewNarrativeValidationError) {
         return {
             code: "playtest_review_narrative_too_terse",
+            category: "validation",
+            retryable: false,
+            message: error.message
+        };
+    }
+    if (error instanceof PlaytestAnalysisSelectionError) {
+        return {
+            code: "playtest_analysis_selection_invalid",
             category: "validation",
             retryable: false,
             message: error.message
