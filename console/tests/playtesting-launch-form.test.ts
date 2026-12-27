@@ -51,6 +51,28 @@ test("only the source Runtime can launch is selectable, and the others say why",
     assert.equal(renderReadiness(readyPlaytestingCapabilities(WORKSPACE_ID)), "");
 });
 
+test("the Play dialog asks only for the launch source, persona, focus and limits", () => {
+    const markup = renderForm(readyPlaytestingCapabilities(WORKSPACE_ID));
+    const names = new Set(Array.from(markup.matchAll(/<(?:input|select|textarea)[^>]*\bname="([^"]+)"/gu), ([, name]) => name));
+    assert.deepEqual(
+        [...names].sort(),
+        [
+            "areasOfFocus",
+            "artifactBytesPerEpisode",
+            "episodeCount",
+            "gameUrl",
+            "inputsPerEpisode",
+            "launchAttemptsPerEpisode",
+            "launchSource",
+            "modelCostUsdCentsPerEpisode",
+            "persona",
+            "toolCallsPerEpisode",
+            "wallTimeMs"
+        ].sort()
+    );
+    assert.doesNotMatch(markup, /policy|scenario|seed|execution mode|game target/iu, "no policy, scenario, seed, mode or target is offered");
+});
+
 test("a persona that needs the README is not offered for a URL", () => {
     const markup = renderForm(readyPlaytestingCapabilities(WORKSPACE_ID));
     assert.match(radio(markup, "persona", "readme-informed-player"), /disabled/u);

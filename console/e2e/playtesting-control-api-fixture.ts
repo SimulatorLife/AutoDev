@@ -93,7 +93,7 @@ The vocabulary the fixture speaks in.
 
 The fixture is a stand-in for the Control API, so the values it writes are
 the API's values; naming them once keeps the fixture from spelling the
-same mode or policy two ways.
+same value two ways.
 */
 const FIXTURE_BATCH_ID_PREFIX = /^batch-/u;
 
@@ -344,7 +344,7 @@ const latestReview: PlaytestDiscoverySessionReview = {
         {
             hypothesisId: "alternative-1",
             status: "hypothesis",
-            text: "The policy may have missed the warning.",
+            text: "The warning may have appeared only after the input it was meant to stop.",
             evidenceRefs: [WARNING_EVENT]
         }
     ],

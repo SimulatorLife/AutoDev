@@ -485,7 +485,7 @@ test("finding witness opens its exact replay step, then Back restores filtered l
     await expect(review.getByRole("heading", { name: "Visual Discovery Review" })).toBeVisible();
     await expect(review).toContainText("A warning event was recorded at the cited step.");
     await expect(review).toContainText(REVIEW_HYPOTHESIS_TEXT);
-    await expect(review).toContainText("The policy may have missed the warning.");
+    await expect(review).toContainText("The warning may have appeared only after the input it was meant to stop.");
     await expect(review.locator('[data-discovery-evidence="event"]').first()).toBeVisible();
     const backLink = page.getByRole("link", { name: "Back to findings" });
     await backLink.hover();
