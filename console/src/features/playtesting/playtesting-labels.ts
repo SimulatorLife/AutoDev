@@ -680,9 +680,6 @@ export function evidenceKindLabel(kind: string): string {
         case "comparison": {
             return "Comparison";
         }
-        case "policy-validity": {
-            return "Policy validity";
-        }
         default: {
             return kind;
         }

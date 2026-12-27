@@ -1,6 +1,6 @@
 # Human judge/validation (conditional reference)
 
-Full contract: docs/playtesting-measurement-contract.md section 7 ("Human labels and change sensitivity") and docs/playtesting-target-state.md section 6 (policy validity).
+Full contract: docs/playtesting-measurement-contract.md section 7 ("Human labels and change sensitivity") and docs/playtesting-target-state.md section 8 ("Analysis").
 
 This is a conditional reference inside playtest-analysis, not a third skill. Read it only when the task actually supplies or requests human PXI/miniPXI labels, or preference data.
 
@@ -20,4 +20,3 @@ An agent-played session is not evidence about real players. Label novice/learner
 - Never relabel model confidence as human enjoyment or PXI calibration.
 - Never splice scores from a changed instrument into an apparent game-progress trend; an instrument change needs a measurement-change annotation instead.
 - Never store raw participant free text or direct identity in the generic LLM evidence store.
-

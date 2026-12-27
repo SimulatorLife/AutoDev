@@ -957,7 +957,7 @@ The action the run took, with the reason it took it.
 
 A reason code belongs to an action. When no action was executed there was
 no reason either, and a step that recorded neither says so once rather
-than inventing a policy name to fill the space.
+than inventing a reason to fill the space.
 */
 function spectatorActionReasonText(executedAction: string | null, reasonCode: string | null | undefined): string {
     if (executedAction === null) return NOT_RECORDED_LABEL;

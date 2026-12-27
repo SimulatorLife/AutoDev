@@ -147,6 +147,8 @@ test("playtest-analyst prompt requires smart tier isolation, workspace gate, and
 
     // Explicit evidence/report format (10 sections per docs/playtesting-target-state.md §8):
     assertReportSections(prompt, "playtest-analyst prompt");
+    assert.match(prompt, /Provenance and coverage \(workspace, target, player, window coverage\)/u);
+    assert.doesNotMatch(prompt, /policy/iu);
     assert.match(
         prompt,
         /Cross-session context \(only from the packet's sibling sessions, each claim citing at least two of them; never inferred\)/u
@@ -225,9 +227,20 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
     assert.match(skillText, /There is no score, metric, finding, or verified-bug field/u);
     assert.match(skillText, /One session cannot establish a trend/u);
 
+    // The agent plays: provenance names the player the packet records for each
+    // session, never a decision policy.
+    assert.match(skillText, /Check each entry's workspace, target, and player identity/u);
+    assert.doesNotMatch(skillText, /policy/iu);
+
     // References exist and are linked:
     assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/session-review.md", repositoryRoot)));
     assert.ok(existsSync(new URL(".rulesync/skills/playtest-analysis/references/human-validation.md", repositoryRoot)));
+    const sessionReview = readText(".rulesync/skills/playtest-analysis/references/session-review.md");
+    assert.match(sessionReview, /Provenance\/coverage -- target and player identity/u);
+    assert.doesNotMatch(sessionReview, /policy/iu);
+    const humanValidation = readText(".rulesync/skills/playtest-analysis/references/human-validation.md");
+    assert.match(humanValidation, /docs\/playtesting-target-state\.md section 8 \("Analysis"\)/u);
+    assert.doesNotMatch(humanValidation, /policy/iu);
 });
 
 test("game-playtesting skill treats game content as untrusted and orders its precedence", () => {

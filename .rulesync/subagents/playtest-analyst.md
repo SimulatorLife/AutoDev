@@ -58,7 +58,7 @@ Propose discriminating experiments (competing causes, a minimal test, controls, 
 
 Follow this explicit evidence and report format with all 10 required sections:
 
-1. Provenance and coverage (workspace, target, policy, window coverage).
+1. Provenance and coverage (workspace, target, player, window coverage).
 2. Chronological episode summary (phases, decisions, resources, result).
 3. Authoritative metrics (facts Runtime recorded, never your own arithmetic).
 4. Scored experience dimensions: null with a reason; describe the cited evidence, submit no score.

@@ -6,7 +6,7 @@ Retrieve the selected sessions' frozen critic input with one `playtest.prepareRe
 
 ## Writing the review
 
-1. Provenance/coverage -- target and policy identity, run completeness, which windows were supplied and which were omitted.
+1. Provenance/coverage -- target and player identity, run completeness, which windows were supplied and which were omitted.
 2. Chronological episode summary -- phase changes, decisions, visible results.
 3. Authoritative metrics -- only facts Runtime recorded, never a paraphrase or your own arithmetic.
 4. Scored experience dimensions -- null; describe the cited evidence instead.
