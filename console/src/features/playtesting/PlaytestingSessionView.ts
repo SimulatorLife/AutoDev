@@ -1949,7 +1949,10 @@ function recordedFrameCard(
         alt: `Recorded game frame ${frameIndex + 1}${frame.step === undefined ? "" : ` at step ${frame.step}`}`,
         loading: "lazy",
         decoding: "async",
-        className: "max-h-128 w-full rounded object-contain",
+        // A frame records no size, so its box is reserved at the stage's 16:9:
+        // the page does not move when a frame arrives, and a frame that has not
+        // arrived still has a place on screen.
+        className: "aspect-video max-h-128 w-full rounded object-contain",
         "data-playtest-frame": frame.id
     });
     const captionText = `Recorded frame ${frameIndex + 1}${frame.step === undefined ? "" : ` · step ${frame.step}`}. Image retrieval is workspace-authorized.`;
@@ -2004,11 +2007,13 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
         measurements,
         debrief,
         spectator,
+        // The recorded frames are the replay's evidence, so they sit with the
+        // stage, above the receipt and the measures that follow the episode.
+        frames,
         launchReceipt,
         observationalMeasures,
         discoveryReview,
         trace,
-        highlights,
-        frames
+        highlights
     );
 }
