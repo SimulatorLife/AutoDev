@@ -117,6 +117,17 @@ export interface PlaytestReviewClaimSummary {
 }
 
 /**
+What one review says about one of the episodes it covers: how many of its
+observations and interpretations cite that episode's evidence. A claim
+citing several of the review's episodes counts for each of them.
+*/
+export interface PlaytestReviewEpisodeCounts {
+    readonly episodeId: string;
+    readonly observationCount: number;
+    readonly interpretationCount: number;
+}
+
+/**
 One persisted analyst review, projected down to what a list row can hold.
 The full canonical payload stays in the archive; this is the durable
 record of what the analyst concluded about an episode.
@@ -139,6 +150,11 @@ export interface PlaytestReviewSummary {
     readonly status: string;
     readonly observationCount: number;
     readonly interpretationCount: number;
+    /**
+  The same counts for each episode the review covers, in packet order: what
+  a list of sessions shows on each session's row.
+  */
+    readonly episodeCounts: readonly PlaytestReviewEpisodeCounts[];
     readonly findingCount: number;
     /**
   A one-line, human-readable statement of what the analyst concluded.

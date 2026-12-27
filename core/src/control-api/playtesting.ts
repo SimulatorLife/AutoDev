@@ -493,6 +493,18 @@ export const controlApiPlaytestingReviewFindingSchema = z
 
 export type ControlApiPlaytestingReviewFinding = z.infer<typeof controlApiPlaytestingReviewFindingSchema>;
 
+/**
+How many of a review's observations and interpretations cite one of the
+episodes it covers.
+*/
+const controlApiPlaytestingReviewEpisodeCountsSchema = z
+    .object({
+        episodeId: nonEmptyStringSchema,
+        observationCount: nonNegativeIntSchema,
+        interpretationCount: nonNegativeIntSchema
+    })
+    .readonly();
+
 export const controlApiPlaytestingReviewSchema = z
     .object({
         reviewId: nonEmptyStringSchema,
@@ -503,6 +515,11 @@ export const controlApiPlaytestingReviewSchema = z
         createdAt: nonEmptyStringSchema,
         observationCount: nonNegativeIntSchema,
         interpretationCount: nonNegativeIntSchema,
+        /**
+    The counts for each episode the review covers, in the order of
+    `episodeIds`: what a session's own row shows.
+    */
+        episodeCounts: z.array(controlApiPlaytestingReviewEpisodeCountsSchema).readonly(),
         findingCount: nonNegativeIntSchema,
         headline: z.string(),
         summary: z.string(),
@@ -510,7 +527,13 @@ export const controlApiPlaytestingReviewSchema = z
         findings: z.array(controlApiPlaytestingReviewFindingSchema).readonly(),
         evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
     })
-    .readonly();
+    .readonly()
+    .refine(
+        (review) =>
+            review.episodeCounts.length === review.episodeIds.length &&
+            review.episodeCounts.every((counts, index) => counts.episodeId === review.episodeIds[index]),
+        "A review's per-episode counts name exactly its episodes, in order."
+    );
 
 export type ControlApiPlaytestingReview = z.infer<typeof controlApiPlaytestingReviewSchema>;
 

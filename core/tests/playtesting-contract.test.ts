@@ -313,6 +313,7 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
                     createdAt: "2026-12-09T00:00:00.000Z",
                     observationCount: 0,
                     interpretationCount: 0,
+                    episodeCounts: [{ episodeId: "episode-1", observationCount: 0, interpretationCount: 0 }],
                     findingCount: 0,
                     headline: "",
                     summary: "",

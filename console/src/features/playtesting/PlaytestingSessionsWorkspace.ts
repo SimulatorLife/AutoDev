@@ -115,25 +115,27 @@ export function PlaytestingSessionsWorkspace({
   What the analyst recorded about each session.
   
   A session can carry more than one review, and one review can cover several
-  sessions: each session counts every review that covers it.
+  sessions. A session counts, from every review that covers it, the claims
+  that cite its own evidence: a review of several sessions does not lend one
+  session the claims it makes about another.
   */
     const analysisByEpisode = useMemo(() => {
         const byEpisode = new Map<string, SessionAnalysis>();
         if (reviews === null) return byEpisode;
         for (const review of reviews) {
-            for (const episodeId of review.episodeIds) {
-                const current = byEpisode.get(episodeId);
+            for (const counts of review.episodeCounts) {
+                const current = byEpisode.get(counts.episodeId);
                 byEpisode.set(
-                    episodeId,
+                    counts.episodeId,
                     current === undefined
                         ? {
-                              hypotheses: review.interpretationCount,
-                              observations: review.observationCount,
+                              hypotheses: counts.interpretationCount,
+                              observations: counts.observationCount,
                               findings: review.findingCount
                           }
                         : {
-                              hypotheses: current.hypotheses + review.interpretationCount,
-                              observations: current.observations + review.observationCount,
+                              hypotheses: current.hypotheses + counts.interpretationCount,
+                              observations: current.observations + counts.observationCount,
                               findings: current.findings + review.findingCount
                           }
                 );

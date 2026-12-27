@@ -390,6 +390,14 @@ function reviewSummaryRow(review: PlaytestDiscoverySessionReview) {
         createdAt: review.createdAt,
         observationCount: review.observations.length,
         interpretationCount: review.interpretations.length,
+        // Each session counts the claims that cite its own evidence, as Data
+        // derives them.
+        episodeCounts: review.episodes.map(({ episodeId }) => ({
+            episodeId,
+            observationCount: review.observations.filter((claim) => claim.evidenceRefs.some((reference) => reference.episodeId === episodeId)).length,
+            interpretationCount: review.interpretations.filter((claim) => claim.evidenceRefs.some((reference) => reference.episodeId === episodeId))
+                .length
+        })),
         findingCount: 0,
         headline: review.interpretations[0]?.text ?? "The analyst recorded no written conclusion for this session.",
         summary: review.chronologicalSummary,

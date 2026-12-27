@@ -20110,6 +20110,11 @@ export interface operations {
                                 createdAt: string;
                                 observationCount: number;
                                 interpretationCount: number;
+                                readonly episodeCounts: {
+                                    episodeId: string;
+                                    observationCount: number;
+                                    interpretationCount: number;
+                                }[];
                                 findingCount: number;
                                 headline: string;
                                 summary: string;

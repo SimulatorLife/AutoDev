@@ -428,6 +428,7 @@ test("Playtesting persisted reviews use the generated Incur operation and Core r
                                 createdAt: "2026-10-17T12:00:00.000Z",
                                 observationCount: 0,
                                 interpretationCount: 0,
+                                episodeCounts: [{ episodeId: "episode-1", observationCount: 0, interpretationCount: 0 }],
                                 findingCount: 0,
                                 headline: "Review headline",
                                 summary: "Review summary.",

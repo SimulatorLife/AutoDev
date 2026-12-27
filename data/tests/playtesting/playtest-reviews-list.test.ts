@@ -565,7 +565,39 @@ test("a persisted discovery review is listed from its canonical payload", async 
         summaries.map((row) => [row.observationCount, row.interpretationCount, row.findingCount, row.createdAt]),
         [[1, 1, 0, "2026-10-02T00:00:00.000Z"]]
     );
+    assert.deepEqual(summaries[0]!.episodeCounts, [{ episodeId: EPISODE_A, observationCount: 1, interpretationCount: 1 }]);
     assert.deepEqual(summaries[0]!.evidenceRefs, [episodeEvidence]);
+
+    // A review of two episodes counts, for each, the claims that cite that
+    // episode's evidence; a claim citing both counts for both, and the
+    // review's own counts stay the review's.
+    const cite = (episodeId: string) => ({ kind: "episode" as const, id: episodeId, episodeId });
+    const citingClaim = (hypothesisId: string, ...episodeIds: string[]) => ({
+        hypothesisId,
+        status: "hypothesis" as const,
+        text: "The stage choice stayed on screen after it was selected.",
+        evidenceRefs: episodeIds.map(cite)
+    });
+    await repository.insertDiscoveryReview({
+        ...discovery,
+        reviewId: "discovery-review-siblings",
+        episodes: [
+            { batchId: "batch-visual-1", episodeId: EPISODE_A },
+            { batchId: "batch-visual-1", episodeId: EPISODE_B }
+        ],
+        observations: [citingClaim("observation-a", EPISODE_A), citingClaim("observation-b", EPISODE_B), citingClaim("observation-b2", EPISODE_B)],
+        interpretations: [citingClaim("interpretation-a", EPISODE_A)],
+        crossSessionContext: [citingClaim("cross-1", EPISODE_A, EPISODE_B)],
+        evidenceRefs: [episodeEvidence, { kind: "episode", id: EPISODE_B }],
+        createdAt: "2026-10-03T00:00:00.000Z"
+    });
+    const siblings = (await repository.listReviews({ workspaceId: WORKSPACE_A })).rows.find((row) => row.reviewId === "discovery-review-siblings");
+    assert.ok(siblings);
+    assert.deepEqual([siblings.observationCount, siblings.interpretationCount], [3, 1]);
+    assert.deepEqual(siblings.episodeCounts, [
+        { episodeId: EPISODE_A, observationCount: 1, interpretationCount: 1 },
+        { episodeId: EPISODE_B, observationCount: 2, interpretationCount: 0 }
+    ]);
 });
 
 test("the headline leads with a claim the analyst asserted, not one they could not confirm", async () => {

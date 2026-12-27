@@ -79,6 +79,7 @@ function review(overrides: Partial<ControlApiPlaytestingReview> = {}): ControlAp
         createdAt: "2026-10-21T12:00:00.000Z",
         observationCount: 4,
         interpretationCount: 2,
+        episodeCounts: [{ episodeId: "episode-17", observationCount: 4, interpretationCount: 2 }],
         findingCount: 0,
         headline: "The fast-forward label moves from 1x to 2x across the captures.",
         summary: "Four frames were reviewed against the recorded player intent.",

@@ -677,6 +677,21 @@ function reviewClaimCount(value: unknown): number {
 }
 
 /**
+How many of a review's claims cite one of its episodes: a claim counts for
+an episode when one of its citations names that episode as the one holding
+its evidence.
+*/
+function reviewClaimCountFor(value: unknown, episodeId: string): number {
+    if (!Array.isArray(value)) return 0;
+    return value.filter(
+        (claim: unknown) =>
+            isRecord(claim) &&
+            Array.isArray(claim.evidenceRefs) &&
+            claim.evidenceRefs.some((reference: unknown) => isRecord(reference) && reference.episodeId === episodeId)
+    ).length;
+}
+
+/**
 The status a claim or a finding carries when nothing was confirmed.
 
 It is the honest reading of a payload that says nothing: not "verified",
@@ -848,6 +863,11 @@ export function decodeReviewSummary(row: Record<string, unknown>): PlaytestRevie
         status: typeof payload.status === "string" ? payload.status : "",
         observationCount: reviewClaimCount(payload.observations),
         interpretationCount: reviewClaimCount(payload.interpretations),
+        episodeCounts: episodeIds.map((episodeId) => ({
+            episodeId,
+            observationCount: reviewClaimCountFor(payload.observations, episodeId),
+            interpretationCount: reviewClaimCountFor(payload.interpretations, episodeId)
+        })),
         findingCount: reviewClaimCount(payload.findings),
         headline,
         summary,

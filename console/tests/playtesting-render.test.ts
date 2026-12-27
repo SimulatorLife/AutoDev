@@ -1382,6 +1382,7 @@ test("a session row says what the analyst recorded about that session", () => {
         createdAt: "2026-10-21T12:00:00.000Z",
         observationCount: 10,
         interpretationCount: 5,
+        episodeCounts: [{ episodeId: current.episodeId, observationCount: 10, interpretationCount: 5 }],
         findingCount: 2,
         headline: "The fast-forward button may have no visible effect.",
         summary: "Ten observations were recorded against the four captured frames.",
@@ -1419,6 +1420,36 @@ test("a session row says what the analyst recorded about that session", () => {
         })
     );
     assert.match(withoutReview, /No analyst review recorded/u);
+
+    // A review of two sessions lends neither the claims it makes only about
+    // the other: each row counts the claims that cite its own session, and a
+    // claim citing both counts on both.
+    const sibling = { ...current, episodeId: "episode-18" };
+    const together = renderToStaticMarkup(
+        React.createElement(PlaytestingSessionsWorkspace, {
+            scope: scope({ view: "sessions" }),
+            rows: [current, sibling],
+            total: 2,
+            nextCursor: null,
+            reviews: [
+                {
+                    ...review,
+                    reviewId: "review-episodes-17-18",
+                    episodeIds: [current.episodeId, sibling.episodeId],
+                    observationCount: 3,
+                    interpretationCount: 2,
+                    episodeCounts: [
+                        { episodeId: current.episodeId, observationCount: 2, interpretationCount: 1 },
+                        { episodeId: sibling.episodeId, observationCount: 1, interpretationCount: 2 }
+                    ],
+                    findingCount: 0
+                }
+            ],
+            reviewTotal: 1
+        })
+    );
+    assert.match(together, /data-session-analysis="episode-17"[^>]*>Analysed · 1 hypothesis · 2 observations · 0 findings</u);
+    assert.match(together, /data-session-analysis="episode-18"[^>]*>Analysed · 2 hypotheses · 1 observation · 0 findings</u);
 });
 
 test("a session row claims no analysis when the review read did not answer", () => {
