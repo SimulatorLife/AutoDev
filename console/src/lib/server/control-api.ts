@@ -623,6 +623,7 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
 type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
 type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestingListEpisodes"];
 type PlaytestingListHumanStudiesOperation = AutoDevelopmentOperations["getPlaytestingListHumanStudies"];
+type PlaytestingListComparisonRecordsOperation = AutoDevelopmentOperations["getPlaytestingListComparisons"];
 type PlaytestingListReviewsOperation = AutoDevelopmentOperations["getPlaytestingListReviews"];
 type PlaytestingListBatchesOperation = AutoDevelopmentOperations["getPlaytestingListBatches"];
 type PlaytestingFindingsOperation = AutoDevelopmentOperations["postPlaytestingFindings"];
@@ -646,6 +647,12 @@ export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperat
     readonly workspaceId: string;
 };
 export type PlaytestingHumanStudiesQuery = NonNullable<PlaytestingListHumanStudiesOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+/**
+The page query every benchmark, experiment and comparison list shares.
+*/
+export type PlaytestingComparisonRecordsQuery = NonNullable<PlaytestingListComparisonRecordsOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
 export type PlaytestingReviewsQuery = NonNullable<PlaytestingListReviewsOperation["parameters"]["query"]> & {
@@ -812,6 +819,29 @@ export function fetchPlaytestingBatches(
         "batches",
         request.workspaceId,
         (client, signal) => client.GET("/playtesting/listBatches", { params: { query: request }, signal }),
+        config,
+        options
+    );
+}
+
+/**
+One page of a workspace's benchmarks, experiments or comparisons.
+*/
+export function fetchPlaytestingComparisonRecords<R extends "benchmarks" | "experiments" | "comparisons">(
+    resource: R,
+    request: PlaytestingComparisonRecordsQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<R>>> {
+    return fetchPlaytestingPageOperation(
+        resource,
+        request.workspaceId,
+        (client, signal) => {
+            const parameters = { params: { query: request }, signal };
+            if (resource === "benchmarks") return client.GET("/playtesting/listBenchmarks", parameters);
+            if (resource === "experiments") return client.GET("/playtesting/listExperiments", parameters);
+            return client.GET("/playtesting/listComparisons", parameters);
+        },
         config,
         options
     );

@@ -2,6 +2,7 @@ import {
     type ControlApiPlaytestingHumanValidationResponse,
     type ControlApiPlaytestingReview,
     type PlaytestBatch,
+    type PlaytestComparison,
     type PlaytestEpisode,
     type PlaytestFinding,
     PLAYTESTS_FINDING_EVIDENCE_STATUSES,
@@ -56,6 +57,7 @@ import {
     type PlaytestingView as PlaytestingViewTab,
     playtestingViewHref
 } from "./playtesting-url.ts";
+import { PlaytestingCompare } from "./PlaytestingCompare.ts";
 import { PlaytestingFindingDetail, type PlaytestingIssueDraftState } from "./PlaytestingFindingDetail.ts";
 
 /**
@@ -90,6 +92,11 @@ const VIEW_TABS = [
         id: "findings",
         label: "Findings",
         summary: "What the analyst suspected in each session, and the findings that were checked against the evidence."
+    },
+    {
+        id: "compare",
+        label: "Compare",
+        summary: "Whether a candidate build did better than the reference build under the same frozen launch conditions."
     }
 ] as const;
 
@@ -179,6 +186,17 @@ export type PlaytestingListData =
       finding is not on the page the list happens to be showing.
       */
           readonly selectedFinding?: PlaytestingSelectedFinding | null | undefined;
+      }
+    | {
+          readonly resource: "comparisons";
+          readonly rows: readonly PlaytestComparison[];
+          readonly total: number;
+          readonly nextCursor: string | null;
+          /**
+      The comparison the address names, or else the newest one; null when
+      the page holds neither.
+      */
+          readonly selected: PlaytestComparison | null;
       };
 
 /**
@@ -1429,6 +1447,9 @@ function activeList(data: PlaytestingListData, scope: PlaytestingScope, sessions
             : React.createElement(EmptyState, {
                   message: "The session workspace could not be loaded."
               });
+    }
+    if (data.resource === "comparisons") {
+        return React.createElement(PlaytestingCompare, { scope, comparison: data.selected, comparisons: data.rows, total: data.total });
     }
     return findingsTable(data.rows, data.total, scope, data.nextCursor, data.reviews ?? [], data.reviewTotal ?? 0, data.selectedFinding ?? null);
 }

@@ -39,6 +39,7 @@ import {
     type FetchControlApiOptions,
     fetchPlaytestingBatches,
     fetchPlaytestingCapabilities,
+    fetchPlaytestingComparisonRecords,
     fetchPlaytestingDataReadinessOperation,
     fetchPlaytestingEpisodeDetail,
     fetchPlaytestingEpisodes,
@@ -212,6 +213,13 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 })
             };
             return (await fetchPlaytestingHumanStudies(query, config, operationOptions)) as ControlApiResult<ControlApiPlaytestingPageResponse<R>>;
+        }
+        case "benchmarks":
+        case "experiments":
+        case "comparisons": {
+            return (await fetchPlaytestingComparisonRecords(resource, operationPageQuery(request), config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<R>
+            >;
         }
     }
     // Every playtesting page resource is a case above, so a resource the

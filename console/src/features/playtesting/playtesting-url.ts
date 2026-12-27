@@ -5,7 +5,7 @@ import { type ControlApiPlaytestingResource, hasControlCharacters, PLAYTESTS_MAX
 
 import { type RawQueryValue, singleQueryValue } from "../../lib/routes.ts";
 
-const PLAYTESTING_VIEWS = ["overview", "sessions", "findings"] as const;
+const PLAYTESTING_VIEWS = ["overview", "sessions", "findings", "compare"] as const;
 export type PlaytestingView = (typeof PLAYTESTING_VIEWS)[number];
 export type PlaytestingLayout = "list" | "grid";
 
@@ -29,7 +29,8 @@ const PLAYTESTING_FILTER_KEYS = [
 const FILTERS_BY_VIEW: Readonly<Record<PlaytestingView, ReadonlySet<PlaytestingFilterKey>>> = {
     overview: new Set<PlaytestingFilterKey>(),
     sessions: new Set<PlaytestingFilterKey>(["q", "buildSha", "status", "gameOutcome", "batchId", "reviewStatus", "startedAtFrom", "startedAtTo"]),
-    findings: new Set<PlaytestingFilterKey>(["severity", "investigationStatus", "verificationStage", "evidenceStatus"])
+    findings: new Set<PlaytestingFilterKey>(["severity", "investigationStatus", "verificationStage", "evidenceStatus"]),
+    compare: new Set<PlaytestingFilterKey>()
 };
 export type PlaytestingFilterKey = (typeof PLAYTESTING_FILTER_KEYS)[number];
 
@@ -77,6 +78,10 @@ export interface PlaytestingScope {
   */
     readonly selectedFindingId: string | null;
     /**
+  The comparison the Compare view shows; null shows the newest one.
+  */
+    readonly selectedComparisonId: string | null;
+    /**
   Focused batch in the live view; bounded so it stays shareable.
   */
     readonly liveBatchId: string | null;
@@ -105,6 +110,7 @@ the `finding-` prefix and the fingerprint. An address that names anything
 else would resolve to nothing, so the address refuses to carry it.
 */
 const SELECTED_FINDING_ID_PATTERN = /^finding-[a-f\d]{64}$/u;
+const SELECTED_COMPARISON_ID_PATTERN = /^comparison-[A-Za-z0-9._:-]{1,128}$/u;
 /**
 Review ids are bounded so the Findings view's address state stays shareable.
 */
@@ -206,6 +212,16 @@ function parseStep(value: string | undefined): {
     return { step: Number(value), invalid: false };
 }
 
+/**
+An id the address selects: the trimmed value when it matches its pattern, and
+whether a value was given that did not.
+*/
+function parseSelectedId(raw: string | undefined, pattern: RegExp): { readonly id: string | null; readonly invalid: boolean } {
+    const candidate = raw?.trim() || null;
+    const id = candidate !== null && pattern.test(candidate) ? candidate : null;
+    return { id, invalid: candidate !== null && id === null };
+}
+
 export function parsePlaytestingScope(input: Record<string, RawQueryValue>): PlaytestingScope {
     const rawView = singleQueryValue(input.view);
     const rawLayout = singleQueryValue(input.layout);
@@ -216,6 +232,7 @@ export function parsePlaytestingScope(input: Record<string, RawQueryValue>): Pla
     const rawReturnFinding = singleQueryValue(input.returnFinding);
     const rawReview = singleQueryValue(input.review);
     const rawFinding = singleQueryValue(input.finding);
+    const rawComparison = singleQueryValue(input.comparisonId);
     const rawLiveBatch = singleQueryValue(input.liveBatch);
     const rawSelection = singleQueryValue(input.sessions);
     const view = isView(rawView) ? rawView : "overview";
@@ -228,16 +245,10 @@ export function parsePlaytestingScope(input: Record<string, RawQueryValue>): Pla
     const cursor = rawCursor?.trim() || null;
     const candidateFindingId = rawReturnFinding?.trim() || null;
     const returnFindingId = candidateFindingId && FINDING_ID_PATTERN.test(candidateFindingId) ? candidateFindingId : null;
-    const candidateReviewId = rawReview?.trim() || null;
-    const selectedReviewId = candidateReviewId && REVIEW_ID_PATTERN.test(candidateReviewId) ? candidateReviewId : null;
-    const isReviewInvalid = candidateReviewId !== null && selectedReviewId === null;
-    const candidateSelectedFindingId = rawFinding?.trim() || null;
-    const selectedFindingId =
-        candidateSelectedFindingId && SELECTED_FINDING_ID_PATTERN.test(candidateSelectedFindingId) ? candidateSelectedFindingId : null;
-    const isSelectedFindingInvalid = candidateSelectedFindingId !== null && selectedFindingId === null;
-    const candidateLiveBatchId = rawLiveBatch?.trim() || null;
-    const liveBatchId = candidateLiveBatchId && BATCH_ID_PATTERN.test(candidateLiveBatchId) ? candidateLiveBatchId : null;
-    const isLiveBatchInvalid = candidateLiveBatchId !== null && liveBatchId === null;
+    const { id: selectedReviewId, invalid: isReviewInvalid } = parseSelectedId(rawReview, REVIEW_ID_PATTERN);
+    const { id: selectedFindingId, invalid: isSelectedFindingInvalid } = parseSelectedId(rawFinding, SELECTED_FINDING_ID_PATTERN);
+    const { id: selectedComparisonId, invalid: isComparisonInvalid } = parseSelectedId(rawComparison, SELECTED_COMPARISON_ID_PATTERN);
+    const { id: liveBatchId, invalid: isLiveBatchInvalid } = parseSelectedId(rawLiveBatch, BATCH_ID_PATTERN);
     const selection = parseSessionSelection(rawSelection);
     const selectionInvalid = hasRepeatedValues(input.sessions) || selection.invalid;
     const workspaceInvalid = workspaceId !== null && (workspaceId.length > 256 || hasControlCharacters(workspaceId));
@@ -256,6 +267,7 @@ export function parsePlaytestingScope(input: Record<string, RawQueryValue>): Pla
         liveBatchId,
         selectedReviewId,
         selectedFindingId,
+        selectedComparisonId,
         selectedEpisodeIds: selection.episodeIds,
         invalidSelection: selectionInvalid,
         invalidQuery:
@@ -270,6 +282,7 @@ export function parsePlaytestingScope(input: Record<string, RawQueryValue>): Pla
             hasRepeatedValues(input.returnFinding) ||
             hasRepeatedValues(input.review) ||
             hasRepeatedValues(input.finding) ||
+            hasRepeatedValues(input.comparisonId) ||
             hasRepeatedValues(input.liveBatch) ||
             selectionInvalid ||
             parsedFilters.invalid ||
@@ -279,6 +292,7 @@ export function parsePlaytestingScope(input: Record<string, RawQueryValue>): Pla
             isCursorInvalid ||
             isFindingInvalid ||
             isSelectedFindingInvalid ||
+            isComparisonInvalid ||
             isReviewInvalid ||
             isLiveBatchInvalid
     };
@@ -323,6 +337,11 @@ function parametersForScope(
     if (scope.selectedFindingId && scope.view === "findings") {
         parameters.set("finding", scope.selectedFindingId);
     }
+    // The comparison shown is address state for the same reason, in the view
+    // that shows comparisons.
+    if (scope.selectedComparisonId && scope.view === "compare") {
+        parameters.set("comparisonId", scope.selectedComparisonId);
+    }
     // The selection is address state so a shared link, a refresh or Back
     // reproduces the same set of sessions.
     if (scope.selectedEpisodeIds.length > 0) {
@@ -363,7 +382,8 @@ export function playtestingViewHref(scope: PlaytestingScope, view: PlaytestingVi
         // other views' addresses free of a selection they cannot show.
         selectedReviewId: view === "findings" ? scope.selectedReviewId : null,
         // A finding detail belongs to the Findings view for the same reason.
-        selectedFindingId: view === "findings" ? scope.selectedFindingId : null
+        selectedFindingId: view === "findings" ? scope.selectedFindingId : null,
+        selectedComparisonId: view === "compare" ? scope.selectedComparisonId : null
     };
     return withQuery(PLAYTESTING_ROUTE, parametersForScope(next, { includeCursor: false, includeStep: false }));
 }
@@ -459,6 +479,23 @@ export function playtestingFindingHref(scope: PlaytestingScope, findingId: strin
         withQuery(PLAYTESTING_ROUTE, parametersForScope(next, { includeCursor: false, includeStep: false })) +
         `#${PLAYTESTING_FINDING_DETAIL_ANCHOR_ID}`
     );
+}
+
+/**
+The Compare view showing one comparison; the address is shareable and Back
+returns to the comparison shown before.
+*/
+export function playtestingComparisonHref(scope: PlaytestingScope, comparisonId: string): string {
+    const next: PlaytestingScope = {
+        ...scope,
+        view: "compare",
+        selectedComparisonId: SELECTED_COMPARISON_ID_PATTERN.test(comparisonId) ? comparisonId : null,
+        selectedFindingId: null,
+        selectedReviewId: null,
+        cursor: null,
+        step: null
+    };
+    return withQuery(PLAYTESTING_ROUTE, parametersForScope(next, { includeCursor: false, includeStep: false }));
 }
 
 /**

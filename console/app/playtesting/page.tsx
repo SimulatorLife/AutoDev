@@ -208,6 +208,22 @@ async function loadHumanValidation(workspaceId: string, config: ControlApiConfig
     return { kind: "available", studyId: study.studyId, data: result.data };
 }
 
+/**
+The Compare view: a page of comparisons, and the one the address names or
+else the newest.
+*/
+async function loadComparisons(scope: PlaytestingScope, config: ControlApiConfig): Promise<ViewLoadResult> {
+    const [result, runSetup] = await Promise.all([
+        fetchPlaytestingPage("comparisons", pageRequest(scope, "comparisons"), config),
+        fetchPlaytestingRunSetup(scope.workspaceId!, config)
+    ]);
+    if (result.kind !== "ok") return { kind: "unavailable", result };
+    const { rows, total, nextCursor } = result.data.page;
+    const selected =
+        scope.selectedComparisonId === null ? (rows[0] ?? null) : (rows.find((row) => row.comparisonId === scope.selectedComparisonId) ?? null);
+    return { kind: "list", runSetup, data: { resource: "comparisons", rows, total, nextCursor, selected } };
+}
+
 async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Promise<ViewLoadResult> {
     const readiness = await waitForPlaytestingReadiness(scope, config);
     if (readiness !== null) return readiness;
@@ -234,6 +250,7 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
             }
         };
     }
+    if (scope.view === "compare") return loadComparisons(scope, config);
     const [result, reviews, runSetup, selected, issueDraft] = await Promise.all([
         fetchPlaytestingPage("findings", pageRequest(scope, "findings"), config),
         fetchPlaytestingReviews(scope.workspaceId!, config),
