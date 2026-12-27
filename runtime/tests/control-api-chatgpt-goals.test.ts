@@ -13,9 +13,11 @@ import {
     CONTROL_API_OPERATIONS_PATH,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
+import { buildSessionDiagnosticsReport } from "@simulatorlife/autodev-data/diagnostics";
 
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
 import { createGoalProbePermits, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
@@ -1033,4 +1035,147 @@ test("operator clear waits for pending nested Commands and archives invalidated 
             goal: { observedChecks: [{ name: "test", outcome: "passed", stale: true }] }
         });
     });
+});
+
+test("goal operator transport reports unavailable for verified but unusable browser enrollments", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-transport-status-"));
+    const codexHome = path.join(root.path, ".codex");
+    const directory = path.join(mcpGatewayDirectory(codexHome), "goals");
+    const store = createBrowserEnrollmentStore(directory);
+    const token = "fixture-control-api-goal-transport";
+    await withControlServer(codexHome, token, async (baseUrl) => {
+        const read = async () => {
+            const response = await fetch(baseUrl + CONTROL_API_OPERATIONS_PATH + "/get-chatgpt-goal-status", {
+                headers: { authorization: `Bearer ${token}`, "x-autodev-actor": LOCAL_CONTROL_API_ACTOR }
+            });
+            assert.equal(response.status, 200);
+            return chatgptGoalsStatusSchema.parse(await operationData<unknown>(response));
+        };
+        const verify = (index: number, contextId: string | null) => {
+            const issued = store.begin({
+                browserConversationId: `fixture-conversation-${index}`,
+                openCliSession: `autodev-goal-${String(index).padStart(12, "0")}`,
+                contextId,
+                pageId: `fixture-page-${index}`
+            });
+            const verified = store.confirm(issued.challenge, {
+                conversationKey: String(index).repeat(24),
+                role: "orchestrator",
+                conversationIdentity: `fixture-conversation-${index}`
+            });
+            assert.ok(verified);
+            return verified;
+        };
+        assert.equal((await read()).automaticContinuationTransport, "unqualified");
+        const freshChallenge = store.begin({
+            browserConversationId: "fixture-new-conversation",
+            openCliSession: "autodev-goal-000000000009",
+            contextId: "fixture-profile",
+            pageId: "fixture-new-page"
+        });
+        assert.equal((await read()).automaticContinuationTransport, "unqualified");
+        store.revoke(freshChallenge.enrollment.id, "Fixture revoked");
+        const legacy = verify(1, null);
+        const missingProfile = await read();
+        assert.equal(missingProfile.browserTabs?.find((entry) => entry.enrollmentId === legacy.id)?.status, "verified");
+        assert.equal(missingProfile.automaticContinuationTransport, "unavailable");
+        const healthy = verify(2, "fixture-profile");
+        assert.equal((await read()).automaticContinuationTransport, "qualified");
+        store.update(healthy.id, (entry) => ({
+            ...entry,
+            recovery: {
+                state: "suspended",
+                reason: "Fixture recovery",
+                since: new Date().toISOString(),
+                attempts: 1,
+                nextAttemptAt: null,
+                lastError: null
+            }
+        }));
+        assert.equal((await read()).automaticContinuationTransport, "unavailable");
+        store.update(healthy.id, (entry) => ({ ...entry, recovery: null }));
+        assert.equal((await read()).automaticContinuationTransport, "qualified");
+        const recovery = store.beginRecoveryChallenge(healthy.id, {
+            openCliSession: "autodev-goal-000000000003",
+            contextId: "fixture-profile",
+            pageId: "fixture-page-3",
+            reason: "Fixture rebind"
+        });
+        assert.ok(recovery);
+        assert.equal((await read()).automaticContinuationTransport, "unavailable");
+        store.withdrawChallenge(healthy.id);
+        assert.equal((await read()).automaticContinuationTransport, "unavailable");
+        store.update(healthy.id, (entry) => ({ ...entry, recovery: null }));
+        store.revoke(legacy.id, "Fixture revoked");
+        store.revoke(healthy.id, "Fixture revoked");
+        assert.equal((await read()).automaticContinuationTransport, "unqualified");
+        writeFileSync(path.join(directory, "browser-tabs.json"), "{");
+        const unreadable = await read();
+        assert.equal(unreadable.browserTabs, null);
+        assert.equal(unreadable.automaticContinuationTransport, "unavailable");
+    });
+});
+
+test("diagnostics joins the actual Runtime goal store by canonical conversation identity", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-session-goal-join-"));
+    const codexHome = path.join(root.path, ".codex");
+    const directory = path.join(mcpGatewayDirectory(codexHome), "goals");
+    const store = createChatgptGoalStore(directory);
+    const scope = { conversationKey: "a".repeat(24), role: "orchestrator", workspace: root.path, session: "fixture-goal-session" };
+    const goal = store.set(
+        scope,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "fixture-goal-link",
+            title: "Fixture goal",
+            acceptanceCriteria: ["Passes"],
+            remainingWork: ["Test"]
+        })
+    );
+    assert.ok(goal.goalId);
+    assert.equal(
+        store.recordLiveness(scope, {
+            expectedGoalId: goal.goalId,
+            waitReason: "transport_suspended",
+            nextRecoveryAction: "re_enroll_saved_conversation",
+            waitDetail: "private fixture explanation"
+        }),
+        true
+    );
+    const routerLog = path.join(root.path, "router.log");
+    const nativeId = `native:chatgpt:${scope.conversationKey}`;
+    writeFileSync(
+        routerLog,
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp: new Date().toISOString(),
+            thread: nativeId,
+            clientSurface: "chatgpt",
+            outcome: "tool_stop",
+            provider: "opencli-chatgpt",
+            model: null,
+            workspace: "fixture"
+        }) + "\n"
+    );
+    const report = await buildSessionDiagnosticsReport({
+        id: nativeId,
+        codexHome,
+        routerLog,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 10,
+        eventsOffset: 0,
+        itemsLimit: 10,
+        itemsOffset: 0
+    });
+    assert.equal(report.linkedGoalsStatus, "observed");
+    assert.equal(report.linkedGoals?.length, 1);
+    assert.equal(report.linkedGoals?.[0]?.goalId, goal.goalId);
+    assert.equal(report.linkedGoals?.[0]?.liveness?.waitReason, "transport_suspended");
+    assert.equal(report.linkedGoals?.[0]?.liveness?.nextRecoveryAction, "re_enroll_saved_conversation");
+    assert.doesNotMatch(JSON.stringify(report), /private fixture explanation/u);
 });

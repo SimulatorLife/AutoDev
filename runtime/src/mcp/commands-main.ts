@@ -44,9 +44,10 @@ import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
+import type { ChatgptGoalStore } from "./chatgpt-goals.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
-import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
+import type { CommandScheduler } from "./command-scheduler.ts";
 import { workspaceScopedCommands, workspaceScriptCommands } from "./command-scripts.ts";
 import type { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
@@ -1530,15 +1531,15 @@ export async function startCommandsServer(
     {
         scheduler,
         environment = process.env,
-        beginWorkspaceCommand,
-        allowGoalObservation,
+        workspaceGoals,
+        startupSignal,
         taskStore,
         registerTaskCancellation
     }: {
         readonly scheduler?: CommandScheduler;
         readonly environment?: NodeJS.ProcessEnv;
-        readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
-        readonly allowGoalObservation?: (commandId: string) => boolean;
+        readonly workspaceGoals?: Pick<ChatgptGoalStore, "beginWorkspaceCommand" | "hasActiveGoalForWorkspace">;
+        readonly startupSignal?: AbortSignal;
         readonly taskStore?: DurableCommandTaskStore;
         readonly registerTaskCancellation?: (taskId: string, cancel: () => Promise<void>) => () => void;
     } = {}
@@ -1546,9 +1547,11 @@ export async function startCommandsServer(
     readonly server: Awaited<ReturnType<typeof createCommandsMcpServer>>;
     close(): Promise<void>;
 }> {
-    if (!resolved.isAuthorized()) {
-        throw new CommandsAdmissionError("Command execution grant is unavailable or revoked.");
-    }
+    const assertStartupAuthorized = (): void => {
+        startupSignal?.throwIfAborted();
+        if (!resolved.isAuthorized()) throw new CommandsAdmissionError("Command execution grant is unavailable or revoked.");
+    };
+    assertStartupAuthorized();
     const lease = createWorkspaceLease(resolved.runDirectory, resolved.workspaceKey);
     const effective = effectiveCommands(resolved);
     const pushIdentity =
@@ -1572,12 +1575,14 @@ export async function startCommandsServer(
             .some((definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable));
     const registry = isRegistryNeeded
         ? await startRegistryProxy({
-              registry: environment[COMMANDS_REGISTRY_ENV]?.trim() || "https://registry.npmjs.org"
+              registry: environment[COMMANDS_REGISTRY_ENV]?.trim() || "https://registry.npmjs.org",
+              ...(startupSignal && { startupSignal })
           })
         : null;
     const scope: CommandExecutionScope = registry ? { ...resolved.scope, registryEndpoint: registry.endpoint } : resolved.scope;
     let created: ReturnType<typeof createCommandsMcpServer> | undefined;
     try {
+        assertStartupAuthorized();
         created = createCommandsMcpServer({
             role: resolved.role,
             workspaceId: resolved.workspaceId,
@@ -1598,10 +1603,19 @@ export async function startCommandsServer(
             ...(scheduler && { scheduler }),
             ...(taskStore && { taskStore }),
             ...(registerTaskCancellation && { registerTaskCancellation }),
-            ...(beginWorkspaceCommand && { beginWorkspaceCommand }),
-            ...(allowGoalObservation && { allowGoalObservation })
+            ...(workspaceGoals && {
+                beginWorkspaceCommand: () => workspaceGoals.beginWorkspaceCommand(resolved.workspace),
+                allowGoalObservation() {
+                    try {
+                        return workspaceGoals.hasActiveGoalForWorkspace(resolved.workspace);
+                    } catch {
+                        return false;
+                    }
+                }
+            })
         });
         await created.server.connect(transport);
+        assertStartupAuthorized();
     } catch (error) {
         try {
             await created?.close();

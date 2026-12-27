@@ -46,6 +46,7 @@ import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autod
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { readPublishedGatewayRoles } from "../shared/local-admission.ts";
+import { catalogEffortBlocker } from "../shared/model-catalog.ts";
 import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
@@ -841,7 +842,7 @@ export class RoutingPolicy {
                 `Pinned model '${model}' on '${provider}' is unavailable for session ${sessionId}: ${listingBlocker}.`
             );
         }
-        const blocked = this.allocationBlocker({ provider, model });
+        const blocked = this.allocationBlocker({ provider, model, reasoningEffort });
         if (blocked) {
             recordExcluded(blocked.reason);
             throw new AllocationUnavailableError(
@@ -1174,7 +1175,7 @@ export class RoutingPolicy {
   Reserve before starting an executor or submitting a turn.
   */
     async reserveManagedTurn(
-        candidate: Pick<Candidate, "provider" | "model">,
+        candidate: Pick<Candidate, "provider" | "model" | "reasoningEffort">,
         subject: string,
         sessionId: string,
         transport?: "opencli" | "acp" | "smart-direct"
@@ -2108,10 +2109,12 @@ export class RoutingPolicy {
   Shared availability guard for all managed allocations and pinned turns.
   */
     allocationBlocker(
-        candidate: Pick<Candidate, "provider" | "model">,
+        candidate: Pick<Candidate, "provider" | "model" | "reasoningEffort">,
         now = Date.now(),
         requiresFreshTransport = false
     ): CandidateAllocationBlocker | null {
+        const effortBlocker = catalogEffortBlocker(candidate.provider, candidate.model, candidate.reasoningEffort);
+        if (effortBlocker) return { detail: effortBlocker, reason: "candidate_unavailable" };
         const quota = this.runtime.quotaExclusion ? this.runtime.quotaExclusion(candidate, now) : QUOTA_POLL.exclusion(candidate, now);
         if (quota) {
             return {

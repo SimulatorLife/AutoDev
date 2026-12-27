@@ -66,8 +66,69 @@ index ebe9746..4813020 100644
 +        ? { ...option, _meta: { ...option._meta, autodev: { appliedModel: model, source: "cli_get_settings" } } }
 +        : option);
 +}
+diff --git a/dist/settings.d.ts b/dist/settings.d.ts
+index d457a44..326731d 100644
+--- a/dist/settings.d.ts
++++ b/dist/settings.d.ts
+@@ -1,5 +1,6 @@
+-import { type Settings } from "@anthropic-ai/claude-agent-sdk";
++import { type Settings, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
+ export interface SettingsManagerOptions {
++    settingSources?: SettingSource[];
+     onChange?: () => void;
+     logger?: {
+         log: (...args: any[]) => void;
+@@ -30,6 +31,7 @@ export type CompactionSettings = {
+  */
+ export declare class SettingsManager {
+     private cwd;
++    private settingSources;
+     private effective;
+     private managedDeniedModels;
+     private managedModelSettings;
+diff --git a/dist/settings.js b/dist/settings.js
+index 5dbd6d5..345a890 100644
+--- a/dist/settings.js
++++ b/dist/settings.js
+@@ -37,6 +37,7 @@ function getManagedSettingsPath() {
+  */
+ export class SettingsManager {
+     cwd;
++    settingSources;
+     effective = {};
+     managedDeniedModels = [];
+     managedModelSettings = {};
+@@ -59,6 +60,7 @@ export class SettingsManager {
+     initPromise = null;
+     constructor(cwd, options) {
+         this.cwd = cwd;
++        this.settingSources = options?.settingSources;
+         this.onChange = options?.onChange;
+         this.logger = options?.logger ?? console;
+     }
+@@ -88,9 +90,9 @@ export class SettingsManager {
+      */
+     getWatchedPaths() {
+         return [
+-            path.join(claudeConfigDir(), "settings.json"),
+-            path.join(this.cwd, ".claude", "settings.json"),
+-            path.join(this.cwd, ".claude", "settings.local.json"),
++            ...(this.settingSources === undefined || this.settingSources.includes("user") ? [path.join(claudeConfigDir(), "settings.json")] : []),
++            ...(this.settingSources === undefined || this.settingSources.includes("project") ? [path.join(this.cwd, ".claude", "settings.json")] : []),
++            ...(this.settingSources === undefined || this.settingSources.includes("local") ? [path.join(this.cwd, ".claude", "settings.local.json")] : []),
+             getManagedSettingsPath(),
+         ];
+     }
+@@ -120,6 +122,7 @@ export class SettingsManager {
+         try {
+             const resolved = await resolveSettings({
+                 cwd: this.cwd,
++                ...(this.settingSources === undefined ? {} : { settingSources: this.settingSources }),
+                 ...(cliPolicy && { serverManagedSettings: cliPolicy }),
+             });
+             // Once per change: a reload after each settings file edit would repeat it.
 diff --git a/dist/v1/acp-agent.js b/dist/v1/acp-agent.js
-index 593f9b6..d18018d 100644
+index 593f9b6..96d163e 100644
 --- a/dist/v1/acp-agent.js
 +++ b/dist/v1/acp-agent.js
 @@ -80,7 +80,7 @@ import { AIR_KNOWN_MODELS_CAPABILITY, parseProviderModelsRequest, PROVIDER_MODEL
@@ -87,6 +148,27 @@ index 593f9b6..d18018d 100644
          return { configOptions: session.configOptions };
      }
      pendingReplay(cwd, meta) {
+@@ -8303,6 +8304,7 @@ export class ClaudeAcpAgent {
+         const input = new Pushable();
+         const settingsManager = new SettingsManager(params.cwd, {
+             logger: this.logger,
++            settingSources: params._meta?.claudeCode?.options?.settingSources,
+         });
+         await settingsManager.initialize();
+         timing.phase("settings");
+diff --git a/dist/v2/agent.js b/dist/v2/agent.js
+index 3a5cb3e..6b59d9e 100644
+--- a/dist/v2/agent.js
++++ b/dist/v2/agent.js
+@@ -1117,7 +1117,7 @@ class V2Agent {
+         // Read before the settings watchers open: only a failed query start disposes them.
+         const configured = await configuredSettings(client?.settings, request.cwd);
+         const pathToClaudeCodeExecutable = await claudeCliPath();
+-        const settings = new SettingsManager(request.cwd, { logger: this.logger });
++        const settings = new SettingsManager(request.cwd, { logger: this.logger, settingSources: client?.settingSources });
+         await settings.initialize();
+         // A client can remove bypass from the session with `false`.
+         const allowBypass = ALLOW_BYPASS &&
 diff --git a/dist/v2/config.js b/dist/v2/config.js
 index 558f20f..d9dd5aa 100644
 --- a/dist/v2/config.js

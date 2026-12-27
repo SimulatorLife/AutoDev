@@ -14,7 +14,7 @@ import { z } from "zod";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
-import { commandNotAdmittedResult, type DurableCommandTaskStore } from "./command-task-store.ts";
+import { commandNotAdmittedResult, type HostedRecovery } from "./command-task-store.ts";
 import { commandResultSchema } from "./commands-catalogue.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -83,7 +83,7 @@ const hostedCommandEntrySchema = z
 const hostedCommandEntriesSchema = z.array(hostedCommandEntrySchema).max(HOSTED_INDEX_MAX_ENTRIES);
 
 export type DurableHostedCommandEntry = Readonly<z.infer<typeof hostedCommandEntrySchema>>;
-export type NativeHostedRecovery = Pick<DurableCommandTaskStore, "recoverHostedTask" | "acknowledgeHostedTask">;
+export type NativeHostedRecovery = Pick<HostedRecovery, "recoverHostedTask" | "acknowledgeHostedTask">;
 export type HostedNativeRecoveryOutcome =
     | { readonly status: "unavailable" }
     | { readonly status: "working"; readonly entry: DurableHostedCommandEntry; readonly task: Task }
@@ -201,16 +201,25 @@ export class HostedCommandIndex {
         // Storage transfer has committed. An acknowledgement failure must
         // neither erase the native receipt nor block delivery of the copy.
         try {
-            recovery.acknowledgeHostedTask(entry.submissionId, entry.toolName);
+            void recovery.acknowledgeHostedTask(entry.submissionId, entry.toolName).catch(() => {});
         } catch {
             // The native result remains unacknowledged and recoverable.
         }
     }
 
-    private reconcilePreparation(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): HostedNativeRecoveryOutcome {
+    private async reconcilePreparation(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): Promise<HostedNativeRecoveryOutcome> {
         const { submissionId, preparationOwner } = entry;
         if (!submissionId || !preparationOwner) throw new Error("Invalid hosted preparation ownership.");
-        const native = recovery.recoverHostedTask(submissionId, entry.toolName);
+        let native: Awaited<ReturnType<NativeHostedRecovery["recoverHostedTask"]>>;
+        try {
+            native = await recovery.recoverHostedTask(submissionId, entry.toolName);
+        } catch {
+            return { status: "unavailable" };
+        }
+        const current = this.read().get(entry.key);
+        if (!current || !isSameSubmission(current, entry)) return { status: "unavailable" };
+        if (current.status === "settled") return { status: "settled", entry: current };
+        if (current.status !== "preparing") return { status: "unavailable" };
         if (!native?.notAdmitted && isRecordedProcessAlive(preparationOwner.pid, preparationOwner.start)) {
             return { status: "unavailable" };
         }
@@ -226,9 +235,14 @@ export class HostedCommandIndex {
     Recover a terminal outcome the index no longer retains from the native
     task store, under the same submission identity. Nothing is executed.
     */
-    private recoverExpiredResult(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): DurableHostedCommandEntry | null {
+    private async recoverExpiredResult(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): Promise<DurableHostedCommandEntry | null> {
         if (!entry.submissionId) return null;
-        const native = recovery.recoverHostedTask(entry.submissionId, entry.toolName);
+        let native: Awaited<ReturnType<NativeHostedRecovery["recoverHostedTask"]>>;
+        try {
+            native = await recovery.recoverHostedTask(entry.submissionId, entry.toolName);
+        } catch {
+            return null;
+        }
         if (!native?.result || native.notAdmitted || native.admissionPending) return null;
         const nativeResult = CallToolResultSchema.safeParse(native.result);
         if (!nativeResult.success) return null;
@@ -237,6 +251,25 @@ export class HostedCommandIndex {
         } catch {
             return null;
         }
+    }
+
+    private async reconcileSettled(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): Promise<HostedNativeRecoveryOutcome> {
+        // A settled entry whose result outlived its window keeps its
+        // binding. The native store may still hold the outcome; recover
+        // it under the same submission instead of running anything again.
+        if (!entry.settledResult) {
+            const recovered = await this.recoverExpiredResult(entry, recovery);
+            if (recovered) {
+                this.acknowledgeSettlement(recovered, recovery);
+                return { status: "settled", entry: recovered };
+            }
+            const current = this.read().get(entry.key);
+            if (!current || !isSameSubmission(current, entry) || current.status !== "settled") return { status: "unavailable" };
+            this.acknowledgeSettlement(current, recovery);
+            return { status: "settled", entry: current };
+        }
+        this.acknowledgeSettlement(entry, recovery);
+        return { status: "settled", entry };
     }
 
     read(): Map<string, DurableHostedCommandEntry> {
@@ -360,34 +393,33 @@ export class HostedCommandIndex {
     /**
     Recover the original native execution from the authorized scope, never from absence alone.
     */
-    reconcileNative(expected: DurableHostedCommandEntry, recovery: NativeHostedRecovery): HostedNativeRecoveryOutcome {
+    async reconcileNative(expected: DurableHostedCommandEntry, recovery: NativeHostedRecovery): Promise<HostedNativeRecoveryOutcome> {
         const entry = this.read().get(expected.key);
         if (!entry || !isSameSubmission(entry, expected)) return { status: "unavailable" };
         if (entry.status === "preparing") return this.reconcilePreparation(entry, recovery);
-        if (entry.status === "settled") {
-            // A settled entry whose result outlived its window keeps its
-            // binding. The native store may still hold the outcome; recover
-            // it under the same submission instead of running anything again.
-            if (!entry.settledResult) {
-                const recovered = this.recoverExpiredResult(entry, recovery);
-                if (recovered) return { status: "settled", entry: recovered };
-            }
-            this.acknowledgeSettlement(entry, recovery);
-            return { status: "settled", entry };
-        }
+        if (entry.status === "settled") return this.reconcileSettled(entry, recovery);
         if (!entry.submissionId || (entry.status !== "creating" && entry.status !== "working")) return { status: "unavailable" };
-        const native = recovery.recoverHostedTask(entry.submissionId, entry.toolName);
+        let native: Awaited<ReturnType<NativeHostedRecovery["recoverHostedTask"]>>;
+        try {
+            native = await recovery.recoverHostedTask(entry.submissionId, entry.toolName);
+        } catch {
+            return { status: "unavailable" };
+        }
+        const current = this.read().get(entry.key);
+        if (!current || !isSameSubmission(current, entry)) return { status: "unavailable" };
+        if (current.status === "settled") return { status: "settled", entry: current };
+        if (current.status !== "creating" && current.status !== "working") return { status: "unavailable" };
         if (!native || native.admissionPending) return { status: "unavailable" };
         const task = native.task;
         const createdAt = Date.parse(task.createdAt);
         if (!Number.isFinite(createdAt) || task.taskId !== entry.submissionId.replaceAll("-", "")) {
             throw new Error("Hosted native recovery identity mismatch.");
         }
-        let recovered = entry;
-        if (entry.status === "creating") {
-            recovered = this.upsert({ ...entry, taskId: task.taskId, createdAt, status: "working" });
+        let recovered = current;
+        if (current.status === "creating") {
+            recovered = this.upsert({ ...current, taskId: task.taskId, createdAt, status: "working" });
             if (recovered.status === "settled") return { status: "settled", entry: recovered };
-        } else if (entry.taskId !== task.taskId || entry.createdAt !== createdAt) {
+        } else if (current.taskId !== task.taskId || current.createdAt !== createdAt) {
             throw new Error("Hosted native recovery receipt changed.");
         }
         if (!isTerminal(task.status)) return { status: "working", entry: recovered, task };

@@ -611,9 +611,9 @@ test("the Playtesting page response type is read out of its canonical schema", (
     assert.equal(PAGE_RESPONSE_PARITY, true);
     assert.equal(PAGE_RESPONSE_RESOURCE_PARITY, true);
 
-    const page = (resource: string, rows: readonly unknown[], workspaceId = "owner/game") => ({
+    const page = (resource: string, rows: readonly unknown[]) => ({
         schema: CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
-        workspaceId,
+        workspaceId: "owner/game",
         resource,
         readOnly: true,
         page: { rows, total: rows.length, nextCursor: null }

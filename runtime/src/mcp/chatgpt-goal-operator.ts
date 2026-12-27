@@ -17,20 +17,20 @@ import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import { TERMINAL_XACPX_PEER_STATES, TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
-import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
+import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { hasGoalContinuationWidget } from "./chatgpt-goal-ui.ts";
 import {
     type ChatgptGoalOperatorAction,
     type ChatgptGoalOperatorRecord,
     type ChatgptGoalScope,
     type ChatgptGoalStore,
-    createChatgptGoalStore,
     goalBindingDigests,
     summarizeGoalProgressEvidence
 } from "./chatgpt-goals.ts";
 import { inspectCommandWorkspaceActivity } from "./commands-main.ts";
 import { readExternalWorkspaceState } from "./external-workspace-state.ts";
 import { readGatewayGoalCoordinatorCheckpoint } from "./gateway-admission.ts";
+import { createGatewayGoalStore } from "./gateway-goal-store.ts";
 import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
 
 export interface GatewayOperatorGoal extends ChatgptGoalOperatorRecord {
@@ -152,19 +152,14 @@ function verifyGoalWorkSettlement(codexHome: string, scopeDigest: string | null,
 }
 
 export function applyGatewayOperatorGoalAction(codexHome: string, action: ChatgptGoalOperatorAction) {
-    const store: ChatgptGoalStore = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"), {
-        listBindings: () => readExternalWorkspaceState(codexHome).bindings,
-        verifyOperatorWorkSettlement: (scopeDigest, operation) => verifyGoalWorkSettlement(codexHome, scopeDigest, store, operation)
-    });
+    const store: ChatgptGoalStore = createGatewayGoalStore(codexHome, (scopeDigest, operation) =>
+        verifyGoalWorkSettlement(codexHome, scopeDigest, store, operation)
+    );
     return store.applyOperatorAction(action);
 }
 
-function listGatewayBrowserTabs(codexHome: string): BrowserTabEnrollmentView[] {
-    return [...createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals")).listViews()];
-}
-
 function listGatewayOperatorGoalProbes(codexHome: string) {
-    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+    const store = createGatewayGoalStore(codexHome);
     return store.probeReceipts.listRecent();
 }
 
@@ -191,9 +186,9 @@ function observedDiagnosticProbes(codexHome: string): ChatgptGoalsStatus["diagno
     }
 }
 
-function observedBrowserTabs(codexHome: string): ChatgptGoalsStatus["browserTabs"] {
+function observedBrowserTabs(codexHome: string) {
     try {
-        return listGatewayBrowserTabs(codexHome);
+        return createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals")).readOperatorView();
     } catch {
         return null;
     }
@@ -206,9 +201,9 @@ export function readGatewayOperatorGoalStatus(codexHome: string): ChatgptGoalsSt
     return chatgptGoalsStatusSchema.parse({
         schema: CHATGPT_GOALS_SCHEMA_ID,
         observedAt: new Date().toISOString(),
-        // Qualified only per verified enrolled tab; never a global capability.
-        automaticContinuationTransport: browserTabs?.some((tab) => tab.status === "verified") ? "qualified" : "unqualified",
-        browserTabs,
+        // Enrollment ownership is not a successful live browser dispatch receipt.
+        automaticContinuationTransport: browserTabs?.automaticContinuationTransport ?? "unavailable",
+        browserTabs: browserTabs?.tabs ?? null,
         userConfirmedContinuationTransport: widgetRoles === null ? "unknown" : widgetRoles.length > 0 ? "configured" : "unavailable",
         userConfirmedContinuationRoles: widgetRoles ?? [],
         diagnosticProbes: observedDiagnosticProbes(codexHome),
@@ -261,12 +256,12 @@ export function readGatewayOperatorGoalStatus(codexHome: string): ChatgptGoalsSt
 }
 
 export function getGatewayOperatorGoalLastClear(codexHome: string, recordKey: string) {
-    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+    const store = createGatewayGoalStore(codexHome);
     return store.getLastOperatorClear(recordKey);
 }
 
 export function listGatewayOperatorGoals(codexHome: string): GatewayOperatorGoal[] {
-    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+    const store = createGatewayGoalStore(codexHome);
     let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"];
     try {
         bindings = readExternalWorkspaceState(codexHome).bindings;

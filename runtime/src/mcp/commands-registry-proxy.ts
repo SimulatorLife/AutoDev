@@ -83,6 +83,7 @@ export interface RegistryProxyOptions {
   The loopback host the proxy listens on.
   */
     readonly host?: string;
+    readonly startupSignal?: AbortSignal;
 }
 
 export interface RegistryProxy {
@@ -318,6 +319,7 @@ outside this machine can reach it and the confined child's profile can name
 the exact port it is allowed to open.
 */
 export async function startRegistryProxy(options: RegistryProxyOptions): Promise<RegistryProxy> {
+    options.startupSignal?.throwIfAborted();
     const { origin, secure } = registryOrigin(options.registry);
     const host = options.host ?? "127.0.0.1";
     if (host !== "127.0.0.1") throw new RegistryProxyError("Registry proxy must bind to IPv4 loopback.");
@@ -365,11 +367,39 @@ export async function startRegistryProxy(options: RegistryProxyOptions): Promise
     server.requestTimeout = 30_000;
     server.keepAliveTimeout = 5000;
     await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, host, () => {
-            server.off("error", reject);
+        const signal = options.startupSignal;
+        const cleanup = (): void => {
+            server.off("error", onError);
+            server.off("listening", onListening);
+            signal?.removeEventListener("abort", onAbort);
+        };
+        const onError = (error: Error): void => {
+            cleanup();
+            reject(error);
+        };
+        const onListening = (): void => {
+            cleanup();
             resolve();
-        });
+        };
+        const onAbort = (): void => {
+            cleanup();
+            reject(new RegistryProxyError("Registry proxy startup was cancelled."));
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        if (signal?.aborted) {
+            onAbort();
+            return;
+        }
+        // Node owns the exact listener and closes it if this startup is
+        // abandoned. No alternate proxy or unbounded listening waiter.
+        try {
+            server.listen({ port: 0, host, ...(signal && { signal }) });
+        } catch (error) {
+            cleanup();
+            reject(error);
+        }
     });
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;

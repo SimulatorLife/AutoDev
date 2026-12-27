@@ -637,6 +637,7 @@ test("linked goal text renders nested budget values without inventing missing ob
         ]
     });
     assert.match(text, /progress=- continuations=- workspace=-/u);
+    assert.match(text, /continuation liveness not observed/u);
     assert.doesNotMatch(text, /null%|continuations=null/u);
 });
 
@@ -800,4 +801,44 @@ test("diagnostics validator and text renderer support source-confirmed ACP pin a
     const text = renderSessionDiagnosticsReport(pinnedReport);
     assert.match(text, /acp-pin \(acp\) role=worker provider=claude model=claude-sonnet-4-5 session=child-worker-1/u);
     assert.match(text, /== acp session pins \(1\)/u);
+});
+
+test("linked goal text retains redacted suspended continuation liveness", () => {
+    const goal = {
+        goalId: "01900000-0000-7000-8000-000000000009",
+        status: "open",
+        workspace: "fixture",
+        progressPercent: 20,
+        stopCode: null,
+        createdAt: null,
+        updatedAt: null,
+        budget: {
+            continuationsDispatched: 0,
+            maxContinuations: null,
+            activeElapsedMs: null,
+            maxWallTimeMinutes: null,
+            consecutiveNoProgress: null,
+            maxNoProgressContinuations: null
+        },
+        latestAttemptObserved: true,
+        latestAttempt: null,
+        verificationChecks: null,
+        liveness: {
+            waitReason: "transport_suspended",
+            nextRecoveryAction: "re_enroll_saved_conversation",
+            pendingSince: null,
+            lastObservedAt: "2026-12-24T16:02:36.488Z",
+            lastSettlementAt: null,
+            overdue: false
+        }
+    };
+    const evidence = { ...report(), linkedGoals: [goal], linkedGoalsStatus: "observed" as const };
+    assert.equal(isSessionDiagnosticsReport(evidence), true);
+    const text = renderSessionDiagnosticsReport(evidence);
+    assert.match(text, /continuation wait=transport_suspended next=re_enroll_saved_conversation/u);
+    assert.match(text, /observed-at=2026-12-24T16:02:36.488Z/u);
+    assert.equal(
+        isSessionDiagnosticsReport({ ...evidence, linkedGoals: [{ ...goal, liveness: { ...goal.liveness, privateDetails: "must not be here" } }] }),
+        false
+    );
 });

@@ -471,6 +471,8 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
                         tools: [],
                         strictMcpConfig: true,
                         settingSources: ["user"],
+                        skills: roleContract("worker").skills,
+                        allowDangerouslySkipPermissions: false,
                         extraArgs: { "disable-slash-commands": null }
                     }
                 }
@@ -3767,21 +3769,29 @@ test("a refused configuration request cools only its model, and a lost connectio
 
 test("MiniMax ACP applies an effort to a model that expresses it only through its thinking variants", async (t) => {
     const provider = "minimax";
-    const model = "MiniMax-M3";
+    const catalogModel = "MiniMax-M3";
     const catalog = JSON.parse(readFileSync(path.join(REPO_ROOT, "config", "catalogs", "minimax-model-catalog.json"), "utf8")) as {
         readonly models: readonly { readonly slug: string; readonly supported_reasoning_levels: readonly { readonly effort: string }[] }[];
     };
-    const offered = catalog.models.find((entry) => entry.slug === model)?.supported_reasoning_levels.map((level) => level.effort) ?? [];
+    const offered = catalog.models.find((entry) => entry.slug === catalogModel)?.supported_reasoning_levels.map((level) => level.effort) ?? [];
     assert.ok(offered.length > 0);
-    const thinking = `minimax/${model}#thinking`;
-    const nonThinking = `minimax/${model}#none-thinking`;
-    // Every level the catalogue offers an operator must run; a level it does not offer is refused, never approximated.
-    const cases = [...offered, "low"].flatMap((level) => [
-        { effort: level, initial: thinking },
-        { effort: level, initial: nonThinking }
+    assert.ok(!offered.includes("low"));
+    // The Router excludes a known incompatible effort before launch. Retain
+    // the native rejection proof independently using the same variant shape
+    // on a discovered model whose effort capabilities are not catalogued.
+    const cases = [
+        ...offered.map((effort) => ({ model: catalogModel, effort, expected: "confirmed" })),
+        { model: catalogModel, effort: "low", expected: "router" },
+        { model: "MiniMax-M3-uncatalogued-fixture", effort: "low", expected: "native" }
+    ].flatMap((scenario) => [
+        { ...scenario, startsThinking: true },
+        { ...scenario, startsThinking: false }
     ]);
-    for (const { effort, initial } of cases) {
-        await t.test(`${effort} from ${initial}`, async () => {
+    for (const { model, effort, expected, startsThinking } of cases) {
+        const thinking = `minimax/${model}#thinking`;
+        const nonThinking = `minimax/${model}#none-thinking`;
+        const initial = startsThinking ? thinking : nonThinking;
+        await t.test(`${effort} from ${initial} (${expected})`, async () => {
             const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
             policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: model, routeability: { status: "supported" } }], {
                 status: "observed"
@@ -3795,6 +3805,7 @@ test("MiniMax ACP applies an effort to a model that expresses it only through it
             }
             COOLDOWNS.clear(provider);
             let selected = initial;
+            let launches = 0;
             const prompted: string[] = [];
             const progress: string[] = [];
             const configOptions = () => [
@@ -3812,28 +3823,31 @@ test("MiniMax ACP applies an effort to a model that expresses it only through it
             ];
             const manager = new XacpxSessionManager({
                 policy,
-                acpTransportFactory: () => ({
-                    target: new AgentApp({ name: "minimax-variant-effort-fixture" })
-                        .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
-                        .onRequest(AGENT_METHODS.session_new, async () => ({
-                            sessionId: "minimax-variant-effort-session",
-                            configOptions: configOptions()
-                        }))
-                        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
-                            assert.equal(params.configId, "model");
-                            selected = String(params.value);
-                            return { configOptions: configOptions() };
-                        })
-                        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                            prompted.push(selected);
-                            await client.notify("session/update", {
-                                sessionId: params.sessionId,
-                                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
-                            });
-                            return { stopReason: "end_turn" as const };
-                        }),
-                    close: async () => {}
-                })
+                acpTransportFactory: () => {
+                    launches += 1;
+                    return {
+                        target: new AgentApp({ name: "minimax-variant-effort-fixture" })
+                            .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                            .onRequest(AGENT_METHODS.session_new, async () => ({
+                                sessionId: "minimax-variant-effort-session",
+                                configOptions: configOptions()
+                            }))
+                            .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                                assert.equal(params.configId, "model");
+                                selected = String(params.value);
+                                return { configOptions: configOptions() };
+                            })
+                            .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                                prompted.push(selected);
+                                await client.notify("session/update", {
+                                    sessionId: params.sessionId,
+                                    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                                });
+                                return { stopReason: "end_turn" as const };
+                            }),
+                        close: async () => {}
+                    };
+                }
             });
             try {
                 const result = manager.executeTurn(
@@ -3844,13 +3858,20 @@ test("MiniMax ACP applies an effort to a model that expresses it only through it
                         progress.push(sample.summary);
                     }
                 );
-                if (offered.includes(effort)) {
+                if (expected === "confirmed") {
                     assert.equal((await result).outputText, "PONG");
+                    assert.equal(launches, 1);
                     assert.deepEqual(prompted, [effort === "none" ? nonThinking : thinking]);
                     assert.ok(progress.some((summary) => summary.includes("allocation confirmed: model and reasoning effort")));
                     assert.equal(COOLDOWNS.get(provider, Date.now(), model), null);
+                } else if (expected === "router") {
+                    await assert.rejects(result, /configured reasoning effort 'low'/u);
+                    assert.equal(launches, 0);
+                    assert.deepEqual(prompted, []);
+                    assert.equal(COOLDOWNS.get(provider, Date.now(), model), null);
                 } else {
                     await assert.rejects(result);
+                    assert.equal(launches, 1);
                     assert.deepEqual(prompted, []);
                     assert.ok(progress.some((summary) => summary.includes("effort_not_offered")));
                 }

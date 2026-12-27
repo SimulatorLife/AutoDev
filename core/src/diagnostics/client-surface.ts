@@ -19,6 +19,8 @@ guessed into a known surface; a session that carried no originator has no
 surface (`null`), which is distinct from `other`.
 */
 
+import { sha256Hex } from "../shared/sha256.ts";
+
 /**
 Every client surface AutoDev distinguishes, in display order.
 */
@@ -127,6 +129,15 @@ export function nativeSessionIdentityForRequestedId(resolvedSessionId: string | 
     const identity = parseNativeSessionIdentity(resolvedSessionId);
     if (identity === null) return null;
     return identity.hostSessionId === requestedId ? resolvedSessionId : null;
+}
+
+/**
+The existing domain-separated durable identity for the goal store and
+admitted execution provenance. The input is the authenticated conversation
+key, not a raw browser ID; neither a bare hash nor a guessed alias matches it.
+*/
+export function chatgptGoalConversationDigest(conversationKey: string): string {
+    return sha256Hex(JSON.stringify(["conversation", conversationKey]));
 }
 
 const CHATGPT_CONVERSATION_DIGEST_RE = /^[a-f0-9]{24}$/u;

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
-import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
+import { agentActivity, createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { nativeHookObservation, transcriptServing } from "../src/hooks/native-session.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
+import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/router/events.ts";
+import { didHandleObservationRoute } from "../src/router/observation-routes.ts";
 import { UsageTracker } from "../src/router/usage.ts";
-import { nativeSessionIdentity, nativeSessionObservationSchema } from "../src/shared/native-session-observation.ts";
+import { localAdmissionPaths, mcpGatewayDirectory } from "../src/shared/local-admission.ts";
+import { NATIVE_SESSION_EVENTS_PATH, nativeSessionIdentity, nativeSessionObservationSchema } from "../src/shared/native-session-observation.ts";
 
 const input = JSON.stringify({
     session_id: "session-123",
@@ -361,5 +365,65 @@ test("ChatGPT observations accept bounded workspace labels but not native lifecy
         { client: "claude_code" }
     ]) {
         assert.equal(nativeSessionObservationSchema.safeParse({ ...observation, ...override }).success, false);
+    }
+});
+
+test("authenticated native observations persist the same observed provider as the live session", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-provider-"));
+    const key = "a".repeat(64);
+    const files = localAdmissionPaths(root.path);
+    mkdirSync(mcpGatewayDirectory(root.path), { mode: 0o700 });
+    writeFileSync(files.keyFile, key, { mode: 0o600 });
+    writeFileSync(files.secretFile, "b".repeat(64), { mode: 0o600 });
+    const log = path.join(root.path, "router.log");
+    setDefaultRouterEventRecorder(new RouterEventRecorder({ logger: (event) => appendFileSync(log, `${JSON.stringify(event)}\n`) }));
+    const server = createServer((request, response) => {
+        void didHandleObservationRoute(NATIVE_SESSION_EVENTS_PATH, request, response, {
+            codexHome: root.path,
+            async readRequestBody(request_) {
+                const chunks: Buffer[] = [];
+                for await (const chunk of request_) chunks.push(Buffer.from(chunk));
+                return Buffer.concat(chunks).toString("utf8");
+            },
+            recordLiveFeedEvent() {}
+        });
+    });
+    try {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        assert.ok(address && typeof address === "object");
+        const url = `http://127.0.0.1:${address.port}${NATIVE_SESSION_EVENTS_PATH}`;
+        const observe = async (sessionId: string, provider: string | null, event: "prompt" | "stop", authorization = key) => {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: { authorization: `Bearer ${authorization}`, "content-type": "application/json" },
+                body: JSON.stringify({ client: "claude_code", sessionId, event, model: "fixture-model", provider, workspace: "fixture" })
+            });
+            return response.status;
+        };
+        assert.equal(await observe("provider-observed", "anthropic", "prompt"), 200);
+        assert.equal(await observe("provider-observed", null, "stop"), 200);
+        assert.equal(await observe("provider-unknown", null, "prompt"), 200);
+        assert.equal(await observe("provider-forged", "fixture-provider", "prompt", "0".repeat(64)), 401);
+        const live = agentActivity.listLiveSessions().identitiesObserved;
+        assert.equal(live.find((row) => row.sessionId === "native:claude_code:provider-observed")?.provider, "anthropic");
+        assert.equal(live.find((row) => row.sessionId === "native:claude_code:provider-unknown")?.provider, null);
+        const events = readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line) as { phase: string; thread: string; provider?: string | null });
+        assert.ok(events.every((row) => row.phase === "native_session"));
+        assert.deepEqual(
+            events.map((row) => [row.thread, row.provider]),
+            [
+                ["native:claude_code:provider-observed", "anthropic"],
+                ["native:claude_code:provider-observed", null],
+                ["native:claude_code:provider-unknown", null]
+            ]
+        );
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        agentActivity.reset();
+        setDefaultRouterEventRecorder(null);
     }
 });

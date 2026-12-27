@@ -712,6 +712,7 @@ test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked
         ]
     });
     assert.match(partial, /Some goal records could not be read\./u);
+    assert.match(partial, /Continuation liveness: Not observed/u);
     const goalPosition = partial.indexOf(goalId);
     const rowStart = partial.lastIndexOf("<tr", goalPosition);
     const rowEnd = partial.indexOf("</tr>", goalPosition);
@@ -829,6 +830,14 @@ test("SessionDiagnosticsView displays goal budget, continuation settlement and v
                     settledAt: "2026-12-10T12:01:15.000Z",
                     deliveryEvidence: "observed_turn"
                 },
+                liveness: {
+                    waitReason: "transport_suspended",
+                    nextRecoveryAction: "re_enroll_saved_conversation",
+                    pendingSince: "2026-12-10T12:01:00.000Z",
+                    lastObservedAt: "2026-12-10T12:05:00.000Z",
+                    lastSettlementAt: null,
+                    overdue: true
+                },
                 verificationChecks: {
                     total: 2,
                     passed: 1,
@@ -848,6 +857,9 @@ test("SessionDiagnosticsView displays goal budget, continuation settlement and v
     assert.match(markup, /Active 7m 30s \/ 30 min/u);
     assert.match(markup, /No progress 1 \/ 3/u);
     assert.match(markup, /acknowledged · automatic/u);
+    assert.match(markup, /Continuation wait: transport suspended/u);
+    assert.match(markup, /Next recovery: re enroll saved conversation/u);
+    assert.match(markup, /Overdue/u);
     assert.match(markup, /observed turn/u);
     assert.match(markup, /1 passed · 1 failed/u);
     assert.match(markup, /1 stale/u);
@@ -1024,4 +1036,28 @@ test("a delegated task that recorded provenance without a goal reads No goal, no
             .join("");
     assert.match(withGoalCell(true), />No goal</u);
     assert.doesNotMatch(withGoalCell(undefined), />No goal</u);
+});
+
+test("native session summary renders observed provider and never infers an unknown provider from model", () => {
+    const base = sessionDiagnosticsReport();
+    const report = {
+        ...base,
+        threads: [],
+        router: [],
+        clientSurface: "claude_code" as const,
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: new Date().toISOString(),
+            endedAt: null,
+            model: "fixture-model",
+            workspace: "fixture"
+        }
+    };
+    const summaryText = (markup: string) => markup.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
+    const unknown = summaryText(render("overview", undefined, report));
+    assert.match(unknown, /Provider – Not observed/u);
+    const observed = summaryText(
+        render("overview", undefined, { ...report, nativeSession: { ...report.nativeSession, provider: "fixture-provider" } })
+    );
+    assert.match(observed, /Provider fixture-provider/u);
 });

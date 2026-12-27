@@ -110,4 +110,16 @@ test("MCP discovery follows every page and fails on repeated cursors", async () 
         ),
         /Repeated MCP tool discovery cursor/u
     );
+    let requestedPages = 0;
+    await assert.rejects(
+        listPaginatedMcpTools(
+            {
+                listTools: async () => ({ tools: [], nextCursor: "page-" + String(++requestedPages) })
+            },
+            () => {},
+            2
+        ),
+        /MCP tool discovery page limit exceeded/u
+    );
+    assert.equal(requestedPages, 2);
 });

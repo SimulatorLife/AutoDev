@@ -305,6 +305,9 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                             // User-level settings carry AutoDev's agent baseline
                             // (`~/.claude/rules/`), the instructions every role shares.
                             settingSources: ["user"],
+                            skills,
+                            allowDangerouslySkipPermissions: false,
+                            ...(!isHooks && { settings: { disableAllHooks: true } }),
                             extraArgs: { "disable-slash-commands": null },
                             ...(options.reasoningEffort && { effort: options.reasoningEffort })
                         }
@@ -327,7 +330,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     nativeMcps: "enforced",
                     systemPromptInjection: "session_meta",
                     gaps: [
-                        "claude loads user-level settings (settingSources: user) so the shared AutoDev agent baseline reaches the role; skills or hooks the operator enables in ~/.claude/settings.json load too, and AutoDev enforces role boundaries at ACP session/request_permission"
+                        "claude passes the role skill allowlist to the native SDK and disables slash commands, but actual Skill invocation filtering remains unverified; user-level hooks are enabled only for roles allowing them (managed administrator policy retains precedence)"
                     ]
                 }
             };
@@ -444,6 +447,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     // occur in any native config layer, even disabled entries. The
                     // session grant, not the root client registration, is authoritative.
                     DISABLE_MCP_CONFIG_FILTERING: "true",
+                    AUTODEV_MANAGED_GATEWAY_CLIENT: resolveGatewayClientPath(),
                     CODEX_CONFIG: JSON.stringify({
                         model: options.model,
                         ...(options.reasoningEffort && {

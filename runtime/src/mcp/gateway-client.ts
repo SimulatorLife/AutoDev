@@ -43,6 +43,7 @@ import {
     verifySessionAttributionContext,
     verifySessionGrant
 } from "./session-grant.ts";
+import { discoverManagedMcpToolNames } from "./tool-inventory.ts";
 
 /**
 A grant the launching Runtime issued for this session.
@@ -647,9 +648,24 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     }
 }
 
-const runGatewayClientEntry = async (context: GatewayClientContext): Promise<void> => {
+/**
+A managed native startup may inspect only its own verified grant's tool names.
+*/
+async function runManagedToolInventory(context: GatewayClientContext): Promise<void> {
+    const surface = resolveGatewaySurface(context);
+    if (!surface.handedOver) throw new Error("Managed MCP tool discovery requires a signed session grant.");
     try {
-        await runGatewayClient(context);
+        const names = await discoverManagedMcpToolNames(surface.url, surface.key, surface.handedOver);
+        process.stdout.write(JSON.stringify(names) + "\n");
+    } catch {
+        throw new Error("Managed MCP tool inventory incomplete or unavailable.");
+    }
+}
+
+const runGatewayClientEntry = async (context: GatewayClientContext, isManagedToolInventory: boolean): Promise<void> => {
+    try {
+        if (isManagedToolInventory) await runManagedToolInventory(context);
+        else await runGatewayClient(context);
     } catch (error: unknown) {
         writeErrorLine(`autodev mcp: ${errorMessage(error)}`);
         process.exitCode = 2;
@@ -657,9 +673,12 @@ const runGatewayClientEntry = async (context: GatewayClientContext): Promise<voi
 };
 
 if (isEntryPoint(import.meta.url)) {
-    await runGatewayClientEntry({
-        server: process.argv[2] ?? "",
-        env: process.env,
-        cwd: process.cwd()
-    });
+    await runGatewayClientEntry(
+        {
+            server: process.argv[2] ?? "",
+            env: process.env,
+            cwd: process.cwd()
+        },
+        process.argv.length === 4 && process.argv[3] === "--list-managed-tools"
+    );
 }

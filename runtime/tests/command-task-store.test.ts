@@ -10,13 +10,13 @@ import assert from "node:assert/strict";
 import { fork, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
+import { DurableCommandTaskStore, hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
 import { commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
 const STORE = new URL("../src/mcp/command-task-store.ts", import.meta.url).href;
@@ -117,7 +117,7 @@ test("a task whose backend ended is failed, never completed, and is not replayed
         writeFileSync(
             script,
             [
-                `import { DurableCommandTaskStore } from ${JSON.stringify(STORE)};`,
+                `import { DurableCommandTaskStore, hostedNativeRequestId } from ${JSON.stringify(STORE)};`,
                 `const store = new DurableCommandTaskStore({ directory: process.argv[2], authorize: () => {} });`,
                 `const task = await store.createTask({ ttl: 600_000 }, 1, { method: "tools/call", params: {} });`,
                 `process.stdout.write(task.taskId);`
@@ -196,7 +196,7 @@ test("a surviving backend reconciles tasks after their live sibling dies without
     writeFileSync(
         script,
         [
-            `import { DurableCommandTaskStore } from ${JSON.stringify(STORE)};`,
+            `import { DurableCommandTaskStore, hostedNativeRequestId } from ${JSON.stringify(STORE)};`,
             "const store = new DurableCommandTaskStore({ directory: process.argv[2], authorize: () => {} });",
             'const request = { method: "tools/call", params: { name: "test" } };',
             'const first = await store.createTask({ ttl: 600_000 }, 1, request, "owner");',
@@ -521,4 +521,66 @@ test("corrupt command task evidence is preserved and blocks new admission", asyn
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test(
+    "[host] failed durable hosted rejection discards native registration without permitting reserved-ID replay",
+    { skip: process.platform === "win32" || process.getuid?.() === 0 },
+    async (t) => {
+        const directory = directoryFixture();
+        t.after(() => {
+            chmodSync(directory, 0o700);
+            rmSync(directory, { recursive: true, force: true });
+        });
+        const sessionId = "a".repeat(64);
+        const store = new DurableCommandTaskStore({ directory, hostedRecoverySessionId: sessionId, authorize() {} });
+        const oldId = randomUUID();
+        const oldRequestId = hostedNativeRequestId(oldId);
+        store.prepareHostedSubmission(oldId, "test");
+        store.registerHostedSubmission(oldRequestId, oldId);
+        chmodSync(directory, 0o500);
+        try {
+            assert.throws(() => store.rejectPendingHostedSubmissions());
+        } finally {
+            chmodSync(directory, 0o700);
+        }
+        const pending = store.recoverHostedTask(oldId, "test");
+        assert.equal(pending?.admissionPending, true, "failure cannot invent definite non-admission");
+        assert.throws(() => store.prepareHostedSubmission(oldId, "test"), /already registered/u);
+        assert.throws(() => store.registerHostedSubmission(oldRequestId, oldId), /no owned pending reservation/u);
+        await assert.rejects(store.createTask({ ttl: 60_000 }, oldRequestId, request, sessionId), /no owned native registration/u);
+        assert.deepEqual(store.recoverHostedTask(oldId, "test"), pending);
+
+        const newId = randomUUID();
+        const newRequestId = hostedNativeRequestId(newId);
+        store.prepareHostedSubmission(newId, "test");
+        assert.throws(() => store.registerHostedSubmission(oldRequestId, newId), /Invalid hosted submission registration/u);
+        store.registerHostedSubmission(newRequestId, newId);
+        await assert.rejects(store.createTask({ ttl: 60_000 }, newRequestId, request, "b".repeat(64)), /no owned pending reservation/u);
+        const admitted = await store.createTask({ ttl: 60_000 }, newRequestId, request, sessionId);
+        assert.equal(admitted.taskId, newId.replaceAll("-", ""));
+        await assert.rejects(store.createTask({ ttl: 60_000 }, newRequestId, request, sessionId), /no owned native registration/u);
+        const ordinary = await store.createTask({ ttl: 60_000 }, 1, request, sessionId);
+        assert.notEqual(ordinary.taskId, admitted.taskId);
+        assert.deepEqual(store.recoverHostedTask(oldId, "test"), pending);
+    }
+);
+
+test("a hosted service receipt with contradictory durable native owner evidence is refused", async (t) => {
+    const directory = directoryFixture();
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const sessionId = "a".repeat(64);
+    const store = new DurableCommandTaskStore({ directory, hostedRecoverySessionId: sessionId, authorize() {} });
+    const submissionId = randomUUID();
+    const requestId = hostedNativeRequestId(submissionId);
+    store.prepareHostedSubmission(submissionId, "test");
+    store.registerHostedSubmission(requestId, submissionId);
+    const task = await store.createTask({ ttl: 60_000 }, requestId, request, sessionId);
+    const file = path.join(directory, task.taskId + ".json");
+    const record = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    record.hostedRecoveryOwner = "session:" + "b".repeat(64);
+    writeFileSync(file, JSON.stringify(record));
+    assert.throws(() => store.recoverHostedTask(submissionId, "test"), /record is invalid/u);
+    assert.throws(() => store.prepareHostedSubmission(submissionId, "test"), /record is invalid/u);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).hostedRecoveryOwner, record.hostedRecoveryOwner);
 });

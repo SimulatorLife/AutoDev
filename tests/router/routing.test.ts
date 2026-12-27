@@ -969,3 +969,81 @@ test("an exclusion carries the reason the attempt was refused", async () => {
     assert.equal(excluded?.reason, "safe_rejection");
     assert.match(String(excluded?.detail), /refused the request without doing/u);
 });
+
+test("an exact model cannot inherit an incompatible configured reasoning effort", () => {
+    for (const [provider, assigned, requested, effort] of [
+        ["minimax", "MiniMax-M3.1-Flash", "MiniMax-M3", "low"],
+        ["codex", "gpt-6-luna", "gpt-6-sol", "xhigh"]
+    ] as const) {
+        const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+            environment: {},
+            runtime: { cooldown: () => null, quotaExclusion: () => null }
+        });
+        policy.setDiscoveredProviderModels(
+            provider,
+            [assigned, requested].map((id) => ({ id, displayName: id, routeability: { status: "supported" } })),
+            { status: "observed" }
+        );
+        policy.setProviderAssignment(provider, "subagent", { priority: 1, model: assigned, reasoningEffort: effort });
+        const constraints = { provider, model: requested };
+        const available = policy.allocationRoleVerdict("worker", constraints).candidates.find((candidate) => candidate.provider === provider);
+        assert.equal(available?.model, requested);
+        assert.equal(available?.status, "excluded");
+        assert.equal(available?.reason, "candidate_unavailable");
+        assert.match(available.detail ?? "", new RegExp(`reasoning effort '${effort}'`, "u"));
+        assert.throws(() => policy.selectSessionCandidate("worker", { constraints }), /reasoning effort/u);
+        const assignedModel = policy.selectSessionCandidate("worker", { constraints: { provider, model: assigned } });
+        assert.equal(assignedModel.reasoningEffort, effort);
+        policy.setProviderAssignment(provider, "subagent", { priority: 1, model: null, reasoningEffort: effort });
+        const auto = policy.selectSessionCandidate("worker", { constraints: { provider } });
+        assert.equal(auto.model, assigned);
+        assert.equal(auto.reasoningEffort, effort);
+    }
+});
+
+test("known incompatible role effort rejects before fallback without altering compatible or unknown candidates", async () => {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+        environment: {},
+        runtime: { cooldown: () => null, quotaExclusion: () => null }
+    });
+    for (const provider of policy.providerIds()) policy.setProviderAssignment(provider, "subagent", DISABLED_ASSIGNMENT);
+    const minimax = ["MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-unobserved-effort-fixture"];
+    policy.setDiscoveredProviderModels(
+        "minimax",
+        minimax.map((id) => ({ id, displayName: id, routeability: { status: "supported" } })),
+        { status: "observed" }
+    );
+    policy.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    policy.setProviderAssignment("minimax", "subagent", { priority: 1, model: minimax[0]!, reasoningEffort: "low" });
+    policy.setProviderAssignment("claude", "subagent", { priority: 2, model: "sonnet", reasoningEffort: "medium" });
+    policy.setAgentModel("minimax", "explorer", minimax[1]!);
+    const calls: string[] = [];
+    const selected = await policy.executeWithAllocationFallback("explorer", async (excluded) => {
+        const candidate = policy.selectSessionCandidate("explorer", { excluded });
+        calls.push(candidate.provider);
+        return candidate;
+    });
+    assert.equal(selected.provider, "claude");
+    assert.deepEqual(calls, ["claude"]);
+    assert.equal(policy.selectSessionCandidate("worker").model, minimax[0]);
+    assert.equal(policy.selectSessionCandidate("explorer", { constraints: { provider: "minimax", model: minimax[2]! } }).reasoningEffort, "low");
+    const pin = { sessionId: "exact-effort-pin", role: "explorer", provider: "minimax", model: minimax[1]!, reasoningEffort: "high" };
+    assert.equal(policy.selectSessionCandidate("explorer", { pinned: pin }).reasoningEffort, "high");
+    assert.throws(() => policy.selectSessionCandidate("explorer", { pinned: { ...pin, reasoningEffort: "low" } }), /reasoning effort 'low'/u);
+});
+
+test("known no-effort model rejects legacy assigned effort, but not an absent effort", () => {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+        environment: {},
+        runtime: { cooldown: () => null, quotaExclusion: () => null }
+    });
+    const provider = "lattice";
+    const model = "lattice-auto";
+    policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: model, routeability: { status: "supported" } }], { status: "observed" });
+    policy.setProviderAssignment(provider, "subagent", { priority: 1, model, reasoningEffort: "none" });
+    assert.throws(() => policy.selectSessionCandidate("worker", { constraints: { provider, model } }), /no reasoning-effort control/u);
+    policy.setProviderAssignment(provider, "subagent", { priority: 1, model, reasoningEffort: null });
+    assert.equal(policy.selectSessionCandidate("worker", { constraints: { provider, model } }).reasoningEffort ?? null, null);
+});

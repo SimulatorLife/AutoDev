@@ -12,7 +12,20 @@ import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import { type ResolvedCommandsScope, startCommandsServer } from "./commands-main.ts";
-import { CommandsServiceServerTransport, readCommandsServiceAuthenticationFrame, sendCommandsServiceReady } from "./commands-service-transport.ts";
+import {
+    type CommandsServiceOriginAuthority,
+    type CommandsServiceOriginContext,
+    commandsServiceOriginSchema,
+    createCommandsServiceOriginAuthority
+} from "./commands-service-origin.ts";
+import { executeCommandsServiceRecovery } from "./commands-service-recovery.ts";
+import {
+    COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH,
+    COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS,
+    CommandsServiceServerTransport,
+    readCommandsServiceAuthenticationFrame
+} from "./commands-service-transport.ts";
+import { createGatewayGoalStore } from "./gateway-goal-store.ts";
 
 const COMMANDS_SERVICE_TOKEN_VERSION = "autodev-commands-service-v1";
 const COMMANDS_SERVICE_AUDIENCE = "autodev-runtime-commands";
@@ -34,14 +47,17 @@ const commandsServiceGrantSchema = z
             .regex(/^[A-Za-z0-9._-]{1,128}$/u)
             .nullable(),
         catalogueRevision: z.string().regex(/^[a-f0-9]{64}$/u),
-        sessionId: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/u),
+        origin: commandsServiceOriginSchema,
+        sessionId: z.string().regex(/^[a-f0-9]{64}$/u),
         generation: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u),
+        hostedRecovery: z.literal(true).optional(),
         expiresAt: z.number().int().positive()
     })
-    .strict();
+    .strict()
+    .refine((grant) => grant.origin.kind !== "discovery" || grant.hostedRecovery === undefined);
 
 export type CommandsServiceGrant = z.infer<typeof commandsServiceGrantSchema>;
-export type CommandsServiceGrantInput = Omit<CommandsServiceGrant, "audience">;
+export type CommandsServiceGrantInput = Omit<CommandsServiceGrant, "audience" | "sessionId">;
 
 interface GrantLease {
     readonly claims: CommandsServiceGrant;
@@ -52,6 +68,9 @@ interface GrantLease {
 
 interface SessionState {
     readonly serviceSessionId: string;
+    readonly generation: string;
+    readonly catalogueRevision: string;
+    readonly taskDirectory: string;
     readonly grants: Set<GrantLease>;
     readonly cancellations: Map<string, () => Promise<void>>;
     readonly owners: Set<SessionOwner>;
@@ -86,6 +105,11 @@ export interface RuntimeCommandsService {
 
 export interface RuntimeCommandsServiceOptions {
     /**
+    Trusted Runtime Codex home shared with the gateway's durable goal store.
+    */
+    readonly codexHome: string;
+    readonly originContext: Omit<CommandsServiceOriginContext, "codexHome">;
+    /**
   Private local socket or Windows named pipe served only to trusted Runtime
   frontends.
   */
@@ -110,6 +134,10 @@ export interface RuntimeCommandsServiceOptions {
   composition root and deterministic service tests.
   */
     readonly scheduler?: CommandScheduler;
+    /**
+    Trusted native projection composition seam; defaults to startCommandsServer.
+    */
+    readonly startProjection?: typeof startCommandsServer;
 }
 
 /**
@@ -117,25 +145,40 @@ Issue the scoped capability the trusted gateway presents on the local
 Commands transport. The secret must stay in the protected Runtime service
 directory and never enter an MCP request.
 */
-export function issueCommandsServiceGrantToken(secret: string, input: CommandsServiceGrantInput, now = Date.now()): string {
+export function issueCommandsServiceGrantToken(
+    secret: string,
+    input: CommandsServiceGrantInput,
+    authority: CommandsServiceOriginAuthority,
+    now = Date.now()
+): string {
     assertSecret(secret);
+    const sessionId = authority.sessionFor(input, now);
+    if (!sessionId) throw new Error("Commands service origin is unavailable or unauthorized.");
     const claims = commandsServiceGrantSchema.parse({
         audience: COMMANDS_SERVICE_AUDIENCE,
-        ...input
+        ...input,
+        sessionId
     });
     if (claims.expiresAt <= now || claims.expiresAt - now > MAX_GRANT_LIFETIME_MS) {
         throw new Error("Commands service grant lifetime is outside its bound.");
     }
-    return issueSignedToken(secret, COMMANDS_SERVICE_TOKEN_VERSION, commandsServiceGrantSchema, claims);
+    const token = issueSignedToken(secret, COMMANDS_SERVICE_TOKEN_VERSION, commandsServiceGrantSchema, claims);
+    if (token.length > COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH) throw new Error("Commands service authentication token exceeds capacity.");
+    return token;
 }
 
 /**
 Verify a signed, audience-bound, bounded-lifetime Runtime Commands grant.
 */
-export function verifyCommandsServiceGrantToken(secret: string, token: unknown, now = Date.now()): CommandsServiceGrant | null {
-    if (!TOKEN_SECRET_PATTERN.test(secret)) return null;
+export function verifyCommandsServiceGrantToken(
+    secret: string,
+    token: unknown,
+    authority: CommandsServiceOriginAuthority,
+    now = Date.now()
+): CommandsServiceGrant | null {
+    if (typeof token !== "string" || token.length > COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH || !TOKEN_SECRET_PATTERN.test(secret)) return null;
     const claims = verifySignedToken(secret, COMMANDS_SERVICE_TOKEN_VERSION, commandsServiceGrantSchema, token, now);
-    if (!claims || claims.expiresAt - now > MAX_GRANT_LIFETIME_MS) return null;
+    if (!claims || claims.expiresAt - now > MAX_GRANT_LIFETIME_MS || authority.sessionFor(claims, now) !== claims.sessionId) return null;
     return claims;
 }
 
@@ -161,17 +204,20 @@ function assertScopeMatchesGrant(grant: CommandsServiceGrant, scope: ResolvedCom
     }
 }
 
+/**
+Durable ownership is the verified origin and stable scope entitlement, not
+the currently installed generation or command catalogue. Older experimental
+owner hashes intentionally do not identify these records.
+*/
 function serviceSessionIdentity(grant: CommandsServiceGrant, scope: ResolvedCommandsScope): string {
     return createHash("sha256")
-        .update(
-            JSON.stringify([grant.sessionId, scope.role, scope.workspace, scope.workspaceId, scope.commandProfile, scope.digest, scope.taskDirectory])
-        )
+        .update(JSON.stringify(["autodev.commands-owner.v2", grant.sessionId, scope.role, scope.workspace, scope.workspaceId, scope.commandProfile]))
         .digest("hex");
 }
 
-function isGrantCurrent(options: RuntimeCommandsServiceOptions, grant: CommandsServiceGrant): boolean {
+function isGrantCurrent(options: RuntimeCommandsServiceOptions, authority: CommandsServiceOriginAuthority, grant: CommandsServiceGrant): boolean {
     try {
-        return options.isGrantCurrent(grant) === true;
+        return authority.sessionFor(grant, Date.now()) === grant.sessionId && options.isGrantCurrent(grant) === true;
     } catch {
         return false;
     }
@@ -194,25 +240,18 @@ interface AuthorizedServiceConnection {
 async function resolveAuthorizedServiceConnection(
     socket: Socket,
     options: RuntimeCommandsServiceOptions,
-    isClosing: () => boolean,
-    owners: ReadonlySet<SessionOwner>,
-    activeSessionSockets: ReadonlyMap<string, Socket>
+    authority: CommandsServiceOriginAuthority,
+    isClosing: () => boolean
 ): Promise<AuthorizedServiceConnection> {
     const authentication = await readCommandsServiceAuthenticationFrame(socket);
     if (isClosing()) throw new Error("Commands service is shutting down.");
-    const claims = verifyCommandsServiceGrantToken(options.secret, authentication.token);
-    if (!claims || !isGrantCurrent(options, claims)) throw new Error("Commands service authentication failed.");
-    if (owners.size >= MAX_RETAINED_FRONTENDS) throw new Error("Commands service frontend capacity reached.");
-
+    const claims = verifyCommandsServiceGrantToken(options.secret, authentication.token, authority);
+    if (!claims || !isGrantCurrent(options, authority, claims)) throw new Error("Commands service authentication failed.");
     const resolved = options.resolveScope(claims);
     assertScopeMatchesGrant(claims, resolved);
     if (!isScopeAuthorized(resolved)) throw new Error("Commands service grant is unavailable or revoked.");
 
-    const serviceSessionId = serviceSessionIdentity(claims, resolved);
-    if (activeSessionSockets.has(serviceSessionId)) {
-        throw new Error("Commands service session is already connected.");
-    }
-    return { claims, resolved, serviceSessionId };
+    return { claims, resolved, serviceSessionId: serviceSessionIdentity(claims, resolved) };
 }
 
 function countActiveTasks(sessions: ReadonlyMap<string, SessionState>): number {
@@ -221,10 +260,11 @@ function countActiveTasks(sessions: ReadonlyMap<string, SessionState>): number {
     return activeTasks;
 }
 
-function createSessionState(serviceSessionId: string, taskDirectory: string): SessionState {
+function createSessionState(serviceSessionId: string, taskDirectory: string, claims: CommandsServiceGrant): SessionState {
     const state = {} as SessionState;
     const taskStore = new DurableCommandTaskStore({
         directory: taskDirectory,
+        hostedRecoverySessionId: serviceSessionId,
         authorize() {
             if ([...state.grants].every((grant) => !grant.isCurrent())) {
                 throw new Error("Command execution grant is unavailable or revoked.");
@@ -241,6 +281,9 @@ function createSessionState(serviceSessionId: string, taskDirectory: string): Se
     });
     Object.assign(state, {
         serviceSessionId,
+        generation: claims.generation,
+        catalogueRevision: claims.catalogueRevision,
+        taskDirectory,
         grants: new Set<GrantLease>(),
         cancellations: new Map<string, () => Promise<void>>(),
         owners: new Set<SessionOwner>(),
@@ -353,7 +396,13 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
     assertSecret(options.secret);
     const isNamedPipe = isValidSocketPath(options.socketPath);
     const scheduler = options.scheduler ?? new CommandScheduler();
-    const sockets = new Set<Socket>();
+    const workspaceGoals = createGatewayGoalStore(options.codexHome);
+    const originAuthority = createCommandsServiceOriginAuthority({ ...options.originContext, codexHome: options.codexHome });
+    interface ConnectionLifetime {
+        opening: Promise<void> | undefined;
+        closed: boolean;
+    }
+    const sockets = new Map<Socket, ConnectionLifetime>();
     const sessions = new Map<string, SessionState>();
     const activeSessionSockets = new Map<string, Socket>();
     const owners = new Set<SessionOwner>();
@@ -366,9 +415,22 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             socket.destroy();
             return;
         }
-        sockets.add(socket);
-        socket.on("close", () => sockets.delete(socket));
-        void accept(socket).catch(() => socket.destroy());
+        const lifetime: ConnectionLifetime = { opening: undefined, closed: false };
+        sockets.set(socket, lifetime);
+        socket.once("close", () => {
+            lifetime.closed = true;
+            if (!lifetime.opening) sockets.delete(socket);
+        });
+        lifetime.opening = (async () => {
+            try {
+                await accept(socket);
+            } catch {
+                socket.destroy();
+            } finally {
+                lifetime.opening = undefined;
+                if (lifetime.closed) sockets.delete(socket);
+            }
+        })();
     });
 
     interface ConnectionProgress {
@@ -377,22 +439,49 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         serviceSessionId?: string;
         owner?: SessionOwner;
         running?: Awaited<ReturnType<typeof startCommandsServer>>;
+        transport?: CommandsServiceServerTransport;
+        readyPublished: boolean;
     }
 
-    async function startConnection(socket: Socket, progress: ConnectionProgress): Promise<void> {
-        const { claims, resolved, serviceSessionId } = await resolveAuthorizedServiceConnection(
-            socket,
-            options,
-            () => isClosing,
-            owners,
-            activeSessionSockets
-        );
+    async function startConnection(socket: Socket, progress: ConnectionProgress, startupSignal: AbortSignal): Promise<void> {
+        const { claims, resolved, serviceSessionId } = await resolveAuthorizedServiceConnection(socket, options, originAuthority, () => isClosing);
+        // The asynchronous authentication resolution is not a reservation.
+        // Recheck current authorization and claim this exact stable owner
+        // synchronously, before another frontend can reserve the same session.
+        if (
+            isClosing ||
+            startupSignal.aborted ||
+            socket.destroyed ||
+            !isGrantCurrent(options, originAuthority, claims) ||
+            !isScopeAuthorized(resolved)
+        )
+            throw new Error("Commands service grant is unavailable or revoked.");
+        if (activeSessionSockets.has(serviceSessionId)) throw new Error("Commands service session is already connected.");
+        let frontendCount = activeSessionSockets.size;
+        for (const owner of owners) {
+            if (activeSessionSockets.get(owner.state.serviceSessionId) !== owner.socket) frontendCount += 1;
+        }
+        if (frontendCount >= MAX_RETAINED_FRONTENDS) throw new Error("Commands service frontend capacity reached.");
         progress.serviceSessionId = serviceSessionId;
 
         let state = sessions.get(serviceSessionId);
+        if (
+            state &&
+            (state.generation !== claims.generation ||
+                state.catalogueRevision !== claims.catalogueRevision ||
+                state.taskDirectory !== resolved.taskDirectory)
+        ) {
+            // A new execution fence may read the same owner's durable
+            // receipts, but must not reauthorize an old live projection
+            // through the shared store's grant set.
+            if (state.owners.size > 0 || state.grants.size > 0 || state.cancellations.size > 0)
+                throw new Error("Commands service previous execution fence is unsettled.");
+            state = undefined;
+        }
         if (!state) {
-            if (sessions.size >= MAX_RETAINED_SESSIONS) throw new Error("Commands service session capacity reached.");
-            state = createSessionState(serviceSessionId, resolved.taskDirectory);
+            if (!sessions.has(serviceSessionId) && sessions.size >= MAX_RETAINED_SESSIONS)
+                throw new Error("Commands service session capacity reached.");
+            state = createSessionState(serviceSessionId, resolved.taskDirectory, claims);
             sessions.set(serviceSessionId, state);
         }
         progress.state = state;
@@ -401,7 +490,12 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             claims,
             scope: resolved,
             active: true,
-            isCurrent: () => lease.active && Date.now() < claims.expiresAt && isGrantCurrent(options, claims) && isScopeAuthorized(resolved)
+            isCurrent: () =>
+                lease.active &&
+                !startupSignal.aborted &&
+                Date.now() < claims.expiresAt &&
+                isGrantCurrent(options, originAuthority, claims) &&
+                isScopeAuthorized(resolved)
         };
         progress.lease = lease;
         state.grants.add(lease);
@@ -411,13 +505,32 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             ...resolved,
             isAuthorized: () => lease.isCurrent()
         };
-        const transport = new CommandsServiceServerTransport(socket, serviceSessionId, () => lease.isCurrent());
-        progress.running = await startCommandsServer(authorizedScope, transport, {
+        const transport = new CommandsServiceServerTransport(
+            socket,
+            serviceSessionId,
+            () => lease.isCurrent(),
+            claims.origin.kind === "discovery"
+                ? { kind: "discovery" }
+                : {
+                      kind: "execution",
+                      ...(claims.hostedRecovery === true && {
+                          recoverHosted: (request) => {
+                              if (!lease.isCurrent()) throw new Error("Commands service recovery grant is unavailable.");
+                              return executeCommandsServiceRecovery(state.taskStore, request);
+                          }
+                      })
+                  }
+        );
+        progress.transport = transport;
+        progress.running = await (options.startProjection ?? startCommandsServer)(authorizedScope, transport, {
             scheduler,
+            workspaceGoals,
+            startupSignal,
             taskStore: state.taskStore,
             registerTaskCancellation: (taskId, cancel) => registerTaskCancellation(state, taskId, cancel)
         });
-        if (isClosing) throw new Error("Commands service is shutting down.");
+        if (isClosing || startupSignal.aborted || socket.destroyed || activeSessionSockets.get(serviceSessionId) !== socket || !lease.isCurrent())
+            throw new Error("Commands service projection ended before readiness.");
     }
 
     function attachSessionOwner(socket: Socket, progress: ConnectionProgress): void {
@@ -435,6 +548,17 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                 })
                 .catch(() => {});
         };
+        function releaseActiveConnection(): void {
+            if (activeSessionSockets.get(serviceSessionId) !== socket) return;
+            try {
+                state.taskStore.rejectPendingHostedSubmissions();
+            } catch {
+                // The durable preparation remains uncertain and cannot be
+                // admitted by a subsequent connection; its request IDs were
+                // discarded by the store even if rejection could not settle.
+            }
+            activeSessionSockets.delete(serviceSessionId);
+        }
         const owner: SessionOwner = {
             socket,
             state,
@@ -445,13 +569,16 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                     clearInterval(monitor);
                     lease.active = false;
                     state.grants.delete(lease);
-                    if (activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+                    releaseActiveConnection();
                     if (state.notify === notify) state.notify = undefined;
                     try {
                         await activeServer.close();
                     } finally {
                         state.owners.delete(owner);
                         owners.delete(owner);
+                        if (lease.claims.origin.kind === "discovery" && state.owners.size === 0 && !activeSessionSockets.has(serviceSessionId)) {
+                            sessions.delete(serviceSessionId);
+                        }
                     }
                 })();
                 return ownerClosePromise;
@@ -467,7 +594,7 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         monitor.unref?.();
 
         socket.once("close", () => {
-            if (activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+            releaseActiveConnection();
             if (state.notify === notify) state.notify = undefined;
             owner.detached = true;
             closeDisconnectedOwners(state);
@@ -493,18 +620,51 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             progress.state.grants.delete(progress.lease);
             const serviceSessionId = progress.serviceSessionId;
             if (serviceSessionId && activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
+            if (
+                serviceSessionId &&
+                progress.lease.claims.origin.kind === "discovery" &&
+                progress.state.owners.size === 0 &&
+                !activeSessionSockets.has(serviceSessionId)
+            ) {
+                sessions.delete(serviceSessionId);
+            }
         }
         socket.destroy();
     }
 
     async function accept(socket: Socket): Promise<void> {
-        const progress: ConnectionProgress = {};
+        const progress: ConnectionProgress = { readyPublished: false };
+        const startup = new AbortController();
+        const abandon = (): void => {
+            if (!progress.readyPublished) startup.abort(new Error("Commands service startup was abandoned."));
+        };
+        const timeout = setTimeout(() => {
+            abandon();
+            socket.destroy();
+        }, COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS);
+        timeout.unref();
+        socket.once("close", abandon);
         try {
-            await startConnection(socket, progress);
+            await startConnection(socket, progress, startup.signal);
+            // Owner attachment and publication are one synchronous boundary:
+            // the transport rejects early frames until the exact owner exists.
             attachSessionOwner(socket, progress);
-            await sendCommandsServiceReady(socket);
+            const ready = progress.transport!.publishReady();
+            progress.readyPublished = true;
+            socket.off("close", abandon);
+            await ready;
         } catch {
-            await cleanupFailedConnection(socket, progress);
+            if (progress.readyPublished) {
+                // Readiness was published under the valid owner. Ordinary
+                // socket loss must preserve its admitted detached work.
+                socket.destroy();
+            } else {
+                abandon();
+                await cleanupFailedConnection(socket, progress);
+            }
+        } finally {
+            clearTimeout(timeout);
+            socket.off("close", abandon);
         }
     }
 
@@ -544,8 +704,12 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                           server.close((error) => (error ? reject(error) : resolve()));
                       })
                     : Promise.resolve();
-                for (const socket of sockets) socket.destroy();
-                const outcomes = await Promise.allSettled(Array.from(owners, (owner) => owner.close()));
+                for (const socket of sockets.keys()) socket.destroy();
+                const openings = sockets
+                    .values()
+                    .flatMap((lifetime) => (lifetime.opening ? [lifetime.opening] : []))
+                    .toArray();
+                const outcomes = await Promise.allSettled([...Array.from(owners, (owner) => owner.close()), ...openings]);
                 const schedulerOutcome = await Promise.allSettled([scheduler.close()]);
                 await listenerClosed;
                 removeOwnedSocket(options.socketPath, isNamedPipe, socketIdentity);

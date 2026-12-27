@@ -221,7 +221,11 @@ function writeScenarioConfig(codexHome: string, definition: ScenarioDefinition, 
                           "[mcp_servers." + name + "]",
                           "command = " + JSON.stringify(process.execPath),
                           'args = ["--version"]',
-                          "enabled = " + (name === "ungranted-custom")
+                          "enabled = " + (name === "ungranted-custom"),
+                          // Standalone tool choices must not mask the managed
+                          // session's signed role inventory either.
+                          ...(name === "context7" ? ['enabled_tools = ["stale-root-tool"]'] : []),
+                          ...(name === "googleDeveloperKnowledge" ? ['disabled_tools = ["search_documents"]'] : [])
                       ])
                   ]
                 : [])
@@ -339,6 +343,7 @@ function assertScenarioRequests(
         for (const [index, server] of DOC_SERVERS.entries()) {
             assertToolResult(responses, "call_docs_" + index, "documentation fixture: " + server);
         }
+        assert.equal(names.includes("stale-root-tool"), false);
         for (const server of ["commands", "lsp", "xacpx", "ungranted-custom"]) {
             assert.equal(names.includes("mcp__" + server), false, server);
         }

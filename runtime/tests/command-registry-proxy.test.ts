@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createConnection } from "node:net";
 import test from "node:test";
 
 import {
@@ -37,4 +37,26 @@ test("registry proxy keeps the client idle timeout beyond its upstream deadline"
         setTimeout.mock.calls.map((call) => call.arguments[0]),
         [REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS]
     );
+});
+
+test("registry proxy abort owns the exact startup listener", async () => {
+    const registry = "http://127.0.0.1:12345";
+    const abandoned = new AbortController();
+    const opening = startRegistryProxy({ registry, startupSignal: abandoned.signal });
+    abandoned.abort();
+    await assert.rejects(opening, /startup was cancelled/u);
+    const ready = new AbortController();
+    const proxy = await startRegistryProxy({ registry, startupSignal: ready.signal });
+    try {
+        ready.abort();
+        await proxy.close();
+        const socket = createConnection({ host: "127.0.0.1", port: proxy.port });
+        try {
+            await assert.rejects(once(socket, "connect"));
+        } finally {
+            socket.destroy();
+        }
+    } finally {
+        await proxy.close();
+    }
 });

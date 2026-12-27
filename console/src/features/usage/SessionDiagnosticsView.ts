@@ -1027,6 +1027,7 @@ function renderNativeSummaryGrid(
     return React.createElement(
         DetailGrid,
         { columns: 4 },
+        React.createElement(DetailValue, { label: "Provider" }, native.provider ?? NOT_OBSERVED_VALUE),
         // ChatGPT sends no model with its MCP calls, which are all the gateway sees
         // of a ChatGPT session; any other host's absent model is a missing reading.
         React.createElement(
@@ -1500,6 +1501,22 @@ function renderPeerRequestsPanel(peerRequests: readonly SessionPeerRequestEviden
         : null;
 }
 
+function renderLinkedGoalLiveness(liveness: SessionLinkedGoalEvidence["liveness"]): React.JSX.Element {
+    if (!liveness) return React.createElement("span", { className: MUTED_META_CLASS }, "Continuation liveness: Not observed");
+    const wait = liveness.waitReason?.replaceAll("_", " ") ?? "No wait recorded";
+    const next = liveness.nextRecoveryAction?.replaceAll("_", " ");
+    return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement("span", { className: MUTED_META_CLASS }, `Continuation wait: ${wait}`),
+        next && React.createElement("span", { className: MUTED_META_CLASS }, `Next recovery: ${next}`),
+        liveness.overdue && React.createElement(Tag, { children: "Overdue" }),
+        liveness.pendingSince && React.createElement(InstantDisplay, { value: liveness.pendingSince, label: "Continuation pending since" }),
+        liveness.lastObservedAt && React.createElement(InstantDisplay, { value: liveness.lastObservedAt, label: "Continuation last observed" }),
+        liveness.lastSettlementAt && React.createElement(InstantDisplay, { value: liveness.lastSettlementAt, label: "Continuation last settled" })
+    );
+}
+
 function renderLinkedGoalsPanel(
     linkedGoals: readonly SessionLinkedGoalEvidence[],
     linkedGoalsStatus: SessionDiagnosticsReport["linkedGoalsStatus"],
@@ -1580,7 +1597,8 @@ function renderLinkedGoalsPanel(
                                 "div",
                                 { className: FLEX_COLUMN_GAP_CLASS },
                                 React.createElement(Tag, { children: goal.status?.replaceAll("_", " ") ?? NOT_OBSERVED_LABEL }),
-                                React.createElement("span", { className: MUTED_META_CLASS }, `Stop: ${stopReason}`)
+                                React.createElement("span", { className: MUTED_META_CLASS }, `Stop: ${stopReason}`),
+                                renderLinkedGoalLiveness(goal.liveness)
                             );
                         },
                         meta: { weight: 150, align: "tokens" }

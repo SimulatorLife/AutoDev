@@ -25,7 +25,8 @@ import {
     CHATGPT_GOAL_BROWSER_LIFECYCLES,
     CHATGPT_GOAL_BROWSER_RECOVERY_STATES,
     CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
-    type ChatgptGoalBrowserTabView
+    type ChatgptGoalBrowserTabView,
+    type ChatgptGoalsStatus
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
@@ -425,7 +426,10 @@ function recoveryChallengePromptId(target: BrowserTabEnrollment, state: ChatgptT
 
 export interface BrowserEnrollmentStore {
     list(): readonly BrowserTabEnrollment[];
-    listViews(): readonly BrowserTabEnrollmentView[];
+    readOperatorView(): {
+        readonly tabs: readonly BrowserTabEnrollmentView[];
+        readonly automaticContinuationTransport: ChatgptGoalsStatus["automaticContinuationTransport"];
+    };
     assertRequestNotFailed(conversationKey: string, role: string, idempotencyKey: string, now?: number): void;
     cancelPendingActivation(
         conversationKey: string,
@@ -684,10 +688,20 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 return "cleared";
             });
         },
-        listViews: () =>
+        readOperatorView: () =>
             withGoalStoreWriteLock(root, () => {
                 const state = readStateLocked();
-                return [...state.enrollments.map(toBrowserTabEnrollmentView), ...state.pendingIdentity.map(toPendingIdentityView)];
+                const ownership = state.enrollments.map(browserGoalContinuationOwnership);
+                const automaticContinuationTransport = ownership.some((entry) => entry?.transportState === "qualified")
+                    ? "qualified"
+                    : ownership.some((entry) => entry?.transportState === "unavailable") ||
+                        state.enrollments.some((entry) => entry.status === "challenging" && entry.recovery?.state === "re_verifying")
+                      ? "unavailable"
+                      : "unqualified";
+                return {
+                    tabs: [...state.enrollments.map(toBrowserTabEnrollmentView), ...state.pendingIdentity.map(toPendingIdentityView)],
+                    automaticContinuationTransport
+                };
             }),
         readPendingProof(conversationKey, role, conversationIdentity, enrollmentId, now = Date.now()) {
             return withGoalStoreWriteLock(root, () => {

@@ -245,8 +245,8 @@ overrides:
 packageExtensionsChecksum: sha256-vLvUJ7EiEslcq/+MN9BRrns7jvZqIEbDMgPuEYFrmaY=
 
 patchedDependencies:
-  '@agentclientprotocol/claude-agent-acp@0.118.1': 5823268becc3bb8268ec3bd24999f52123ec701ce93d9b80fa1083ae974a2311
-  '@agentclientprotocol/codex-acp@2.16.1': 13d522d359271841de318c632f62ad533d6bd8c0a5089b4223a37c74dff15f87
+  '@agentclientprotocol/claude-agent-acp@0.118.1': 3f1fc6ee68066dcc4d6b514c4455b711224d5e5904e3516d3caeae73613f257e
+  '@agentclientprotocol/codex-acp@2.16.1': df048a6c687cea50a603dc68a214301146224900b555d5823acbf7ba3514fb60
   '@ganglion/xacpx@0.24.10': a69e444a18a9c36b570240f2b22fc9c9d16a7114062aa35a9d486f7f32467e5f
   '@jackwener/opencli@2.1.0': ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
@@ -500,10 +500,10 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.118.1
-        version: 0.118.1(patch_hash=5823268becc3bb8268ec3bd24999f52123ec701ce93d9b80fa1083ae974a2311)(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
+        version: 0.118.1(patch_hash=3f1fc6ee68066dcc4d6b514c4455b711224d5e5904e3516d3caeae73613f257e)(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.16.1
-        version: 2.16.1(patch_hash=13d522d359271841de318c632f62ad533d6bd8c0a5089b4223a37c74dff15f87)(@modelcontextprotocol/server@2.4.0)
+        version: 2.16.1(patch_hash=df048a6c687cea50a603dc68a214301146224900b555d5823acbf7ba3514fb60)(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/sdk':
         specifier: 2.15.0
         version: 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
@@ -6523,7 +6523,7 @@ snapshots:
 
   '@actions/io@3.0.2': {}
 
-  '@agentclientprotocol/claude-agent-acp@0.118.1(patch_hash=5823268becc3bb8268ec3bd24999f52123ec701ce93d9b80fa1083ae974a2311)(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/claude-agent-acp@0.118.1(patch_hash=3f1fc6ee68066dcc4d6b514c4455b711224d5e5904e3516d3caeae73613f257e)(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/claude-agent-sdk': 0.3.347(@anthropic-ai/sdk@1.14.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(@cfworker/json-schema@4.1.9)(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
@@ -6534,7 +6534,7 @@ snapshots:
       - '@modelcontextprotocol/sdk'
       - '@modelcontextprotocol/server'
 
-  '@agentclientprotocol/codex-acp@2.16.1(patch_hash=13d522d359271841de318c632f62ad533d6bd8c0a5089b4223a37c74dff15f87)(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/codex-acp@2.16.1(patch_hash=df048a6c687cea50a603dc68a214301146224900b555d5823acbf7ba3514fb60)(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@openai/codex': 0.178.0

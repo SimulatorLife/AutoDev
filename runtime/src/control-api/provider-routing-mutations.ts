@@ -37,6 +37,7 @@ import {
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { hasRoleContract } from "../shared/execution-contract.ts";
+import { catalogReasoning, isCatalogReasoningEffortSupported, modelEffort, providerReasoningLevels } from "../shared/model-catalog.ts";
 import {
     classifyProviderRoutingUpdate,
     ProviderRoutingMutationError,
@@ -46,7 +47,7 @@ import {
     type ProviderRoutingUpdateSettings
 } from "../shared/provider-routing-contract.ts";
 import { createSourceSlot } from "../shared/source-slot.ts";
-import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
+import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts";
 import { auditOperatorMutation, buildAppliedMutationReconciliation, type OperatorMutationReconciliation } from "./operation-audit.ts";
 import { CONTROL_API_PROVIDERS_PATH, modelApiView } from "./provider-catalog.ts";
 
@@ -192,7 +193,7 @@ function hasValidReasoningEffort(
 ): boolean {
     if (reasoningEffort === null) return true;
     if (typeof reasoningEffort !== "string" || model === null) return false;
-    return modelInfo === undefined || modelInfo.supportedLevels.includes(reasoningEffort);
+    return isCatalogReasoningEffortSupported(modelInfo, reasoningEffort);
 }
 
 /**

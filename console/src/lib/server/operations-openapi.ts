@@ -6770,6 +6770,7 @@ export interface operations {
                                 lastObservedAt: string;
                                 endedAt: string | null;
                                 lastEvent?: string | null;
+                                provider?: string | null;
                                 model: string | null;
                                 workspace: string | null;
                                 workspaceHistory?: string[];
@@ -6866,6 +6867,14 @@ export interface operations {
                                     claimedAt: string | null;
                                     settledAt: string | null;
                                     deliveryEvidence: string | null;
+                                } | null;
+                                liveness?: {
+                                    waitReason: string | null;
+                                    nextRecoveryAction: string | null;
+                                    pendingSince: string | null;
+                                    lastObservedAt: string | null;
+                                    lastSettlementAt: string | null;
+                                    overdue: boolean;
                                 } | null;
                                 verificationChecks: {
                                     total: number | null;

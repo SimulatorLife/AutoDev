@@ -1,19 +1,35 @@
+import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
+import {
+    COMMANDS_SERVICE_RECOVERY_ID_PREFIX,
+    COMMANDS_SERVICE_RECOVERY_METHOD,
+    type CommandsServiceRecoveryRequest,
+    commandsServiceRecoveryRequestSchema,
+    type CommandsServiceRecoveryResponse,
+    commandsServiceRecoveryResponseSchema,
+    isCommandsServiceRecoveryId
+} from "./commands-service-recovery.ts";
+
 const COMMANDS_SERVICE_TRANSPORT_VERSION = 1;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_AUTH_FRAME_BYTES = 8192;
+export const COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH = 4096;
+export const COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS = 5000;
+const RECOVERY_REQUEST_TIMEOUT_MS = 5000;
+const MAX_PENDING_RECOVERY_REQUESTS = 32;
+const RECOVERY_UNVERIFIED = "Commands service recovery outcome is unverified; no retry was started.";
 const TRAILING_CARRIAGE_RETURN_PATTERN = /\r$/u;
 
 const authenticationFrameSchema = z
     .object({
         type: z.literal("autodev.commands.authenticate"),
         version: z.literal(COMMANDS_SERVICE_TRANSPORT_VERSION),
-        token: z.string().min(1).max(4096)
+        token: z.string().min(1).max(COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH)
     })
     .strict();
 
@@ -138,17 +154,6 @@ export function readCommandsServiceAuthenticationFrame(socket: Socket): Promise<
     });
 }
 
-export function sendCommandsServiceReady(socket: Socket): Promise<void> {
-    return writeLine(
-        socket,
-        {
-            type: "autodev.commands.ready",
-            version: COMMANDS_SERVICE_TRANSPORT_VERSION
-        },
-        MAX_AUTH_FRAME_BYTES
-    );
-}
-
 /**
 The shared lifecycle of one Commands service MCP transport.
 
@@ -236,15 +241,49 @@ export class CommandsServiceClientTransport extends CommandsServiceTransport {
     private startPromise: Promise<void> | undefined;
     private settleStart: ((error?: Error) => void) | undefined;
     private ready = false;
+    private readonly recoveryRequests = new Map<
+        string,
+        {
+            readonly operation: CommandsServiceRecoveryRequest["operation"];
+            readonly timer: ReturnType<typeof setTimeout>;
+            readonly resolve: (response: CommandsServiceRecoveryResponse) => void;
+            readonly reject: (error: Error) => void;
+        }
+    >();
 
     sessionId?: string;
 
     constructor(options: { readonly socketPath: string; readonly token: string; readonly sessionId?: string }) {
         super();
-        if (!options.socketPath || !options.token) throw new Error("Commands service transport requires a socket and authentication token.");
+        if (!options.socketPath || !options.token || options.token.length > COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH)
+            throw new Error("Commands service transport requires a bounded socket authentication token.");
         this.socketPath = options.socketPath;
         this.token = options.token;
         if (options.sessionId !== undefined) this.sessionId = options.sessionId;
+    }
+
+    private rejectRecoveryRequest(id: string): void {
+        const pending = this.recoveryRequests.get(id);
+        if (!pending) return;
+        this.recoveryRequests.delete(id);
+        clearTimeout(pending.timer);
+        pending.reject(new Error(RECOVERY_UNVERIFIED));
+    }
+
+    private rejectRecoveryRequests(): void {
+        for (const id of this.recoveryRequests.keys()) this.rejectRecoveryRequest(id);
+    }
+
+    private receiveRecoveryResponse(message: JSONRPCMessage): boolean {
+        if (!("id" in message) || !isCommandsServiceRecoveryId(message.id)) return false;
+        const pending = this.recoveryRequests.get(message.id);
+        if (!pending) return true; // Ignore a late private acknowledgement, never forward it to MCP.
+        this.recoveryRequests.delete(message.id);
+        clearTimeout(pending.timer);
+        const parsed = commandsServiceRecoveryResponseSchema.safeParse("result" in message ? message.result : undefined);
+        if (parsed.success && parsed.data.operation === pending.operation) pending.resolve(parsed.data);
+        else pending.reject(new Error("Commands service recovery was refused or unverified; no retry was started."));
+        return true;
     }
 
     start(): Promise<void> {
@@ -253,35 +292,44 @@ export class CommandsServiceClientTransport extends CommandsServiceTransport {
         const startCompletion = Promise.withResolvers<void>();
         this.startPromise = startCompletion.promise;
         let isStartSettled = false;
+        let startTimer: ReturnType<typeof setTimeout> | undefined;
         this.settleStart = (error?: Error): void => {
             if (isStartSettled) return;
             isStartSettled = true;
+            clearTimeout(startTimer);
+            this.settleStart = undefined;
             if (error) {
                 startCompletion.reject(error);
                 return;
             }
             startCompletion.resolve();
         };
-        {
+        try {
             const socket = createConnection(this.socketPath);
             this.socket = socket;
             socket.setEncoding("utf8");
 
             const fail = (error: Error): void => {
-                this.onerror?.(error);
                 if (!this.ready) this.settleStart?.(error);
                 socket.destroy();
+                this.onerror?.(error);
             };
+            startTimer = setTimeout(
+                () => fail(new Error("Commands service readiness timed out before authentication completed.")),
+                COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS
+            );
+            startTimer.unref();
             socket.on("error", fail);
             socket.on("close", () => {
                 if (!this.ready) this.settleStart?.(new Error("Commands service rejected the internal connection."));
+                this.rejectRecoveryRequests();
                 this.markClosed();
             });
             socket.on("data", (chunk: string | Buffer) => {
                 try {
                     this.handleChunk(chunk);
-                } catch (error) {
-                    fail(error instanceof Error ? error : new Error("Invalid Commands service response."));
+                } catch {
+                    fail(new Error("Invalid Commands service response."));
                 }
             });
             socket.once("connect", () => {
@@ -295,17 +343,58 @@ export class CommandsServiceClientTransport extends CommandsServiceTransport {
                     MAX_AUTH_FRAME_BYTES
                 ).catch((error: unknown) => fail(error instanceof Error ? error : new Error("Commands service authentication failed.")));
             });
+        } catch {
+            this.settleStart?.(new Error("Commands service connection failed."));
+            this.socket?.destroy();
+            this.markClosed();
         }
         return this.startPromise;
     }
 
     /**
-    The first frame is the readiness frame; every frame after it is a
-    JSON-RPC message.
+    Private gateway-only request. A delivery failure is uncertainty, not retry permission.
+    */
+    requestHostedRecovery(request: CommandsServiceRecoveryRequest): Promise<CommandsServiceRecoveryResponse> {
+        if (!this.ready || this.closed || this.recoveryRequests.size >= MAX_PENDING_RECOVERY_REQUESTS) {
+            return Promise.reject(new Error(RECOVERY_UNVERIFIED));
+        }
+        const payload = commandsServiceRecoveryRequestSchema.parse(request);
+        const id = COMMANDS_SERVICE_RECOVERY_ID_PREFIX + randomUUID();
+        const completion = Promise.withResolvers<CommandsServiceRecoveryResponse>();
+        const timer = setTimeout(() => this.rejectRecoveryRequest(id), RECOVERY_REQUEST_TIMEOUT_MS);
+        timer.unref();
+        this.recoveryRequests.set(id, { operation: payload.operation, timer, resolve: completion.resolve, reject: completion.reject });
+        void super
+            .send({ jsonrpc: "2.0", id, method: COMMANDS_SERVICE_RECOVERY_METHOD, params: payload })
+            .catch(() => this.rejectRecoveryRequest(id));
+        return completion.promise;
+    }
+
+    override close(): Promise<void> {
+        if (!this.ready) this.settleStart?.(new Error("Commands service connection closed before readiness."));
+        this.rejectRecoveryRequests();
+        return super.close();
+    }
+
+    override send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void> {
+        if (
+            ("method" in message && message.method === COMMANDS_SERVICE_RECOVERY_METHOD) ||
+            ("id" in message && isCommandsServiceRecoveryId(message.id))
+        ) {
+            return Promise.reject(new Error("Commands service private recovery must use its authenticated request path."));
+        }
+        return super.send(message, options);
+    }
+
+    /**
+    The first frame is readiness; later frames are native MCP messages or
+    acknowledgements for the private gateway recovery capability.
     */
     protected override handleLine(line: string): void {
+        if (this.closed || this.socket?.destroyed) return;
         if (this.ready) {
-            super.handleLine(line);
+            const message = parseJsonRpcMessage(line);
+            if (!this.receiveRecoveryResponse(message)) this.onmessage?.(message);
             return;
         }
         const frame = readyFrameSchema.parse(JSON.parse(line));
@@ -320,23 +409,39 @@ export class CommandsServiceClientTransport extends CommandsServiceTransport {
 The authenticated server side of one MCP connection. The service creates it
 only after validating the scoped grant token.
 */
+type CommandsServiceProtocolCapability =
+    | { readonly kind: "discovery" }
+    | { readonly kind: "execution"; readonly recoverHosted?: (request: CommandsServiceRecoveryRequest) => CommandsServiceRecoveryResponse };
+
 export class CommandsServiceServerTransport extends CommandsServiceTransport {
     private readonly ownedSocket: Socket;
     private readonly isAuthorized: () => boolean;
+    private readonly capability: CommandsServiceProtocolCapability;
+    private ready = false;
 
     readonly sessionId: string;
 
-    constructor(socket: Socket, sessionId: string, isAuthorized: () => boolean) {
+    constructor(socket: Socket, sessionId: string, isAuthorized: () => boolean, capability: CommandsServiceProtocolCapability) {
         super();
         this.ownedSocket = socket;
         this.socket = socket;
         this.sessionId = sessionId;
         this.isAuthorized = isAuthorized;
+        this.capability = capability;
+    }
+
+    private async writeReadyFrame(): Promise<void> {
+        try {
+            await writeLine(this.ownedSocket, { type: "autodev.commands.ready", version: COMMANDS_SERVICE_TRANSPORT_VERSION }, MAX_AUTH_FRAME_BYTES);
+        } catch {
+            await this.close();
+            throw new Error("Commands service readiness could not be delivered.");
+        }
     }
 
     start(): Promise<void> {
         if (this.started) return Promise.resolve();
-        if (this.closed) return Promise.reject(new Error("Commands service transport is closed."));
+        if (this.closed || this.ownedSocket.destroyed) return Promise.reject(new Error("Commands service transport is closed."));
         this.started = true;
         const socket = this.ownedSocket;
         socket.setEncoding("utf8");
@@ -355,9 +460,73 @@ export class CommandsServiceServerTransport extends CommandsServiceTransport {
     }
 
     /**
+    The service publishes readiness only after attaching the exact current
+    connection owner. The write is the linearization point; a valid client
+    may respond immediately, before its write callback settles.
+    */
+    publishReady(): Promise<void> {
+        if (!this.started || this.closed || this.ready || this.ownedSocket.destroyed || this.ownedSocket.readableLength > 0 || !this.isAuthorized()) {
+            void this.close();
+            throw new Error("Commands service transport cannot publish readiness.");
+        }
+        this.ready = true;
+        return this.writeReadyFrame();
+    }
+
+    protected override handleLine(line: string): void {
+        if (!this.ready || !this.isAuthorized()) {
+            void this.close();
+            return;
+        }
+        const message = parseJsonRpcMessage(line);
+        if (this.capability.kind === "discovery") {
+            if (
+                "method" in message &&
+                (("id" in message && ["initialize", "ping", "tools/list"].includes(message.method)) ||
+                    (!("id" in message) && message.method === "notifications/initialized"))
+            ) {
+                this.onmessage?.(message);
+            } else if ("method" in message && "id" in message) {
+                void this.send({
+                    jsonrpc: "2.0",
+                    id: message.id,
+                    error: { code: -32_602, message: "Commands service discovery cannot execute or recover tasks." }
+                }).catch(() => this.close());
+            } else {
+                void this.close();
+            }
+            return;
+        }
+        if ("method" in message && message.method === COMMANDS_SERVICE_RECOVERY_METHOD) {
+            if (!("id" in message) || !isCommandsServiceRecoveryId(message.id)) {
+                void this.close();
+                return;
+            }
+            const id = message.id;
+            const parsed = commandsServiceRecoveryRequestSchema.safeParse(message.params);
+            let reply: JSONRPCMessage;
+            try {
+                if (!parsed.success || !this.capability.recoverHosted) throw new Error("Commands service private recovery denied.");
+                const result = this.capability.recoverHosted(parsed.data);
+                reply = { jsonrpc: "2.0", id, result };
+            } catch {
+                reply = { jsonrpc: "2.0", id, error: { code: -32_602, message: "Commands service private recovery refused." } };
+            }
+            void this.send(reply).catch(() => this.close());
+            return;
+        }
+        if ("id" in message && isCommandsServiceRecoveryId(message.id)) {
+            void this.close();
+            return;
+        }
+        this.onmessage?.(message);
+    }
+
+    /**
     A grant that is no longer current stops the frame and the connection.
     */
     protected override sendRefusal(): Error | null {
+        if (!this.ready) return new Error("Commands service transport is not ready.");
         if (this.isAuthorized()) return null;
         this.close();
         return new Error("Commands service grant expired or was revoked.");
@@ -367,8 +536,8 @@ export class CommandsServiceServerTransport extends CommandsServiceTransport {
     A connection whose grant is no longer current carries no message.
     */
     protected override handleChunk(chunk: string | Buffer): void {
-        if (!this.isAuthorized()) {
-            this.close();
+        if (!this.ready || !this.isAuthorized()) {
+            void this.close();
             return;
         }
         super.handleChunk(chunk);

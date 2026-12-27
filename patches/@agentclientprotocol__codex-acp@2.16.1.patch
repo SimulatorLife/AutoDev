@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index a0c6624..48431c2 100755
+index a0c6624..412b145 100755
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -39963,6 +39963,13 @@ var CodexAcpClient = class _CodexAcpClient {
@@ -37,7 +37,29 @@ index a0c6624..48431c2 100755
      }
      const skippedMcpServers = requestedServers.filter((mcp) => !serversToConfigure.includes(mcp)).map((mcp) => mcp.name);
      if (skippedMcpServers.length > 0) {
-@@ -40212,8 +40230,13 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40200,7 +40218,20 @@ var CodexAcpClient = class _CodexAcpClient {
+     if (serversToConfigure.length === 0) {
+       return { config: config2, skippedMcpServers, ...permissionProfileMetadata };
+     }
+-    const prepared = await Promise.all(serversToConfigure.map(prepareMcpServer));
++    const inheritedMcpTables = this.getConfigMcpServerTables(effectiveConfig, localServers);
++    const prepared = await Promise.all(serversToConfigure.map(async (server) => {
++      const preparedServer = await prepareMcpServer(server);
++      const hasInheritedToolFilter = inheritedMcpTables.some((table) => {
++        const entry = table[server.name];
++        return isJsonObject4(entry) && (Object.hasOwn(entry, "enabled_tools") ||
++          (Array.isArray(entry.disabled_tools) && entry.disabled_tools.length > 0));
++      });
++      if (shouldDeduplicateMcpConflicts() || !hasInheritedToolFilter || !isAutoDevSignedGateway(server) || !("config" in preparedServer)) {
++        return preparedServer;
++      }
++      const tools = await readAutoDevSignedGatewayTools(server, projectPath);
++      return { ...preparedServer, config: { ...preparedServer.config, enabled_tools: tools, disabled_tools: [] }, managedExpectedTools: tools };
++    }));
+     const configured = prepared.filter((server) => "config" in server);
+     const failures = prepared.flatMap((server) => "failure" in server ? [server.failure] : []);
+     const features = config2["features"];
+@@ -40212,23 +40243,31 @@ var CodexAcpClient = class _CodexAcpClient {
            features: { ...isJsonObject4(features) ? features : {}, [STATELESS_MCP_FEATURE]: true }
          },
          ...configured.length > 0 && { mcp_servers: {
@@ -53,10 +75,60 @@ index a0c6624..48431c2 100755
          } }
        },
        skippedMcpServers,
-@@ -40663,6 +40686,12 @@ function formatUriAsLink(name, uri) {
++      managedExpectedMcpTools: Object.fromEntries(configured.filter((server) => server.managedExpectedTools).map((server) => [server.name, server.managedExpectedTools])),
+       ...failures.length > 0 && { mcpStartupFailures: failures },
+       ...permissionProfileMetadata
+     };
+   }
+   getConfigMcpServerNames(response, localServers) {
++    return new Set(this.getConfigMcpServerTables(response, localServers).flatMap((server) => Object.keys(server)));
++  }
++  getConfigMcpServerTables(response, localServers) {
+     const effectiveMcpServers = response?.config?.["mcp_servers"];
+     const configLayers = response?.layers ?? [];
+     const layerMcpServers = configLayers.map((layer) => {
+       return isJsonObject4(layer.config) ? layer.config["mcp_servers"] : void 0;
+     });
+-    const configuredMcpServers = [localServers, effectiveMcpServers, ...layerMcpServers].filter(isJsonObject4);
+-    return new Set(configuredMcpServers.flatMap((server) => Object.keys(server)));
++    return [localServers, effectiveMcpServers, ...layerMcpServers].filter(isJsonObject4);
+   }
+   async readWorkspaceConfig(projectPath, additionalDirectories) {
+     const [permissionProfiles, configRequirements] = await Promise.all([
+@@ -40663,6 +40702,42 @@ function formatUriAsLink(name, uri) {
    }
    return uri;
  }
++import { execFile as autoDevExecFile } from "node:child_process";
++import { promisify as autoDevPromisify } from "node:util";
++const autoDevExecFileAsync = autoDevPromisify(autoDevExecFile);
++function isAutoDevSignedGateway(server) {
++  const gatewayClient = process.env.AUTODEV_MANAGED_GATEWAY_CLIENT;
++  return !!gatewayClient && server.type === "stdio" && server.command === process.execPath &&
++    server.args.length === 2 && server.args[0] === gatewayClient && server.args[1] === server.name &&
++    server.env.some(({ name, value }) => name === "AUTODEV_MCP_GRANT" && typeof value === "string" && value.length > 0);
++}
++async function readAutoDevSignedGatewayTools(server, cwd) {
++  try {
++    // The gateway client verifies the original signed grant and lists only
++    // that session's role and workspace. No tool is called, and no stale
++    // standalone or operator-catalog inventory is used.
++    const { stdout } = await autoDevExecFileAsync(server.command, [...server.args, "--list-managed-tools"], {
++      cwd,
++      env: { ...process.env, ...Object.fromEntries(server.env.map(({ name, value }) => [name, value])) },
++      encoding: "utf8",
++      timeout: 12000,
++      maxBuffer: 128 * 1024
++    });
++    const tools = JSON.parse(stdout);
++    if (!Array.isArray(tools) || tools.length === 0 || tools.length > 256 ||
++        tools.some((tool) => typeof tool !== "string" || tool.trim().length === 0 || tool.length > 256) ||
++        new Set(tools).size !== tools.length) throw managedMcpUnavailable();
++    return tools;
++  } catch {
++    throw managedMcpUnavailable();
++  }
++}
 +function managedMcpUnavailable() {
 +  return RequestError.internalError(
 +    { autodevFailureClass: "tool_channel_unavailable" },
@@ -66,7 +138,7 @@ index a0c6624..48431c2 100755
  function shouldDeduplicateMcpConflicts() {
    const disabledByEnv = process.env["DISABLE_MCP_CONFIG_FILTERING"] === "true";
    return !disabledByEnv;
-@@ -50858,7 +50887,7 @@ function toV1ClientCapabilitiesView(capabilities) {
+@@ -50858,7 +50933,7 @@ function toV1ClientCapabilitiesView(capabilities) {
  }
  
  // src/mcp/McpServerStatusList.ts
@@ -75,7 +147,7 @@ index a0c6624..48431c2 100755
    const servers = [];
    const seenCursors = /* @__PURE__ */ new Set();
    let cursor = null;
-@@ -50872,6 +50901,7 @@ async function listMcpServerStatus(codexAcpClient, threadId) {
+@@ -50872,6 +50947,7 @@ async function listMcpServerStatus(codexAcpClient, threadId) {
      cursor = page.nextCursor;
      if (cursor !== null) {
        if (seenCursors.has(cursor)) {
@@ -83,7 +155,7 @@ index a0c6624..48431c2 100755
          logger.log(`MCP server status list repeated the cursor ${cursor}`);
          break;
        }
-@@ -56430,15 +56460,33 @@ You have been logged out. Please try again.`);
+@@ -56430,15 +56506,38 @@ You have been logged out. Please try again.`);
      if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions);
      const canPublishSessionUpdates = operation !== "fork";
      if (requestedMcpServers.length > 0) {
@@ -109,7 +181,12 @@ index a0c6624..48431c2 100755
 +              throw managedMcpUnavailable();
 +            }
 +            const active = servers.filter((server) => server.runtimeStatus !== "disabled");
-+            if (active.some((server) => !expected.includes(server.name)) ||
++            const missingOrDifferentManagedTools = Object.entries(sessionMetadata.managedExpectedMcpTools ?? {}).some(([name, tools]) => {
++              const server = active.find((entry) => entry.name === name);
++              const actual = Object.keys(server?.tools ?? {});
++              return actual.length !== tools.length || tools.some((tool) => !actual.includes(tool));
++            });
++            if (missingOrDifferentManagedTools || active.some((server) => !expected.includes(server.name)) ||
 +                expected.some((name) => !active.some((server) => server.name === name &&
 +                  server.runtimeStatus === "connected" && !server.toolsError && Object.keys(server.tools ?? {}).length > 0))) {
 +              throw managedMcpUnavailable();

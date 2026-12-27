@@ -36,13 +36,28 @@ The most tasks one scope may hold at once.
 */
 const MAX_RETAINED_TASKS = 64;
 const MAX_TERMINAL_RETENTION_MS = 15 * 60_000;
-const COMMAND_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
+export const COMMAND_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
 /**
 How many tasks one listing page returns.
 */
 const PAGE_SIZE = 10;
 const TASK_ID = /^[a-f0-9]{32}$/u;
-const SUBMISSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
+export const SUBMISSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
+const HOSTED_NATIVE_REQUEST_ID_PREFIX = "autodev.commands.hosted:";
+
+export function hostedNativeRequestId(submissionId: string): string {
+    if (!SUBMISSION_ID.test(submissionId)) throw new Error("Invalid hosted submission identity.");
+    return HOSTED_NATIVE_REQUEST_ID_PREFIX + submissionId;
+}
+
+function isHostedNativeRequestNamespace(id: unknown): id is string {
+    return typeof id === "string" && id.startsWith(HOSTED_NATIVE_REQUEST_ID_PREFIX);
+}
+
+export function isHostedNativeRequestId(id: unknown): id is string {
+    return isHostedNativeRequestNamespace(id) && SUBMISSION_ID.test(id.slice(HOSTED_NATIVE_REQUEST_ID_PREFIX.length));
+}
+const SERVICE_SESSION_ID_PATTERN = /^[a-f0-9]{64}$/u;
 const MAX_TASK_RECORD_BYTES = 32 * 1024 * 1024;
 /**
 The temporary file a backend writes before it renames its record into place.
@@ -73,6 +88,10 @@ interface TaskRecord {
     readonly commandId?: string;
     readonly hostedSubmissionId?: string;
     /**
+    Stable authenticated service session owning this private submission.
+    */
+    readonly hostedRecoveryOwner?: string;
+    /**
     Private write-ahead reservation: no native task or subprocess admitted yet.
     */
     readonly admissionPending?: true;
@@ -90,6 +109,10 @@ export interface DurableCommandTaskStoreOptions {
   missing and is never shared with another role or workspace.
   */
     readonly directory: string;
+    /**
+    Stable native service session; the in-process gateway has no separate session binding.
+    */
+    readonly hostedRecoverySessionId?: string;
     /**
   Re-check the installed catalogue and the session's grant before every
   lifecycle operation.
@@ -139,6 +162,15 @@ function readRecord(value: unknown): TaskRecord | null {
         (!SUBMISSION_ID.test(record.hostedSubmissionId) || record.hostedSubmissionId.replaceAll("-", "") !== task.taskId)
     )
         return null;
+    if (
+        record.hostedRecoveryOwner !== undefined &&
+        (!record.hostedSubmissionId ||
+            typeof record.hostedRecoveryOwner !== "string" ||
+            !record.hostedRecoveryOwner.startsWith("session:") ||
+            !SERVICE_SESSION_ID_PATTERN.test(record.hostedRecoveryOwner.slice("session:".length)) ||
+            (record.sessionKey !== "hosted-preparation" && record.sessionKey !== record.hostedRecoveryOwner))
+    )
+        return null;
     if (record.result !== undefined && !ResultSchema.safeParse(record.result).success) return null;
     if (
         record.admissionPending !== undefined &&
@@ -157,6 +189,7 @@ function readRecord(value: unknown): TaskRecord | null {
         ...(typeof record.ownerStart === "string" && record.ownerStart.length > 0 && { ownerStart: record.ownerStart }),
         ...(typeof record.commandId === "string" && COMMAND_ID_PATTERN.test(record.commandId) && { commandId: record.commandId }),
         ...(record.hostedSubmissionId !== undefined && { hostedSubmissionId: record.hostedSubmissionId }),
+        ...(record.hostedRecoveryOwner !== undefined && { hostedRecoveryOwner: record.hostedRecoveryOwner }),
         ...(record.admissionPending === true && { admissionPending: true }),
         ...(record.result !== undefined && { result: record.result }),
         ...(typeof record.resultDeliveredAt === "number" &&
@@ -283,10 +316,15 @@ export class DurableCommandTaskStore implements TaskStore {
     private readonly ownedTasks = new Map<string, boolean>();
     // Populated only by the trusted in-process gateway, never client metadata.
     private readonly hostedSubmissions = new Map<RequestId, string>();
+    private readonly hostedRecoveryOwner: string | undefined;
     private readonly ownedPreparations = new Set<string>();
 
     constructor(options: DurableCommandTaskStoreOptions) {
         this.directory = path.resolve(options.directory);
+        if (options.hostedRecoverySessionId !== undefined && !SERVICE_SESSION_ID_PATTERN.test(options.hostedRecoverySessionId)) {
+            throw new Error("Invalid Commands service recovery session.");
+        }
+        this.hostedRecoveryOwner = options.hostedRecoverySessionId === undefined ? undefined : this.sessionKey(options.hostedRecoverySessionId);
         this.authorize = options.authorize;
         this.cancel = options.cancel;
         this.onStatusChange = options.onStatusChange;
@@ -486,6 +524,32 @@ export class DurableCommandTaskStore implements TaskStore {
         }
     }
 
+    private resolveNativeTaskIdentity(requestId: RequestId, sessionId?: string) {
+        const submissionId = this.hostedSubmissions.get(requestId);
+        if (submissionId === undefined && this.hostedRecoveryOwner !== undefined && isHostedNativeRequestNamespace(requestId)) {
+            throw new Error("Hosted command has no owned native registration.");
+        }
+        const taskId = submissionId?.replaceAll("-", "") ?? randomBytes(16).toString("hex");
+        const reserved = this.read(this.recordPath(taskId));
+        if (submissionId) {
+            if (
+                !this.ownedPreparations.has(submissionId) ||
+                !reserved?.admissionPending ||
+                reserved.hostedSubmissionId !== submissionId ||
+                reserved.hostedRecoveryOwner !== this.hostedRecoveryOwner ||
+                (this.hostedRecoveryOwner !== undefined && this.sessionKey(sessionId) !== this.hostedRecoveryOwner) ||
+                reserved.ownerPid !== process.pid ||
+                !this.isOwnerAlive(reserved)
+            ) {
+                throw new Error("Hosted submission has no owned pending reservation.");
+            }
+        } else {
+            if (reserved) throw new Error("Command task identity already registered.");
+            this.ensureCapacity();
+        }
+        return { submissionId, taskId, reserved };
+    }
+
     prepareHostedSubmission(submissionId: string, commandId: string): void {
         this.authorize();
         if (!SUBMISSION_ID.test(submissionId) || !COMMAND_ID_PATTERN.test(commandId)) throw new Error("Invalid hosted submission reservation.");
@@ -507,6 +571,7 @@ export class DurableCommandTaskStore implements TaskStore {
             ...(this.ownerStart !== null && { ownerStart: this.ownerStart }),
             commandId,
             hostedSubmissionId: submissionId,
+            ...(this.hostedRecoveryOwner !== undefined && { hostedRecoveryOwner: this.hostedRecoveryOwner }),
             admissionPending: true,
             expiresAt: null
         });
@@ -515,12 +580,19 @@ export class DurableCommandTaskStore implements TaskStore {
 
     registerHostedSubmission(requestId: RequestId, submissionId: string): void {
         this.authorize();
-        if (!SUBMISSION_ID.test(submissionId) || this.hostedSubmissions.has(requestId)) throw new Error("Invalid hosted submission registration.");
+        if (
+            !SUBMISSION_ID.test(submissionId) ||
+            (this.hostedRecoveryOwner !== undefined && requestId !== hostedNativeRequestId(submissionId)) ||
+            this.hostedSubmissions.has(requestId) ||
+            this.hostedSubmissions.values().some((id) => id === submissionId)
+        )
+            throw new Error("Invalid hosted submission registration.");
         const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
         if (
             !this.ownedPreparations.has(submissionId) ||
             !record?.admissionPending ||
             record.hostedSubmissionId !== submissionId ||
+            record.hostedRecoveryOwner !== this.hostedRecoveryOwner ||
             record.ownerPid !== process.pid ||
             !this.isOwnerAlive(record)
         ) {
@@ -529,12 +601,19 @@ export class DurableCommandTaskStore implements TaskStore {
         this.hostedSubmissions.set(requestId, submissionId);
     }
 
+    /**
+    Settle only a preparation this execution owner actually holds. Shutdown
+    must be able to prove non-admission after a client grant is revoked: the
+    private RPC boundary authorizes callers, while this internal cleanup
+    authority depends on the durable owner identity, not a live client lease.
+    */
     rejectHostedSubmission(submissionId: string): void {
         if (!SUBMISSION_ID.test(submissionId)) throw new Error("Invalid hosted submission identity.");
         const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
         if (
             !this.ownedPreparations.has(submissionId) ||
             !record?.admissionPending ||
+            record.hostedRecoveryOwner !== this.hostedRecoveryOwner ||
             !record.commandId ||
             record.ownerPid !== process.pid ||
             !this.isOwnerAlive(record)
@@ -542,17 +621,30 @@ export class DurableCommandTaskStore implements TaskStore {
             return;
         const { admissionPending: _pending, ...rest } = record;
         const observedAt = new Date().toISOString();
-        this.write({
-            ...rest,
-            task: { ...record.task, status: "failed", statusMessage: "Submission rejected before native admission.", lastUpdatedAt: observedAt },
-            result: commandNotAdmittedResult(record.commandId, observedAt),
-            expiresAt: terminalExpiry(record.task.ttl)
-        });
-        this.ownedPreparations.delete(submissionId);
+        try {
+            this.write({
+                ...rest,
+                task: { ...record.task, status: "failed", statusMessage: "Submission rejected before native admission.", lastUpdatedAt: observedAt },
+                result: commandNotAdmittedResult(record.commandId, observedAt),
+                expiresAt: terminalExpiry(record.task.ttl)
+            });
+        } finally {
+            this.ownedPreparations.delete(submissionId);
+            for (const [requestId, registered] of this.hostedSubmissions) {
+                if (registered === submissionId) this.hostedSubmissions.delete(requestId);
+            }
+        }
     }
 
     rejectPendingHostedSubmissions(): void {
-        for (const submissionId of this.ownedPreparations) this.rejectHostedSubmission(submissionId);
+        try {
+            for (const submissionId of this.ownedPreparations) this.rejectHostedSubmission(submissionId);
+        } finally {
+            // Even a failed durable rejection cannot leave a detached frontend's
+            // request IDs registered against a future native connection.
+            this.ownedPreparations.clear();
+            this.hostedSubmissions.clear();
+        }
     }
 
     forgetHostedSubmission(requestId: RequestId): void {
@@ -565,7 +657,7 @@ export class DurableCommandTaskStore implements TaskStore {
         this.authorize();
         if (!SUBMISSION_ID.test(submissionId)) throw new Error("Invalid hosted submission identity.");
         const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
-        if (!record) return null;
+        if (!record || record.hostedRecoveryOwner !== this.hostedRecoveryOwner) return null;
         if (record.hostedSubmissionId !== submissionId || record.commandId !== commandId) throw new Error("Hosted task recovery identity mismatch.");
         const current = this.reconcileRecord(record);
         return current
@@ -590,23 +682,7 @@ export class DurableCommandTaskStore implements TaskStore {
     createTask(taskParameters: CreateTaskOptions, requestId: RequestId, request: Request, sessionId?: string): Promise<Task> {
         return asPromise(() => {
             this.authorize();
-            const submissionId = this.hostedSubmissions.get(requestId);
-            const taskId = submissionId?.replaceAll("-", "") ?? randomBytes(16).toString("hex");
-            const reserved = this.read(this.recordPath(taskId));
-            if (submissionId) {
-                if (
-                    !this.ownedPreparations.has(submissionId) ||
-                    !reserved?.admissionPending ||
-                    reserved.hostedSubmissionId !== submissionId ||
-                    reserved.ownerPid !== process.pid ||
-                    !this.isOwnerAlive(reserved)
-                ) {
-                    throw new Error("Hosted submission has no owned pending reservation.");
-                }
-            } else {
-                if (reserved) throw new Error("Command task identity already registered.");
-                this.ensureCapacity();
-            }
+            const { submissionId, taskId, reserved } = this.resolveNativeTaskIdentity(requestId, sessionId);
             const createdAt = new Date().toISOString();
             const ttl = taskParameters.ttl ?? null;
             const rawName =
@@ -630,6 +706,7 @@ export class DurableCommandTaskStore implements TaskStore {
                 ...(this.ownerStart !== null && { ownerStart: this.ownerStart }),
                 ...(commandId && { commandId }),
                 ...(submissionId && { hostedSubmissionId: submissionId }),
+                ...(submissionId && this.hostedRecoveryOwner !== undefined && { hostedRecoveryOwner: this.hostedRecoveryOwner }),
                 expiresAt: ttl === null ? null : Date.now() + ttl
             });
             this.hostedSubmissions.delete(requestId);
@@ -788,4 +865,29 @@ export class DurableCommandTaskStore implements TaskStore {
             };
         });
     }
+}
+
+/**
+The gateway's transport-independent private recovery capability. The local
+store still owns synchronous atomic mutations; clients await the same contract
+whether that owner is local or behind an authenticated service connection.
+*/
+export interface HostedRecovery {
+    prepareHostedSubmission(submissionId: string, commandId: string): Promise<void>;
+    rejectHostedSubmission(submissionId: string): Promise<void>;
+    registerHostedSubmission(requestId: RequestId, submissionId: string): Promise<void>;
+    forgetHostedSubmission(requestId: RequestId): Promise<void>;
+    recoverHostedTask(submissionId: string, commandId: string): Promise<ReturnType<DurableCommandTaskStore["recoverHostedTask"]>>;
+    acknowledgeHostedTask(submissionId: string, commandId: string): Promise<void>;
+}
+
+export function createLocalHostedRecovery(store: DurableCommandTaskStore): HostedRecovery {
+    return {
+        prepareHostedSubmission: (submissionId, commandId) => asPromise(() => store.prepareHostedSubmission(submissionId, commandId)),
+        rejectHostedSubmission: (submissionId) => asPromise(() => store.rejectHostedSubmission(submissionId)),
+        registerHostedSubmission: (requestId, submissionId) => asPromise(() => store.registerHostedSubmission(requestId, submissionId)),
+        forgetHostedSubmission: (requestId) => asPromise(() => store.forgetHostedSubmission(requestId)),
+        recoverHostedTask: (submissionId, commandId) => asPromise(() => store.recoverHostedTask(submissionId, commandId)),
+        acknowledgeHostedTask: (submissionId, commandId) => asPromise(() => store.acknowledgeHostedTask(submissionId, commandId))
+    };
 }

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
 import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+
+import { providerCatalogDisplayNames, providerReasoningLevels } from "../runtime/src/shared/model-catalog.ts";
+import { temporaryDirectory } from "../runtime/tests/support/temporary-directory.ts";
 
 /**
 Each provider's catalog (`config/catalogs/<provider>-model-catalog.json`) is
@@ -99,4 +103,31 @@ test("catalog entries carry only what the Console and a model-API host read, wit
             );
         }
     }
+});
+
+test("catalog observations distinguish explicit empty effort levels from missing or malformed metadata", (t) => {
+    const root = temporaryDirectory(t, "ad-catalog-evidence-");
+    const directory = path.join(root, "config", "catalogs");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+        path.join(directory, "fixture-model-catalog.json"),
+        JSON.stringify({
+            models: [
+                { slug: "no-effort", display_name: "No effort", default_reasoning_level: null, supported_reasoning_levels: [] },
+                { slug: "known", display_name: "Known", default_reasoning_level: "high", supported_reasoning_levels: [{ effort: "high" }] },
+                { slug: "missing", display_name: "Missing" },
+                { slug: "malformed", display_name: "Malformed", supported_reasoning_levels: [{ effort: "high" }, {}] },
+                { slug: "noncanonical", display_name: "Noncanonical", supported_reasoning_levels: [{ effort: " high " }] }
+            ]
+        })
+    );
+    const levels = providerReasoningLevels("fixture", root);
+    assert.deepEqual(levels.get("no-effort"), { defaultLevel: null, supportedLevels: [] });
+    assert.deepEqual(levels.get("known"), { defaultLevel: "high", supportedLevels: ["high"] });
+    assert.equal(levels.get("missing"), undefined);
+    assert.equal(levels.get("malformed"), undefined);
+    assert.equal(levels.get("noncanonical"), undefined);
+    assert.equal(levels.get("absent"), undefined);
+    assert.equal(providerReasoningLevels("nonexistent", root).size, 0);
+    assert.equal(providerCatalogDisplayNames("fixture", root).get("missing"), "Missing");
 });

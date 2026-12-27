@@ -5,11 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { readLinkedChatgptGoals, readObservedChatgptTurns } from "../../src/diagnostics/xacpx-evidence.ts";
+import { type AcpPinRecord, chatgptGoalConversationDigest, compareStrings } from "@simulatorlife/autodev-core";
+
+import { resolveLineageSeeds } from "../../src/diagnostics/session-lineage.ts";
+import { buildSessionDiagnosticsReport } from "../../src/diagnostics/session-report.ts";
+import { createCoordinatorEvidenceReader, readLinkedChatgptGoals, readObservedChatgptTurns } from "../../src/diagnostics/xacpx-evidence.ts";
 
 const CONVERSATION_DIGEST = "a".repeat(24);
 const NATIVE_SESSION_ID = `native:chatgpt:${CONVERSATION_DIGEST}`;
-const GOAL_CONVERSATION_DIGEST = createHash("sha256").update(CONVERSATION_DIGEST, "utf8").digest("hex");
+const GOAL_CONVERSATION_DIGEST = chatgptGoalConversationDigest(CONVERSATION_DIGEST);
 
 function createGoalDirectory(home: string): string {
     const directory = path.join(home, "mcp-gateway", "goals");
@@ -201,6 +205,269 @@ test("unreadable linked goal records mark the bounded goal scan partial", () => 
         writeFileSync(file, "{", { mode: 0o600 });
         chmodSync(file, 0o600);
         assert.deepEqual(readLinkedChatgptGoals(home, NATIVE_SESSION_ID), { status: "partial", goals: [] });
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("linked goal liveness reports suspended pending continuation without private details or invented attempts", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-linked-goal-liveness-"));
+    try {
+        const directory = createGoalDirectory(home);
+        const liveness = {
+            waitReason: "transport_suspended",
+            nextRecoveryAction: "re_enroll_saved_conversation",
+            pendingSince: "2026-12-09T17:32:19.049Z",
+            lastObservedAt: "2026-12-24T16:02:36.488Z",
+            lastSettlementAt: null,
+            overdue: false
+        };
+        const goal = {
+            id: "01900000-0000-7000-8000-000000000009",
+            status: "open",
+            recentDispatches: [],
+            inFlightDispatch: null,
+            liveness: {
+                ...liveness,
+                pendingTurnKey: "private-turn-key",
+                pendingEnrollmentId: "private-enrollment-id",
+                prerequisiteIds: ["private-command-id"],
+                waitDetail: "private wait explanation",
+                lastSettlementSummary: "private settlement explanation"
+            }
+        };
+        writeGoal(directory, goal);
+        const observed = readLinkedChatgptGoals(home, NATIVE_SESSION_ID).goals[0];
+        assert.ok(observed);
+        assert.deepEqual(observed.liveness, liveness);
+        assert.equal(observed.latestAttemptObserved, true);
+        assert.equal(observed.latestAttempt, null);
+        assert.doesNotMatch(JSON.stringify(observed), /private/u);
+        writeGoal(directory, { ...goal, liveness: { ...goal.liveness, waitReason: "not a bounded machine code" } });
+        assert.equal(readLinkedChatgptGoals(home, NATIVE_SESSION_ID).goals[0]?.liveness, null);
+        writeGoal(directory, { ...goal, liveness: null });
+        assert.equal(readLinkedChatgptGoals(home, NATIVE_SESSION_ID).goals[0]?.liveness, null);
+        assert.equal(readLinkedChatgptGoals(home, "native:chatgpt:bbbbbbbbbbbbbbbbbbbbbbbb").goals.length, 0);
+        const rawHash = createHash("sha256").update(CONVERSATION_DIGEST, "utf8").digest("hex");
+        writeFileSync(path.join(directory, `${rawHash}.json`), JSON.stringify({ conversationDigest: rawHash, goal }), { mode: 0o600 });
+        assert.equal(readLinkedChatgptGoals(home, NATIVE_SESSION_ID).goals.length, 1, "A bare digest never names the canonical goal identity");
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("provenance-only goal lineage matches canonical conversation and rejects bare or foreign hashes", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-goal-provenance-only-"));
+    try {
+        const timestamp = "2026-12-10T12:00:00.000Z";
+        const writeCheckpoint = (name: string, conversation: string) => {
+            const directory = path.join(home, "run", "xacpx-coordinators", name);
+            mkdirSync(directory, { recursive: true, mode: 0o700 });
+            writeFileSync(
+                path.join(directory, "checkpoint.json"),
+                JSON.stringify({
+                    version: 1,
+                    coordinatorSession: `fixture-coordinator-${name}`,
+                    workspaceRoot: "/fixture",
+                    tasks: [
+                        {
+                            taskId: `task-${name}`,
+                            role: "worker",
+                            status: "completed",
+                            createdAt: timestamp,
+                            updatedAt: timestamp,
+                            provenance: { conversation, goal: null }
+                        }
+                    ],
+                    peers: [
+                        {
+                            requestId: `peer-${name}`,
+                            status: "completed",
+                            originator: { alias: "a" },
+                            target: { alias: "b" },
+                            createdAt: timestamp,
+                            updatedAt: timestamp,
+                            provenance: { conversation, goal: null }
+                        }
+                    ]
+                }),
+                { mode: 0o600 }
+            );
+        };
+        writeCheckpoint("canonical", chatgptGoalConversationDigest(CONVERSATION_DIGEST));
+        writeCheckpoint("bare", createHash("sha256").update(CONVERSATION_DIGEST, "utf8").digest("hex"));
+        writeCheckpoint("foreign", chatgptGoalConversationDigest("b".repeat(24)));
+        const evidence = createCoordinatorEvidenceReader(home).forSession(new Set(), NATIVE_SESSION_ID, new Set());
+        assert.deepEqual(
+            evidence.delegatedTasks.map((task) => task.taskId),
+            ["task-canonical"]
+        );
+        assert.deepEqual(
+            evidence.peerRequests.map((peer) => peer.requestId),
+            ["peer-canonical"]
+        );
+        assert.equal(evidence.delegatedTasks[0]?.goalId, null);
+        assert.equal(evidence.delegatedTasks[0]?.provenanceRecorded, true);
+        assert.equal(evidence.peerRequests[0]?.goalId, null);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("provenance-only record ownership never opens foreign siblings or their ACP pins", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-goal-shared-coordinator-"));
+    try {
+        const timestamp = "2026-12-10T12:00:00.000Z";
+        const coordinator = "fixture-shared-coordinator";
+        const owner = chatgptGoalConversationDigest(CONVERSATION_DIGEST);
+        const foreign = chatgptGoalConversationDigest("b".repeat(24));
+        const task = (name: string, session: string | null, conversation?: string) => ({
+            taskId: `task-${name}`,
+            role: "worker",
+            status: "completed",
+            workerSession: session,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            ...(conversation && { provenance: { conversation, goal: null } })
+        });
+        const peer = (name: string, session: string, conversation?: string) => ({
+            requestId: `peer-${name}`,
+            status: "completed",
+            targetTransportSession: session,
+            originator: { alias: "a" },
+            target: { alias: "b" },
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            ...(conversation && { provenance: { conversation, goal: null } })
+        });
+        const checkpoint = (name: string, coordinatorSession: string, tasks: readonly unknown[], peers: readonly unknown[] = []) => {
+            const directory = path.join(home, "run", "xacpx-coordinators", name);
+            mkdirSync(directory, { recursive: true, mode: 0o700 });
+            writeFileSync(
+                path.join(directory, "checkpoint.json"),
+                JSON.stringify({ version: 1, coordinatorSession, workspaceRoot: "/fixture", tasks, peers }),
+                { mode: 0o600 }
+            );
+        };
+        checkpoint(
+            "a-shared",
+            coordinator,
+            [
+                task("owned", "child-owned", owner),
+                task("foreign", "child-foreign", foreign),
+                task("foreign-reused", "child-owned", foreign),
+                task("legacy", "child-legacy"),
+                task("observed", "child-observed")
+            ],
+            [
+                peer("owned", "child-peer-owned", owner),
+                peer("foreign", "child-peer-foreign", foreign),
+                peer("foreign-reused", "child-peer-owned", foreign)
+            ]
+        );
+        checkpoint("b-nested", "local:worker:fixture:child-owned", [
+            task("nested", "child-nested"),
+            task("foreign-owned-parent", "child-foreign-owned-parent", foreign)
+        ]);
+        checkpoint("c-foreign", "local:worker:fixture:child-foreign", [task("foreign-nested", "child-foreign-nested")]);
+        const evidence = createCoordinatorEvidenceReader(home);
+        const observedIds = new Set(["task-observed", "task-foreign", "peer-foreign"]);
+        const scoped = evidence.forSession(new Set(), NATIVE_SESSION_ID, observedIds);
+        assert.deepEqual(scoped.delegatedTasks.map((t) => t.taskId).sort(compareStrings), ["task-nested", "task-observed", "task-owned"]);
+        assert.deepEqual(
+            scoped.peerRequests.map((p) => p.requestId),
+            ["peer-owned"]
+        );
+        assert.deepEqual([...scoped.discoveredChildSessionIds].sort(compareStrings), [
+            "child-nested",
+            "child-observed",
+            "child-owned",
+            "child-peer-owned"
+        ]);
+        const pins: AcpPinRecord[] = ["child-owned", "child-foreign", "child-legacy", "child-observed", "child-peer-owned", "child-peer-foreign"].map(
+            (sessionId) => ({
+                sessionId,
+                parentSessionId: coordinator,
+                acpSessionId: null,
+                role: "worker",
+                provider: "fixture",
+                model: "fixture",
+                reasoningEffort: null,
+                transport: "acp",
+                cwd: "/fixture",
+                createdAt: timestamp,
+                updatedAt: timestamp,
+                closedAt: timestamp
+            })
+        );
+        const lineage = resolveLineageSeeds(evidence, NATIVE_SESSION_ID, pins, [], observedIds);
+        assert.equal(lineage.initialSeeds.has(coordinator), false, "a provenance-only match cannot seed all coordinator pins");
+        assert.deepEqual(lineage.initialPins.map((p) => p.sessionId).sort(compareStrings), ["child-observed", "child-owned", "child-peer-owned"]);
+        // Full native session diagnostics consume the same scoped lineage: no
+        // sibling pins may re-enter through a second, broader report join.
+        const pinsFile = path.join(home, "run", "acp-pins.json");
+        writeFileSync(pinsFile, JSON.stringify({ schema: "autodev-acp-pins-v1", pid: 1, updatedAt: timestamp, pins }), { mode: 0o600 });
+        const routerLog = path.join(home, "router.log");
+        writeFileSync(
+            routerLog,
+            JSON.stringify({
+                schema: "autodev-router-event-v1",
+                phase: "native_session",
+                origin: "native_session",
+                timestamp,
+                thread: NATIVE_SESSION_ID,
+                clientSurface: "chatgpt",
+                outcome: "tool_stop",
+                model: null,
+                workspace: "fixture"
+            }) + "\n"
+        );
+        const report = await buildSessionDiagnosticsReport({
+            id: NATIVE_SESSION_ID,
+            codexHome: home,
+            routerLog,
+            offline: true,
+            includeEfficiency: false,
+            includeEvents: false,
+            includeItems: false,
+            eventsLimit: 10,
+            eventsOffset: 0,
+            itemsLimit: 10,
+            itemsOffset: 0
+        });
+        assert.deepEqual(report.delegatedTasks?.map((entry) => entry.taskId).sort(compareStrings), ["task-nested", "task-owned"]);
+        assert.deepEqual(
+            report.peerRequests?.map((entry) => entry.requestId),
+            ["peer-owned"]
+        );
+        assert.deepEqual(report.acpPins?.map((pin) => pin.sessionId).sort(compareStrings), ["child-owned", "child-peer-owned"]);
+        const nativeRoot = evidence.forSession(new Set([coordinator]), NATIVE_SESSION_ID, observedIds);
+        assert.deepEqual(nativeRoot.delegatedTasks.map((t) => t.taskId).sort(compareStrings), [
+            "task-legacy",
+            "task-nested",
+            "task-observed",
+            "task-owned"
+        ]);
+        assert.deepEqual(
+            nativeRoot.peerRequests.map((p) => p.requestId),
+            ["peer-owned"]
+        );
+        const explicitRoot = evidence.forSession(new Set([coordinator]), null, new Set());
+        assert.deepEqual(explicitRoot.delegatedTasks.map((t) => t.taskId).sort(compareStrings), [
+            "task-foreign",
+            "task-foreign-nested",
+            "task-foreign-owned-parent",
+            "task-foreign-reused",
+            "task-legacy",
+            "task-nested",
+            "task-observed",
+            "task-owned"
+        ]);
+        assert.deepEqual(explicitRoot.peerRequests.map((p) => p.requestId).sort(compareStrings), [
+            "peer-foreign",
+            "peer-foreign-reused",
+            "peer-owned"
+        ]);
     } finally {
         rmSync(home, { recursive: true, force: true });
     }

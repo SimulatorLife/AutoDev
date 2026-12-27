@@ -7,6 +7,7 @@ import {
     CHATGPT_GOAL_DELIVERY_EVIDENCE,
     CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
     CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES,
+    chatgptGoalConversationDigest,
     type ChatgptGoalProbeAmbiguity,
     chatgptGoalProbeAmbiguitySchema,
     type ChatgptGoalProbeEvidence,
@@ -1452,10 +1453,6 @@ function probeReportPayload(scope: GoalProbeScope, receiptId: string, revision: 
     return canonical(["goal-probe-report", scope.conversationKey, scope.role, scope.workspace, scope.session, receiptId, revision, token]);
 }
 
-function goalConversationDigest(conversationKey: string): string {
-    return sha256Hex(canonical(["conversation", conversationKey]));
-}
-
 export function goalBindingDigests(binding: ChatgptGoalScope): {
     readonly conversation: string;
     readonly scope: string;
@@ -1465,7 +1462,7 @@ export function goalBindingDigests(binding: ChatgptGoalScope): {
         throw new Error("An authenticated conversation and assigned workspace are required.");
     }
     return {
-        conversation: goalConversationDigest(conversationKey),
+        conversation: chatgptGoalConversationDigest(conversationKey),
         scope: sha256Hex(canonical([conversationKey, role, path.resolve(workspace), session]))
     };
 }
@@ -3490,7 +3487,7 @@ export function createChatgptGoalStore(
             if (!isChatgptConversationDigest(conversationKey)) {
                 throw new Error("An authenticated conversation is required to register a goal.");
             }
-            const { v2, hasOtherActiveV1 } = inspectStore(goalConversationDigest(conversationKey));
+            const { v2, hasOtherActiveV1 } = inspectStore(chatgptGoalConversationDigest(conversationKey));
             if (hasOtherActiveV1) throw new Error(UNATTRIBUTED_V1_GOAL_ERROR);
             if (v2?.goal) throw new Error(CROSS_BINDING_GOAL_ERROR);
             const revision = v2?.revision ?? 0;

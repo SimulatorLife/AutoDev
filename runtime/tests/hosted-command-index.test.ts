@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { hostedCommandRequestDigest, hostedCommandSubmissionIdentity } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
-import { DurableCommandTaskStore, observeCurrentOwnerStart } from "../src/mcp/command-task-store.ts";
+import { createLocalHostedRecovery, DurableCommandTaskStore, observeCurrentOwnerStart } from "../src/mcp/command-task-store.ts";
 import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
 
 function intent(key = "a".repeat(64)): DurableHostedCommandEntry {
@@ -137,7 +137,7 @@ test("expired verified results are collectible but unknown settlement cannot exp
     assert.equal(index.read().has(original.key), true);
 });
 
-test("an expired stale observer cannot reconcile a newer submission using the same key", () => {
+test("an expired stale observer cannot reconcile a newer submission using the same key", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-stale-submission-"));
     const index = new HostedCommandIndex(path.join(root.path, "index.json"));
     const original = intent();
@@ -162,9 +162,9 @@ test("an expired stale observer cannot reconcile a newer submission using the sa
     const replacement = intent(original.key);
     index.upsert(replacement);
     assert.deepEqual(
-        index.reconcileNative(original, {
-            recoverHostedTask: () => assert.fail("stale observer cannot access a replacement"),
-            acknowledgeHostedTask: () => assert.fail("stale observer cannot acknowledge a replacement")
+        await index.reconcileNative(original, {
+            recoverHostedTask: async () => assert.fail("stale observer cannot access a replacement"),
+            acknowledgeHostedTask: async () => assert.fail("stale observer cannot acknowledge a replacement")
         }),
         { status: "unavailable" }
     );
@@ -201,7 +201,7 @@ test("native recovery reconciles a lost creation acknowledgement and completed r
     const index = new HostedCommandIndex(file);
     index.upsert(original);
     const owner = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
-    assert.deepEqual(index.reconcileNative(original, owner), { status: "unavailable" });
+    assert.deepEqual(await index.reconcileNative(original, createLocalHostedRecovery(owner)), { status: "unavailable" });
     assert.equal(index.read().get(original.key)?.status, "creating");
     owner.prepareHostedSubmission(submissionId, "test");
     owner.registerHostedSubmission("pool:1", submissionId);
@@ -209,7 +209,7 @@ test("native recovery reconciles a lost creation acknowledgement and completed r
     // Simulate losing the native creation response and restarting the observer.
     const replacement = new HostedCommandIndex(file);
     const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
-    const active = replacement.reconcileNative(replacement.read().get(original.key)!, observer);
+    const active = await replacement.reconcileNative(replacement.read().get(original.key)!, createLocalHostedRecovery(observer));
     assert.equal(active.status, "working");
     assert.equal(replacement.read().get(original.key)?.taskId, native.taskId);
     const result = {
@@ -231,23 +231,23 @@ test("native recovery reconciles a lost creation acknowledgement and completed r
     // A terminal result committed by one observer is deliverable even when
     // the separate native retention acknowledgement fails. A stale observer
     // can retry storage transfer without re-registering or changing the task.
-    const recovered = afterRestart.reconcileNative(original, {
-        recoverHostedTask: (id, tool) => observer.recoverHostedTask(id, tool),
-        acknowledgeHostedTask: () => {
+    const recovered = await afterRestart.reconcileNative(original, {
+        recoverHostedTask: async (id, tool) => observer.recoverHostedTask(id, tool),
+        acknowledgeHostedTask: async () => {
             throw new Error("injected acknowledgement failure");
         }
     });
     assert.equal(recovered.status, "settled");
     const recordFile = path.join(taskDirectory, native.taskId + ".json");
     assert.equal(JSON.parse(readFileSync(recordFile, "utf8")).resultDeliveredAt, undefined);
-    assert.deepEqual(replacement.reconcileNative(original, observer), recovered);
+    assert.deepEqual(await replacement.reconcileNative(original, createLocalHostedRecovery(observer)), recovered);
     assert.deepEqual(afterRestart.read().get(original.key)?.settledResult, result);
     assert.equal(afterRestart.read().get(original.key)?.taskId, native.taskId);
     const record = JSON.parse(readFileSync(path.join(taskDirectory, native.taskId + ".json"), "utf8"));
     assert.equal(typeof record.resultDeliveredAt, "number");
 });
 
-test("an admitted native task whose owner exited before acknowledgement is recovered as interrupted, never replayed", () => {
+test("an admitted native task whose owner exited before acknowledgement is recovered as interrupted, never replayed", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-native-crash-"));
     const file = path.join(root.path, "index.json");
     const taskDirectory = path.join(root.path, "tasks");
@@ -269,7 +269,7 @@ test("an admitted native task whose owner exited before acknowledgement is recov
     assert.equal(child.status, 0, child.stderr);
     const index = new HostedCommandIndex(file);
     const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
-    const recovered = index.reconcileNative(index.read().get(original.key)!, observer);
+    const recovered = await index.reconcileNative(index.read().get(original.key)!, createLocalHostedRecovery(observer));
     assert.equal(recovered.status, "settled");
     const result = index.read().get(original.key)?.settledResult;
     assert.equal(result?.isError, true);
@@ -277,7 +277,7 @@ test("an admitted native task whose owner exited before acknowledgement is recov
     assert.equal((result?.structuredContent as { cleanupVerified?: boolean }).cleanupVerified, undefined);
 });
 
-test("live preparation is not confused with admitted execution and only its owner can reject it", () => {
+test("live preparation is not confused with admitted execution and only its owner can reject it", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-preparation-"));
     const index = new HostedCommandIndex(path.join(root.path, "index.json"));
     const directory = path.join(root.path, "tasks");
@@ -287,17 +287,17 @@ test("live preparation is not confused with admitted execution and only its owne
     const preparation: DurableHostedCommandEntry = { ...intent(), status: "preparing", preparationOwner: { pid: process.pid, start } };
     const submissionId = preparation.submissionId!;
     index.upsert(preparation);
-    assert.deepEqual(index.reconcileNative(preparation, observer), { status: "unavailable" });
+    assert.deepEqual(await index.reconcileNative(preparation, createLocalHostedRecovery(observer)), { status: "unavailable" });
     store.prepareHostedSubmission(submissionId, "test");
-    assert.deepEqual(index.reconcileNative(preparation, observer), { status: "unavailable" });
+    assert.deepEqual(await index.reconcileNative(preparation, createLocalHostedRecovery(observer)), { status: "unavailable" });
     observer.rejectHostedSubmission(submissionId);
     assert.equal(observer.recoverHostedTask(submissionId, "test")?.admissionPending, true);
     const creating: DurableHostedCommandEntry = { ...preparation, status: "creating" };
     index.upsert(creating);
-    assert.deepEqual(index.reconcileNative(creating, observer), { status: "unavailable" });
+    assert.deepEqual(await index.reconcileNative(creating, createLocalHostedRecovery(observer)), { status: "unavailable" });
     store.registerHostedSubmission("pool:1", submissionId);
     store.forgetHostedSubmission("pool:1");
-    const outcome = index.reconcileNative(creating, observer);
+    const outcome = await index.reconcileNative(creating, createLocalHostedRecovery(observer));
     assert.equal(outcome.status, "settled");
     assert.partialDeepStrictEqual(index.read().get(preparation.key)?.settledResult?.structuredContent, {
         commandId: "test",
@@ -308,7 +308,7 @@ test("live preparation is not confused with admitted execution and only its owne
     assert.throws(() => store.registerHostedSubmission("pool:2", submissionId), /no owned pending reservation/u);
 });
 
-test("crashes at each pre-admission boundary produce affirmative no-start evidence without replay", () => {
+test("crashes at each pre-admission boundary produce affirmative no-start evidence without replay", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-preparation-crash-"));
     const script = path.join(root.path, "prepare.ts");
     const storeModule = path.resolve(import.meta.dirname, "../src/mcp/command-task-store.ts");
@@ -316,7 +316,7 @@ test("crashes at each pre-admission boundary produce affirmative no-start eviden
     writeFileSync(
         script,
         [
-            `import { DurableCommandTaskStore, observeCurrentOwnerStart } from ${JSON.stringify(storeModule)};`,
+            `import { createLocalHostedRecovery, DurableCommandTaskStore, observeCurrentOwnerStart } from ${JSON.stringify(storeModule)};`,
             `import { HostedCommandIndex } from ${JSON.stringify(indexModule)};`,
             "const [file, directory, raw, phase] = process.argv.slice(2);",
             "const index = new HostedCommandIndex(file);",
@@ -338,7 +338,7 @@ test("crashes at each pre-admission boundary produce affirmative no-start eviden
         assert.equal(child.signal, "SIGKILL", child.stderr);
         const index = new HostedCommandIndex(file);
         const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
-        const outcome = index.reconcileNative(index.read().get(original.key)!, observer);
+        const outcome = await index.reconcileNative(index.read().get(original.key)!, createLocalHostedRecovery(observer));
         assert.equal(outcome.status, "settled", phase);
         const recovered = index.read().get(original.key);
         assert.equal(recovered?.taskId, original.submissionId!.replaceAll("-", ""));
@@ -362,12 +362,12 @@ test("a terminal native status without a verified result never authorizes hosted
     owner.prepareHostedSubmission(submissionId, "test");
     owner.registerHostedSubmission("pool:1", submissionId);
     const task = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
-    assert.equal(index.reconcileNative(original, owner).status, "working");
+    assert.equal((await index.reconcileNative(original, createLocalHostedRecovery(owner))).status, "working");
     // No cancellation handler exists in this fixture, so there is no
     // independently verified cleanup receipt to transfer.
     await owner.updateTaskStatus(task.taskId, "cancelled");
     const record = index.read().get(original.key)!;
-    assert.equal(index.reconcileNative(record, owner).status, "unavailable");
+    assert.equal((await index.reconcileNative(record, createLocalHostedRecovery(owner))).status, "unavailable");
     assert.equal(index.read().get(original.key)?.status, "working");
     const native = JSON.parse(readFileSync(path.join(root.path, "tasks", task.taskId + ".json"), "utf8"));
     assert.equal(native.resultDeliveredAt, undefined);
@@ -397,7 +397,7 @@ test("lost cancellation acknowledgement recovers the original verified terminal 
     const cancellation = owner.updateTaskStatus(task.taskId, "cancelled");
     const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
     const replacement = new HostedCommandIndex(file);
-    assert.equal(replacement.reconcileNative(original, observer).status, "working");
+    assert.equal((await replacement.reconcileNative(original, createLocalHostedRecovery(observer))).status, "working");
     assert.equal(observer.recoverHostedTask(submissionId, "test")?.result, undefined);
     gate.resolve();
     await cancellation;
@@ -409,11 +409,11 @@ test("lost cancellation acknowledgement recovers the original verified terminal 
         cleanupVerified: true,
         settledAt: terminal?.task.lastUpdatedAt
     });
-    const recovered = replacement.reconcileNative(replacement.read().get(original.key)!, observer);
+    const recovered = await replacement.reconcileNative(replacement.read().get(original.key)!, createLocalHostedRecovery(observer));
     assert.equal(recovered.status, "settled");
     const durable = new HostedCommandIndex(file);
     assert.deepEqual(durable.read().get(original.key)?.settledResult, terminal?.result);
-    assert.equal(durable.reconcileNative(durable.read().get(original.key)!, observer).status, "settled");
+    assert.equal((await durable.reconcileNative(durable.read().get(original.key)!, createLocalHostedRecovery(observer))).status, "settled");
     assert.throws(() => durable.upsert(intent()), /already has a durable recovery record/u);
     assert.equal(cancellations, 1);
 });
@@ -530,7 +530,7 @@ test("an expired proven result is recovered from the native task store under the
     index.upsert(settled);
     assert.equal(index.read().get(settled.key)?.settledResult, undefined);
     // The native store still holds the outcome: recovering it runs nothing.
-    const recovered = index.reconcileNative(index.read().get(settled.key)!, owner);
+    const recovered = await index.reconcileNative(index.read().get(settled.key)!, createLocalHostedRecovery(owner));
     assert.equal(recovered.status, "settled");
     assert.deepEqual(recovered.entry.settledResult, result);
 });
@@ -573,4 +573,57 @@ test("retention capacity yields an expired result binding before an unresolved s
     assert.equal(retained.has(expired.key), false);
     assert.equal(retained.has("f".repeat(64)), true);
     for (const entry of unresolved) assert.equal(retained.has(entry.key), true);
+});
+
+test("a delayed native observation cannot overwrite concurrent exact settlement or block receipt delivery on its acknowledgement", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-delayed-recovery-"));
+    const original = intent();
+    const submissionId = original.submissionId!;
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    index.upsert(original);
+    const store = new DurableCommandTaskStore({ directory: path.join(root.path, "tasks"), authorize() {} });
+    const recovery = createLocalHostedRecovery(store);
+    store.prepareHostedSubmission(submissionId, "test");
+    store.registerHostedSubmission("pool:1", submissionId);
+    const task = await store.createTask({ ttl: 60_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+    const working = await recovery.recoverHostedTask(submissionId, "test");
+    assert.ok(working);
+    const paused = Promise.withResolvers<typeof working>();
+    const old = index.reconcileNative(original, {
+        recoverHostedTask: () => paused.promise,
+        acknowledgeHostedTask: async () => assert.fail("stale working observation cannot acknowledge settlement")
+    });
+    const result = {
+        content: [{ type: "text", text: "verified terminal" }],
+        structuredContent: {
+            commandId: "test",
+            status: "succeeded",
+            exitCode: 0,
+            durationMs: 1,
+            stdout: "once",
+            stderr: "",
+            outputTruncated: false,
+            cleanupVerified: true
+        }
+    };
+    await store.storeTaskResult(task.taskId, "completed", result);
+    const ack = Promise.withResolvers<void>();
+    const ackEntered = Promise.withResolvers<void>();
+    const settled = await index.reconcileNative(original, {
+        recoverHostedTask: recovery.recoverHostedTask,
+        async acknowledgeHostedTask() {
+            ackEntered.resolve();
+            await ack.promise;
+        }
+    });
+    assert.equal(settled.status, "settled");
+    assert.deepEqual(settled.entry.settledResult, result);
+    await ackEntered.promise;
+    // The actual index already holds the result while the storage transfer
+    // acknowledgement is deliberately blocked. A stale working read must
+    // return the current exact settlement, not roll it back.
+    paused.resolve(working);
+    assert.deepEqual(await old, settled);
+    ack.reject(new Error("lost acknowledgement"));
+    assert.deepEqual(index.read().get(original.key)?.settledResult, result);
 });

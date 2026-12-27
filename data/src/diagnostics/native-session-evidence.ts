@@ -17,7 +17,7 @@ import { routerLogFiles } from "./router-events.ts";
 
 const MAX_LOG_FILES = 4;
 const NATIVE_LOG_SERIES_LIMIT = 8;
-const MODEL_NAME_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+const OBSERVED_LABEL_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
 const WORKSPACE_NAME_PATTERN = /^[A-Za-z0-9_. -]{1,128}$/u;
 
 export interface ObservedNativeSession extends NativeSessionEvidence {
@@ -30,6 +30,7 @@ interface ParsedNativeEvent {
     readonly client: ClientSurface;
     readonly event: "start" | "prompt" | "stop" | "end" | "tool_start" | "tool_stop";
     readonly at: string;
+    readonly provider: string | null;
     readonly model: string | null;
     readonly workspace: string | null;
 }
@@ -54,9 +55,10 @@ function nativeEvent(line: string): ParsedNativeEvent | null {
         const event = raw.outcome;
         if (!isNativeSessionEvent(event) || typeof raw.timestamp !== "string" || !Number.isFinite(Date.parse(raw.timestamp))) return null;
         const at = new Date(raw.timestamp).toISOString();
-        const model = typeof raw.model === "string" && MODEL_NAME_PATTERN.test(raw.model) ? raw.model : null;
+        const provider = typeof raw.provider === "string" && OBSERVED_LABEL_PATTERN.test(raw.provider) ? raw.provider : null;
+        const model = typeof raw.model === "string" && OBSERVED_LABEL_PATTERN.test(raw.model) ? raw.model : null;
         const workspace = typeof raw.workspace === "string" && WORKSPACE_NAME_PATTERN.test(raw.workspace) ? raw.workspace : null;
-        return { id, client, event, at, model, workspace };
+        return { id, client, event, at, provider, model, workspace };
     } catch {
         return null;
     }
@@ -99,6 +101,7 @@ interface MutableObservedNativeSession {
     lastObservedAt: string;
     endedAt: string | null;
     lastEvent: string;
+    provider: string | null;
     model: string | null;
     workspace: string | null;
     workspaceHistory: string[];
@@ -128,6 +131,7 @@ function applyObservedNativeEvent(sessions: Map<string, MutableObservedNativeSes
         lastObservedAt: observed.at,
         endedAt,
         lastEvent: observed.event,
+        provider: observed.provider ?? previousSession?.provider ?? null,
         model: observed.model ?? previousSession?.model ?? null,
         workspace: observed.workspace ?? previousSession?.workspace ?? null,
         workspaceHistory
@@ -161,6 +165,7 @@ export function readNativeSessionEvidence(routerLog: string): ObservedNativeSess
             lastObservedAt: entry.lastObservedAt,
             endedAt: entry.endedAt,
             lastEvent: entry.lastEvent,
+            ...(entry.provider !== null && { provider: entry.provider }),
             model: entry.model,
             workspace: entry.workspace,
             ...(entry.workspaceHistory.length > 0 && { workspaceHistory: entry.workspaceHistory })

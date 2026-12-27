@@ -562,6 +562,7 @@ export interface ChatgptBackendPoolOptions {
   One scheduler for all Commands frontends in the serving gateway.
   */
     readonly commandsScheduler?: CommandScheduler;
+    readonly connectCommandsBackend?: typeof connectCommandsInMemoryBackend;
     /**
   One structural code-graph service for every `code-graph` frontend in the serving gateway.
   */
@@ -741,6 +742,7 @@ interface PendingRpc {
     readonly progressToken?: ProgressToken;
     readonly createsTask: boolean;
     readonly hostedSubmissionId?: string;
+    readonly isAdmissionCurrent?: () => boolean;
     readonly taskId?: string;
     readonly taskPin?: TaskPin;
     readonly taskInvocation?: GatewayInvocation;
@@ -751,6 +753,9 @@ interface PendingRpc {
     readonly timer: NodeJS.Timeout;
     readonly detachAbort: () => void;
     cancelled: boolean;
+    forwarding: "registering" | "forwarded";
+    replyProcessing: boolean;
+    creationRecovery?: Promise<void>;
     resolve(message: JsonRecord): void;
     reject(error: Error): void;
 }
@@ -774,11 +779,13 @@ interface TaskPin {
     // cancel or list it.
     readonly owner: string;
     readonly invocation: GatewayInvocation;
+    readonly hostedSubmissionId?: string;
     goalCommand?: GoalCommandObservation;
     goalCommandOutcome?: GoalCommandEvidenceOutcome;
     changeCapture?: PendingChangeAttribution;
     changeCaptureSettlement?: Promise<void>;
     bgSettle?: Promise<void>;
+    hostedRetention?: Promise<boolean>;
     readonly ttl: number | null;
     readonly createdAt: number;
     status: Task["status"] | "terminal_unknown";
@@ -802,6 +809,7 @@ interface HostedCommandRequest {
     readonly sessionId: string | null;
     readonly owner: string;
     readonly signal: AbortSignal | undefined;
+    readonly isAdmissionCurrent?: () => boolean;
     readonly invocation: GatewayInvocation;
     readonly goalCommand?: GoalCommandObservation;
     readonly changeCapture?: PendingChangeAttribution | null;
@@ -931,6 +939,7 @@ class PooledBackendController {
     private readonly allowed: Set<string>;
     private readonly gatewayEnv: Record<string, string>;
     private readonly commandsScheduler: CommandScheduler | undefined;
+    private readonly connectCommandsBackend: typeof connectCommandsInMemoryBackend;
     private readonly secretEnv: NodeJS.ProcessEnv;
     private readonly idleTimeoutMs: number;
     private readonly toolCallTimeoutMs: number;
@@ -950,7 +959,7 @@ class PooledBackendController {
   arguments, to the task that serves them.
   */
     private readonly hostedCommandTasks = new Map<string, string>();
-    private readonly hostedCommandCreations = new Map<string, Promise<HostedCommandCreationOutcome>>();
+    private readonly hostedCommandCreations = new Map<string, { readonly owner: string; readonly promise: Promise<HostedCommandCreationOutcome> }>();
     private readonly codeGraph: ChatgptBackendPoolOptions["codeGraph"];
     private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
 
@@ -996,6 +1005,7 @@ class PooledBackendController {
         this.allowed = new Set(spec.tools);
         this.gatewayEnv = options.gatewayEnv;
         this.commandsScheduler = options.commandsScheduler;
+        this.connectCommandsBackend = options.connectCommandsBackend ?? connectCommandsInMemoryBackend;
         this.secretEnv = options.secretEnv ?? process.env;
         this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BACKEND_IDLE_TIMEOUT_MS;
         this.toolCallTimeoutMs = options.toolCallTimeoutMs ?? TOOL_CALL_TIMEOUT_MS;
@@ -1058,7 +1068,7 @@ class PooledBackendController {
     private pruneTaskPins(): void {
         const now = performance.now();
         for (const [id, pin] of this.taskPins) {
-            if (pin.expiresAt === null || pin.expiresAt > now) {
+            if (pin.hostedRetention || pin.expiresAt === null || pin.expiresAt > now) {
                 continue;
             }
 
@@ -1115,29 +1125,30 @@ class PooledBackendController {
         // If this is a hosted command or observed task that finished while no client was
         // actively awaiting tasks/result, eagerly collect its result once
         // so goal/attribution evidence settles and the durable recovery index keeps it.
-        const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
-        if (isHosted && this.retainHostedTask(backend, task.taskId, pin.owner)) return;
-        const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
-        if (!hasResultPending && (isHosted || pin.goalCommand || pin.changeCapture) && task.status !== "cancelled") {
-            pin.bgSettle = (async () => {
-                try {
-                    await this.sendRawRequest(
-                        backend,
-                        TASK_RESULT_METHOD,
-                        { taskId: task.taskId },
-                        `bg-settle:${task.taskId}`,
-                        null,
-                        this.requestTimeoutMs,
-                        pin.owner,
-                        undefined,
-                        pin
-                    );
-                    await pin.changeCaptureSettlement;
-                } catch {
-                    // A background settle must not fail the task that triggered it.
-                }
-            })();
-        }
+        const isHosted = pin.hostedSubmissionId !== undefined;
+        if (pin.bgSettle || (!isHosted && !pin.goalCommand && !pin.changeCapture)) return;
+        pin.bgSettle = (async () => {
+            try {
+                if (isHosted && (await this.retainHostedTask(backend, task.taskId, pin.owner))) return;
+                if (this.taskPins.get(task.taskId) !== pin || task.status === "cancelled") return;
+                const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
+                if (hasResultPending) return;
+                await this.sendRawRequest(
+                    backend,
+                    TASK_RESULT_METHOD,
+                    { taskId: task.taskId },
+                    `bg-settle:${task.taskId}`,
+                    null,
+                    this.requestTimeoutMs,
+                    pin.owner,
+                    undefined,
+                    pin
+                );
+                await pin.changeCaptureSettlement;
+            } catch {
+                // A background settle must not fail the task that triggered it.
+            }
+        })();
     }
 
     private markTaskTerminal(pin: TaskPin): void {
@@ -1178,11 +1189,11 @@ class PooledBackendController {
         recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
     }
 
-    private taskErrorReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+    private async taskErrorReply(pending: PendingRpc, message: JsonRecord): Promise<JsonRecord> {
         const error = isRecord(message.error) ? message.error : null;
         if (pending.hostedSubmissionId) {
             try {
-                pending.backend.hostedRecovery?.forgetHostedSubmission(pending.internalId);
+                await pending.backend.hostedRecovery?.forgetHostedSubmission(pending.internalId);
             } catch {
                 // A failed durable write cannot establish non-admission.
             }
@@ -1236,6 +1247,7 @@ class PooledBackendController {
             backend: pending.backend,
             owner: pending.taskOwner,
             invocation: pending.taskInvocation,
+            ...(pending.hostedSubmissionId && { hostedSubmissionId: pending.hostedSubmissionId }),
             ...(pending.goalCommand && { goalCommand: observeRun(pending.goalCommand, task.taskId) }),
             ttl,
             createdAt,
@@ -1288,7 +1300,7 @@ class PooledBackendController {
         });
     }
 
-    private taskResultReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): JsonRecord {
+    private async taskResultReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): Promise<JsonRecord> {
         const parsed = CallToolResultSchema.safeParse(message.result);
         const result = message.result;
         const hasToolContent = isRecord(result) && (Array.isArray(result.content) || isRecord(result.structuredContent));
@@ -1305,11 +1317,11 @@ class PooledBackendController {
         }
         // Persist the native outcome at the task-result boundary, before
         // resolving any individual waiter or performing ancillary attribution.
-        if (this.hostedCommandTasks.values().toArray().includes(taskId) && !this.retainHostedTask(pending.backend, taskId, pin.owner)) {
-            return this.unavailableTaskReply(pending);
-        }
+        const isHosted = pin.hostedSubmissionId !== undefined;
+        if (isHosted && !(await this.retainHostedTask(pending.backend, taskId, pin.owner))) return this.unavailableTaskReply(pending);
+        if (this.ownedTaskPin(pending, taskId) !== pin) return errorResponse(pending.clientId, TASK_NOT_FOUND_MESSAGE);
         const envelope = this.taskResultEnvelope(pending, parsed.data);
-        if (!this.hostedCommandTasks.values().toArray().includes(taskId)) this.observeTaskResult(pin, taskId, parsed.data);
+        if (!isHosted) this.observeTaskResult(pin, taskId, parsed.data);
         return envelope;
     }
 
@@ -1343,8 +1355,8 @@ class PooledBackendController {
             return this.unavailableTaskReply(pending);
         }
         this.observeTask(pending.backend, parsed.data);
-        if (parsed.data.status === "cancelled" && this.hostedCommandTasks.values().toArray().includes(taskId)) {
-            this.retainHostedTask(pending.backend, taskId, pin.owner);
+        if (parsed.data.status === "cancelled" && pin.hostedSubmissionId !== undefined) {
+            void this.retainHostedTask(pending.backend, taskId, pin.owner);
         }
         if (pin.goalCommand && this.workspaceControl && pin.status === parsed.data.status) {
             try {
@@ -1365,21 +1377,22 @@ class PooledBackendController {
         return this.taskResultEnvelope(pending, parsed.data);
     }
 
-    private taskReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+    private taskReply(pending: PendingRpc, message: JsonRecord): Promise<JsonRecord> {
         const id = pending.clientId;
-        if (!pending.createsTask && !pending.method.startsWith("tasks/")) return { ...message, id };
+        if (!pending.createsTask && !pending.method.startsWith("tasks/")) return Promise.resolve({ ...message, id });
         if (JSONRPCErrorResponseSchema.safeParse(message).success) return this.taskErrorReply(pending, message);
-        if (pending.createsTask) return this.createTaskReply(pending, message);
-        if (message.jsonrpc !== "2.0" || "error" in message) return this.unavailableTaskReply(pending);
+        if (pending.createsTask) return Promise.resolve(this.createTaskReply(pending, message));
+        if (message.jsonrpc !== "2.0" || "error" in message) return Promise.resolve(this.unavailableTaskReply(pending));
         this.pruneTaskPins();
-        if (pending.method === TASK_LIST_METHOD) return this.listTasksReply(pending, message);
+        if (pending.method === TASK_LIST_METHOD) return Promise.resolve(this.listTasksReply(pending, message));
         const taskId = pending.taskId;
-        if (taskId === undefined) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
+        if (taskId === undefined) return Promise.resolve(errorResponse(id, TASK_NOT_FOUND_MESSAGE));
         const pin = this.ownedTaskPin(pending, taskId);
-        if (!pin || pin !== pending.taskPin) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
+        if (!pin || pin !== pending.taskPin) return Promise.resolve(errorResponse(id, TASK_NOT_FOUND_MESSAGE));
         if (pending.method === TASK_RESULT_METHOD) return this.taskResultReply(pending, message, taskId, pin);
-        if (pending.method === "tasks/get" || pending.method === "tasks/cancel") return this.taskStatusReply(pending, message, taskId, pin);
-        return this.unavailableTaskReply(pending);
+        if (pending.method === "tasks/get" || pending.method === "tasks/cancel")
+            return Promise.resolve(this.taskStatusReply(pending, message, taskId, pin));
+        return Promise.resolve(this.unavailableTaskReply(pending));
     }
 
     private async observeGoalResultOnTaskStatus(
@@ -1468,7 +1481,14 @@ class PooledBackendController {
 
     private armIdleTimer(): void {
         this.clearIdleTimer();
-        if (this.closing || !this.live || this.activeCalls > 0 || this.pending.size > 0 || this.idleTimeoutMs <= 0) {
+        if (
+            this.closing ||
+            !this.live ||
+            this.activeCalls > 0 ||
+            this.pending.size > 0 ||
+            this.hostedCommandCreations.size > 0 ||
+            this.idleTimeoutMs <= 0
+        ) {
             return;
         }
         this.pruneTaskPins();
@@ -1504,13 +1524,15 @@ class PooledBackendController {
     private cancelPending(entry: PendingRpc): void {
         if (this.pending.get(entry.internalId) !== entry) return;
         entry.cancelled = true;
-        if (entry.createsTask && !entry.hostedSubmissionId) this.uncertainTaskBackend = entry.backend;
+        if (entry.createsTask && !entry.hostedSubmissionId && !entry.replyProcessing) this.uncertainTaskBackend = entry.backend;
         this.removePending(entry);
-        entry.backend.send({
-            jsonrpc: "2.0",
-            method: CANCELLED_NOTIFICATION_METHOD,
-            params: { requestId: entry.internalId }
-        });
+        if (entry.forwarding === "forwarded" && !entry.replyProcessing) {
+            entry.backend.send({
+                jsonrpc: "2.0",
+                method: CANCELLED_NOTIFICATION_METHOD,
+                params: { requestId: entry.internalId }
+            });
+        }
         entry.resolve(errorResponse(entry.clientId, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
         this.armIdleTimer();
     }
@@ -1519,25 +1541,42 @@ class PooledBackendController {
     Complete a lost creation acknowledgement from the authoritative native
     receipt, never from a notification or a caller-supplied task ID alone.
     */
-    private recoverHostedCreation(entry: PendingRpc): void {
+    private recoverHostedCreation(entry: PendingRpc): Promise<void> {
+        if (entry.creationRecovery) return entry.creationRecovery;
         const submissionId = entry.hostedSubmissionId;
         const tool = entry.taskInvocation?.tool;
-        if (!submissionId || !tool || !entry.backend.hostedRecovery || this.pending.get(entry.internalId) !== entry) return;
-        try {
-            const native = entry.backend.hostedRecovery.recoverHostedTask(submissionId, tool);
-            if (!native || native.admissionPending) return;
-            this.removePending(entry);
-            if (native.notAdmitted) {
-                entry.resolve(errorResponse(entry.clientId, "Native command admission ended before launch.", -32_603));
-                return;
-            }
-            entry.resolve(this.createTaskReply(entry, { jsonrpc: "2.0", result: { task: native.task } }));
-        } catch (error) {
-            // If the authoritative read failed, keep the admission pending.
-            // If processing an already recovered receipt failed, settle the
-            // waiter while retaining the durable admission fence.
-            if (!this.pending.has(entry.internalId)) entry.reject(new Error(errorMessage(error)));
+        const recovery = entry.backend.hostedRecovery;
+        if (
+            !submissionId ||
+            !tool ||
+            !recovery ||
+            this.pending.get(entry.internalId) !== entry ||
+            entry.forwarding !== "forwarded" ||
+            entry.replyProcessing
+        ) {
+            return Promise.resolve();
         }
+        const flight = (async () => {
+            try {
+                const native = await recovery.recoverHostedTask(submissionId, tool);
+                if (!native || native.admissionPending || this.pending.get(entry.internalId) !== entry || entry.replyProcessing) return;
+                this.removePending(entry);
+                if (native.notAdmitted) {
+                    entry.resolve(errorResponse(entry.clientId, "Native command admission ended before launch.", -32_603));
+                    return;
+                }
+                entry.resolve(this.createTaskReply(entry, { jsonrpc: "2.0", result: { task: native.task } }));
+            } catch (error) {
+                // Failed reads do not prove absence. Once the exact waiter was
+                // removed, an invalid recovered receipt cannot permit replay.
+                if (this.pending.get(entry.internalId) !== entry && !entry.cancelled) entry.reject(new Error(errorMessage(error)));
+            }
+        })();
+        entry.creationRecovery = flight;
+        void afterSettled(flight, () => {
+            if (entry.creationRecovery === flight) delete entry.creationRecovery;
+        });
+        return flight;
     }
 
     private handleTaskNotification(backend: LiveBackend, message: JsonRecord): void {
@@ -1548,7 +1587,13 @@ class PooledBackendController {
             const creation = this.pending
                 .values()
                 .find((entry) => entry.backend === backend && entry.hostedSubmissionId?.replaceAll("-", "") === task.taskId);
-            if (creation) this.recoverHostedCreation(creation);
+            if (creation) {
+                void afterSettled(this.recoverHostedCreation(creation), () => {
+                    this.observeTask(backend, task);
+                    this.armIdleTimer();
+                });
+                return;
+            }
         }
         this.observeTask(backend, task);
         this.armIdleTimer();
@@ -1581,14 +1626,25 @@ class PooledBackendController {
         if (id === null) return;
         const key = String(id);
         const pending = this.pending.get(key);
-        if (!pending || pending.backend !== backend) return;
-        this.removePending(pending);
-        if (pending.cancelled) {
+        if (!pending || pending.backend !== backend || pending.replyProcessing || pending.forwarding !== "forwarded") return;
+        pending.replyProcessing = true;
+        clearTimeout(pending.timer);
+        void this.finishBackendReply(pending, message);
+    }
+
+    private async finishBackendReply(pending: PendingRpc, message: JsonRecord): Promise<void> {
+        try {
+            const reply = await this.taskReply(pending, message);
+            if (this.pending.get(pending.internalId) !== pending) return;
+            this.removePending(pending);
+            if (!pending.cancelled) pending.resolve(reply);
+        } catch (error) {
+            if (this.pending.get(pending.internalId) !== pending) return;
+            this.removePending(pending);
+            pending.reject(new Error(errorMessage(error)));
+        } finally {
             this.armIdleTimer();
-            return;
         }
-        pending.resolve(this.taskReply(pending, message));
-        this.armIdleTimer();
     }
 
     private handleBackendExit(backend: LiveBackend, reason: string): void {
@@ -1711,7 +1767,7 @@ class PooledBackendController {
             return connectCodeGraphInMemoryBackend(transportHost, this.spec.cwd, this.codeGraph, this.allowed);
         }
         if (this.spec.server === MCP_SERVER_COMMANDS && this.commandsScheduler) {
-            return connectCommandsInMemoryBackend(
+            return this.connectCommandsBackend(
                 transportHost,
                 import.meta.dirname,
                 childEnvironment,
@@ -1732,113 +1788,141 @@ class PooledBackendController {
   the owner for the next identical call. Only the explicit tasks/cancel
   lifecycle operation cancels the task.
   */
-    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string): boolean {
-        try {
-            const index = this.hostedIndex();
-            const recovery = backend.hostedRecovery;
-            const record = index
-                ?.read()
-                .values()
-                .find((entry) => entry.taskId === taskId && entry.owner === owner);
-            if (!index || !recovery || !record) return false;
-            // Only transfer an independently stored native outcome. Never
-            // acknowledge storage transfer based solely on a wire response.
-            const outcome = index.reconcileNative(record, recovery);
-            if (outcome.status !== "settled" || !outcome.entry.settledResult) return false;
-            const pin = this.taskPins.get(taskId);
-            if (pin?.backend === backend && pin.owner === owner) {
-                this.observeTaskResult(pin, taskId, outcome.entry.settledResult);
+    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string): Promise<boolean> {
+        const pin = this.taskPins.get(taskId);
+        if (pin?.backend !== backend || pin.owner !== owner) return Promise.resolve(false);
+        if (pin.hostedRetention) return pin.hostedRetention;
+        const flight = (async () => {
+            try {
+                const index = this.hostedIndex();
+                const recovery = backend.hostedRecovery;
+                const record = index
+                    ?.read()
+                    .values()
+                    .find(
+                        (entry) =>
+                            entry.submissionId === pin.hostedSubmissionId && entry.owner === owner && (entry.taskId === "" || entry.taskId === taskId)
+                    );
+                if (!index || !recovery || !record || !pin.hostedSubmissionId) return false;
+                // The independently stored receipt must be transferred before delivery.
+                const outcome = await index.reconcileNative(record, recovery);
+                if (outcome.status !== "settled" || !outcome.entry.settledResult) return false;
+                if (this.taskPins.get(taskId) === pin) this.observeTaskResult(pin, taskId, outcome.entry.settledResult);
+                return true;
+            } catch {
+                // Native storage retains an unacknowledged result; no second launch.
+                return false;
             }
-            return true;
-        } catch {
-            // The native store retains an unacknowledged result; callers
-            // can reconcile it later without launching another command.
-            return false;
-        }
+        })();
+        pin.hostedRetention = flight;
+        void afterSettled(flight, () => {
+            if (pin.hostedRetention === flight) delete pin.hostedRetention;
+        });
+        return flight;
     }
 
     /**
     The terminal outcome of a submission whose retained result expired, or
     null when the outcome cannot be recovered. Nothing is executed.
     */
-    private recoverExpiredHostedResult(
+    private async recoverExpiredHostedResult(
         index: HostedCommandIndex,
         entry: DurableHostedCommandEntry,
         backend: LiveBackend
-    ): DurableHostedCommandEntry | null {
+    ): Promise<DurableHostedCommandEntry | null> {
         if (!backend.hostedRecovery || !entry.submissionId) return null;
-        const outcome = index.reconcileNative(entry, backend.hostedRecovery);
+        const outcome = await index.reconcileNative(entry, backend.hostedRecovery);
         if (outcome.status !== "settled" || !outcome.entry.settledResult) return null;
         return outcome.entry;
     }
 
-    private rejoinHostedCommand(index: HostedCommandIndex, persisted: DurableHostedCommandEntry, request: HostedCommandRequest): JsonRecord {
-        const { backend, toolName, id, goalCommand, signal } = request;
+    private async recoverHostedEntry(
+        index: HostedCommandIndex,
+        persisted: DurableHostedCommandEntry,
+        request: HostedCommandRequest
+    ): Promise<{ entry: DurableHostedCommandEntry } | { response: JsonRecord }> {
+        const { backend, id } = request;
         let recovered = persisted;
         if (["preparing", "creating", "working"].includes(persisted.status)) {
-            if (!backend.hostedRecovery) return errorResponse(id, "Hosted native recovery is unavailable.", -32_603);
-            const outcome = index.reconcileNative(persisted, backend.hostedRecovery);
+            if (!backend.hostedRecovery) return { response: errorResponse(id, "Hosted native recovery is unavailable.", -32_603) };
+            const outcome = await index.reconcileNative(persisted, backend.hostedRecovery);
+            if (request.isAdmissionCurrent?.() === false) return { response: errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603) };
             if (outcome.status === "unavailable") {
-                return errorResponse(
-                    id,
-                    "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed.",
-                    -32_603
-                );
+                return {
+                    response: errorResponse(
+                        id,
+                        "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed.",
+                        -32_603
+                    )
+                };
             }
             recovered = outcome.entry;
             if (outcome.status === "working") {
-                return this.hostedPendingResponse(
-                    request,
-                    recovered.taskId,
-                    recovered.createdAt,
-                    outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE)
-                );
+                return {
+                    response: this.hostedPendingResponse(
+                        request,
+                        recovered.taskId,
+                        recovered.createdAt,
+                        outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE)
+                    )
+                };
             }
         }
-        if (recovered.status !== "settled") {
-            return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
-        }
-        if (!recovered.settledResult) {
-            // The original result outlived its own retention window. The
-            // native task store may still hold the outcome; recovering it
-            // executes nothing, and the submission stays bound to it.
-            const recoveredEntry = this.recoverExpiredHostedResult(index, recovered, backend);
-            if (!recoveredEntry) {
-                return errorResponse(
-                    id,
-                    "The original submission's result expired and is no longer retained. The submission was not replayed; use a new submission key for a deliberate new run.",
-                    -32_603
-                );
-            }
-            recovered = recoveredEntry;
-        }
+        if (recovered.status !== "settled") return { response: errorResponse(id, "Prior command recovery state is unavailable.", -32_603) };
+        if (recovered.settledResult) return { entry: recovered };
+        // A result can expire without releasing the original submission binding.
+        const expired = await this.recoverExpiredHostedResult(index, recovered, backend);
+        return expired
+            ? { entry: expired }
+            : {
+                  response: errorResponse(
+                      id,
+                      "The original submission's result expired and is no longer retained. The submission was not replayed; use a new submission key for a deliberate new run.",
+                      -32_603
+                  )
+              };
+    }
+
+    private async rejoinHostedCommand(
+        index: HostedCommandIndex,
+        persisted: DurableHostedCommandEntry,
+        request: HostedCommandRequest
+    ): Promise<JsonRecord> {
+        const { backend, toolName, id, goalCommand, signal } = request;
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        const recoveredEntry = await this.recoverHostedEntry(index, persisted, request);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        if ("response" in recoveredEntry) return recoveredEntry.response;
+        const recovered = recoveredEntry.entry;
         const settledResult = recovered.settledResult;
         if (!settledResult) return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
         if (goalCommand?.isGoalWorkspaceRoot) {
-            this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
+            await this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
         }
         if (recovered.submissionId && backend.hostedRecovery) {
             // A durable terminal result is already available. Retrying the
             // internal storage acknowledgement must not gate its delivery.
             try {
-                backend.hostedRecovery.acknowledgeHostedTask(recovered.submissionId, toolName);
+                void backend.hostedRecovery.acknowledgeHostedTask(recovered.submissionId, toolName).catch(() => {});
             } catch {
                 // The unacknowledged native result is still retained.
             }
         }
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
         return hostedSettledResponse(id, settledResult, recovered.taskId, recovered.createdAt);
     }
 
-    private prepareHostedCommand(
+    private async prepareHostedCommand(
         index: HostedCommandIndex,
         key: string,
         request: HostedCommandRequest,
         deadlineMs: number
-    ): DurableHostedCommandEntry {
+    ): Promise<DurableHostedCommandEntry> {
         const { backend, toolName, owner, goalCommand } = request;
         const recovery = backend.hostedRecovery;
         if (!recovery) throw new Error("Hosted native admission identity unavailable.");
+        if (request.isAdmissionCurrent?.() === false) throw new Error(HOSTED_ADMISSION_NO_LONGER_CURRENT);
         const submissionId = randomUUID();
         const createdAt = Date.now();
         const preparation: DurableHostedCommandEntry = {
@@ -1864,16 +1948,17 @@ class PooledBackendController {
         index.upsert(preparation);
         const intent: DurableHostedCommandEntry = { ...preparation, status: "creating" };
         try {
-            recovery.prepareHostedSubmission(submissionId, toolName);
+            await recovery.prepareHostedSubmission(submissionId, toolName);
+            if (request.isAdmissionCurrent?.() === false) throw new Error(HOSTED_ADMISSION_NO_LONGER_CURRENT);
             index.upsert(intent);
         } catch (error) {
             // No native request has been sent. Preserve an explicit
             // non-admission receipt even when preparation failed.
-            recovery.rejectHostedSubmission(submissionId);
+            await recovery.rejectHostedSubmission(submissionId);
             const retained = index.read().get(key);
             if (retained?.status === "preparing") {
                 index.settlePreparation(preparation);
-                recovery.acknowledgeHostedTask(submissionId, toolName);
+                void recovery.acknowledgeHostedTask(submissionId, toolName).catch(() => {});
             }
             throw error;
         }
@@ -1890,7 +1975,7 @@ class PooledBackendController {
         if (!this.canCreateTask()) return { kind: "reply", response: errorResponse(id, "Backend task retention capacity unavailable") };
         if (!backend.hostedRecovery) return { kind: "reply", response: errorResponse(id, "Hosted native admission identity unavailable.", -32_603) };
         const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments) ?? 900_000;
-        const intent = this.prepareHostedCommand(index, key, request, deadlineMs);
+        const intent = await this.prepareHostedCommand(index, key, request, deadlineMs);
         // The capture belongs to the native admission from here, even if
         // the hosted request returns before its creation acknowledgement.
         if (changeCapture) changeCapture.handedOff = true;
@@ -1909,13 +1994,14 @@ class PooledBackendController {
                 invocation,
                 goalCommand,
                 changeCapture ?? undefined,
-                intent.submissionId
+                intent.submissionId,
+                request.isAdmissionCurrent
             );
             const receipt = CreateTaskResultSchema.safeParse(created.result);
             if (!receipt.success) {
                 // Reconcile independently proven non-admission or settlement;
                 // an ambiguous wire response alone cannot authorize a replay.
-                index.reconcileNative(intent, backend.hostedRecovery);
+                await index.reconcileNative(intent, backend.hostedRecovery);
                 return { kind: "reply", response: created };
             }
             const taskId = receipt.data.task.taskId;
@@ -1932,7 +2018,7 @@ class PooledBackendController {
             });
             this.hostedCommandTasks.set(key, taskId);
             // A command can settle before the creation reply reaches the pool.
-            if (pin.status === "terminal_unknown" || isTerminal(pin.status)) this.retainHostedTask(backend, taskId, owner);
+            if (pin.status === "terminal_unknown" || isTerminal(pin.status)) void this.retainHostedTask(backend, taskId, owner);
             return { kind: "created", taskId, pin };
         } finally {
             if (!pin && changeCapture) abortChangeAttributionCapture(changeCapture);
@@ -1971,9 +2057,10 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         };
     }
 
-    private async hostedCommandCall(request: HostedCommandRequest): Promise<JsonRecord> {
+    private hostedCommandCall(request: HostedCommandRequest): Promise<JsonRecord> {
         const { backend, toolName, id, owner, changeCapture, submissionKey, requestDigest, startedAt } = request;
-        if (request.signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+        if (request.signal?.aborted) return Promise.resolve(errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
+        if (request.isAdmissionCurrent?.() === false) return Promise.resolve(errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603));
         const index = this.hostedIndex();
         if (!index) throw new Error("Hosted command recovery index is unavailable.");
         const key = hostedCommandSubmissionIdentity(owner, submissionKey);
@@ -1997,28 +2084,41 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         }
         this.hostedCommandTasks.delete(key);
         // Concurrent callers join creation even while its write-ahead record exists.
-        let creation = this.hostedCommandCreations.get(key);
+        let creation = this.hostedCommandCreations.get(key)?.promise;
         if (creation) {
             discardRejoinCapture();
             const pending = this.pending
                 .values()
                 .find((entry) => entry.backend === backend && entry.hostedSubmissionId === persisted?.submissionId && entry.taskOwner === owner);
-            if (pending?.hostedSubmissionId) this.recoverHostedCreation(pending);
+            if (pending?.hostedSubmissionId) void this.recoverHostedCreation(pending);
         } else {
             if (persisted) {
                 discardRejoinCapture();
                 return this.rejoinHostedCommand(index, persisted, request);
             }
             creation = this.createHostedCommandTask(index, key, request);
-            this.hostedCommandCreations.set(key, creation);
+            this.hostedCommandCreations.set(key, { owner, promise: creation });
             const pendingCreation = creation;
             // The hosted request does not own the lifetime of native admission.
             // Keep concurrent retries single-flighted until it actually settles.
             void afterSettled(pendingCreation, () => {
-                if (this.hostedCommandCreations.get(key) === pendingCreation) this.hostedCommandCreations.delete(key);
+                if (this.hostedCommandCreations.get(key)?.promise !== pendingCreation) return;
+                this.hostedCommandCreations.delete(key);
+                this.armIdleTimer();
             });
         }
+        return this.awaitHostedCreation(index, key, request, creation);
+    }
+
+    private async awaitHostedCreation(
+        index: HostedCommandIndex,
+        key: string,
+        request: HostedCommandRequest,
+        creation: Promise<HostedCommandCreationOutcome>
+    ): Promise<JsonRecord> {
+        const { id, owner, toolName, startedAt } = request;
         if (!(await didSettleWithin(creation, this.hostedWaitRemaining(startedAt), request.signal))) {
+            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
             if (request.signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
             const retained = index.read().get(key);
             if (!retained || retained.owner !== owner || retained.toolName !== toolName || !retained.submissionId) {
@@ -2035,6 +2135,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             );
         }
         const outcome = await creation;
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
         if (outcome.kind === "reply") return { ...outcome.response, id };
         return this.waitHostedCommand(index, key, request, { taskId: outcome.taskId, pin: outcome.pin, startedAt });
     }
@@ -2051,6 +2152,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
     ): Promise<JsonRecord> {
         const { backend, toolName, id, sessionId, owner, signal, parameters } = request;
         const { taskId, pin, startedAt } = run;
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
         const retained = index.read().get(key);
         if (retained?.status === "settled") return this.rejoinHostedCommand(index, retained, request);
         const budget = new AbortController();
@@ -2069,6 +2171,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 waitSignal,
                 pin
             );
+            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
             if (budget.signal.aborted && !signal?.aborted) {
                 return this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage);
             }
@@ -2081,10 +2184,12 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             // regardless of whether this caller is still waiting.
             if (pin.changeCaptureSettlement && !(await didSettleWithin(pin.changeCaptureSettlement, this.hostedWaitRemaining(startedAt), signal))) {
                 if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+                if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
                 return this.hostedPendingResponse(request, taskId, pin.createdAt, "Command result retained; final attribution settlement pending.");
             }
             await pin.changeCaptureSettlement;
             if (signal?.aborted) return reply;
+            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
             this.hostedCommandTasks.delete(key);
             const settled = index.read().get(key);
             if (!settled?.settledResult || settled.taskId !== taskId) {
@@ -2096,7 +2201,124 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         }
     }
 
-    private sendRawRequest(
+    private async rejectUnforwardedHosted(backend: LiveBackend, submissionId: string, requestId?: string): Promise<void> {
+        const recovery = backend.hostedRecovery;
+        if (!recovery) return;
+        if (requestId !== undefined) {
+            try {
+                await recovery.forgetHostedSubmission(requestId);
+            } catch {
+                // The reservation remains fenced if cleanup cannot be observed.
+            }
+        }
+        try {
+            await recovery.rejectHostedSubmission(submissionId);
+        } catch {
+            // Never turn transport failure into affirmative non-admission.
+        }
+    }
+
+    private async forwardHostedNative(entry: PendingRpc, message: JsonRecord): Promise<void> {
+        const submissionId = entry.hostedSubmissionId;
+        const recovery = entry.backend.hostedRecovery;
+        if (!submissionId || !recovery) return;
+        try {
+            await recovery.registerHostedSubmission(entry.internalId, submissionId);
+        } catch {
+            await this.rejectUnforwardedHosted(entry.backend, submissionId, entry.internalId);
+            if (this.pending.get(entry.internalId) === entry) {
+                this.removePending(entry);
+                entry.resolve(errorResponse(entry.clientId, "Native command registration is unverified; no command was forwarded.", -32_603));
+                this.armIdleTimer();
+            }
+            return;
+        }
+        if (
+            this.pending.get(entry.internalId) !== entry ||
+            this.live !== entry.backend ||
+            this.closing ||
+            entry.cancelled ||
+            entry.isAdmissionCurrent?.() === false
+        ) {
+            await this.rejectUnforwardedHosted(entry.backend, submissionId, entry.internalId);
+            if (this.pending.get(entry.internalId) === entry) {
+                this.removePending(entry);
+                entry.resolve(errorResponse(entry.clientId, "Native command registration ended before forwarding.", -32_603));
+                this.armIdleTimer();
+            }
+            return;
+        }
+        entry.forwarding = "forwarded";
+        try {
+            entry.backend.send(message);
+        } catch (error) {
+            // Forwarding may already have happened. The durable admission
+            // fence stays authoritative; never reject a potentially sent task.
+            if (this.pending.get(entry.internalId) === entry) {
+                this.removePending(entry);
+                entry.reject(new Error(errorMessage(error)));
+                this.armIdleTimer();
+            }
+        }
+    }
+
+    private timeoutPending(internalId: string): void {
+        const entry = this.pending.get(internalId);
+        if (!entry) return;
+        if (entry.hostedSubmissionId) {
+            if (entry.forwarding === "registering") {
+                // No forward has occurred. Abandon this exact waiter;
+                // late registration cannot send, and only authoritative
+                // native rejection (including owned close) settles the fence.
+                this.removePending(entry);
+                entry.resolve(errorResponse(entry.clientId, "Native command registration timed out before forwarding.", -32_603));
+                this.armIdleTimer();
+            } else {
+                // A forwarded request may have been admitted. Keep its
+                // creation single-flighted and recover an authoritative receipt.
+                void this.recoverHostedCreation(entry);
+            }
+            return;
+        }
+        this.removePending(entry);
+        if (entry.createsTask) this.uncertainTaskBackend = entry.backend;
+        if (!entry.cancelled) {
+            entry.backend.send({
+                jsonrpc: "2.0",
+                method: CANCELLED_NOTIFICATION_METHOD,
+                params: { requestId: internalId, reason: "timeout" }
+            });
+        }
+        entry.resolve(errorResponse(entry.clientId, "External MCP request timed out"));
+        // If no other calls are active, recycle a backend that timed out so a
+        // wedged server does not poison subsequent requests.
+        this.pruneTaskPins();
+        if (this.live !== entry.backend || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null) {
+            return;
+        }
+
+        this.live = null;
+        this.cachedInitialize = null;
+        this.cachedTools = null;
+        void entry.backend.close().catch(() => {});
+    }
+
+    private rawRequestAdmissionRefusal(
+        backend: LiveBackend,
+        isTaskCreation: boolean,
+        signal?: AbortSignal,
+        hostedSubmissionId?: string,
+        isAdmissionCurrent?: () => boolean
+    ): { message: string; code?: number } | null {
+        if (signal?.aborted) return { message: EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE };
+        if (isTaskCreation && !this.canCreateTask()) return { message: "Backend task retention capacity unavailable" };
+        if (hostedSubmissionId !== undefined && (this.closing || this.live !== backend || isAdmissionCurrent?.() === false)) {
+            return { message: "Native command backend ended before forwarding.", code: -32_603 };
+        }
+        return null;
+    }
+
+    private async sendRawRequest(
         backend: LiveBackend,
         method: string,
         parameters: unknown,
@@ -2109,12 +2331,14 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         taskInvocation?: GatewayInvocation,
         goalCommand?: GoalCommandObservation,
         changeCapture?: PendingChangeAttribution,
-        hostedSubmissionId?: string
+        hostedSubmissionId?: string,
+        isAdmissionCurrent?: () => boolean
     ): Promise<JsonRecord> {
-        if (signal?.aborted) return Promise.resolve(errorResponse(clientId, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
         const createsTask = method === TOOL_CALL_METHOD && isRecord(parameters) && parameters.task !== undefined;
-        if (createsTask && !this.canCreateTask()) {
-            return Promise.resolve(errorResponse(clientId, "Backend task retention capacity unavailable"));
+        const refusal = this.rawRequestAdmissionRefusal(backend, createsTask, signal, hostedSubmissionId, isAdmissionCurrent);
+        if (refusal) {
+            if (hostedSubmissionId !== undefined) await this.rejectUnforwardedHosted(backend, hostedSubmissionId);
+            return errorResponse(clientId, refusal.message, refusal.code);
         }
         const taskId = isRecord(parameters) && typeof parameters.taskId === "string" ? parameters.taskId : undefined;
         // Recheck ownership after the asynchronous backend startup. An
@@ -2125,56 +2349,24 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             this.pruneTaskPins();
             taskPin = taskId === undefined ? undefined : this.taskPins.get(taskId);
             if (!taskPin || taskPin !== expectedTaskPin || taskPin.backend !== backend || taskPin.owner !== taskOwnerId)
-                return Promise.resolve(errorResponse(clientId, TASK_NOT_FOUND_MESSAGE));
+                return errorResponse(clientId, TASK_NOT_FOUND_MESSAGE);
+        }
+        if (hostedSubmissionId !== undefined && (!createsTask || !backend.hostedRecovery)) {
+            throw new Error("Hosted native submission registration unavailable.");
         }
         const internalId = `pool:${++this.nextInternalId}`;
-        if (hostedSubmissionId !== undefined) {
-            if (!createsTask || !backend.hostedRecovery) throw new Error("Hosted native submission registration unavailable.");
-            backend.hostedRecovery.registerHostedSubmission(internalId, hostedSubmissionId);
-        }
         const meta = isRecord(parameters) && isRecord(parameters._meta) ? parameters._meta : null;
         const progressToken = ProgressTokenSchema.safeParse(meta?.progressToken);
         const forwardedParameters =
             progressToken.success && isRecord(parameters) ? { ...parameters, _meta: { ...meta, progressToken: internalId } } : parameters;
         return new Promise<JsonRecord>((resolve, reject) => {
-            const timer = setTimeout(() => {
-                const entry = this.pending.get(internalId);
-                // The outer hosted caller already has a bounded wait. Keep
-                // native admission single-flighted and accept a late receipt
-                // rather than dropping it and allowing the owner to idle-reap.
-                if (!entry) return;
-                if (entry.hostedSubmissionId) {
-                    this.recoverHostedCreation(entry);
-                    return;
-                }
-                this.removePending(entry);
-                if (entry.createsTask) this.uncertainTaskBackend = backend;
-                if (!entry.cancelled) {
-                    backend.send({
-                        jsonrpc: "2.0",
-                        method: CANCELLED_NOTIFICATION_METHOD,
-                        params: { requestId: internalId, reason: "timeout" }
-                    });
-                }
-                resolve(errorResponse(clientId, "External MCP request timed out"));
-                // If no other calls are active, recycle a backend that timed out so a
-                // wedged server does not poison subsequent requests.
-                this.pruneTaskPins();
-                if (this.live !== backend || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null) {
-                    return;
-                }
-
-                this.live = null;
-                this.cachedInitialize = null;
-                this.cachedTools = null;
-                void backend.close().catch(() => {});
-            }, timeoutMs);
+            const timer = setTimeout(() => this.timeoutPending(internalId), timeoutMs);
             timer.unref();
             const onAbort = () => {
                 const entry = this.pending.get(internalId);
                 if (entry) this.cancelPending(entry);
             };
-            this.pending.set(internalId, {
+            const entry: PendingRpc = {
                 backend,
                 internalId,
                 clientId,
@@ -2182,6 +2374,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 method,
                 createsTask,
                 ...(hostedSubmissionId !== undefined && { hostedSubmissionId }),
+                ...(isAdmissionCurrent !== undefined && { isAdmissionCurrent }),
                 ...(taskId !== undefined && { taskId }),
                 ...(taskPin !== undefined && { taskPin }),
                 ...(createsTask && taskInvocation && { taskInvocation }),
@@ -2192,18 +2385,26 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 timer,
                 detachAbort: () => signal?.removeEventListener("abort", onAbort),
                 cancelled: false,
+                forwarding: hostedSubmissionId === undefined ? "forwarded" : "registering",
+                replyProcessing: false,
                 resolve,
                 reject
-            });
+            };
+            this.pending.set(internalId, entry);
             signal?.addEventListener("abort", onAbort, { once: true });
-            backend.send({
+            const message = {
                 jsonrpc: "2.0",
                 id: internalId,
                 method,
                 ...(forwardedParameters !== undefined && {
                     params: forwardedParameters
                 })
-            });
+            };
+            if (hostedSubmissionId === undefined) {
+                backend.send(message);
+            } else {
+                void this.forwardHostedNative(entry, message);
+            }
         });
     }
 
@@ -2605,6 +2806,7 @@ controller; never relay resource operations to arbitrary backends.
         readonly correlation: McpToolCallCorrelation | undefined;
         readonly goalCommand: GoalCommandObservation | undefined;
         readonly changeCapture: PendingChangeAttribution | null | undefined;
+        readonly isAdmissionCurrent: (() => boolean) | undefined;
     }): Promise<JsonRecord | null> {
         const { id, message, sessionId, signal, owner, goalCommand } = options;
         let correlation = options.correlation;
@@ -2643,6 +2845,7 @@ controller; never relay resource operations to arbitrary backends.
                     invocation,
                     goalCommand,
                     changeCapture: options.changeCapture,
+                    isAdmissionCurrent: options.isAdmissionCurrent,
                     isGoalMutation,
                     isGoalControlBackend
                 });
@@ -2828,6 +3031,7 @@ changes the tool reply.
         readonly invocation: GatewayInvocation;
         readonly goalCommand: GoalCommandObservation | undefined;
         readonly changeCapture: PendingChangeAttribution | null | undefined;
+        readonly isAdmissionCurrent: (() => boolean) | undefined;
         readonly isGoalMutation: boolean;
         readonly isGoalControlBackend: boolean;
     }): Promise<{ response: JsonRecord; outcome: ToolCallOutcome }> {
@@ -2874,6 +3078,7 @@ changes the tool reply.
                 owner,
                 signal,
                 invocation,
+                ...(options.isAdmissionCurrent && { isAdmissionCurrent: options.isAdmissionCurrent }),
                 ...(goalCommand && { goalCommand }),
                 ...(changeCapture && { changeCapture })
             })) ?? (await sendToolCall(backend));
@@ -3093,6 +3298,7 @@ tasks its caller created.
         return (
             this.uncertainTaskBackend !== null ||
             this.pending.values().some((request) => request.taskOwner === owner) ||
+            this.hostedCommandCreations.values().some((creation) => creation.owner === owner) ||
             this.taskPins.values().some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || isTaskPinActiveWork(pin)))
         );
     }
@@ -3212,7 +3418,8 @@ tasks its caller created.
         // The admission facts the caller verified, for the call's span.
         correlation?: McpToolCallCorrelation,
         goalCommand?: GoalCommandObservation,
-        changeCapture?: PendingChangeAttribution | null
+        changeCapture?: PendingChangeAttribution | null,
+        isAdmissionCurrent?: () => boolean
     ): Promise<JsonRecord | null> {
         const method = message.method;
         if (typeof method !== "string") return Promise.resolve(null);
@@ -3270,7 +3477,8 @@ tasks its caller created.
                 owner,
                 correlation,
                 goalCommand,
-                changeCapture
+                changeCapture,
+                isAdmissionCurrent
             });
         }
 
@@ -3287,7 +3495,13 @@ tasks its caller created.
 
     busy(): boolean {
         this.pruneTaskPins();
-        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
+        return (
+            this.activeCalls > 0 ||
+            this.pending.size > 0 ||
+            this.hostedCommandCreations.size > 0 ||
+            this.taskPins.size > 0 ||
+            this.uncertainTaskBackend !== null
+        );
     }
 
     /**
@@ -3295,7 +3509,7 @@ tasks its caller created.
     receipt. Admission is immutable: no historical or foreign run can earn
     credit merely because a new goal asks for its result.
     */
-    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string, recovery?: NativeHostedRecovery): boolean {
+    async reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string, recovery?: NativeHostedRecovery): Promise<boolean> {
         if (!this.goals) return false;
         const owner = `external:${scope.conversationKey}:${scope.session}`;
         const scopeDigest = goalBindingDigests(scope).scope;
@@ -3306,7 +3520,8 @@ tasks its caller created.
             if (entry.owner !== owner || entry.goalAdmission?.goalId !== goalId || entry.goalAdmission.scopeDigest !== scopeDigest) continue;
             let recovered = entry;
             if (entry.status !== "settled") {
-                const outcome = recovery && index.reconcileNative(entry, recovery);
+                // eslint-disable-next-line no-await-in-loop -- serialize bounded receipt transfers for one exact goal incarnation.
+                const outcome = recovery && (await index.reconcileNative(entry, recovery));
                 if (!outcome || outcome.status !== "settled") {
                     isUnresolved = true;
                     continue;
@@ -3375,6 +3590,7 @@ tasks its caller created.
 }
 
 const DEFAULT_MAX_CONVERSATIONS = 32;
+const HOSTED_ADMISSION_NO_LONGER_CURRENT = "Hosted command admission is no longer current.";
 const TASK_OWNER_REQUIRED = "MCP tasks belong to one conversation or session, and this request carries neither";
 
 /**
@@ -3437,6 +3653,7 @@ type ScopeResolution =
           readonly key: string;
           readonly spec: () => PooledBackendSpec;
           readonly owner?: string;
+          readonly isAdmissionCurrent?: () => boolean;
           /**
       The verified admission facts the call's span carries.
       */
@@ -3724,7 +3941,8 @@ class ScopedController {
                     owner,
                     goalId ? { ...scoped.correlation, goalId } : scoped.correlation,
                     goalCommand,
-                    changeCapture
+                    changeCapture,
+                    scoped.isAdmissionCurrent
                 );
                 const isGoalChangeObserved = await this.observeGoalToolChange(
                     workspaceControl,
@@ -3873,7 +4091,7 @@ class ScopedController {
     }
 
     async reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): Promise<boolean> {
-        if (!this.catalogue.reconcileHostedGoalCommands(scope, goalId)) return false;
+        if (!(await this.catalogue.reconcileHostedGoalCommands(scope, goalId))) return false;
         const admission = this.options.admission;
         const claims = admission?.resolveExternal?.(scope.conversationKey, scope.role);
         if (!admission || claims?.workspace !== scope.workspace || claims.session !== scope.session || claims.role !== scope.role) return true;
@@ -4049,6 +4267,42 @@ function resolveLocalClaims(name: string, admission: GatewayAdmission, meta: Jso
 The admitted scope of one call: the provisioned backend, its owner, and the
 correlation facts its span carries.
 */
+function isCurrentCommandsAdmission(
+    admission: GatewayAdmission,
+    server: string,
+    claims: SessionGrantClaims,
+    conversationKey: string | null,
+    isExternal: boolean,
+    meta: JsonRecord
+): boolean {
+    try {
+        const current = isExternal
+            ? conversationKey && admission.resolveExternal?.(conversationKey, claims.role)
+            : verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
+        return (
+            !!current &&
+            current.workspace === claims.workspace &&
+            current.role === claims.role &&
+            current.session === claims.session &&
+            !admission.refuseBackendScope?.(server, claims.role, claims.workspace)
+        );
+    } catch {
+        return false;
+    }
+}
+
+function commandsAdmissionProjection(
+    admission: GatewayAdmission,
+    server: string,
+    claims: SessionGrantClaims,
+    conversationKey: string | null,
+    isExternal: boolean,
+    meta: JsonRecord
+): { isAdmissionCurrent?: () => boolean } {
+    if (server !== MCP_SERVER_COMMANDS) return {};
+    return { isAdmissionCurrent: () => isCurrentCommandsAdmission(admission, server, claims, conversationKey, isExternal, meta) };
+}
+
 function admittedScope(options: {
     readonly name: string;
     readonly spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec;
@@ -4093,6 +4347,7 @@ function admittedScope(options: {
         key: JSON.stringify([workspace, scopeSession ?? null]),
         spec: () => provisioned(workspace, scopeSession),
         owner: isExternal ? `external:${conversationKey}:${session}` : `grant:${session}`,
+        ...commandsAdmissionProjection(admission, spec.server, claims, conversationKey, isExternal, meta),
         correlation: {
             server: spec.server,
             role,

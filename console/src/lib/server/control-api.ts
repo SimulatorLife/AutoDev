@@ -614,7 +614,7 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
     });
 }
 
-export type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
+type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
 type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestingListEpisodes"];
 type PlaytestingListHumanStudiesOperation = AutoDevelopmentOperations["getPlaytestingListHumanStudies"];
 type PlaytestingListReviewsOperation = AutoDevelopmentOperations["getPlaytestingListReviews"];
@@ -707,7 +707,7 @@ export type ChatgptGoalOperationMutation =
 export type BeginChatgptConversationVerificationResult =
     BeginChatgptConversationVerificationOperation["responses"][200]["content"]["application/json"]["data"];
 
-export type IncurOperationResponse<T = unknown> = {
+type IncurOperationResponse<T = unknown> = {
     readonly response: Response;
     readonly data?: { readonly ok: true; readonly data: T } | undefined;
     readonly error?: unknown;

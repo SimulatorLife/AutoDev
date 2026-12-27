@@ -600,6 +600,7 @@ function serializeNativeSession(native: ResolvedNativeContext["native"]): Sessio
         lastObservedAt: native.lastObservedAt,
         endedAt: native.endedAt,
         ...(native.lastEvent !== undefined && { lastEvent: native.lastEvent }),
+        ...(native.provider !== undefined && { provider: native.provider }),
         model: native.model,
         workspace: native.workspace,
         ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),

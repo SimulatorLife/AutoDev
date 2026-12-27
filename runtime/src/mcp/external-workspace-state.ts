@@ -748,6 +748,20 @@ export function selectExternalWorkspace(
     });
 }
 
+/**
+Check current authorization without ever renewing or creating a binding.
+*/
+export function resolveCurrentExternalWorkspace(
+    context: ExternalSelectionContext,
+    secret: string,
+    options: { conversationKey: string; role: string; now?: number }
+): ReturnType<typeof resolveExternalWorkspaceGrant> {
+    const resolved = resolveExternalWorkspaceGrant(context.codexHome, secret, options);
+    if (!resolved) return null;
+    if (resolved.binding.admittedBy === SELF_SERVICE_ACTOR && !context.policy.isEligible(resolved.claims.workspace)) return null;
+    return resolved;
+}
+
 /** Reuse the verified binding on every invocation and transparently renew a
 self-service grant without changing its session or reviving a revoked one. */
 export function resolveSelectedExternalWorkspace(
@@ -761,7 +775,7 @@ export function resolveSelectedExternalWorkspace(
         const binding = selectionBinding(state, options.conversationKey, options.role);
         if (!binding) return null;
         if (binding.admittedBy !== SELF_SERVICE_ACTOR) {
-            return resolveExternalWorkspaceGrant(context.codexHome, secret, options)?.claims ?? null;
+            return resolveCurrentExternalWorkspace(context, secret, options)?.claims ?? null;
         }
         if (!context.policy.isEligible(binding.workspace)) return null;
         if (Date.parse(binding.expiresAt) <= now) {
@@ -771,10 +785,10 @@ export function resolveSelectedExternalWorkspace(
                 if (current?.bindingId === binding.bindingId) renewSelection(context, latest, current, now);
             });
         }
-        const resolved = resolveExternalWorkspaceGrant(context.codexHome, secret, options);
+        const resolved = resolveCurrentExternalWorkspace(context, secret, options);
         // The writer may have changed the binding while renewal was attempted.
         // Never return a newer scope on the basis of an older policy check.
-        if (!resolved || resolved.binding.bindingId !== binding.bindingId || !context.policy.isEligible(resolved.claims.workspace)) return null;
+        if (!resolved || resolved.binding.bindingId !== binding.bindingId) return null;
         return resolved.claims;
     } catch {
         return null;

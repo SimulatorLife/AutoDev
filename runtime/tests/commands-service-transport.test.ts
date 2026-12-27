@@ -9,8 +9,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 
-import { CommandsServiceClientTransport, CommandsServiceServerTransport } from "../src/mcp/commands-service-transport.ts";
-import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
+import {
+    COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH,
+    COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS,
+    CommandsServiceClientTransport,
+    CommandsServiceServerTransport
+} from "../src/mcp/commands-service-transport.ts";
+import { didSettleWithin, didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 
 const SOCKET_FILE = "/commands.sock";
@@ -33,7 +38,7 @@ interface Peer {
     close(): Promise<void>;
 }
 
-async function startPeer(options: { readonly firstFrame?: unknown } = {}): Promise<Peer> {
+async function startPeer(options: { readonly firstFrame?: unknown; readonly isSilent?: boolean } = {}): Promise<Peer> {
     const directory = createShortTemporaryDirectory("adcs-peer-", Buffer.byteLength(SOCKET_FILE));
     const socketPath = path.join(directory, "commands.sock");
     const received: string[] = [];
@@ -50,8 +55,8 @@ async function startPeer(options: { readonly firstFrame?: unknown } = {}): Promi
                 const line = pending.slice(0, delimiter);
                 pending = pending.slice(delimiter + 1);
                 received.push(line);
-                const answer = received.length === 1 ? (options.firstFrame ?? { type: "autodev.commands.ready", version: 1 }) : line;
-                socket.write(JSON.stringify(answer) + "\n");
+                const answer = received.length === 1 ? JSON.stringify(options.firstFrame ?? { type: "autodev.commands.ready", version: 1 }) : line;
+                if (!options.isSilent) socket.write(answer + "\n");
                 delimiter = pending.indexOf("\n");
             }
         });
@@ -116,7 +121,7 @@ async function startServerHarness(isAuthorized: () => boolean): Promise<ServerHa
     const server = createServer((socket) => {
         sockets.add(socket);
         socket.on("close", () => sockets.delete(socket));
-        accepted = new CommandsServiceServerTransport(socket, "service-session-for-test", isAuthorized);
+        accepted = new CommandsServiceServerTransport(socket, "service-session-for-test", isAuthorized, { kind: "execution" });
     });
     await new Promise<void>((resolve) => server.listen(socketPath, resolve));
     return {
@@ -172,7 +177,11 @@ test("the client end honors the shared transport contract", async (t) => {
     const peer = await startPeer();
     t.after(() => peer.close());
     const transport = new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: TOKEN });
+    const message = Promise.withResolvers<JSONRPCMessage>();
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP Transport has a callback property, not EventTarget.
+    transport.onmessage = message.resolve;
     await assertSharedTransportContract({ transport, peer, start: () => transport.start() });
+    assert.deepEqual(await message.promise, PING, "the peer echoes an actual JSON-RPC message, not an encoded JSON string");
 });
 
 test("the server end honors the shared transport contract", async (t) => {
@@ -184,7 +193,15 @@ test("the server end honors the shared transport contract", async (t) => {
         await harness.close();
     });
     const transport = await harness.transport();
-    await assertSharedTransportContract({ transport, peer, start: () => transport.start() });
+    await assertSharedTransportContract({
+        transport,
+        peer,
+        start: async () => {
+            await transport.start();
+            await assert.rejects(transport.send(PING), /not ready/u);
+            await transport.publishReady();
+        }
+    });
 });
 
 test("the client end authenticates with its token before it is ready", async (t) => {
@@ -218,6 +235,7 @@ test("the server end refuses a frame whose grant is no longer current", async (t
     });
     const transport = await harness.transport();
     await transport.start();
+    await transport.publishReady();
     let notifications = 0;
     // eslint-disable-next-line unicorn/prefer-add-event-listener -- the MCP transport contract is a callback property, not an EventTarget.
     transport.onclose = () => {
@@ -238,6 +256,7 @@ test("the server end delivers no message that arrives after the grant was revoke
     });
     const transport = await harness.transport();
     await transport.start();
+    await transport.publishReady();
     const delivered: JSONRPCMessage[] = [];
     // eslint-disable-next-line unicorn/prefer-add-event-listener -- the MCP transport contract is a callback property, not an EventTarget.
     transport.onmessage = (message) => {
@@ -253,4 +272,39 @@ test("the server end delivers no message that arrives after the grant was revoke
     const closed = await didObserve(() => notifications > 0);
     assert.ok(closed, "the transport stayed open after the grant was revoked");
     assert.deepEqual(delivered, []);
+});
+
+test("a silent ready peer expires the exact client start without replay", { timeout: 10_000 }, async (t) => {
+    const peer = await startPeer({ isSilent: true });
+    t.after(() => peer.close());
+    const transport = new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: TOKEN });
+    const closed = Promise.withResolvers<void>();
+    let notifications = 0;
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP Transport has a callback property, not EventTarget.
+    transport.onclose = () => {
+        notifications += 1;
+        closed.resolve();
+    };
+    const startedAt = performance.now();
+    await assert.rejects(transport.start(), /readiness timed out/u);
+    assert.ok(performance.now() - startedAt >= COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS - 100);
+    assert.equal(await didSettleWithin(closed.promise, 1000), true);
+    assert.equal(peer.received.length, 1, "only the authentication frame was sent");
+    await transport.close();
+    assert.equal(notifications, 1);
+});
+
+test("explicit close settles a pending client handshake and rejects overlength tokens", async (t) => {
+    const peer = await startPeer({ isSilent: true });
+    t.after(() => peer.close());
+    assert.throws(
+        () => new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: "x".repeat(COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH + 1) }),
+        /bounded socket authentication token/u
+    );
+    const transport = new CommandsServiceClientTransport({ socketPath: peer.socketPath, token: TOKEN });
+    const started = assert.rejects(transport.start(), /closed before readiness/u);
+    assert.equal(await didObserve(() => peer.received.length === 1), true);
+    await transport.close();
+    await started;
+    await assert.rejects(transport.send(PING), /not connected/u);
 });

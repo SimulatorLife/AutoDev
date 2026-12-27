@@ -176,9 +176,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                     status: request.filters.status as NonNullable<PlaytestingBatchesQuery["status"]>
                 })
             };
-            return (await fetchPlaytestingBatches(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<R>
-            >;
+            return (await fetchPlaytestingBatches(query, config, operationOptions)) as ControlApiResult<ControlApiPlaytestingPageResponse<R>>;
         }
         case "findings": {
             const query: PlaytestingFindingsQuery = {
@@ -197,9 +195,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                 }),
                 ...(request.findingId && { findingId: request.findingId })
             };
-            return (await fetchPlaytestingFindings(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<R>
-            >;
+            return (await fetchPlaytestingFindings(query, config, operationOptions)) as ControlApiResult<ControlApiPlaytestingPageResponse<R>>;
         }
         case "human-studies": {
             const query: PlaytestingHumanStudiesQuery = {
@@ -211,9 +207,7 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
                     approved: request.filters.approved as NonNullable<PlaytestingHumanStudiesQuery["approved"]>
                 })
             };
-            return (await fetchPlaytestingHumanStudies(query, config, operationOptions)) as ControlApiResult<
-                ControlApiPlaytestingPageResponse<R>
-            >;
+            return (await fetchPlaytestingHumanStudies(query, config, operationOptions)) as ControlApiResult<ControlApiPlaytestingPageResponse<R>>;
         }
     }
     // Every playtesting page resource is a case above, so a resource the

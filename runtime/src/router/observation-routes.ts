@@ -145,9 +145,7 @@ async function handleNativeSessionObservation(
             thread: sessionId,
             clientSurface: observed.client,
             origin: "native_session",
-            ...(observed.client === "chatgpt" && {
-                provider: CHATGPT_OBSERVED_PROVIDER
-            }),
+            provider: observed.client === "chatgpt" ? CHATGPT_OBSERVED_PROVIDER : observed.provider,
             model: observed.model,
             workspace: observed.workspace,
             outcome: observed.event

@@ -394,9 +394,9 @@ test("pending enrollment operator view and revocation never expose private proof
     assert.equal(store.readPendingProof(B, ROLE, `raw-${B}`, held.enrollment.id, T0 + 1), null);
     assert.equal(store.readPendingProof(A, ROLE, "foreign-identity", held.enrollment.id, T0 + 1), null);
     assert.equal(store.readPendingProof(A, ROLE, `raw-${A}`, held.enrollment.id, T0 + 1)?.proofToken, token);
-    assert.equal(store.listViews()[0]?.status, "pending_identity");
-    assert.equal(store.listViews()[0]?.browserConversationId, null);
-    assert.equal(JSON.stringify(store.listViews()).includes(token), false);
+    assert.equal(store.readOperatorView().tabs[0]?.status, "pending_identity");
+    assert.equal(store.readOperatorView().tabs[0]?.browserConversationId, null);
+    assert.equal(JSON.stringify(store.readOperatorView().tabs).includes(token), false);
     assert.equal(JSON.stringify(store.pendingActivationFor(A, ROLE)).includes(token), false);
     assert.equal(store.revokePendingIdentity(held.enrollment.id, "Operator cancelled pending enrollment", T0 + 2)?.status, "revoked");
     const reopened = createBrowserEnrollmentStore(root.path);
@@ -415,7 +415,7 @@ test("pending enrollment operator view and revocation never expose private proof
             }),
         /no longer eligible/u
     );
-    assert.equal(reopened.listViews()[0]?.activation?.state, "failed");
+    assert.equal(reopened.readOperatorView().tabs[0]?.activation?.state, "failed");
     assert.equal(readFileSync(path.join(root.path, "browser-tabs.json"), "utf8").includes(token), false);
 });
 

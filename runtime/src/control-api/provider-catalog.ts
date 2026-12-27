@@ -29,9 +29,10 @@ import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-execu
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 
 import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
+import { catalogReasoning, modelEffort, providerReasoningLevels } from "../shared/model-catalog.ts";
 import { providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
 import { createSourceSlot } from "../shared/source-slot.ts";
-import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
+import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts";
 import { findLatestAuditFor, getOperationHistory, historyForResource, latestAuditEvidence } from "./operation-audit.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
 

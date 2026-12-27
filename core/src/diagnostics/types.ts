@@ -633,6 +633,10 @@ export interface NativeSessionEvidence {
     readonly lastObservedAt: string;
     readonly endedAt: string | null;
     readonly lastEvent?: string | null;
+    /**
+    Provider last reported by the native host, never inferred from its model or client.
+    */
+    readonly provider?: string | null;
     readonly model: string | null;
     readonly workspace: string | null;
     readonly workspaceHistory?: readonly string[];
@@ -717,6 +721,26 @@ export interface SessionLinkedGoalVerificationChecks {
     readonly stale: number | null;
 }
 
+/**
+Redacted continuation liveness retained on this goal incarnation. No request,
+turn, enrollment or private human-readable wait details are included.
+*/
+export const sessionLinkedGoalLivenessSchema = z.strictObject({
+    waitReason: z
+        .string()
+        .regex(/^[a-z][a-z0-9_]{0,79}$/u)
+        .nullable(),
+    nextRecoveryAction: z
+        .string()
+        .regex(/^[a-z][a-z0-9_]{0,79}$/u)
+        .nullable(),
+    pendingSince: z.iso.datetime().nullable(),
+    lastObservedAt: z.iso.datetime().nullable(),
+    lastSettlementAt: z.iso.datetime().nullable(),
+    overdue: z.boolean()
+});
+export type SessionLinkedGoalLiveness = z.infer<typeof sessionLinkedGoalLivenessSchema>;
+
 export interface SessionLinkedGoalEvidence {
     readonly goalId: string;
     readonly status: string | null;
@@ -728,6 +752,7 @@ export interface SessionLinkedGoalEvidence {
     readonly budget: SessionLinkedGoalBudgetEvidence;
     readonly latestAttemptObserved: boolean | null;
     readonly latestAttempt: SessionLinkedGoalAttemptEvidence | null;
+    readonly liveness?: SessionLinkedGoalLiveness | null;
     readonly verificationChecks: SessionLinkedGoalVerificationChecks | null;
 }
 
@@ -1424,6 +1449,7 @@ const nativeSessionEvidenceSchema = z.object({
     lastObservedAt: z.string(),
     endedAt: nullableStringSchema,
     lastEvent: nullableStringSchema.optional(),
+    provider: nullableStringSchema.optional(),
     model: nullableStringSchema,
     workspace: nullableStringSchema,
     workspaceHistory: stringListSchema.optional(),
@@ -1511,6 +1537,7 @@ const sessionLinkedGoalEvidenceSchema = z
         budget: sessionLinkedGoalBudgetEvidenceSchema,
         latestAttemptObserved: z.boolean().nullable(),
         latestAttempt: sessionLinkedGoalAttemptEvidenceSchema.nullable(),
+        liveness: sessionLinkedGoalLivenessSchema.nullable().optional(),
         verificationChecks: sessionLinkedGoalVerificationChecksSchema.nullable()
     })
     .strict();

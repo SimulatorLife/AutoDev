@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+
+import { chatgptGoalConversationDigest } from "@simulatorlife/autodev-core";
 
 import { scanRecentSessions } from "../src/diagnostics/fleet-scan.ts";
 import { readNativeSessionEvidence } from "../src/diagnostics/native-session-evidence.ts";
@@ -15,7 +16,7 @@ test("native history joins existing diagnostics without pretending there are rol
     using root = mkdtempDisposableSync(path.join(tmpdir(), "native-session-history-"));
     const log = path.join(root.path, "router.log");
     const id = "native:claude_code:session-123";
-    const event = (timestamp: string, outcome: string, thread = id) =>
+    const event = (timestamp: string, outcome: string, thread = id, provider?: string) =>
         JSON.stringify({
             schema: "autodev-router-event-v1",
             phase: "native_session",
@@ -24,14 +25,15 @@ test("native history joins existing diagnostics without pretending there are rol
             thread,
             outcome,
             clientSurface: "claude_code",
+            provider,
             model: "fixture-model",
             workspace: "project"
         });
-    writeFileSync(log + ".1", event("2026-11-26T12:00:00.000Z", "start") + "\n");
+    writeFileSync(log + ".1", event("2026-11-26T12:00:00.000Z", "start", id, "anthropic") + "\n");
     writeFileSync(
         log,
         [
-            event("2026-11-26T12:01:00.000Z", "stop"),
+            event("2026-11-26T12:01:00.000Z", "stop", id, "private invalid label"),
             event("2026-11-26T12:02:00.000Z", "end"),
             event("2026-11-26T12:03:00.000Z", "start", "../secret")
         ].join("\n") + "\n"
@@ -46,6 +48,7 @@ test("native history joins existing diagnostics without pretending there are rol
             lastObservedAt: "2026-11-26T12:02:00.000Z",
             endedAt: "2026-11-26T12:02:00.000Z",
             lastEvent: "end",
+            provider: "anthropic",
             model: "fixture-model",
             workspace: "project",
             workspaceHistory: ["project"]
@@ -88,6 +91,7 @@ test("native history joins existing diagnostics without pretending there are rol
     assert.equal(report.found, true);
     assert.equal(report.rootSessionId, id);
     assert.equal(report.nativeSession?.endedAt, "2026-11-26T12:02:00.000Z");
+    assert.equal(report.nativeSession?.provider, "anthropic");
     assert.equal(report.threads.length, 0);
 });
 
@@ -118,6 +122,7 @@ test("ChatGPT tool observations remain discoverable without fabricated start or 
             endedAt: null,
             lastObservedAt: "2026-11-30T12:01:00.000Z",
             lastEvent: "tool_stop",
+            provider: "opencli-chatgpt",
             model: null,
             workspace: null
         }
@@ -265,8 +270,8 @@ test("ChatGPT diagnostics retain sessions beyond 1 MiB logs, preserve workspace 
     const digest = "11223344556677889900aabb";
     const otherDigest = "ffeeddccbbaa998877665544";
     const nativeId = `native:chatgpt:${digest}`;
-    const convHash = createHash("sha256").update(digest, "utf8").digest("hex");
-    const otherConvHash = createHash("sha256").update(otherDigest, "utf8").digest("hex");
+    const convHash = chatgptGoalConversationDigest(digest);
+    const otherConvHash = chatgptGoalConversationDigest(otherDigest);
     const goalId = "11111111-2222-4333-8444-555555555555";
     const sessionA = "sessionOldWorkspaceA123";
     const sessionB = "sessionNewWorkspaceB456";

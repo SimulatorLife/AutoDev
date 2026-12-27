@@ -33,7 +33,7 @@ import { commandResultContent } from "./command-result-content.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
 import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition, workspaceValidationCommand } from "./command-scripts.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
-import { DurableCommandTaskStore } from "./command-task-store.ts";
+import { createLocalHostedRecovery, DurableCommandTaskStore, type HostedRecovery } from "./command-task-store.ts";
 import {
     type CommandCatalogue,
     type CommandDefinition,
@@ -438,15 +438,7 @@ export interface CommandsServer {
     /**
     Private in-process gateway capability; not an MCP tool.
     */
-    readonly hostedRecovery: Pick<
-        DurableCommandTaskStore,
-        | "prepareHostedSubmission"
-        | "rejectHostedSubmission"
-        | "registerHostedSubmission"
-        | "forgetHostedSubmission"
-        | "recoverHostedTask"
-        | "acknowledgeHostedTask"
-    >;
+    readonly hostedRecovery: HostedRecovery;
     close(): Promise<void>;
 }
 
@@ -929,14 +921,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         cli,
         server,
         commandIds,
-        hostedRecovery: {
-            prepareHostedSubmission: store.prepareHostedSubmission.bind(store),
-            rejectHostedSubmission: store.rejectHostedSubmission.bind(store),
-            registerHostedSubmission: store.registerHostedSubmission.bind(store),
-            forgetHostedSubmission: store.forgetHostedSubmission.bind(store),
-            recoverHostedTask: store.recoverHostedTask.bind(store),
-            acknowledgeHostedTask: store.acknowledgeHostedTask.bind(store)
-        },
+        hostedRecovery: createLocalHostedRecovery(store),
         close() {
             if (closing) return closing;
             isClosed = true;
@@ -949,7 +934,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             }
             for (const [controller] of direct) controller.abort();
             closing = (async () => {
-                store.rejectPendingHostedSubmissions();
+                // A shared service store settles preparations at its connection
+                // boundary; an old detached frontend must not reject a new one's.
+                if (!grant.taskStore) store.rejectPendingHostedSubmissions();
                 await Promise.allSettled([...executions.map((execution) => execution.done), ...direct.map(([, settled]) => settled)]);
                 // A command that was still running when the backend closed has an
                 // unknown outcome. It is recorded as failed, never as completed.

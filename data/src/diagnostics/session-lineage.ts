@@ -47,7 +47,7 @@ export function resolveLineageSeeds(
         if (pin.parentSessionId) xacpxSeedIds.add(pin.parentSessionId);
     }
     const xacpxEvidence = coordinatorEvidence.forSession(xacpxSeedIds, resolvedNativeParentId, observedIds);
-    for (const coordinator of xacpxEvidence.matchedCoordinatorSessions) {
+    for (const coordinator of xacpxEvidence.ownedCoordinatorSessions) {
         initialSeeds.add(coordinator);
         const nativeParent = nativeChatgptSessionForCoordinator(coordinator, chatgptBindings);
         if (nativeParent === null) continue;

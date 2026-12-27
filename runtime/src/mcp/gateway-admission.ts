@@ -34,7 +34,6 @@ import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { createBrowserTurnHistoryStore } from "./chatgpt-browser-turns.ts";
 import { createChatgptConversationAliasStore, syncVerifiedEnrollmentsToAliases } from "./chatgpt-conversation-aliases.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
-import { createChatgptGoalStore } from "./chatgpt-goals.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
     readExternalWorkspaceState,
@@ -42,6 +41,7 @@ import {
     resolveSelectedExternalWorkspace,
     selectExternalWorkspace
 } from "./external-workspace-state.ts";
+import { createGatewayGoalStore } from "./gateway-goal-store.ts";
 import { admitWorkspace, issueSessionAttributionContext, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
 
 /**
@@ -217,9 +217,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
             conversationKey,
             role
         });
-    const goals = createChatgptGoalStore(path.join(mcpGatewayDirectory(context.codexHome), "goals"), {
-        listBindings: () => readExternalWorkspaceState(context.codexHome).bindings
-    });
+    const goals = createGatewayGoalStore(context.codexHome);
     const journalRoot = xacpxCoordinatorJournalDirectory(context.codexHome);
     const resolveDelegatedGoal: NonNullable<GatewayAdmission["resolveDelegatedGoal"]> = (claims: SessionGrantClaims) => {
         const coordinator = claims.parentCoordinator;

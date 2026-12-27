@@ -341,16 +341,7 @@ export async function connectCommandsInMemoryBackend(
     const running = await startCommandsServer(resolved, server, {
         scheduler: commandsScheduler,
         environment: childEnvironment,
-        ...(goals && {
-            beginWorkspaceCommand: goals.beginWorkspaceCommand,
-            allowGoalObservation() {
-                try {
-                    return goals.hasActiveGoalForWorkspace(resolved.workspace);
-                } catch {
-                    return false;
-                }
-            }
-        })
+        ...(goals && { workspaceGoals: goals })
     });
     return connectSdkTransportBackend(
         host,
@@ -467,7 +458,7 @@ export async function createHostedCommandRecoveryStore(
     arguments_: readonly string[],
     authorize: () => void
 ) {
-    const [{ resolveCommandRecoveryScope }, { DurableCommandTaskStore }] = await Promise.all([
+    const [{ resolveCommandRecoveryScope }, { createLocalHostedRecovery, DurableCommandTaskStore }] = await Promise.all([
         import("./commands-main.ts"),
         import("./command-task-store.ts")
     ]);
@@ -476,11 +467,13 @@ export async function createHostedCommandRecoveryStore(
         env: environment,
         args: [...arguments_]
     });
-    return new DurableCommandTaskStore({
-        directory: resolved.taskDirectory,
-        authorize: () => {
-            if (!resolved.isAuthorized()) throw new Error("Command recovery scope is no longer authorized.");
-            authorize();
-        }
-    });
+    return createLocalHostedRecovery(
+        new DurableCommandTaskStore({
+            directory: resolved.taskDirectory,
+            authorize: () => {
+                if (!resolved.isAuthorized()) throw new Error("Command recovery scope is no longer authorized.");
+                authorize();
+            }
+        })
+    );
 }

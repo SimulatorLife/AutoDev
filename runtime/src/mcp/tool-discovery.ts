@@ -6,8 +6,8 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 Read the complete MCP inventory, rejecting cyclic pagination rather than
 silently treating a partial listing as the backend's authorized surface.
 */
-export async function listPaginatedMcpTools(client: Pick<Client, "listTools">, onTool: (tool: Tool) => void): Promise<void> {
-    await listMcpToolPage(client, undefined, new Set<string>(), onTool);
+export async function listPaginatedMcpTools(client: Pick<Client, "listTools">, onTool: (tool: Tool) => void, maximumPages = Infinity): Promise<void> {
+    await listMcpToolPage(client, undefined, new Set<string>(), onTool, maximumPages);
 }
 
 /**
@@ -18,8 +18,10 @@ async function listMcpToolPage(
     client: Pick<Client, "listTools">,
     cursor: string | undefined,
     seenCursors: Set<string>,
-    onTool: (tool: Tool) => void
+    onTool: (tool: Tool) => void,
+    remainingPages: number
 ): Promise<void> {
+    if (remainingPages <= 0) throw new Error("MCP tool discovery page limit exceeded");
     const page = await client.listTools(cursor ? { cursor } : {}, {
         timeout: 20_000
     });
@@ -28,7 +30,7 @@ async function listMcpToolPage(
     if (!nextCursor) return;
     if (seenCursors.has(nextCursor)) throw new Error("Repeated MCP tool discovery cursor");
     seenCursors.add(nextCursor);
-    await listMcpToolPage(client, nextCursor, seenCursors, onTool);
+    await listMcpToolPage(client, nextCursor, seenCursors, onTool, remainingPages - 1);
 }
 
 /**

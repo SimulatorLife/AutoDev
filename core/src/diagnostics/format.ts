@@ -420,6 +420,11 @@ function renderDelegationSection(delegation: SessionDelegationSummary): string[]
     return lines;
 }
 
+function renderLinkedGoalLiveness(liveness: NonNullable<SessionDiagnosticsReport["linkedGoals"]>[number]["liveness"]): string {
+    if (!liveness) return `${INDENT}${INDENT}continuation liveness not observed`;
+    return `${INDENT}${INDENT}continuation wait=${liveness.waitReason ?? DASH} next=${liveness.nextRecoveryAction ?? DASH} pending-since=${liveness.pendingSince ?? DASH} observed-at=${liveness.lastObservedAt ?? DASH} settled-at=${liveness.lastSettlementAt ?? DASH} overdue=${liveness.overdue}`;
+}
+
 function renderDelegatedLineageSections(report: SessionDiagnosticsReport): string[] {
     const lines: string[] = [...renderDelegationSection(report.delegation)];
     if (report.acpPins && report.acpPins.length > 0) {
@@ -447,7 +452,8 @@ function renderDelegatedLineageSections(report: SessionDiagnosticsReport): strin
             const progress = goal.progressPercent === null ? DASH : `${goal.progressPercent}%`;
             const continuations = goal.budget.continuationsDispatched === null ? DASH : goal.budget.continuationsDispatched;
             lines.push(
-                `${INDENT}${goal.goalId} status=${goal.status} progress=${progress} continuations=${continuations} workspace=${goal.workspace ?? DASH}`
+                `${INDENT}${goal.goalId} status=${goal.status} progress=${progress} continuations=${continuations} workspace=${goal.workspace ?? DASH}`,
+                renderLinkedGoalLiveness(goal.liveness)
             );
         }
     }

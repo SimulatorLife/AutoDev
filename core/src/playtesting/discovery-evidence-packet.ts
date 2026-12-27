@@ -12,7 +12,7 @@ shared trace-step, window-selection, locator-index and supplied/omitted
 artifact mechanics so an analyst can cite observations by {kind,id}.
 */
 import { isCount, isRecord } from "../shared/object-guards.ts";
-import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { SHA256_PATTERN, sha256Hex } from "../shared/sha256.ts";
 import { isBoundedText as isText } from "../shared/text-guards.ts";
 import {
     type PlaytestDiscoverySessionReview,
@@ -51,7 +51,6 @@ import { assertPlaytestEpisodeModeFacts } from "./execution-provenance.ts";
 import { isPlaytestPersona, type PlaytestGrantReference, type PlaytestPersona, type PlaytestRecordedLaunchSource } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
-import { sha256Hex } from "./sha256.ts";
 import {
     type PlaytestAssignmentManifest,
     type PlaytestMissingReason,

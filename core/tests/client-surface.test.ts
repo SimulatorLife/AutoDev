@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
+    chatgptGoalConversationDigest,
     clientSurfaceFromCoordinatorSession,
     clientSurfaceFromOriginator,
     clientSurfaceFromUserAgent,
@@ -132,4 +134,14 @@ test("recognizes Antigravity IDE conversation UUIDs as native session aliases", 
     });
     assert.equal(nativeSessionHostId(recordedId), hostId);
     assert.equal(nativeSessionIdentityForRequestedId(recordedId, hostId), recordedId);
+});
+
+test("goal conversation identity preserves the existing domain-separated SHA256 bytes", () => {
+    for (const key of ["a".repeat(24), "0123456789abcdef01234567", "é雪😀", 'escaped\n"', ""]) {
+        const expected = createHash("sha256")
+            .update(JSON.stringify(["conversation", key]), "utf8")
+            .digest("hex");
+        assert.equal(chatgptGoalConversationDigest(key), expected);
+        assert.notEqual(chatgptGoalConversationDigest(key), createHash("sha256").update(key, "utf8").digest("hex"));
+    }
 });
