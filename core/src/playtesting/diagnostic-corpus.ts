@@ -4,9 +4,14 @@ blinded, independently adjudicated reference corpus (measurement §6).
 This module scores labels supplied by the corpus owner; it does not create
 labels, infer truth from model output, or turn incomplete coverage into a
 recall claim.
+
+It also checks a judge's blinded repeat, second-judge and corpus results
+against predeclared tolerances, and names the claim types to quarantine when
+the judge drifted or was never measured.
 */
 
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import type { PlaytestJudgeValidation } from "./artifacts.ts";
 
 export type PlaytestDiagnosticLabel = "positive" | "negative" | "unresolved";
 export type PlaytestDiagnosticPredictionSource = "critic" | "deterministic";
@@ -390,5 +395,106 @@ export function evaluatePlaytestDiagnosticCorpus(input: PlaytestDiagnosticCorpus
         deterministic: scoreSource("deterministic", input.coverage, input.references, input.predictions),
         combined: scoreSource("critic+deterministic", input.coverage, input.references, input.predictions),
         byStratum: computeByStratum(input)
+    };
+}
+
+export interface PlaytestJudgeCalibrationTolerances {
+    readonly minRepeatAgreement: number;
+    readonly minSecondJudgeAgreement: number;
+    readonly minDiagnosticPrecision: number;
+    readonly minDiagnosticRecall: number;
+    readonly maxHumanPredictionError: number;
+    readonly maxCostPerEpisode: number;
+}
+
+export interface PlaytestJudgeCalibrationCheckResult {
+    readonly passed: boolean;
+    readonly validationId: string;
+    readonly status: "passed" | "failed" | "insufficient";
+    readonly failures: readonly string[];
+    readonly quarantinedClaimTypes: readonly string[];
+}
+
+/**
+Evaluates periodic / trigger-based judge calibration against predeclared tolerances (§6/§10).
+Quarantines affected claim types on failure so stale/unvalidated judges do not masquerade as fresh.
+*/
+export function evaluateJudgeCalibration(
+    validation: PlaytestJudgeValidation,
+    tolerances: PlaytestJudgeCalibrationTolerances,
+    claimTypesToQuarantineOnFailure: readonly string[] = ["agency-critique", "clarity-critique", "pacing-critique"]
+): PlaytestJudgeCalibrationCheckResult {
+    const failures: string[] = [];
+
+    // Counted before the checks, because every check below deliberately skips a
+    // null metric and that skip is only safe while something else was measured.
+    const measuredMetrics = [
+        validation.repeatAgreement,
+        validation.secondJudgeAgreement,
+        validation.diagnosticPrecision,
+        validation.diagnosticRecall,
+        validation.humanPredictionError,
+        validation.costPerReviewedEpisode
+    ].filter((metric) => metric !== null).length;
+
+    if (validation.repeatAgreement !== null && validation.repeatAgreement < tolerances.minRepeatAgreement) {
+        failures.push(`Repeat agreement ${validation.repeatAgreement.toFixed(3)} fell below tolerance ${tolerances.minRepeatAgreement.toFixed(3)}.`);
+    }
+    if (validation.secondJudgeAgreement !== null && validation.secondJudgeAgreement < tolerances.minSecondJudgeAgreement) {
+        failures.push(
+            `Second-judge agreement ${validation.secondJudgeAgreement.toFixed(3)} fell below tolerance ${tolerances.minSecondJudgeAgreement.toFixed(3)}.`
+        );
+    }
+    if (validation.diagnosticPrecision !== null && validation.diagnosticPrecision < tolerances.minDiagnosticPrecision) {
+        failures.push(
+            `Diagnostic precision ${validation.diagnosticPrecision.toFixed(3)} fell below tolerance ${tolerances.minDiagnosticPrecision.toFixed(3)}.`
+        );
+    }
+    if (validation.diagnosticRecall !== null && validation.diagnosticRecall < tolerances.minDiagnosticRecall) {
+        failures.push(
+            `Diagnostic recall ${validation.diagnosticRecall.toFixed(3)} fell below tolerance ${tolerances.minDiagnosticRecall.toFixed(3)}.`
+        );
+    }
+    if (validation.humanPredictionError !== null && validation.humanPredictionError > tolerances.maxHumanPredictionError) {
+        failures.push(
+            `Human prediction error ${validation.humanPredictionError.toFixed(3)} exceeded tolerance ${tolerances.maxHumanPredictionError.toFixed(3)}.`
+        );
+    }
+    if (validation.costPerReviewedEpisode !== null && validation.costPerReviewedEpisode > tolerances.maxCostPerEpisode) {
+        failures.push(
+            `Cost per reviewed episode ${validation.costPerReviewedEpisode.toFixed(3)} exceeded tolerance ${tolerances.maxCostPerEpisode.toFixed(3)}.`
+        );
+    }
+
+    // An unmeasured judge is not a passing judge. Every tolerance above is
+    // written to skip a null metric, which is right — one absent measurement
+    // should not invent a failure — but taken together they mean a validation
+    // with nothing measured accumulates no failures at all and would report
+    // `passed`. That is the same class of defect as a count tile reading a key
+    // no producer emits: absence of evidence rendered as a positive claim. The
+    // measurement contract is explicit that storage success is not verification,
+    // and that unvalidated cohorts must disable human-proxy comparisons rather
+    // than leave an authoritative claim with a footnote — which is why an
+    // insufficient result quarantines the same claim types a failure does.
+    const isUnmeasured = measuredMetrics === 0;
+    if (isUnmeasured) {
+        failures.push("No calibration metric was measured, so this judge is unvalidated rather than calibrated.");
+    }
+
+    // A record the caller already marked insufficient or stale cannot be
+    // upgraded to `passed` by this check, however it was recorded.
+    const isRecordedUnusable = validation.status === "insufficient" || validation.status === "stale";
+    if (isRecordedUnusable && failures.length === 0) {
+        failures.push(`The recorded status "${validation.status}" is not a passing state, so no calibration conclusion can be drawn from it.`);
+    }
+
+    const isPassed = failures.length === 0 && !isUnmeasured && !isRecordedUnusable;
+
+    return {
+        passed: isPassed,
+        validationId: validation.validationId,
+        status: isUnmeasured || isRecordedUnusable ? "insufficient" : isPassed ? "passed" : "failed",
+        failures,
+        quarantinedClaimTypes: isPassed ? [] : claimTypesToQuarantineOnFailure
     };
 }
