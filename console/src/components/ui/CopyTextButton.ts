@@ -34,7 +34,7 @@ export function CopyTextButton({ value, label, absoluteUrl = false }: CopyTextBu
     type CopyStatus = "idle" | "copied" | "unavailable";
     const [status, setStatus] = React.useState<CopyStatus>("idle");
     const [manualCopyValue, setManualCopyValue] = React.useState(value);
-    const resetTimer = React.useRef<number | null>(null);
+    const resetTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const copyOperation = React.useRef(0);
 
     React.useEffect(

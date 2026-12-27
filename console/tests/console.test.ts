@@ -15624,7 +15624,7 @@ test("CodeBlock and CodeEditor share one chrome instead of seven spellings", () 
     assert.match(block, /data-verbatim="true"/);
     // Source is shown verbatim, never reformatted or truncated. React escapes
     // the apostrophe, so the entity form is what the markup carries.
-    assert.match(block, />print\(&#x27;hi&#x27;\)<\/pre>$/);
+    assert.match(block, />print\(&#x27;hi&#x27;\)<\/pre><\/div>$/);
 
     // The primary variant is a taller cap for the page's main document.
     const primary = renderToStaticMarkup(React.createElement(CodeBlock, { content: "x", height: "primary" }));

@@ -48,7 +48,9 @@ Never return arbitrary upstream stderr, which can include private paths,
 coordinator identifiers or credential material.
 */
 export function classifyXacpxStartupFailure(stderr: string): string {
-    if (NO_LIVE_ROUTER_GENERATION_PATTERN.test(stderr)) return "Router has no live XACPX worker generation";
+    if (NO_LIVE_ROUTER_GENERATION_PATTERN.test(stderr)) {
+        return "Router has no live XACPX worker generation. The reported request was rejected before forwarding; other pending operations may be uncertain. Continue independent work or, if a delegated role is required for an open goal, set providerWaitRole with update_goal and wait for authoritative readiness. Never replay uncertain operations.";
+    }
     if (XACPX_ORCHESTRATION_IPC_UNAVAILABLE_PATTERN.test(stderr)) return "Router XACPX orchestration IPC is unavailable";
     if (XACPX_IPC_PERMISSION_DENIED_PATTERN.test(stderr)) return "Router XACPX IPC connection was denied";
     if (XACPX_WORKSPACE_UNCONFIGURED_PATTERN.test(stderr)) return "XACPX coordinator workspace configuration was rejected";

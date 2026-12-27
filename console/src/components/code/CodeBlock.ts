@@ -33,7 +33,9 @@ through `CODE_BLOCK_HEIGHT_CLASS` instead, which is a closed set.
 const CODE_BLOCK_BASE_CLASS =
     "overflow-auto whitespace-pre-wrap rounded border border-border bg-background font-mono text-xs leading-relaxed text-fg-secondary";
 
-export const CODE_BLOCK_CLASS = `${CODE_BLOCK_BASE_CLASS} w-full p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current`;
+const CODE_BLOCK_FOCUS_CLASS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
+
+export const CODE_BLOCK_CLASS = `${CODE_BLOCK_BASE_CLASS} w-full p-4 ${CODE_BLOCK_FOCUS_CLASS}`;
 
 /**
 A fenced code block inside rendered prose. Tighter padding and no height cap,

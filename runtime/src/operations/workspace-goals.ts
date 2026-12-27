@@ -649,7 +649,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
 
     cli = cli.command("update-goal", {
         description:
-            "Update the current goal using its revision and idempotency key. Preserve user requirements, record evidence, verify settled work before resuming or completing, and include the exact /goal pause or /goal resume command where required.",
+            "Update the current goal using its revision and idempotency key. Preserve user requirements, record evidence, verify settled work before resuming or completing, and include the exact /goal pause or /goal resume command where required. If a required delegated role is temporarily unavailable (including no live Router generation), keep the goal open and set providerWaitRole rather than blocking it or repeatedly dispatching; the server rechecks readiness. Continue independent work if possible. Never repeat an operation with an uncertain outcome.",
         options: registerAutoDevelopmentOperationPolicy(chatgptGoalUpdateToolInputSchema, { requiredRole: "operator" }),
         output: chatgptGoalMutationOutputSchema,
         mcp: { name: UPDATE_GOAL_TOOL, annotations: MUTATION_MCP_ANNOTATIONS },

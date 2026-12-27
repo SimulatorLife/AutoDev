@@ -4354,7 +4354,10 @@ lines.on("line", (line) => {
 test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
     const secret = "fixture-private-material";
     for (const [stderr, expected] of [
-        ["No live router worker generation is available for XACPX orchestration.", "Router has no live XACPX worker generation"],
+        [
+            "No live router worker generation is available for XACPX orchestration.",
+            "Router has no live XACPX worker generation. The reported request was rejected before forwarding; other pending operations may be uncertain. Continue independent work or, if a delegated role is required for an open goal, set providerWaitRole with update_goal and wait for authoritative readiness. Never replay uncertain operations."
+        ],
         ["xacpx daemon orchestration IPC is unavailable; run xacpx start", "Router XACPX orchestration IPC is unavailable"],
         ["connect EPERM /private/socket", "Router XACPX IPC connection was denied"],
         ['workspace "/private/workspace" is not configured', "XACPX coordinator workspace configuration was rejected"],

@@ -10,6 +10,8 @@ switching is a presentation action that writes nothing.
 import { type APIRequestContext, expect, test } from "@playwright/test";
 import { CONTROL_API_HOOKS_OPERATION_NAME, CONTROL_API_PERMISSIONS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
+import { waitForPageContent } from "./acceptance-helpers.ts";
+
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 
 const cases = [

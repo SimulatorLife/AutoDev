@@ -5,7 +5,7 @@ import { COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID, COPY_TEXT_BUTTON_VERIFICATION
 
 const VERIFICATION_PROMPT = COPY_TEXT_BUTTON_VERIFICATION_CHALLENGE.prompt;
 
-type ClipboardTestWindow = Window & {
+type ClipboardTestWindow = typeof globalThis & {
     __copyValues?: string[];
     __resolveCopyWrites?: Array<() => void>;
 };

@@ -630,7 +630,13 @@ export const chatgptGoalUpdateInputSchema = z
         // Explicitly wait for a prerequisite role only when independent parent
         // work cannot proceed. Null releases the requirement; readiness itself
         // is never supplied by the model.
-        providerWaitRole: z.string().regex(ROLE_PATTERN).max(80).nullable().optional()
+        providerWaitRole: z
+            .string()
+            .regex(ROLE_PATTERN)
+            .max(80)
+            .nullable()
+            .optional()
+            .describe("Required delegated role temporarily unavailable, including unavailable Router generation. Keep goal open; server checks fresh readiness. Null releases the wait.")
     })
     .refine(
         (input) => Object.keys(input).some((key) => key !== "expectedRevision" && key !== "idempotencyKey"),

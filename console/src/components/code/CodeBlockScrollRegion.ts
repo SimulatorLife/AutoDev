@@ -5,7 +5,7 @@ import React, { useEffect, useRef } from "react";
 import { CopyTextButton } from "../ui/CopyTextButton.ts";
 
 export interface CodeBlockScrollRegionProperties {
-    readonly children: React.ReactNode;
+    readonly children?: React.ReactNode | undefined;
     readonly copy?: { readonly label: string; readonly value: string } | undefined;
 }
 
@@ -20,28 +20,31 @@ export function CodeBlockScrollRegion({ children, copy }: CodeBlockScrollRegionP
     const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const pre = containerRef.current?.querySelector("pre");
-        if (pre === null || pre === undefined) return;
+        const container = containerRef.current;
+        if (container === null) return;
+        const pre = container.querySelector<HTMLPreElement>("pre");
+        if (pre === null) return;
+        const scrollBlock: HTMLPreElement = pre;
 
-        const originalRole = pre.getAttribute("role");
-        const originalTabIndex = pre.getAttribute("tabindex");
-        const originalLabel = pre.getAttribute("aria-label");
+        const originalRole = scrollBlock.getAttribute("role");
+        const originalTabIndex = scrollBlock.getAttribute("tabindex");
+        const originalLabel = scrollBlock.getAttribute("aria-label");
 
         function updateScrollRegion(): void {
-            const isScrollable = pre.scrollHeight > pre.clientHeight || pre.scrollWidth > pre.clientWidth;
+            const isScrollable = scrollBlock.scrollHeight > scrollBlock.clientHeight || scrollBlock.scrollWidth > scrollBlock.clientWidth;
             if (isScrollable) {
-                pre.setAttribute("role", "region");
-                pre.setAttribute("tabindex", "0");
-                if (originalLabel === null) pre.setAttribute("aria-label", "Scrollable code block");
+                scrollBlock.setAttribute("role", "region");
+                scrollBlock.setAttribute("tabindex", "0");
+                if (originalLabel === null) scrollBlock.setAttribute("aria-label", "Scrollable code block");
                 return;
             }
 
-            if (originalRole === null) pre.removeAttribute("role");
-            else pre.setAttribute("role", originalRole);
-            if (originalTabIndex === null) pre.removeAttribute("tabindex");
-            else pre.setAttribute("tabindex", originalTabIndex);
-            if (originalLabel === null) pre.removeAttribute("aria-label");
-            else pre.setAttribute("aria-label", originalLabel);
+            if (originalRole === null) scrollBlock.removeAttribute("role");
+            else scrollBlock.setAttribute("role", originalRole);
+            if (originalTabIndex === null) scrollBlock.removeAttribute("tabindex");
+            else scrollBlock.setAttribute("tabindex", originalTabIndex);
+            if (originalLabel === null) scrollBlock.removeAttribute("aria-label");
+            else scrollBlock.setAttribute("aria-label", originalLabel);
         }
 
         updateScrollRegion();
@@ -51,8 +54,8 @@ export function CodeBlockScrollRegion({ children, copy }: CodeBlockScrollRegionP
             typeof ResizeObserver === "undefined"
                 ? null
                 : new ResizeObserver(updateScrollRegion);
-        observer?.observe(pre);
-        if (pre.parentElement !== null) observer?.observe(pre.parentElement);
+        observer?.observe(scrollBlock);
+        if (scrollBlock.parentElement !== null) observer?.observe(scrollBlock.parentElement);
 
         return () => {
             window.removeEventListener("resize", updateScrollRegion);
