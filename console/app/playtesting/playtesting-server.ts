@@ -5,10 +5,12 @@ Console requests use generated OpenAPI operation types for canonical operations
 and owning Core contracts for the remaining Control API projections.
 */
 import {
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     type ControlApiPlaytestingEpisodeDetailResponse,
+    type ControlApiPlaytestingEpisodeFindingCountsResponse,
     type ControlApiPlaytestingHumanValidationResponse,
     controlApiPlaytestingHumanValidationResponseSchema,
     type ControlApiPlaytestingPageResponse,
@@ -44,6 +46,7 @@ import {
     fetchPlaytestingComparisonRecords,
     fetchPlaytestingDataReadinessOperation,
     fetchPlaytestingEpisodeDetail,
+    fetchPlaytestingEpisodeFindingCounts as fetchPlaytestingEpisodeFindingCountsOperation,
     fetchPlaytestingEpisodes,
     fetchPlaytestingFindings,
     fetchPlaytestingHumanStudies,
@@ -403,6 +406,31 @@ export function fetchPlaytestingReviews(
         ...(limit !== undefined && { limit })
     };
     return fetchPlaytestingReviewsOperation(query, config, playtestingControlApiOptions(options));
+}
+
+/**
+How many verified findings cite each session on a page of sessions.
+
+The read is bounded by the page: it names the sessions shown, and the
+findings that cite none of them never leave Data. A page with no sessions
+asks nothing.
+*/
+export function fetchPlaytestingEpisodeFindingCounts(
+    workspaceId: string,
+    episodeIds: readonly string[],
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingEpisodeFindingCountsResponse>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        return Promise.resolve(invalidResponse("Playtesting finding counts", CANONICAL_WORKSPACE_REQUIREMENT));
+    }
+    if (episodeIds.length === 0) {
+        return Promise.resolve({
+            kind: "ok",
+            data: { schema: CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID, workspaceId, counts: [] }
+        });
+    }
+    return fetchPlaytestingEpisodeFindingCountsOperation({ workspaceId, episodeIds: [...episodeIds] }, config, playtestingControlApiOptions(options));
 }
 
 /**

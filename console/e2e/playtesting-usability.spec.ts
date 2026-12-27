@@ -993,8 +993,10 @@ test("Play, Watch, debrief, analyst hypotheses, reproduction, finding and issue 
     await expect(page.getByTestId("visual-player-debrief")).toBeVisible();
     await expect(page.getByTestId("observational-measures")).toContainText("Uncaught TypeError: lantern is undefined");
 
-    // Analyst hypotheses over the played session.
+    // Analyst hypotheses over the played session. It recorded a page error and
+    // nothing has verified it yet, so its row counts no verified finding.
     await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame");
+    await expect(page.locator(`[data-session-findings="${playedEpisodeId}"]`)).toHaveText("0 verified findings");
     await page.getByRole("checkbox", { name: `Include session ${playedEpisodeId} in analyst review` }).check();
     const analystPanel = page.getByRole("region", { name: ANALYST_PANEL_NAME });
     await analystPanel.getByRole("button", { name: START_ANALYST_REVIEW_LABEL }).click();
@@ -1026,4 +1028,11 @@ test("Play, Watch, debrief, analyst hypotheses, reproduction, finding and issue 
     await expect(draft.getByRole("button", { name: "Copy issue title" })).toBeVisible();
     await expect(draft.locator("[data-finding-issue-draft-body]")).toContainText("lantern is undefined");
     await expect(draft.locator("[data-finding-issue-draft-body]")).toContainText(replayEpisodeId);
+
+    // The finding cites the played session and its reproduction, so each row
+    // now counts it as a verified finding, apart from the analyst's hypotheses.
+    await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame");
+    for (const episodeId of [playedEpisodeId, replayEpisodeId]) {
+        await expect(page.locator(`[data-session-findings="${episodeId}"]`)).toHaveText("1 verified finding");
+    }
 });

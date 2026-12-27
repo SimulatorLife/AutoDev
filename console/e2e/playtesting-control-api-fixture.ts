@@ -22,6 +22,7 @@ import {
     CONTROL_API_MODELS_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
@@ -2045,6 +2046,39 @@ async function didRespondSyntheticFindingsOperation(request: IncomingMessage, re
     const stored = [...syntheticFindings.values(), finding];
     const rows = requestedFindingId === null ? stored : stored.filter((entry) => entry.findingId === requestedFindingId);
     sendOperationSuccess(response, "playtest.findings", page("findings", rows, rows.length));
+    return true;
+}
+
+/**
+The fixture's answer to playtest.countFindingsByEpisode, counted as Data
+counts: each finding's latest revision cites the episodes its evidence names.
+*/
+async function didRespondSyntheticFindingCountsOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== operationPath("playtesting/countFindingsByEpisode")) return false;
+    const operation = "playtest.countFindingsByEpisode";
+    if (request.method !== "POST") {
+        sendPostMethodNotAllowed(response, operation);
+        return true;
+    }
+    const body = await readJsonBody(request);
+    const episodeIds = Array.isArray(body?.episodeIds) ? body.episodeIds.filter((id): id is string => typeof id === "string") : [];
+    if (body?.workspaceId !== WORKSPACE_ID || episodeIds.length === 0) {
+        sendOperationFailure(response, operation, "autodev_control_invalid_operation_input", "A workspaceId and sessions are required.", 400);
+        return true;
+    }
+    const latest = new Map([[finding.findingId, finding], ...syntheticFindings]);
+    const findingCounts = episodeIds.map((episodeId) => ({
+        episodeId,
+        findingCount: latest
+            .values()
+            .filter((entry) => entry.evidenceRefs.some((reference) => reference.kind === "episode" && reference.id === episodeId))
+            .toArray().length
+    }));
+    sendOperationSuccess(response, operation, {
+        schema: CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
+        workspaceId: WORKSPACE_ID,
+        counts: findingCounts
+    });
     return true;
 }
 
@@ -4729,6 +4763,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         (await didRespondSyntheticActiveRunsOperation(request, response, url)) ||
         (await didRespondSyntheticInitializeDataOperation(request, response, url)) ||
         (await didRespondSyntheticFindingsOperation(request, response, url)) ||
+        (await didRespondSyntheticFindingCountsOperation(request, response, url)) ||
         (await didRespondSyntheticCreateFindingOperation(request, response, url)) ||
         (await didRespondSyntheticDraftIssueOperation(request, response, url))
     )

@@ -965,6 +965,79 @@ test("a finding can be read by its own id, so a link that names it resolves", as
     assert.equal(select.searchParams.get("param_findingId"), other.findingId);
 });
 
+test("a session's finding count is the findings whose latest revision cites it, in the order the sessions were named", async () => {
+    const fake = makeClickHouseFetch();
+    const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
+    // One finding first seen in episode-1 and reproduced by episode-2, later
+    // reproduced again by episode-3: its latest revision cites all three.
+    const reproduced = finding({
+        version: 1,
+        evidenceRefs: [
+            { kind: "episode", id: "episode-1" },
+            { kind: "episode", id: "episode-2" }
+        ]
+    });
+    const extended = { ...reproduced, version: 2, evidenceRefs: [...reproduced.evidenceRefs, { kind: "episode", id: "episode-3" } as const] };
+    // Another finding cites episode-2 twice in its evidence; it is still one finding.
+    const otherIdentity = playtestFindingIdentity("workspace-a/game", { kind: "console-error", text: "pit-stop window closed early" });
+    const otherFingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(otherIdentity)).digest("hex");
+    const other = finding({
+        identity: otherIdentity,
+        fingerprint: otherFingerprint,
+        findingId: `finding-${otherFingerprint}`,
+        evidenceRefs: [
+            { kind: "episode", id: "episode-2", step: 1 },
+            { kind: "episode", id: "episode-2", step: 4 },
+            { kind: "replay-segment", id: "episode-4" }
+        ]
+    });
+    // A finding in another workspace that cites episode-1 is not this workspace's.
+    const foreignIdentity = playtestFindingIdentity("workspace-b/game", { kind: "page-error", text: "car clips through the barrier" });
+    const foreignFingerprint = createHash("sha256").update(playtestFindingIdentityHashInput(foreignIdentity)).digest("hex");
+    const foreign = finding({
+        identity: foreignIdentity,
+        fingerprint: foreignFingerprint,
+        findingId: `finding-${foreignFingerprint}`,
+        evidenceRefs: [{ kind: "episode", id: "episode-1" }]
+    });
+    await repository.insertFinding("workspace-a/game", reproduced);
+    await repository.insertFinding("workspace-a/game", extended);
+    await repository.insertFinding("workspace-a/game", other);
+    await repository.insertFinding("workspace-b/game", foreign);
+
+    assert.deepEqual(
+        await repository.countFindingsCitingEpisodes("workspace-a/game", ["episode-3", "episode-1", "episode-2", "episode-4", "episode-1"]),
+        [
+            { episodeId: "episode-3", findingCount: 1 },
+            { episodeId: "episode-1", findingCount: 1 },
+            { episodeId: "episode-2", findingCount: 2 },
+            // A replay-segment reference is not an episode the finding cites.
+            { episodeId: "episode-4", findingCount: 0 }
+        ]
+    );
+
+    // ClickHouse keeps only the latest revision of each finding, then only
+    // those citing a named session; the workspace and every session are bound.
+    const count = fake.calls.findLast((url) => url.searchParams.get("query")?.includes("FROM playtest_findings"))!;
+    const query = count.searchParams.get("query")!;
+    assert.match(query, /\) WHERE rn = 1 AND hasAny\(/u);
+    assert.match(query, /\[\{citedEpisodeId0:String\},\{citedEpisodeId1:String\},\{citedEpisodeId2:String\},\{citedEpisodeId3:String\}\]/u);
+    assert.equal(count.searchParams.get("param_workspaceId"), "workspace-a/game");
+    assert.equal(count.searchParams.get("param_citedEpisodeId2"), "episode-2");
+
+    // No session asks nothing; more than a page of sessions is refused.
+    const calls = fake.calls.length;
+    assert.deepEqual(await repository.countFindingsCitingEpisodes("workspace-a/game", []), []);
+    assert.equal(fake.calls.length, calls);
+    await assert.rejects(
+        repository.countFindingsCitingEpisodes(
+            "workspace-a/game",
+            Array.from({ length: 501 }, (_, index) => `episode-${String(index)}`)
+        ),
+        /at most 500 bounded session IDs/u
+    );
+});
+
 test("workspace scope and keyset cursors do not expose another workspace or repeat rows", async () => {
     const fake = makeClickHouseFetch();
     const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });

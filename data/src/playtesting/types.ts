@@ -74,6 +74,18 @@ export interface PlaytestFindingFilter {
 }
 
 /**
+How many verified findings cite one session.
+
+A finding cites a session when its latest revision's evidence names that
+session's episode -- the source episode that showed the symptom, or a
+reproduction episode that showed it again.
+*/
+export interface PlaytestEpisodeFindingCount {
+    readonly episodeId: string;
+    readonly findingCount: number;
+}
+
+/**
 Filters accepted by the persisted-review list. Workspace scope is
 mandatory.
 */

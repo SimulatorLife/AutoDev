@@ -16,6 +16,12 @@ export const CONTROL_API_PLAYTESTING_RUN_CANCELLATION_SCHEMA_ID = "autodev-contr
 export const CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID = "autodev-control-playtesting-analysis-v1" as const;
 export const CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID = "autodev-control-playtesting-analyses-v1" as const;
 export const CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID = "autodev-control-playtesting-reviews-v2" as const;
+export const CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID = "autodev-control-playtesting-episode-finding-counts-v1" as const;
+/**
+The most sessions one finding-count read names: the largest page of sessions
+a list can show.
+*/
+export const CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES = 500;
 export const CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID = "autodev-control-playtesting-human-validation-v1" as const;
 export const CONTROL_API_PLAYTESTING_HUMAN_IMPORT_SCHEMA_ID = "autodev-control-playtesting-human-import-v1" as const;
 export const CONTROL_API_PLAYTESTING_HUMAN_CONSENT_SCHEMA_ID = "autodev-control-playtesting-human-consent-v1" as const;

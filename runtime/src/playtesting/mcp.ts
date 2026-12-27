@@ -10,12 +10,15 @@ import {
     computePlaytestObservationalMeasures,
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
     controlApiPlaytestingAnalysesResponseSchema,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
+    controlApiPlaytestingEpisodeFindingCountsResponseSchema,
     type ControlApiPlaytestingPageResponse,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingReadinessResponseSchema,
@@ -562,6 +565,18 @@ const findingsOptionsSchema = z.strictObject({
         .refine((value) => !hasControlCharacters(value))
         .optional(),
     limit: z.coerce.number().int().min(1).max(500).default(50)
+});
+/**
+The sessions one finding-count read names: a page of sessions at most, each
+once.
+*/
+const countFindingsByEpisodeOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    episodeIds: z
+        .array(z.string().min(1).max(256))
+        .min(1)
+        .max(CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES)
+        .refine((episodeIds) => new Set(episodeIds).size === episodeIds.length, "Counted sessions must be distinct.")
 });
 type PlaytestFindingQuery = Parameters<PlaytestingRepositoryOps["listFindings"]>[0];
 type PlaytestFindingListOptions = {
@@ -1532,6 +1547,42 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 const page = await listPlaytestFindings(playtestRepository, targetWorkspaceId, arguments_);
 
                 return playtestingPageEnvelope("findings", targetWorkspaceId, page);
+            })
+    });
+
+    // 9b. playtest.countFindingsByEpisode
+    cli.command("countFindingsByEpisode", {
+        description:
+            "Count, for each named session, the verified findings whose latest revision cites that session's episode as evidence: the source episode that showed the symptom or a reproduction episode that showed it again. Answers in the order the sessions were named, so a session list reads its rows' counts without loading the workspace's findings.",
+        options: registerAutoDevelopmentOperationPolicy(countFindingsByEpisodeOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.countFindingsByEpisode", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingEpisodeFindingCountsResponseSchema,
+        run: ({ options: { workspaceId, episodeIds }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.countFindingsByEpisode");
+                const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for counting findings."
+                );
+                const findingRepository = playtestRepository as PlaytestingRepositoryOps & Pick<PlaytestRepository, "countFindingsCitingEpisodes">;
+                let counts: Awaited<ReturnType<PlaytestRepository["countFindingsCitingEpisodes"]>>;
+                try {
+                    counts = await findingRepository.countFindingsCitingEpisodes(targetWorkspaceId, episodeIds);
+                } catch (readError) {
+                    throw mapPlaytestingPageReadError(readError);
+                }
+                return controlApiPlaytestingEpisodeFindingCountsResponseSchema.parse({
+                    schema: CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
+                    workspaceId: targetWorkspaceId,
+                    counts
+                });
             })
     });
 

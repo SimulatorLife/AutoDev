@@ -30,6 +30,7 @@ import {
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 import {
     fetchPlaytestingComparison,
+    fetchPlaytestingEpisodeFindingCounts,
     fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
     fetchPlaytestingHumanValidation,
@@ -240,19 +241,28 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
             fetchPlaytestingRunSetup(scope.workspaceId!, config)
         ]);
         if (result.kind !== "ok") return { kind: "unavailable", result };
+        const rows = result.data.page.rows;
+        // The finding counts name the sessions on this page, so they are read
+        // once the page is known.
+        const findingCounts = await fetchPlaytestingEpisodeFindingCounts(
+            scope.workspaceId!,
+            rows.map((episode) => episode.episodeId),
+            config
+        );
         return {
             kind: "list",
             runSetup,
             data: {
                 resource: "episodes",
-                rows: result.data.page.rows,
+                rows,
                 total: result.data.page.total,
                 nextCursor: result.data.page.nextCursor,
-                // The review read enriches the rows; it does not decide them. A
-                // failed read leaves the session list intact and the rows without an
-                // analysis line, rather than taking the list down with it.
+                // The review and finding-count reads enrich the rows; they do not
+                // decide them. A failed read leaves the session list intact and the
+                // rows without that line, rather than taking the list down with it.
                 reviews: reviews.kind === "ok" ? reviews.data.rows : null,
-                reviewTotal: reviews.kind === "ok" ? reviews.data.total : null
+                reviewTotal: reviews.kind === "ok" ? reviews.data.total : null,
+                findingCounts: findingCounts.kind === "ok" ? findingCounts.data.counts : null
             }
         };
     }
@@ -332,7 +342,8 @@ function pageResult(
                       total: loaded.data.total,
                       nextCursor: loaded.data.nextCursor,
                       reviews: loaded.data.reviews ?? null,
-                      reviewTotal: loaded.data.reviewTotal ?? null
+                      reviewTotal: loaded.data.reviewTotal ?? null,
+                      findingCounts: loaded.data.findingCounts ?? null
                   })
                 : undefined;
         content = React.createElement(PlaytestingView, {

@@ -49,6 +49,7 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_CONSENT_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_IMPORT_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_QUARANTINES_SCHEMA_ID,
@@ -537,6 +538,36 @@ export const controlApiPlaytestingReviewsResponseSchema = z
     .refine((data) => data.rows.every((row) => row.workspaceId === data.workspaceId), "Every review row must belong to the requested workspace.");
 
 export type ControlApiPlaytestingReviewsResponse = z.infer<typeof controlApiPlaytestingReviewsResponseSchema>;
+
+/**
+How many verified findings cite each of the sessions a read named, in the
+order it named them.
+
+A finding cites a session when its latest revision's evidence names that
+session's episode: the source episode that showed the symptom and every
+reproduction episode that showed it again. A finding that cites several of the
+named sessions counts once for each.
+*/
+export const controlApiPlaytestingEpisodeFindingCountsResponseSchema = z
+    .object({
+        schema: z.literal(CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID),
+        workspaceId: workspaceIdSchema,
+        counts: z
+            .array(
+                z
+                    .object({
+                        episodeId: nonEmptyStringSchema,
+                        findingCount: nonNegativeIntSchema
+                    })
+                    .readonly()
+            )
+            .readonly()
+    })
+    .readonly()
+    .refine((data) => new Set(data.counts.map((entry) => entry.episodeId)).size === data.counts.length, "Each session is counted once.");
+
+export type ControlApiPlaytestingEpisodeFindingCountsResponse = z.infer<typeof controlApiPlaytestingEpisodeFindingCountsResponseSchema>;
+export type ControlApiPlaytestingEpisodeFindingCount = ControlApiPlaytestingEpisodeFindingCountsResponse["counts"][number];
 
 export const controlApiPlaytestingRunCancellationRequestSchema = z
     .strictObject({

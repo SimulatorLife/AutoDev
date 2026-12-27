@@ -1,4 +1,4 @@
-import type { PlaytestEpisode, PlaytestGameOutcomeKind } from "@simulatorlife/autodev-core";
+import { type PlaytestEpisode, playtestEpisodeSymptoms, type PlaytestGameOutcomeKind } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -106,6 +106,43 @@ exists but was outside the read is a different fact, and saying "no
 analyst review" there would be wrong.
 */
 export const NO_ANALYSIS_LABEL = "No analyst review recorded";
+
+/**
+The verified-findings count under a session row, with its availability.
+
+A finding is verified evidence: a reproduction episode showed a symptom the
+source episode recorded, again, on the same snapshot. It cites a session when
+its latest revision names that session's episode as evidence -- the source
+episode or a reproduction of it -- so the count comes from the findings and
+never from the analyst's hypotheses. When no finding cites the session, the
+reason is stated rather than printed as a bare zero:
+
+- `pending`: the session is still assigned or playing, so the symptoms a
+  reproduction could look for are not all recorded yet;
+- `not applicable`: the session ended and its record shows no symptom a
+  reproduction could look for (no failed launch, page error, console error
+  or failed request), so no finding can come from it;
+- `0`: it recorded such a symptom and no finding cites it yet.
+
+Null when the counts could not be read: a row must not say a session has no
+verified finding when nobody looked.
+*/
+export interface SessionVerifiedFindings {
+    readonly availability: "counted" | "pending" | "not-applicable";
+    readonly label: string;
+}
+
+export function sessionVerifiedFindings(
+    episode: Pick<PlaytestEpisode, "status" | "launchReceipt" | "pageSignals">,
+    findingCount: number | null
+): SessionVerifiedFindings | null {
+    if (findingCount === null) return null;
+    if (findingCount === 0) {
+        if (episode.status === "assigned" || episode.status === "started") return { availability: "pending", label: "Verified findings: pending" };
+        if (playtestEpisodeSymptoms(episode).length === 0) return { availability: "not-applicable", label: "Verified findings: not applicable" };
+    }
+    return { availability: "counted", label: `${String(findingCount)} ${findingCount === 1 ? "verified finding" : "verified findings"}` };
+}
 
 /**
 Prefer the decision that stopped an incomplete episode over its first step.

@@ -16,6 +16,7 @@ a zero count.
 */
 
 import {
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES,
     type HumanPlaytestStudy,
     isRecord,
     type PlaytestBatch,
@@ -89,6 +90,7 @@ import {
 import type {
     PlaytestBatchFilter,
     PlaytestEpisodeFilter,
+    PlaytestEpisodeFindingCount,
     PlaytestFindingFilter,
     PlaytestHumanAggregateRecord,
     PlaytestHumanStudyFilter,
@@ -923,6 +925,62 @@ export class PlaytestRepository {
       ) WHERE rn = 1 AND ${where.clauses.slice(1).join(" AND ") || "1 = 1"}
       FORMAT JSONEachRow`;
         return parseTotalCount(await this.execute(countQuery, where.params));
+    }
+
+    /**
+  How many findings cite each of these sessions, in the order they are named,
+  each session once.
+
+  A finding cites a session when the latest revision's evidence names that
+  session's episode: the source episode that showed the symptom and every
+  reproduction episode that showed it again, so one finding counts for each
+  session it cites. An earlier revision never counts: a revision only adds
+  evidence, and the latest is the finding as it stands. ClickHouse returns
+  only the latest revisions that cite one of the sessions, so the read is
+  bounded by the sessions named rather than by the workspace's findings, and
+  each returned finding is decoded -- and so checked against its workspace --
+  before it is counted.
+  */
+    async countFindingsCitingEpisodes(workspaceId: string, episodeIds: readonly string[]): Promise<readonly PlaytestEpisodeFindingCount[]> {
+        if (
+            !workspaceId.trim() ||
+            episodeIds.length > CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES ||
+            episodeIds.some((id) => !id.trim() || id.length > 256)
+        ) {
+            throw new TypeError(
+                `A finding count names at most ${String(CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES)} bounded session IDs.`
+            );
+        }
+        const ids = [...new Set(episodeIds)];
+        if (ids.length === 0) return [];
+        const parameters: Record<string, string> = { workspaceId };
+        const placeholders = ids.map((id, index) => {
+            const name = "citedEpisodeId" + String(index);
+            parameters[name] = id;
+            return `{${name}:String}`;
+        });
+        const text = await this.execute(
+            `SELECT workspace_id, finding_id, version, fingerprint, severity, investigation_status, verification_stage, evidence_status, created_at, payload_json FROM (
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, finding_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        FROM ${PLAYTEST_FINDINGS_TABLE}
+        WHERE workspace_id = {workspaceId:String}
+      ) WHERE rn = 1 AND hasAny(
+        arrayMap(reference -> JSONExtractString(reference, 'id'), arrayFilter(reference -> JSONExtractString(reference, 'kind') = 'episode', JSONExtractArrayRaw(payload_json, 'evidenceRefs'))),
+        [${placeholders.join(",")}]
+      )
+      FORMAT JSONEachRow`,
+            parameters
+        );
+        const counts = new Map(ids.map((id) => [id, 0]));
+        for (const row of parseNdjsonLines(text)) {
+            const finding = decodeFinding(row);
+            const cited = new Set(finding.evidenceRefs.filter((reference) => reference.kind === "episode").map((reference) => reference.id));
+            for (const episodeId of cited) {
+                const current = counts.get(episodeId);
+                if (current !== undefined) counts.set(episodeId, current + 1);
+            }
+        }
+        return ids.map((episodeId) => ({ episodeId, findingCount: counts.get(episodeId)! }));
     }
 
     // ---- Reviews ---------------------------------------------------------------

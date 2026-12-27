@@ -1752,6 +1752,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/countFindingsByEpisode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Count, for each named session, the verified findings whose latest revision cites that session's episode as evidence: the source episode that showed the symptom or a reproduction episode that showed it again. Answers in the order the sessions were named, so a session list reads its rows' counts without loading the workspace's findings.
+        */
+        post: operations["postPlaytestingCountFindingsByEpisode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/createFinding": {
         parameters: {
             query?: never;
@@ -22047,6 +22066,107 @@ export interface operations {
                                 total: number;
                                 nextCursor: string | null;
                             };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingCountFindingsByEpisode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    episodeIds: string[];
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-episode-finding-counts-v1";
+                            workspaceId: string;
+                            readonly counts: {
+                                episodeId: string;
+                                findingCount: number;
+                            }[];
                         };
                         meta: {
                             command: string;

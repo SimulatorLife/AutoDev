@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import {
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     type HumanPlaytestStudy,
     PLAYTEST_REPRODUCTION_SCHEMA,
@@ -333,6 +335,10 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         getEpisode: async (_workspaceId: string, episodeId: string) => episodes.get(episodeId) ?? null,
         getBatch: async (_workspaceId: string, batchId: string) => batches.get(batchId) ?? null,
         getLatestDiscoveryReviewForEpisode: async (_workspaceId: string, episodeId: string) => discoveryReviews.get(episodeId) ?? null,
+        countFindingsCitingEpisodes: async (workspaceId: string, episodeIds: readonly string[]) => {
+            operationPageQueries.push({ resource: "finding-counts", filters: { workspaceId, episodeIds }, page: { limit: episodeIds.length } });
+            return episodeIds.map((episodeId) => ({ episodeId, findingCount: episodeId === DISCOVERY_EPISODE_ID ? 1 : 0 }));
+        },
         getLatestFindingByFingerprint: async (_workspaceId: string, fingerprint: string) =>
             findings.findLast((finding) => finding.fingerprint === fingerprint) ?? null,
         getFinding: async (_workspaceId: string, findingId: string) => findings.findLast((finding) => finding.findingId === findingId) ?? null,
@@ -976,6 +982,12 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             role: "control-viewer"
         },
         {
+            command: "countFindingsByEpisode",
+            mcpName: "playtest.countFindingsByEpisode",
+            input: { workspaceId: WORKSPACE_ID, episodeIds: [DISCOVERY_EPISODE_ID, "episode-without-findings"] },
+            role: "control-viewer"
+        },
+        {
             command: "prepareReview",
             mcpName: "playtest.prepareReview",
             input: { workspaceId: WORKSPACE_ID, episodeIds: [DISCOVERY_EPISODE_ID] },
@@ -1360,13 +1372,35 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
 
         const listReviewsOperation = requiredInputOperations.find((operation) => operation.command === "listReviews");
         const listHumanStudiesOperation = requiredInputOperations.find((operation) => operation.command === "listHumanStudies");
+        const countFindingsOperation = requiredInputOperations.find((operation) => operation.command === "countFindingsByEpisode");
         assert.ok(listReviewsOperation);
         assert.ok(listHumanStudiesOperation);
+        assert.ok(countFindingsOperation);
+
+        // The finding counts answer for exactly the sessions named, in order,
+        // and refuse a repeated session or more than a page of them.
+        const countsResult = await gatewayOperationResult(countFindingsOperation);
+        assert.deepEqual(countsResult.data, {
+            schema: CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
+            workspaceId: WORKSPACE_ID,
+            counts: [
+                { episodeId: DISCOVERY_EPISODE_ID, findingCount: 1 },
+                { episodeId: "episode-without-findings", findingCount: 0 }
+            ]
+        });
+        for (const episodeIds of [
+            [DISCOVERY_EPISODE_ID, DISCOVERY_EPISODE_ID],
+            [],
+            Array.from({ length: CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_MAX_EPISODES + 1 }, (_, index) => "episode-" + String(index))
+        ]) {
+            const refusedCounts = await gatewayOperationResult({ ...countFindingsOperation, input: { workspaceId: WORKSPACE_ID, episodeIds } }, 400);
+            assert.equal(refusedCounts.statusCode, 400, "playtest.countFindingsByEpisode refuses " + String(episodeIds.length) + " sessions");
+        }
         const priorReadSession = sessionState.current;
         sessionState.current = { ...sessionState.current, role: "control-viewer" };
         const repositoryQueriesBeforeCrossWorkspaceReads = operationPageQueries.length;
         try {
-            for (const operation of [listHumanStudiesOperation, listReviewsOperation]) {
+            for (const operation of [listHumanStudiesOperation, listReviewsOperation, countFindingsOperation]) {
                 const crossWorkspaceOperation = {
                     ...operation,
                     input: { ...operation.input, workspaceId: "other/game" },

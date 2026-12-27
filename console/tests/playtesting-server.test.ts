@@ -8,6 +8,7 @@ import { visualEpisodeRecord } from "../../runtime/tests/support/playtesting-vis
 import {
     fetchPlaytestingComparison,
     fetchPlaytestingEpisode,
+    fetchPlaytestingEpisodeFindingCounts,
     fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
     fetchPlaytestingFrame,
@@ -636,6 +637,53 @@ test("a comparison is read by id through the generated readComparison operation"
         })
     });
     assert.equal(another.kind, "invalid-response", "a response for another comparison is not rendered as the one named");
+});
+
+test("a page of sessions reads its verified-finding counts through the generated countFindingsByEpisode operation", async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = [];
+    const answer = (status: number, body: unknown) =>
+        (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+            const upstream = input instanceof Request ? input.clone() : new Request(input, init);
+            requests.push({ url: upstream.url, method: upstream.method, body: await upstream.json() });
+            return Response.json(body, { status });
+        }) as typeof fetch;
+    const counts = {
+        schema: "autodev-control-playtesting-episode-finding-counts-v1",
+        workspaceId,
+        counts: [
+            { episodeId: "episode-2", findingCount: 1 },
+            { episodeId: "episode-1", findingCount: 0 }
+        ]
+    };
+    const ok = (data: unknown) => answer(200, { ok: true, data, meta: { command: "playtest.countFindingsByEpisode", duration: "0ms" } });
+
+    const read = await fetchPlaytestingEpisodeFindingCounts(workspaceId, ["episode-2", "episode-1"], config, { fetchImpl: ok(counts) });
+    assert.deepEqual(read, { kind: "ok", data: counts });
+    assert.equal(new URL(requests[0]!.url).pathname, "/control/operations/playtesting/countFindingsByEpisode");
+    assert.equal(requests[0]!.method, "POST");
+    assert.deepEqual(requests[0]!.body, { workspaceId, episodeIds: ["episode-2", "episode-1"] });
+
+    // An empty page asks nothing.
+    const empty = await fetchPlaytestingEpisodeFindingCounts(workspaceId, [], config, { fetchImpl: ok(counts) });
+    assert.deepEqual(empty, { kind: "ok", data: { ...counts, counts: [] } });
+    assert.equal(requests.length, 1);
+
+    // Counts that are not for exactly these sessions, in this order, would land on the wrong rows.
+    for (const answered of [
+        { ...counts, counts: [...counts.counts].reverse() },
+        { ...counts, counts: counts.counts.slice(0, 1) },
+        { ...counts, workspaceId: "other/game" }
+    ]) {
+        const refused = await fetchPlaytestingEpisodeFindingCounts(workspaceId, ["episode-2", "episode-1"], config, { fetchImpl: ok(answered) });
+        assert.equal(refused.kind, "invalid-response");
+    }
+
+    const unavailable = await fetchPlaytestingEpisodeFindingCounts(workspaceId, ["episode-2"], config, {
+        fetchImpl: answer(503, {
+            error: { code: "autodev_control_playtesting_source_unavailable", message: "The Playtesting data source is unavailable." }
+        })
+    });
+    assert.equal(unavailable.kind, "http-error");
 });
 
 test("Playtesting episode detail preserves generated operation failures", async () => {

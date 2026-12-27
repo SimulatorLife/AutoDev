@@ -54,6 +54,7 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
@@ -120,6 +121,8 @@ import {
     controlApiPlaytestingCapabilitiesOperationOutputSchema,
     type ControlApiPlaytestingEpisodeDetailResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
+    type ControlApiPlaytestingEpisodeFindingCountsResponse,
+    controlApiPlaytestingEpisodeFindingCountsResponseSchema,
     type ControlApiPlaytestingPageResponse,
     controlApiPlaytestingPageResponseSchema,
     type ControlApiPlaytestingResource,
@@ -637,6 +640,8 @@ export type PlaytestingActiveRunsOutput = PlaytestingActiveRunsOpenApiOutput;
 export type PlaytestingAnalystRunsOutput = PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingAnalysisDispatchInput = PlaytestingDispatchAnalystReviewOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingAnalysisDispatchOutput = PlaytestingDispatchAnalystReviewOperation["responses"][200]["content"]["application/json"]["data"];
+type PlaytestingCountFindingsByEpisodeOperation = AutoDevelopmentOperations["postPlaytestingCountFindingsByEpisode"];
+export type PlaytestingEpisodeFindingCountsInput = PlaytestingCountFindingsByEpisodeOperation["requestBody"]["content"]["application/json"];
 type PlaytestingCreateFindingOperation = AutoDevelopmentOperations["postPlaytestingCreateFinding"];
 export type PlaytestingCreateFindingInput = PlaytestingCreateFindingOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingCreateFindingOutput = PlaytestingCreateFindingOperation["responses"][200]["content"]["application/json"]["data"];
@@ -921,6 +926,43 @@ export function fetchPlaytestingFindings(
         (client, signal) => client.POST("/playtesting/findings", { body: request, signal }),
         config,
         options
+    );
+}
+
+/**
+How many verified findings cite each of the named sessions.
+
+The answer must name exactly the sessions asked about, in the order they were
+asked: a count for some other session, or one missing, would put a number on a
+row it does not describe.
+*/
+export async function fetchPlaytestingEpisodeFindingCounts(
+    request: PlaytestingEpisodeFindingCountsInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingEpisodeFindingCountsResponse>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
+        return invalidResponse("Playtesting finding counts", CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID);
+    }
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.POST("/playtesting/countFindingsByEpisode", { body: request, signal }),
+        config,
+        options
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiPlaytestingEpisodeFindingCountsResponseSchema.safeParse(result.data);
+    if (
+        parsed.success &&
+        parsed.data.workspaceId === request.workspaceId &&
+        parsed.data.counts.length === request.episodeIds.length &&
+        parsed.data.counts.every((entry, index) => entry.episodeId === request.episodeIds[index])
+    ) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse(
+        "Playtesting finding counts",
+        CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
+        "autodev_control_playtesting_invalid_response"
     );
 }
 

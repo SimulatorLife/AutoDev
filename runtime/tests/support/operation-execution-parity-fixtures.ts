@@ -72,6 +72,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
     "playtesting focused reads": ["playtest.findings"],
     "playtesting operation definition parity": [
         "playtest.cancel",
+        "playtest.countFindingsByEpisode",
         "playtest.createBenchmark",
         "playtest.createFinding",
         "playtest.decideComparison",

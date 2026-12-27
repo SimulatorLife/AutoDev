@@ -7,6 +7,7 @@ import {
     computePlaytestObservationalMeasures,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
+    EMPTY_PLAYTEST_PAGE_SIGNALS,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
@@ -1323,6 +1324,59 @@ test("a session row says what the analyst recorded about that session", () => {
     );
     assert.match(together, /data-session-analysis="episode-17"[^>]*>Analysed · 1 hypothesis · 2 observations</u);
     assert.match(together, /data-session-analysis="episode-18"[^>]*>Analysed · 2 hypotheses · 1 observation</u);
+});
+
+test("a session row counts the verified findings that cite it, apart from the analyst's hypotheses, with their availability", () => {
+    const pageError = {
+        ...EMPTY_PLAYTEST_PAGE_SIGNALS,
+        pageErrors: { count: 1, samples: [{ at: "2026-12-26T10:00:01.000Z", type: "pageerror" as const, text: "lantern is undefined" }] }
+    };
+    const cited = { ...episode(), pageSignals: pageError };
+    const uncited = { ...episode(), episodeId: "episode-18", pageSignals: pageError };
+    const quiet = { ...episode(), episodeId: "episode-19", pageSignals: EMPTY_PLAYTEST_PAGE_SIGNALS };
+    const playing = { ...episode(), episodeId: "episode-20", status: "started" as const, pageSignals: EMPTY_PLAYTEST_PAGE_SIGNALS };
+    const twice = { ...episode(), episodeId: "episode-21", pageSignals: pageError };
+    const html = renderToStaticMarkup(
+        React.createElement(PlaytestingSessionsWorkspace, {
+            scope: scope({ view: "sessions" }),
+            rows: [cited, uncited, quiet, playing, twice],
+            total: 5,
+            nextCursor: null,
+            reviews: [],
+            reviewTotal: 0,
+            findingCounts: [
+                { episodeId: cited.episodeId, findingCount: 1 },
+                { episodeId: uncited.episodeId, findingCount: 0 },
+                { episodeId: quiet.episodeId, findingCount: 0 },
+                { episodeId: playing.episodeId, findingCount: 0 },
+                { episodeId: twice.episodeId, findingCount: 2 }
+            ]
+        })
+    );
+    const line = (episodeId: string) =>
+        new RegExp(`data-session-findings="${episodeId}" data-session-findings-availability="([a-z-]+)"[^>]*>([^<]+)<`, "u").exec(html)?.slice(1);
+    assert.deepEqual(line(cited.episodeId), ["counted", "1 verified finding"]);
+    // It recorded a symptom a reproduction can look for, and nothing has verified it yet.
+    assert.deepEqual(line(uncited.episodeId), ["counted", "0 verified findings"]);
+    // It ended without a symptom to reproduce, so no finding can come from it.
+    assert.deepEqual(line(quiet.episodeId), ["not-applicable", "Verified findings: not applicable"]);
+    // It is still playing, so its symptoms are not all recorded.
+    assert.deepEqual(line(playing.episodeId), ["pending", "Verified findings: pending"]);
+    assert.deepEqual(line(twice.episodeId), ["counted", "2 verified findings"]);
+    // The analyst's line is its own: a verified finding is not a hypothesis.
+    assert.match(html, /data-session-analysis="episode-17"[^>]*>No analyst review recorded</u);
+
+    // A count read that did not answer claims nothing about any session.
+    const unread = renderToStaticMarkup(
+        React.createElement(PlaytestingSessionsWorkspace, {
+            scope: scope({ view: "sessions" }),
+            rows: [cited, quiet],
+            total: 2,
+            nextCursor: null,
+            findingCounts: null
+        })
+    );
+    assert.doesNotMatch(unread, /data-session-findings=/u);
 });
 
 test("a session row claims no analysis when the review read did not answer", () => {

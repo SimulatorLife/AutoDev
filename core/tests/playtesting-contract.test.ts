@@ -10,6 +10,7 @@ import {
     controlApiPlaytestingCapabilitiesPreflightSchema,
     controlApiPlaytestingCapabilitiesResponseSchema,
     controlApiPlaytestingEpisodeDetailResponseSchema,
+    controlApiPlaytestingEpisodeFindingCountsResponseSchema,
     controlApiPlaytestingHumanConsentResponseSchema,
     controlApiPlaytestingHumanImportResponseSchema,
     controlApiPlaytestingHumanQuarantinesResponseSchema,
@@ -33,6 +34,7 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_CONSENT_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_IMPORT_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_HUMAN_QUARANTINES_SCHEMA_ID,
@@ -629,4 +631,25 @@ test("the Playtesting page response type is read out of its canonical schema", (
         controlApiPlaytestingPageResponseSchema("batches").safeParse(page("batches", [{ ...batchRow, workspaceId: "owner/other" }])).success,
         false
     );
+});
+
+test("a per-session finding count names each session once, with a whole non-negative count", () => {
+    const counts = {
+        schema: CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
+        workspaceId: "fixture/game",
+        counts: [
+            { episodeId: "episode-1", findingCount: 1 },
+            { episodeId: "episode-2", findingCount: 0 }
+        ]
+    };
+    assert.deepEqual(controlApiPlaytestingEpisodeFindingCountsResponseSchema.parse(counts), counts);
+    const refused = [
+        { ...counts, counts: [...counts.counts, { episodeId: "episode-1", findingCount: 2 }] },
+        { ...counts, counts: [{ episodeId: "episode-1", findingCount: -1 }] },
+        { ...counts, counts: [{ episodeId: "episode-1", findingCount: 0.5 }] },
+        { ...counts, counts: [{ episodeId: " ", findingCount: 0 }] },
+        { ...counts, workspaceId: "fixture" },
+        { ...counts, schema: "autodev-control-playtesting-reviews-v2" }
+    ];
+    for (const response of refused) assert.equal(controlApiPlaytestingEpisodeFindingCountsResponseSchema.safeParse(response).success, false);
 });

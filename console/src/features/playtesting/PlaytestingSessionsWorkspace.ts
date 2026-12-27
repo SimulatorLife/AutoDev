@@ -1,6 +1,11 @@
 "use client";
 
-import { type ControlApiPlaytestingReview, type PlaytestEpisode, PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "@simulatorlife/autodev-core";
+import {
+    type ControlApiPlaytestingEpisodeFindingCount,
+    type ControlApiPlaytestingReview,
+    type PlaytestEpisode,
+    PLAYTESTS_MAX_ANALYSIS_SESSIONS
+} from "@simulatorlife/autodev-core";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 import { FilterBar, FilterSearchField } from "../../components/filters/FilterBar.ts";
@@ -17,7 +22,8 @@ import {
     NO_ANALYSIS_LABEL,
     type SessionAnalysis,
     sessionAnalysisLine,
-    sessionMetaLine
+    sessionMetaLine,
+    sessionVerifiedFindings
 } from "./playtesting-episode-presentation.ts";
 import {
     parsePlaytestingScope,
@@ -88,7 +94,8 @@ export function PlaytestingSessionsWorkspace({
     total,
     nextCursor,
     reviews = null,
-    reviewTotal = null
+    reviewTotal = null,
+    findingCounts = null
 }: {
     readonly scope: PlaytestingScope;
     readonly rows: readonly PlaytestEpisode[];
@@ -106,6 +113,11 @@ export function PlaytestingSessionsWorkspace({
   How many reviews the workspace holds in all.
   */
     readonly reviewTotal?: number | null | undefined;
+    /**
+  How many verified findings cite each session on the page, when they could
+  be read. Null leaves the rows without a verified-findings line.
+  */
+    readonly findingCounts?: readonly ControlApiPlaytestingEpisodeFindingCount[] | null | undefined;
 }): React.JSX.Element {
     const [selectedEpisodeIds, setSelectedEpisodeIds] = useState(scope.selectedEpisodeIds);
     const [rejectedSelection, setRejectedSelection] = useState(scope.invalidSelection);
@@ -141,6 +153,11 @@ export function PlaytestingSessionsWorkspace({
         }
         return byEpisode;
     }, [reviews]);
+
+    const findingCountByEpisode = useMemo(
+        () => new Map((findingCounts ?? []).map((entry) => [entry.episodeId, entry.findingCount])),
+        [findingCounts]
+    );
 
     /**
   Whether every review in the workspace was read.
@@ -303,6 +320,7 @@ export function PlaytestingSessionsWorkspace({
                       const outcomeBadge = gameOutcomeBadge(episode.outcome);
                       const analysisLine =
                           sessionAnalysisLine(analysisByEpisode.get(episode.episodeId) ?? null) ?? (isEveryReviewRead ? NO_ANALYSIS_LABEL : "");
+                      const verifiedFindings = sessionVerifiedFindings(episode, findingCountByEpisode.get(episode.episodeId) ?? null);
                       const metaLine = sessionMetaLine(episode);
                       return React.createElement(
                           "li",
@@ -377,6 +395,20 @@ export function PlaytestingSessionsWorkspace({
                                   },
                                   analysisLine
                               ),
+                              // Verified findings are counted apart from the analyst's
+                              // hypotheses: a hypothesis is what the analyst suspects, a
+                              // finding is a symptom a reproduction showed again.
+                              verifiedFindings === null
+                                  ? null
+                                  : React.createElement(
+                                        "p",
+                                        {
+                                            className: MUTED_META_CLASS,
+                                            "data-session-findings": episode.episodeId,
+                                            "data-session-findings-availability": verifiedFindings.availability
+                                        },
+                                        verifiedFindings.label
+                                    ),
                               React.createElement("p", { className: MUTED_META_CLASS }, metaLine)
                           ),
                           React.createElement(

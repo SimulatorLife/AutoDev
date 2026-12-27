@@ -1,4 +1,5 @@
 import {
+    type ControlApiPlaytestingEpisodeFindingCount,
     type ControlApiPlaytestingHumanValidationResponse,
     type ControlApiPlaytestingReview,
     type PlaytestBatch,
@@ -165,6 +166,13 @@ export type PlaytestingListData =
       How many reviews the workspace holds in all.
       */
           readonly reviewTotal?: number | null | undefined;
+          /**
+      How many verified findings cite each session on the page.
+
+      Null when the count read failed: a row must not say a session has no
+      verified finding when nobody could look.
+      */
+          readonly findingCounts?: readonly ControlApiPlaytestingEpisodeFindingCount[] | null | undefined;
       }
     | {
           readonly resource: "findings";
