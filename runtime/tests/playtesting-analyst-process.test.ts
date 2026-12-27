@@ -264,6 +264,9 @@ test("analyst dispatch receives a hypothesis-only discovery prompt", async () =>
     assert.match(prompt, /playerSelfReport.*testimony.*hypothesis prompt only/u);
     assert.match(prompt, /every analyst claim must cite the packet's own visible step\/frame evidence/u);
     assert.match(prompt, /unscored discovery only/u);
+    assert.match(prompt, /Call playtest.prepareReview once with episodeIds set to exactly these IDs/u);
+    assert.match(prompt, /crossSessionContext: each such claim cites evidence from at least two of the packet's sessions/u);
+    assert.match(prompt, /Quote packet.measures as reported; never compute your own rates/u);
     eventHandlers.get("close")?.(0, null);
     assert.deepEqual(await processHandle.completion, {
         exitCode: 0,

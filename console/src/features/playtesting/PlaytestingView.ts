@@ -874,15 +874,45 @@ function reviewEvidenceSection(review: ControlApiPlaytestingReview): React.JSX.E
     );
 }
 
-function reviewSessionLink(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
+/**
+A link to each session the review covers.
+*/
+function reviewSessionLinks(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
+    const [only, ...siblings] = review.episodeIds;
+    if (only !== undefined && siblings.length === 0) {
+        return React.createElement(
+            NavigationLink,
+            {
+                href: playtestingEpisodeHref(scope, only),
+                className: `text-sm ${ACTION_LINK_CLASS}`,
+                dataAttributes: { "data-review-detail-session": review.reviewId }
+            },
+            "Open the session this review came from"
+        );
+    }
     return React.createElement(
-        NavigationLink,
-        {
-            href: playtestingEpisodeHref(scope, review.episodeId),
-            className: `text-sm ${ACTION_LINK_CLASS}`,
-            dataAttributes: { "data-review-detail-session": review.reviewId }
-        },
-        "Open the session this review came from"
+        "div",
+        { className: SECTION_STACK_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Sessions reviewed together (${String(review.episodeIds.length)})`),
+        React.createElement(
+            "ul",
+            { className: "flex flex-wrap gap-x-4 gap-y-1" },
+            ...review.episodeIds.map((episodeId) =>
+                React.createElement(
+                    "li",
+                    { key: episodeId },
+                    React.createElement(
+                        NavigationLink,
+                        {
+                            href: playtestingEpisodeHref(scope, episodeId),
+                            className: `text-sm ${ACTION_LINK_CLASS}`,
+                            dataAttributes: { "data-review-detail-session": episodeId }
+                        },
+                        episodeId
+                    )
+                )
+            )
+        )
     );
 }
 
@@ -919,7 +949,7 @@ function analystReviewDetail(review: ControlApiPlaytestingReview, scope: Playtes
         reviewFindingsSection(review, scope),
         reviewSummarySection(review),
         reviewEvidenceSection(review),
-        reviewSessionLink(review, scope)
+        reviewSessionLinks(review, scope)
     );
 }
 
@@ -993,11 +1023,11 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
                 React.createElement(
                     NavigationLink,
                     {
-                        href: playtestingEpisodeHref(scope, review.episodeId),
+                        href: playtestingEpisodeHref(scope, review.episodeIds[0]!),
                         className: ACTION_LINK_CLASS,
                         dataAttributes: { "data-review-session": review.reviewId }
                     },
-                    "Open session"
+                    review.episodeIds.length === 1 ? "Open session" : `Open first of ${String(review.episodeIds.length)} sessions`
                 ),
             meta: {
                 weight: 200

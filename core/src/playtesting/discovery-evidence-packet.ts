@@ -2,10 +2,13 @@
 Game-neutral, read-only discovery evidence packets for autonomous-visual
 episodes.
 
-A discovery packet is the analyst's only input for a session. It preserves
-exactly what the player actually saw (visible observations,
-selected/rejected actions, pre-action predictions, frame references and
-missingness); it carries no score, metric definition or numeric aggregate.
+A discovery packet is the analyst's only input. It covers one or more
+episodes of one workspace, and for each preserves exactly what the player
+actually saw (visible observations, selected/rejected actions, pre-action
+predictions, frame references and missingness). The episodes are each
+other's only cross-session context. Beside them it carries the deterministic
+observational measures Core computed over exactly those episodes; it carries
+no score.
 
 The packet is content-addressed (sha256 over canonical JSON) and uses the
 shared trace-step, window-selection, locator-index and supplied/omitted
@@ -28,6 +31,7 @@ import {
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_GAME_OUTCOMES
 } from "./artifacts.ts";
+import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
 import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import {
@@ -50,6 +54,13 @@ import {
 import { assertPlaytestEpisodeModeFacts } from "./execution-provenance.ts";
 import { isPlaytestPersona, type PlaytestGrantReference, type PlaytestPersona, type PlaytestRecordedLaunchSource } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
+import {
+    assertPlaytestObservationalMeasures,
+    assertPlaytestObservationalMeasureValues,
+    computePlaytestObservationalMeasures,
+    type PlaytestObservationalMeasureValues,
+    playtestObservationalMeasureValues
+} from "./observational-measures.ts";
 import {
     assertPlaytestPlayerDebrief,
     isPlaytestPlayerIdentity,
@@ -255,24 +266,6 @@ export interface PlaytestDiscoveryEvidenceWindow {
 }
 
 /**
-The session context every discovery packet carries.
-
-A discovery session reviews one session rather than one analyst review, so
-the packet states that scope once instead of naming a review selection.
-*/
-const VISUAL_DISCOVERY_SESSION_LEVEL = "visual-discovery-session-level";
-
-export interface PlaytestDiscoveryEvidenceSessionContext {
-    readonly status: typeof VISUAL_DISCOVERY_SESSION_LEVEL;
-    readonly reason: typeof VISUAL_DISCOVERY_SESSION_LEVEL;
-    readonly batchId: string;
-    readonly reviewSelection: {
-        readonly status: "unavailable";
-        readonly reason: typeof VISUAL_DISCOVERY_SESSION_LEVEL;
-    };
-}
-
-/**
 What was launched, the workspace grant it ran under and the player it was
 asked to play as, copied from the frozen assignment manifest.
 */
@@ -282,12 +275,10 @@ export interface PlaytestDiscoveryEvidenceLaunch {
     readonly persona: PlaytestPersona | null;
 }
 
-export interface PlaytestDiscoveryEvidencePacket {
-    readonly schema: typeof PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA;
-    readonly packetId: string;
-    readonly packetHash: string;
-    readonly analysisKind: "discovery";
-    readonly workspaceId: string;
+/**
+One episode's evidence inside a packet.
+*/
+export interface PlaytestDiscoveryEpisodeEvidence {
     readonly batchId: string;
     readonly episodeId: string;
     readonly episodeRevision: number;
@@ -319,7 +310,6 @@ export interface PlaytestDiscoveryEvidencePacket {
     readonly completeness: PlaytestEpisode["completeness"];
     readonly missingReasons: PlaytestEpisode["missingReasons"];
     readonly sourceStepCount: number;
-    readonly sessionContext: PlaytestDiscoveryEvidenceSessionContext;
     readonly chronologicalSummary: string;
     readonly traceArtifactId: string;
     readonly stepEvidence: readonly PlaytestDiscoveryStepEvidence[];
@@ -334,8 +324,29 @@ export interface PlaytestDiscoveryEvidencePacket {
     readonly omittedWindows: readonly PlaytestOmittedEvidenceWindow[];
     readonly omittedArtifacts: readonly PlaytestEvidenceOmittedArtifact[];
     readonly suppliedArtifacts: readonly PlaytestEvidenceSuppliedArtifact[];
+}
+
+export interface PlaytestDiscoveryEvidencePacket {
+    readonly schema: typeof PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA;
+    readonly packetId: string;
+    readonly packetHash: string;
+    readonly analysisKind: "discovery";
+    readonly workspaceId: string;
+    /**
+  The packet's episodes, earliest assigned first. Each is the others' only
+  cross-session context.
+  */
+    readonly episodes: readonly PlaytestDiscoveryEpisodeEvidence[];
+    /**
+  The values of the observational measures over exactly these episodes,
+  computed by Core; each measure's family, label and units are fixed by its id.
+  */
+    readonly measures: PlaytestObservationalMeasureValues;
     readonly visibleEvidenceOnly: true;
     readonly measurementVersion: string;
+    /**
+  The budget each episode's evidence was selected within.
+  */
     readonly tokenBudget: number;
     readonly generatedAt: string;
 }
@@ -362,12 +373,16 @@ export interface PlaytestDiscoveryReviewDraft {
     readonly observations: readonly PlaytestDiscoveryHypothesis[];
     readonly interpretations: readonly PlaytestDiscoveryHypothesis[];
     readonly alternativeExplanations: readonly PlaytestDiscoveryHypothesis[];
+    /**
+  Claims about the packet's episodes together. Each cites evidence from at
+  least two of the packet's episodes, so a one-episode packet has none.
+  */
+    readonly crossSessionContext: readonly PlaytestDiscoveryHypothesis[];
     readonly experiments: readonly PlaytestDiscoveryReviewExperiment[];
     readonly authorRole: "playtest-analyst";
 }
 
-export interface BuildPlaytestDiscoveryEvidencePacketInput {
-    readonly packetId: string;
+export interface BuildPlaytestDiscoveryEpisodeEvidenceInput {
     readonly episode: PlaytestEpisode;
     readonly visualBatch: {
         readonly batchId: string;
@@ -384,17 +399,22 @@ export interface BuildPlaytestDiscoveryEvidencePacketInput {
     readonly omittedArtifacts?: readonly PlaytestEvidenceOmittedArtifact[];
     readonly frameHashes: Readonly<Record<string, string>>;
     readonly traceHash: string;
-    readonly measurementVersion: string;
     readonly modelId: string | null;
     readonly modelRevision: string | null;
     readonly promptHash: string | null;
-    readonly tokenBudget: number;
     readonly chronologicalSummary: string;
-    readonly generatedAt: string;
     readonly maxWindows?: number;
     readonly maxSelectedSteps?: number;
     readonly windowRadius?: number;
-    readonly maxPacketBytes?: number;
+}
+
+export interface BuildPlaytestDiscoveryEvidencePacketInput {
+    readonly packetId: string;
+    readonly workspaceId: string;
+    readonly episodes: readonly BuildPlaytestDiscoveryEpisodeEvidenceInput[];
+    readonly measurementVersion: string;
+    readonly tokenBudget: number;
+    readonly generatedAt: string;
 }
 
 const VISUAL_MODE = "autonomous-visual" as const;
@@ -541,10 +561,9 @@ function discoveryPacketContentBytes(packet: object): number {
     return packetContentBytes(packet);
 }
 
-function buildDiscoveryPacketValue(input: {
-    readonly data: BuildPlaytestDiscoveryEvidencePacketInput;
+function buildDiscoveryEpisodeValue(input: {
+    readonly data: BuildPlaytestDiscoveryEpisodeEvidenceInput;
     readonly assignment: PlaytestVisualBatchAssignment;
-    readonly packetHash: string;
     readonly windows: readonly PlaytestEvidenceWindow[];
     readonly omitted: readonly PlaytestOmittedEvidenceWindow[];
     readonly suppliedArtifacts: readonly PlaytestEvidenceSuppliedArtifact[];
@@ -557,16 +576,11 @@ function buildDiscoveryPacketValue(input: {
         readonly reason: PlaytestDiscoveryOmissionReason;
     }[];
     readonly omittedArtifacts: readonly PlaytestEvidenceOmittedArtifact[];
-}): PlaytestDiscoveryEvidencePacket {
-    const { data, assignment, packetHash, windows, omitted, suppliedArtifacts } = input;
+}): PlaytestDiscoveryEpisodeEvidence {
+    const { data, assignment, windows, omitted, suppliedArtifacts } = input;
     const manifest = data.visualBatch.assignmentManifest;
     assertPlaytestEpisodeModeFacts(data.episode);
     return {
-        schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
-        packetId: data.packetId,
-        packetHash,
-        analysisKind: "discovery",
-        workspaceId: manifest.workspaceId,
         batchId: manifest.batchId,
         episodeId: data.episode.episodeId,
         episodeRevision: data.episode.revision,
@@ -588,15 +602,6 @@ function buildDiscoveryPacketValue(input: {
         completeness: data.episode.completeness,
         missingReasons: data.episode.missingReasons,
         sourceStepCount: data.episode.stepCount,
-        sessionContext: {
-            status: VISUAL_DISCOVERY_SESSION_LEVEL,
-            reason: VISUAL_DISCOVERY_SESSION_LEVEL,
-            batchId: manifest.batchId,
-            reviewSelection: {
-                status: "unavailable",
-                reason: VISUAL_DISCOVERY_SESSION_LEVEL
-            }
-        },
         chronologicalSummary: data.chronologicalSummary.trim(),
         traceArtifactId: input.traceArtifactId,
         stepEvidence: input.stepEvidence,
@@ -605,11 +610,7 @@ function buildDiscoveryPacketValue(input: {
         selectedWindows: windows.map(discoveryWindowValue),
         omittedWindows: omitted,
         omittedArtifacts: input.omittedArtifacts,
-        suppliedArtifacts,
-        visibleEvidenceOnly: true,
-        measurementVersion: data.measurementVersion,
-        tokenBudget: data.tokenBudget,
-        generatedAt: new Date(data.generatedAt).toISOString()
+        suppliedArtifacts
     };
 }
 
@@ -658,7 +659,12 @@ function assertDiscoveryEpisodeIdentity(episode: PlaytestEpisode): void {
     }
 }
 
-export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscoveryEvidencePacketInput): PlaytestDiscoveryEvidencePacket {
+const DISCOVERY_PACKET_OVER_BUDGET = "Discovery evidence packet exceeds its window/token budget.";
+
+/**
+One episode's evidence, its windows selected within `byteBudget`.
+*/
+function buildDiscoveryEpisodeEvidence(input: BuildPlaytestDiscoveryEpisodeEvidenceInput, byteBudget: number): PlaytestDiscoveryEpisodeEvidence {
     const limits = resolveDiscoveryWindowLimits(input);
     assertDiscoveryEpisodeIdentity(input.episode);
     assertVisualBatchContract({
@@ -671,15 +677,11 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
         assignmentManifest: input.visualBatch.assignmentManifest
     });
     if (
-        !isPlaytestEvidencePacketId(input.packetId) ||
         !SHA256_PATTERN.test(input.traceHash) ||
-        !isText(input.measurementVersion) ||
         !PLAYTESTS_GAME_OUTCOMES.includes(input.episode.outcome as PlaytestGameOutcomeKind) ||
-        !isCount(input.tokenBudget, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS) ||
-        input.tokenBudget === 0 ||
         !isRecord(input.frameHashes)
     ) {
-        throw new TypeError("Discovery packet identity or budget is invalid.");
+        throw new TypeError("Discovery packet episode identity is invalid.");
     }
     if (Object.values(input.frameHashes).some((hash) => typeof hash !== "string" || !SHA256_PATTERN.test(hash))) {
         throw new TypeError("Discovery packet frame hash is invalid.");
@@ -716,7 +718,6 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
     if (!isText(input.chronologicalSummary)) {
         throw new TypeError("Discovery packet chronological summary is invalid.");
     }
-    const packetByteBudget = input.maxPacketBytes ?? PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS;
     const traceSteps: readonly PlaytestEvidenceTraceStep[] = input.stepEvidence.map((step) => ({
         step: step.step,
         phaseId: step.phaseId,
@@ -742,8 +743,8 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
     const provisional = buildBoundedEvidenceWindows({
         traceSteps,
         limits,
-        packetByteBudget,
-        tokenBudget: input.tokenBudget,
+        packetByteBudget: byteBudget,
+        tokenBudget: byteBudget,
         buildValue: (windows, omitted) => {
             const selectedSteps = new Set<number>();
             for (const window of windows) {
@@ -758,17 +759,16 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
             const suppliedArtifacts = suppliedArtifactsFor({
                 windows,
                 hashes: input.frameHashes,
-                traceArtifactId: input.episode.trace?.id ?? "discovery-trace-" + input.packetId,
+                traceArtifactId: input.episode.trace!.id,
                 traceHash: input.traceHash
             });
-            return buildDiscoveryPacketValue({
+            return buildDiscoveryEpisodeValue({
                 data: input,
                 assignment,
-                packetHash: "0".repeat(64),
                 windows,
                 omitted,
                 suppliedArtifacts,
-                traceArtifactId: input.episode.trace?.id ?? "discovery-trace-" + input.packetId,
+                traceArtifactId: input.episode.trace!.id,
                 stepEvidence,
                 frames,
                 omittedFrames: [
@@ -791,21 +791,81 @@ export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscove
             });
         }
     });
-    const provisionalHash = sha256Hex(
-        canonicalPlaytestJson({
-            ...provisional,
-            packetHash: "0".repeat(64)
-        })
-    );
-    const finalPacket = {
-        ...provisional,
-        packetHash: provisionalHash
-    } as PlaytestDiscoveryEvidencePacket;
-    const finalBytes = packetContentBytes(finalPacket);
-    if (finalBytes > Math.min(input.tokenBudget, 262_144) || finalBytes > packetByteBudget) {
-        throw new RangeError("Discovery evidence packet exceeds its window/token budget.");
+    if (packetContentBytes(provisional) > byteBudget) {
+        throw new RangeError(DISCOVERY_PACKET_OVER_BUDGET);
+    }
+    return provisional;
+}
+
+/**
+A packet over one or more episodes of one workspace, earliest assigned
+first, holding at most `tokenBudget` bytes per episode. The measures are
+computed here over exactly the packet's episodes; what they and the rest of
+the envelope take is shared out across the episodes first, and each
+episode's windows are selected within what remains of its share.
+*/
+export function buildPlaytestDiscoveryEvidencePacket(input: BuildPlaytestDiscoveryEvidencePacketInput): PlaytestDiscoveryEvidencePacket {
+    if (
+        !isPlaytestEvidencePacketId(input.packetId) ||
+        !isText(input.workspaceId) ||
+        !isText(input.measurementVersion) ||
+        !isCount(input.tokenBudget, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS) ||
+        input.tokenBudget === 0 ||
+        !Number.isFinite(Date.parse(input.generatedAt))
+    ) {
+        throw new TypeError("Discovery packet identity or budget is invalid.");
+    }
+    if (input.episodes.length === 0 || input.episodes.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS) {
+        throw new RangeError(`A discovery packet covers between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} episodes.`);
+    }
+    if (new Set(input.episodes.map((entry) => entry.episode.episodeId)).size !== input.episodes.length) {
+        throw new TypeError("A discovery packet covers each episode once.");
+    }
+    if (input.episodes.some((entry) => entry.visualBatch.workspaceId !== input.workspaceId)) {
+        throw new TypeError("A discovery packet covers episodes of one workspace.");
+    }
+    const episodes = input.episodes.toSorted(compareAssignedEpisodes);
+    const measures = playtestObservationalMeasureValues(computePlaytestObservationalMeasures(episodes.map((entry) => entry.episode)));
+    const envelope = {
+        schema: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
+        packetId: input.packetId,
+        packetHash: "0".repeat(64),
+        analysisKind: "discovery",
+        workspaceId: input.workspaceId,
+        episodes: [],
+        measures,
+        visibleEvidenceOnly: true,
+        measurementVersion: input.measurementVersion,
+        tokenBudget: input.tokenBudget,
+        generatedAt: new Date(input.generatedAt).toISOString()
+    } as const satisfies PlaytestDiscoveryEvidencePacket;
+    // The envelope's share, with the separators between episodes, comes out of
+    // every episode's budget alike.
+    const sharedBytes = packetContentBytes(envelope) + episodes.length - 1;
+    const episodeBudget = input.tokenBudget - Math.ceil(sharedBytes / episodes.length);
+    if (episodeBudget < 1) {
+        throw new RangeError(DISCOVERY_PACKET_OVER_BUDGET);
+    }
+    const provisional: PlaytestDiscoveryEvidencePacket = {
+        ...envelope,
+        episodes: episodes.map((entry) => buildDiscoveryEpisodeEvidence(entry, episodeBudget))
+    };
+    const finalPacket: PlaytestDiscoveryEvidencePacket = { ...provisional, packetHash: sha256Hex(canonicalPlaytestJson(provisional)) };
+    if (packetContentBytes(finalPacket) > input.tokenBudget * episodes.length) {
+        throw new RangeError(DISCOVERY_PACKET_OVER_BUDGET);
     }
     return finalPacket;
+}
+
+/**
+Earliest assigned first, then by id, so one set of episodes always makes one
+packet whatever order it was requested in.
+*/
+function compareAssignedEpisodes(left: { readonly episode: PlaytestEpisode }, right: { readonly episode: PlaytestEpisode }): number {
+    return (
+        Date.parse(left.episode.assignedAt) - Date.parse(right.episode.assignedAt) ||
+        (left.episode.episodeId < right.episode.episodeId ? -1 : left.episode.episodeId > right.episode.episodeId ? 1 : 0)
+    );
 }
 
 export function discoveryEvidencePacketContentBytes(packet: PlaytestDiscoveryEvidencePacket): number {
@@ -818,6 +878,15 @@ const DISCOVERY_PACKET_KEYS = new Set([
     "packetHash",
     "analysisKind",
     "workspaceId",
+    "episodes",
+    "measures",
+    "visibleEvidenceOnly",
+    "measurementVersion",
+    "tokenBudget",
+    "generatedAt"
+]);
+
+const DISCOVERY_EPISODE_KEYS = new Set([
     "batchId",
     "episodeId",
     "episodeRevision",
@@ -834,7 +903,6 @@ const DISCOVERY_PACKET_KEYS = new Set([
     "completeness",
     "missingReasons",
     "sourceStepCount",
-    "sessionContext",
     "chronologicalSummary",
     "traceArtifactId",
     "stepEvidence",
@@ -844,11 +912,7 @@ const DISCOVERY_PACKET_KEYS = new Set([
     "selectedWindows",
     "omittedWindows",
     "omittedArtifacts",
-    "suppliedArtifacts",
-    "visibleEvidenceOnly",
-    "measurementVersion",
-    "tokenBudget",
-    "generatedAt"
+    "suppliedArtifacts"
 ]);
 
 export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket {
@@ -866,6 +930,45 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
         !isText(value.packetHash) ||
         !SHA256_PATTERN.test(value.packetHash) ||
         !isText(value.workspaceId) ||
+        !isText(value.measurementVersion) ||
+        !isCount(value.tokenBudget, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS) ||
+        value.tokenBudget === 0 ||
+        !Number.isFinite(Date.parse(String(value.generatedAt)))
+    ) {
+        throw new TypeError("Discovery evidence packet identity or budget is invalid.");
+    }
+    if (!Array.isArray(value.episodes) || value.episodes.length === 0 || value.episodes.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS) {
+        throw new TypeError(`A discovery evidence packet covers between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} episodes.`);
+    }
+    for (const episode of value.episodes) assertDiscoveryEpisodeEvidence(episode);
+    const episodes = value.episodes as readonly PlaytestDiscoveryEpisodeEvidence[];
+    if (new Set(episodes.map((episode) => episode.episodeId)).size !== episodes.length) {
+        throw new TypeError("A discovery evidence packet covers each episode once.");
+    }
+    // A locator names an event or frame by id alone, so no id may stand for evidence in two episodes.
+    assertUniqueSelectedEventIds(episodes.flatMap((episode) => episode.selectedWindows));
+    const frameIds = episodes.flatMap((episode) => episode.frames.map((frame) => frame.frameId));
+    if (new Set(frameIds).size !== frameIds.length) {
+        throw new TypeError("Discovery evidence packet frame ids must be unique across its episodes.");
+    }
+    assertPlaytestObservationalMeasureValues(value.measures);
+    if (value.measures.episodes !== episodes.length) {
+        throw new TypeError("Discovery evidence packet measures must cover exactly its episodes.");
+    }
+    if (packetContentBytes(value) > (value.tokenBudget as number) * episodes.length) {
+        throw new RangeError(DISCOVERY_PACKET_OVER_BUDGET);
+    }
+}
+
+function assertDiscoveryEpisodeEvidence(value: unknown): asserts value is PlaytestDiscoveryEpisodeEvidence {
+    if (
+        !isRecord(value) ||
+        Object.keys(value).length !== DISCOVERY_EPISODE_KEYS.size ||
+        Object.keys(value).some((key) => !DISCOVERY_EPISODE_KEYS.has(key))
+    ) {
+        throw new TypeError("Discovery evidence packet episode has unknown or missing fields.");
+    }
+    if (
         !isText(value.batchId) ||
         !isText(value.episodeId) ||
         !isCount(value.episodeRevision) ||
@@ -882,24 +985,19 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
         value.sourceStepCount === 0 ||
         value.observationMode !== "browser" ||
         !isText(value.chronologicalSummary, MAX_SUMMARY_TEXT) ||
-        !isText(value.traceArtifactId) ||
-        !isText(value.measurementVersion) ||
-        !isCount(value.tokenBudget, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS) ||
-        value.tokenBudget === 0 ||
-        !Number.isFinite(Date.parse(String(value.generatedAt)))
+        !isText(value.traceArtifactId)
     ) {
-        throw new TypeError("Discovery evidence packet identity or budget is invalid.");
+        throw new TypeError("Discovery evidence packet episode identity is invalid.");
     }
     assertPlaytestPlayerDebrief(value.playerSelfReport);
     assertPlayerSelfReportFrameReferences(
         value.playerSelfReport as PlaytestPlayerDebrief,
         value.frames as PlaytestDiscoveryEvidenceFrame[],
-        value.omittedFrames as PlaytestDiscoveryEvidencePacket["omittedFrames"]
+        value.omittedFrames as PlaytestDiscoveryEpisodeEvidence["omittedFrames"]
     );
     assertLaunch(value.launch);
     assertPlayer(value.player);
     assertModel(value.model);
-    assertSessionContext(value.sessionContext, value.batchId);
     assertDiscoveryPacketAreasOfFocus(value);
     if (!Array.isArray(value.stepEvidence) || !Array.isArray(value.frames) || !Array.isArray(value.omittedFrames)) {
         throw new TypeError("Discovery evidence packet step/frame/omitted arrays are malformed.");
@@ -925,11 +1023,6 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
     // windows cite the same evidence, and the steps the packet left out stay
     // recorded in the omitted windows.
     assertDiscoveryPacketStepWindowMatch(selectedWindows, value.stepEvidence as readonly PlaytestDiscoveryStepEvidence[]);
-    assertUniqueSelectedEventIds(selectedWindows);
-    const finalBytes = packetContentBytes(value);
-    if (finalBytes > Math.min(value.tokenBudget, 262_144)) {
-        throw new RangeError("Discovery evidence packet exceeds its window/token budget.");
-    }
 }
 
 function assertDiscoveryPacketKind(value: Record<string, unknown>): void {
@@ -1078,13 +1171,13 @@ function assertLaunch(value: unknown): asserts value is PlaytestDiscoveryEvidenc
     }
 }
 
-function assertPlayer(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket["player"] {
+function assertPlayer(value: unknown): asserts value is PlaytestDiscoveryEpisodeEvidence["player"] {
     if (value !== null && !isPlaytestPlayerIdentity(value)) {
         throw new TypeError("Discovery evidence packet player binding is malformed.");
     }
 }
 
-function assertModel(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket["model"] {
+function assertModel(value: unknown): asserts value is PlaytestDiscoveryEpisodeEvidence["model"] {
     if (
         !isRecord(value) ||
         Object.keys(value).length !== 3 ||
@@ -1094,28 +1187,6 @@ function assertModel(value: unknown): asserts value is PlaytestDiscoveryEvidence
         (value.promptHash !== null && (typeof value.promptHash !== "string" || !SHA256_PATTERN.test(value.promptHash)))
     ) {
         throw new TypeError("Discovery evidence packet model identity is malformed.");
-    }
-}
-
-function assertSessionContext(value: unknown, expectedBatchId: unknown): asserts value is PlaytestDiscoveryEvidencePacket["sessionContext"] {
-    if (
-        !isRecord(value) ||
-        Object.keys(value).length !== 4 ||
-        Object.keys(value).some((key) => !["status", "reason", "batchId", "reviewSelection"].includes(key)) ||
-        value.status !== VISUAL_DISCOVERY_SESSION_LEVEL ||
-        value.reason !== VISUAL_DISCOVERY_SESSION_LEVEL ||
-        value.batchId !== expectedBatchId
-    ) {
-        throw new TypeError("Discovery evidence packet session context is malformed.");
-    }
-    const review = value.reviewSelection;
-    if (
-        !isRecord(review) ||
-        Object.keys(review).length !== 2 ||
-        review.status !== "unavailable" ||
-        review.reason !== VISUAL_DISCOVERY_SESSION_LEVEL
-    ) {
-        throw new TypeError("Discovery evidence packet review selection is malformed.");
     }
 }
 
@@ -1381,20 +1452,47 @@ export function assertPlaytestDiscoveryReviewGroundedInPacket(draft: PlaytestDis
     assertHypotheses(draft.observations);
     assertHypotheses(draft.interpretations);
     assertHypotheses(draft.alternativeExplanations);
+    assertHypotheses(draft.crossSessionContext);
     for (const experiment of draft.experiments) {
         if (!isExperiment(experiment)) {
             throw new TypeError("Discovery review experiment is malformed.");
         }
     }
-    assertPlaytestEvidenceLocatorsWithinPacket(
-        [
-            ...draft.observations.flatMap((hypothesis) => hypothesis.evidenceRefs),
-            ...draft.interpretations.flatMap((hypothesis) => hypothesis.evidenceRefs),
-            ...draft.alternativeExplanations.flatMap((hypothesis) => hypothesis.evidenceRefs),
-            ...draft.experiments.flatMap((experiment) => experiment.evidenceRefs)
-        ],
-        packet as unknown as PlaytestEvidencePacketLocatorView
-    );
+    for (const reference of [
+        ...draft.observations.flatMap((hypothesis) => hypothesis.evidenceRefs),
+        ...draft.interpretations.flatMap((hypothesis) => hypothesis.evidenceRefs),
+        ...draft.alternativeExplanations.flatMap((hypothesis) => hypothesis.evidenceRefs),
+        ...draft.experiments.flatMap((experiment) => experiment.evidenceRefs)
+    ]) {
+        citedPacketEpisodeId(reference, packet);
+    }
+    for (const claim of draft.crossSessionContext) {
+        const episodes = new Set(claim.evidenceRefs.map((reference) => citedPacketEpisodeId(reference, packet)));
+        if (episodes.size < 2) {
+            throw new TypeError(`Cross-session claim ${claim.hypothesisId} must cite evidence from at least two of the packet's episodes.`);
+        }
+    }
+}
+
+/**
+The packet episode whose evidence a locator cites. Exactly one of the
+packet's episodes must hold it; evidence outside the packet is refused.
+*/
+function citedPacketEpisodeId(reference: PlaytestEvidenceLocator, packet: PlaytestDiscoveryEvidencePacket): string {
+    let cited: string | null = null;
+    let refusal: unknown = null;
+    for (const episode of packet.episodes) {
+        try {
+            assertPlaytestEvidenceLocatorsWithinPacket([reference], episode as unknown as PlaytestEvidencePacketLocatorView);
+        } catch (error) {
+            refusal = error;
+            continue;
+        }
+        if (cited !== null) throw new TypeError("Review evidence locator names evidence in more than one of the packet's episodes.");
+        cited = episode.episodeId;
+    }
+    if (cited === null) throw refusal instanceof Error ? refusal : new TypeError("Review evidence locator points outside its packet.");
+    return cited;
 }
 
 export const PLAYTESTS_DISCOVERY_REVIEW_DRAFT_KEYS = new Set([
@@ -1404,6 +1502,7 @@ export const PLAYTESTS_DISCOVERY_REVIEW_DRAFT_KEYS = new Set([
     "observations",
     "interpretations",
     "alternativeExplanations",
+    "crossSessionContext",
     "experiments",
     "authorRole"
 ]);
@@ -1427,6 +1526,7 @@ export function assertPlaytestDiscoveryReviewDraft(value: unknown): asserts valu
     assertHypotheses(value.observations);
     assertHypotheses(value.interpretations);
     assertHypotheses(value.alternativeExplanations);
+    assertHypotheses(value.crossSessionContext);
     if (!Array.isArray(value.experiments)) {
         throw new TypeError("Discovery review draft experiments must be an array.");
     }
@@ -1443,8 +1543,7 @@ const DISCOVERY_SESSION_REVIEW_KEYS = new Set([
     "reviewId",
     "version",
     "workspaceId",
-    "batchId",
-    "episodeId",
+    "episodes",
     "supersedes",
     "evidencePacket",
     "authorRole",
@@ -1454,7 +1553,9 @@ const DISCOVERY_SESSION_REVIEW_KEYS = new Set([
     "observations",
     "interpretations",
     "alternativeExplanations",
+    "crossSessionContext",
     "experiments",
+    "measures",
     "evidenceRefs",
     "createdAt",
     "status"
@@ -1479,8 +1580,7 @@ export function assertPlaytestDiscoverySessionReview(value: unknown): asserts va
         !isCount(value.version) ||
         value.version < 1 ||
         !isText(value.workspaceId) ||
-        !isText(value.batchId) ||
-        !isText(value.episodeId) ||
+        !isReviewedEpisodes(value.episodes) ||
         (value.supersedes !== null && !isText(value.supersedes)) ||
         value.authorRole !== "playtest-analyst" ||
         !isText(value.authorId) ||
@@ -1509,10 +1609,17 @@ export function assertPlaytestDiscoverySessionReview(value: unknown): asserts va
         observations: value.observations,
         interpretations: value.interpretations,
         alternativeExplanations: value.alternativeExplanations,
+        crossSessionContext: value.crossSessionContext,
         experiments: value.experiments,
         authorRole: value.authorRole
     };
     assertPlaytestDiscoveryReviewDraft(draft);
+    if (value.measures !== null) {
+        assertPlaytestObservationalMeasures(value.measures);
+        if (value.measures.episodes !== (value.episodes as readonly unknown[]).length) {
+            throw new TypeError("Discovery session review measures must cover exactly its episodes.");
+        }
+    }
     if (
         !Array.isArray(value.evidenceRefs) ||
         value.evidenceRefs.length === 0 ||
@@ -1527,6 +1634,20 @@ export function assertPlaytestDiscoverySessionReview(value: unknown): asserts va
     ) {
         throw new TypeError("Discovery session review requires structurally valid evidence locators.");
     }
+}
+
+/**
+The episodes a review covers: one to the packet maximum, each named once
+with its batch.
+*/
+function isReviewedEpisodes(value: unknown): boolean {
+    return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.length <= PLAYTESTS_MAX_ANALYSIS_SESSIONS &&
+        value.every((entry) => isRecord(entry) && Object.keys(entry).length === 2 && isText(entry.batchId) && isText(entry.episodeId)) &&
+        new Set(value.map((entry: { readonly episodeId: string }) => entry.episodeId)).size === value.length
+    );
 }
 
 export function playtestDiscoveryEvidencePacketHashInput(packet: PlaytestDiscoveryEvidencePacket): string {

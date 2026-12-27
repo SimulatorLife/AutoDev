@@ -20,6 +20,7 @@ One indexed review row as `playtest_reviews` holds it.
 interface StoredReviewRow {
     readonly workspace_id: string;
     readonly episode_id: string;
+    readonly episode_ids: readonly string[];
     readonly review_id: string;
     readonly version: number;
     readonly author_role: string;
@@ -39,6 +40,7 @@ function storedRow(options: {
     return {
         workspace_id: options.workspaceId ?? WORKSPACE_A,
         episode_id: options.episodeId,
+        episode_ids: [options.episodeId],
         review_id: options.reviewId,
         version: options.version ?? 1,
         author_role: "playtest-analyst",
@@ -68,8 +70,7 @@ function discoveryPayload(options: PayloadOptions): Record<string, unknown> {
         reviewId: options.reviewId,
         version: options.version ?? 1,
         workspaceId: options.workspaceId ?? WORKSPACE_A,
-        batchId: "batch-visual-1",
-        episodeId: options.episodeId,
+        episodes: [{ batchId: "batch-visual-1", episodeId: options.episodeId }],
         createdAt: "2026-10-01T00:00:00.000Z"
     };
     if (options.chronologicalSummary !== undefined) {
@@ -120,12 +121,12 @@ function makeReviewClickHouseFetch(seed: readonly StoredReviewRow[] = []) {
         const episodeId = url.searchParams.get("param_episodeId");
         let filtered = table.filter((row) => row.workspace_id === workspaceId);
         if (episodeId !== null) {
-            filtered = filtered.filter((row) => row.episode_id === episodeId);
+            filtered = filtered.filter((row) => row.episode_ids.includes(episodeId));
         }
 
         const latest = new Map<string, StoredReviewRow>();
         for (const row of filtered) {
-            const key = `${row.workspace_id}|${row.episode_id}|${row.review_id}`;
+            const key = `${row.workspace_id}|${row.review_id}`;
             const current = latest.get(key);
             if (current === undefined || row.version > current.version) {
                 latest.set(key, row);
@@ -510,8 +511,7 @@ test("a persisted discovery review is listed from its canonical payload", async 
         reviewId: "discovery-review-canonical",
         version: 1,
         workspaceId: WORKSPACE_A,
-        batchId: "batch-visual-1",
-        episodeId: EPISODE_A,
+        episodes: [{ batchId: "batch-visual-1", episodeId: EPISODE_A }],
         supersedes: null,
         evidencePacket: {
             packetId: "discovery-packet-1",
@@ -543,7 +543,9 @@ test("a persisted discovery review is listed from its canonical payload", async 
             }
         ],
         alternativeExplanations: [],
+        crossSessionContext: [],
         experiments: [],
+        measures: null,
         evidenceRefs: [episodeEvidence],
         createdAt: "2026-10-02T00:00:00.000Z",
         status: "hypothesis"

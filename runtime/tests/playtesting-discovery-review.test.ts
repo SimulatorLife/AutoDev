@@ -8,6 +8,7 @@ import test from "node:test";
 import {
     assertPlaytestDiscoverySessionReview,
     canonicalPlaytestJson,
+    computePlaytestObservationalMeasures,
     type PlaytestArtifactReference,
     type PlaytestBatch,
     type PlaytestDiscoveryEvidencePacket,
@@ -73,19 +74,20 @@ function mcpResult(result: { readonly content?: readonly { readonly text?: strin
     }
 }
 
-test("visual discovery dispatch prepares one packet and stores only hypothesis review", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "playtest-discovery-review-"));
-    const artifacts = new PlaytestArtifactStore({
-        rootDirectory: root,
-        workspaceId: WORKSPACE
-    });
-    const frameReference = artifacts.writeArtifact({
-        artifactId: "frame-racing-0",
+/**
+A one-step visual trace and its frame, written for session `index`.
+*/
+function writeRacingTrace(
+    artifacts: PlaytestArtifactStore,
+    index: number
+): { readonly trace: PlaytestArtifactReference; readonly frame: PlaytestArtifactReference } {
+    const frame = artifacts.writeArtifact({
+        artifactId: `frame-racing-${String(index)}`,
         mediaType: "image/png",
         bytes: PNG
     }).reference;
     const trace = artifacts.writeWindow({
-        artifactId: "trace-racing-0",
+        artifactId: `trace-racing-${String(index)}`,
         entries: [
             {
                 step: 0,
@@ -121,7 +123,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
                 authoritativeOutcome: {
                     status: "dispatched",
                     actionKind: "activate-control",
-                    observationId: "obs-racing-0",
+                    observationId: `obs-racing-${String(index)}`,
                     actionDetail: { controlId: "btn-stage" },
                     dispatchedAt: "2026-10-17T12:00:02.000Z",
                     receiptAt: "2026-10-17T12:00:02.001Z",
@@ -131,7 +133,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
                 frameRefs: [
                     {
                         kind: "frame",
-                        id: frameReference.artifactId,
+                        id: frame.artifactId,
                         step: 0,
                         frameIndex: 0
                     }
@@ -139,6 +141,16 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
             }
         ]
     }).reference;
+    return { trace, frame };
+}
+
+test("visual discovery dispatch prepares one packet and stores only hypothesis review", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "playtest-discovery-review-"));
+    const artifacts = new PlaytestArtifactStore({
+        rootDirectory: root,
+        workspaceId: WORKSPACE
+    });
+    const { trace, frame: frameReference } = writeRacingTrace(artifacts, 0);
     const episode = visualEpisode(trace.artifactId, frameReference.artifactId);
     const batch = visualBatch();
     let latestDiscoveryReview: unknown = null;
@@ -206,7 +218,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
             artifactStoreForWorkspace: () => artifacts,
             readWorkspaceCatalog: catalog
         });
-        const prepare = await (mcp as any)._registeredTools["playtest.prepareReview"].handler({ episodeId: episode.episodeId });
+        const prepare = await (mcp as any)._registeredTools["playtest.prepareReview"].handler({ episodeIds: [episode.episodeId] });
         const prepared = mcpResult(prepare) as {
             readonly packet: PlaytestDiscoveryEvidencePacket;
             readonly packetArtifact: PlaytestArtifactReference;
@@ -214,21 +226,21 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
         assert.equal(prepared.packet.analysisKind, "discovery");
         assert.equal(prepared.packet.packetId, dispatchedPacket.packet.packetId);
         assert.equal(prepared.packetArtifact.sha256, dispatchedPacket.artifact.sha256);
-        assert.equal(prepared.packet.frames[0]?.frameId, frameReference.artifactId);
+        assert.equal(prepared.packet.episodes[0]?.frames[0]?.frameId, frameReference.artifactId);
         assert.equal(
-            prepared.packet.areasOfFocus,
+            prepared.packet.episodes[0]?.areasOfFocus,
             "Inspect race setup choices.",
             "Runtime-prepared discovery packet must propagate the manifest's operator focus."
         );
-        assert.ok("playerSelfReport" in prepared.packet, "Runtime must bind the persisted episode report into the v2 discovery packet.");
+        assert.ok("playerSelfReport" in prepared.packet.episodes[0]!, "Runtime must bind the persisted episode report into the discovery packet.");
         assert.deepEqual(
-            prepared.packet.playerSelfReport,
+            prepared.packet.episodes[0]!.playerSelfReport,
             episode.playerDebrief,
             "Runtime must preserve the exact Data-read self-report without reconstructing it from trace data."
         );
 
         const submission = {
-            episodeId: episode.episodeId,
+            episodeIds: [episode.episodeId],
             packetId: prepared.packet.packetId,
             packetArtifactId: prepared.packetArtifact.artifactId,
             packetSha256: prepared.packetArtifact.sha256,
@@ -264,6 +276,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
                 }
             ],
             alternativeExplanations: [],
+            crossSessionContext: [],
             experiments: []
         };
         const submit = await (mcp as any)._registeredTools["playtest.submitDiscoveryReview"].handler(submission);
@@ -273,6 +286,8 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
         assert.equal(review.status, "hypothesis");
         assert.equal(review.evidencePacket.packetId, prepared.packet.packetId);
         assert.equal(review.workspaceId, WORKSPACE);
+        assert.deepEqual(review.episodes, [{ batchId: episode.batchId, episodeId: episode.episodeId }]);
+        assert.deepEqual(review.measures, computePlaytestObservationalMeasures([episode]));
         assert.equal(insertedDiscoveryReviewCount, 1);
 
         const duplicate = await (mcp as any)._registeredTools["playtest.submitDiscoveryReview"].handler(submission);
@@ -293,6 +308,156 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
         const status = await runControl.listAnalystReviewRuns(operatorSession, WORKSPACE);
         assert.equal(status.runs[0]?.status, "completed");
         assert.equal(status.runs[0]?.reviews[0]?.reviewId, review.reviewId);
+    } finally {
+        await runControl.shutdown();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("one analyst reviews sibling sessions as one packet and cites them together", async () => {
+    // A dispatch of several sessions starts one analyst over one packet of
+    // every session that can join it; a session that cannot gets a receipt.
+    // The analyst's cross-session claims draw only on the packet's sessions,
+    // and its one review is found from each of them.
+    const root = mkdtempSync(path.join(tmpdir(), "playtest-discovery-review-"));
+    const artifacts = new PlaytestArtifactStore({ rootDirectory: root, workspaceId: WORKSPACE });
+    const assignmentIds = ["vis-assign-1", "vis-assign-2", "vis-assign-3"];
+    const batch = visualBatchRecord({ workspaceId: WORKSPACE, batchId: BATCH_ID, assignmentIds, areasOfFocus: null });
+    const sessions = assignmentIds.map((assignmentId, index) => {
+        const { trace, frame } = writeRacingTrace(artifacts, index);
+        const episode = visualEpisodeRecord({
+            workspaceId: WORKSPACE,
+            batchId: BATCH_ID,
+            assignmentId,
+            overrides: {
+                trace: { kind: "replay-segment", id: trace.artifactId },
+                frames: [{ kind: "frame", id: frame.artifactId, step: 0, frameIndex: 0 }]
+            }
+        });
+        return { episode, frame };
+    });
+    const [first, second, reviewed] = sessions as [(typeof sessions)[number], (typeof sessions)[number], (typeof sessions)[number]];
+    const episodes = new Map(sessions.map(({ episode }) => [episode.episodeId, episode]));
+    const reviews = new Map<string, PlaytestDiscoverySessionReview>([
+        [reviewed.episode.episodeId, { reviewId: "earlier-review" } as PlaytestDiscoverySessionReview]
+    ]);
+    const inserted: PlaytestDiscoverySessionReview[] = [];
+    const repository = {
+        getBatch: async () => batch,
+        getEpisode: async (_workspaceId: string, episodeId: string) => episodes.get(episodeId) ?? null,
+        getLatestDiscoveryReviewForEpisode: async (_workspaceId: string, episodeId: string) => reviews.get(episodeId) ?? null,
+        insertDiscoveryReview: async (record: PlaytestDiscoverySessionReview) => {
+            inserted.push(record);
+            for (const { episodeId } of record.episodes) reviews.set(episodeId, record);
+        }
+    } as unknown as PlaytestingRepositoryOps;
+    const analystInputs: PlaytestAnalystProcessInput[] = [];
+    const runControl = createPlaytestRunControl({
+        artifactStoreForWorkspace: () => artifacts,
+        playtestRepository: repository,
+        readWorkspaceCatalog: catalog,
+        launchAnalystProcess: (input) => {
+            analystInputs.push(input);
+            return { completion: new Promise(() => {}), terminate() {} } satisfies PlaytestAnalystProcess;
+        }
+    });
+    try {
+        const operatorSession = { workspaceId: WORKSPACE, role: "operator", actor: "operator-1" };
+        const requested = [second.episode.episodeId, reviewed.episode.episodeId, first.episode.episodeId];
+        const dispatch = await runControl.dispatchAnalystReview(operatorSession, WORKSPACE, requested);
+        assert.ok(dispatch.run);
+        assert.equal(analystInputs.length, 1, "one analyst reviews the packet");
+        assert.deepEqual(analystInputs[0]?.episodeIds, [second.episode.episodeId, first.episode.episodeId]);
+        assert.deepEqual(
+            dispatch.receipts.map((receipt) => [receipt.episodeId, receipt.reason]),
+            [[reviewed.episode.episodeId, "review-already-submitted"]]
+        );
+        assert.deepEqual(
+            dispatch.packets.map((packet) => packet.episodeId),
+            [second.episode.episodeId, first.episode.episodeId]
+        );
+        const [packet] = new Set(dispatch.packets.map((entry) => entry.packet));
+        assert.ok(packet && dispatch.packets.every((entry) => entry.packet === packet), "the sessions share one packet");
+        assert.deepEqual(
+            packet.episodes.map((entry) => entry.episodeId),
+            [first.episode.episodeId, second.episode.episodeId],
+            "the packet holds its sessions in assignment order, whatever order they were requested in"
+        );
+        assert.equal(packet.measures.episodes, 2);
+        assert.deepEqual(dispatch.budget[0]?.reserved, 2);
+        await assert.rejects(
+            async () => runControl.dispatchAnalystReview(operatorSession, WORKSPACE, [...requested, "ep-a", "ep-b"]),
+            /between 1 and 4 distinct sessions/u
+        );
+
+        const mcp = createPlaytestMcpServer({
+            sessionProvider: {
+                current: () => ({
+                    workspaceId: WORKSPACE,
+                    role: "playtest-analyst",
+                    actor: "analyst-1",
+                    taskId: "analysis-task",
+                    runId: "analysis-run",
+                    analysisId: dispatch.run!.analysisId,
+                    selectedEpisodeIds: analystInputs[0]!.episodeIds
+                })
+            },
+            playtestRepository: repository,
+            playtestRunControl: null,
+            artifactStoreForWorkspace: () => artifacts,
+            readWorkspaceCatalog: catalog
+        });
+        const tools = (mcp as any)._registeredTools;
+        const packetEpisodeIds = [first.episode.episodeId, second.episode.episodeId];
+        const prepared = mcpResult(await tools["playtest.prepareReview"].handler({ episodeIds: packetEpisodeIds })) as {
+            readonly packet: PlaytestDiscoveryEvidencePacket;
+            readonly packetArtifact: PlaytestArtifactReference;
+        };
+        assert.equal(prepared.packet.packetId, packet.packetId);
+        const unselected = await tools["playtest.prepareReview"].handler({ episodeIds: [reviewed.episode.episodeId] });
+        assert.equal(unselected.isError, true, "the analyst reads no session outside its packet");
+
+        const frameReference = (frame: PlaytestArtifactReference) => ({ kind: "frame", id: frame.artifactId, step: 0, frameIndex: 0 });
+        const claim = (hypothesisId: string, text: string, evidenceReferences: readonly unknown[]) => ({
+            hypothesisId,
+            status: "hypothesis",
+            text,
+            evidenceRefs: evidenceReferences
+        });
+        const submission = (crossSessionEvidence: readonly unknown[]) => ({
+            episodeIds: packetEpisodeIds.toReversed(),
+            packetId: prepared.packet.packetId,
+            packetArtifactId: prepared.packetArtifact.artifactId,
+            packetSha256: prepared.packetArtifact.sha256,
+            chronologicalSummary: "Both sessions opened on the race setup with a selectable Stage 1 button.",
+            observations: [claim("obs-1", "The first session showed a selectable Stage 1 button.", [frameReference(first.frame)])],
+            interpretations: [claim("int-1", "The second session showed the same choice.", [frameReference(second.frame)])],
+            alternativeExplanations: [],
+            crossSessionContext: [claim("cross-1", "Both sessions stopped at the same stage choice.", crossSessionEvidence)],
+            experiments: []
+        });
+        const oneSided = await tools["playtest.submitDiscoveryReview"].handler(submission([frameReference(first.frame)]));
+        assert.equal(oneSided.isError, true, "a cross-session claim cites two of the packet's sessions");
+        const outside = await tools["playtest.submitDiscoveryReview"].handler(
+            submission([frameReference(first.frame), frameReference(reviewed.frame)])
+        );
+        assert.equal(outside.isError, true, "a cross-session claim cites no session outside the packet");
+        assert.equal(inserted.length, 0);
+
+        const submitted = await tools["playtest.submitDiscoveryReview"].handler(
+            submission([frameReference(first.frame), frameReference(second.frame)])
+        );
+        assert.equal(submitted.isError, undefined);
+        const review = mcpResult(submitted) as PlaytestDiscoverySessionReview;
+        assertPlaytestDiscoverySessionReview(review);
+        assert.deepEqual(review.episodes, [
+            { batchId: BATCH_ID, episodeId: first.episode.episodeId },
+            { batchId: BATCH_ID, episodeId: second.episode.episodeId }
+        ]);
+        assert.deepEqual(review.measures, computePlaytestObservationalMeasures([first.episode, second.episode]));
+        assert.equal(review.crossSessionContext.length, 1);
+        assert.equal(inserted.length, 1, "one review covers the packet");
+        assert.equal(reviews.get(second.episode.episodeId)?.reviewId, review.reviewId);
     } finally {
         await runControl.shutdown();
         rmSync(root, { recursive: true, force: true });
@@ -530,16 +695,17 @@ test("a real game's visible state produces one packet that fits the analyst budg
         };
         const prepared = preparePlaytestDiscoveryEvidencePacket({
             workspaceId: WORKSPACE,
-            episode,
-            batch: visualBatch(),
+            sessions: [{ episode, batch: visualBatch() }],
             artifacts
         });
+        const [packetEpisode] = prepared.packet.episodes;
+        assert.ok(packetEpisode);
         const serialized = canonicalPlaytestJson(prepared.packet);
-        assert.equal(prepared.packet.stepEvidence.length, 4, "the packet carries every step of the session");
-        assert.equal(prepared.packet.sourceStepCount, 4, "the packet still records the session's real step count");
+        assert.equal(packetEpisode.stepEvidence.length, 4, "the packet carries every step of the session");
+        assert.equal(packetEpisode.sourceStepCount, 4, "the packet still records the session's real step count");
         assert.equal(serialized.split(cappedControlName(1, 7)).length - 1, 1, "the visible state of a control is in the packet once");
         assert.equal(serialized.includes("bounds"), false, "the packet does not carry the on-screen geometry of every control");
-        const step = prepared.packet.stepEvidence[1];
+        const step = packetEpisode.stepEvidence[1];
         assert.ok(step);
         assert.equal(step.visibleObservation.observedControlCount, 23, "the step records how many controls the player saw");
         assert.equal(step.visibleObservation.omittedControlCount, 0, "a step that shows fewer controls than the bound carries them all");
@@ -604,11 +770,10 @@ test("runtime-prepared discovery packet keeps a null operator focus null and bin
         const episode = visualEpisode(trace.artifactId, frameReference.artifactId);
         const prepared = preparePlaytestDiscoveryEvidencePacket({
             workspaceId: WORKSPACE,
-            episode,
-            batch,
+            sessions: [{ episode, batch }],
             artifacts
         });
-        assert.equal(prepared.packet.areasOfFocus, null, "Runtime-prepared discovery packet must keep a null operator focus as null.");
+        assert.equal(prepared.packet.episodes[0]?.areasOfFocus, null, "Runtime-prepared discovery packet must keep a null operator focus as null.");
         const hashInput = createHash("sha256")
             .update(
                 canonicalPlaytestJson({
@@ -624,7 +789,7 @@ test("runtime-prepared discovery packet keeps a null operator focus null and bin
         );
         const tamperedNull: PlaytestDiscoveryEvidencePacket = {
             ...prepared.packet,
-            areasOfFocus: "Inspect race setup choices."
+            episodes: [{ ...prepared.packet.episodes[0]!, areasOfFocus: "Inspect race setup choices." }]
         };
         const tamperedHash = createHash("sha256")
             .update(

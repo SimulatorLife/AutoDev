@@ -115,6 +115,7 @@ export interface PlaytestIndexedFindingRow extends Record<string, unknown> {
 export interface PlaytestIndexedReviewRow {
     readonly workspace_id: string;
     readonly episode_id: string;
+    readonly episode_ids: readonly string[];
     readonly review_id: string;
     readonly version: number;
     readonly author_role: string;
@@ -359,7 +360,8 @@ export function encodeDiscoveryReview(workspaceId: string, artifact: PlaytestDis
     assertDiscoveryEvidencePacketReference(artifact.evidencePacket);
     return {
         workspace_id: requiredReference(workspaceId, "workspaceId"),
-        episode_id: requiredReference(artifact.episodeId, "episodeId"),
+        episode_id: requiredReference(artifact.episodes[0]!.episodeId, "episodeId"),
+        episode_ids: artifact.episodes.map((episode) => requiredReference(episode.episodeId, "episodeId")),
         review_id: requiredReference(artifact.reviewId, "reviewId"),
         version: artifact.version,
         author_role: artifact.authorRole,
@@ -367,6 +369,17 @@ export function encodeDiscoveryReview(workspaceId: string, artifact: PlaytestDis
         created_at: toClickHouseDateTime(artifact.createdAt),
         payload_json: payloadJson(artifact)
     };
+}
+
+/**
+A review row's episode indexes must name exactly the episodes its payload
+covers, the first as its sort key.
+*/
+function assertReviewEpisodeIndex(row: Record<string, unknown>, episodes: readonly { readonly episodeId: string }[]): void {
+    const episodeIds = episodes.map((episode) => episode.episodeId);
+    if (row.episode_id !== episodeIds[0] || !Array.isArray(row.episode_ids) || JSON.stringify(row.episode_ids) !== JSON.stringify(episodeIds)) {
+        throw new TypeError("Discovery review episode index contradicts its canonical payload.");
+    }
 }
 
 export function decodeDiscoveryReview(row: Record<string, unknown>): PlaytestDiscoverySessionReview {
@@ -379,7 +392,7 @@ export function decodeDiscoveryReview(row: Record<string, unknown>): PlaytestDis
         const artifact = raw as unknown as PlaytestDiscoverySessionReview;
         assertPlaytestDiscoverySessionReview(artifact);
         assertIndexMatches(row, "workspace_id", artifact.workspaceId);
-        assertIndexMatches(row, "episode_id", artifact.episodeId);
+        assertReviewEpisodeIndex(row, artifact.episodes);
         assertIndexMatches(row, "review_id", artifact.reviewId);
         assertIndexMatches(row, "version", artifact.version);
         if (row.author_role !== artifact.authorRole || row.measurement_version !== artifact.measurementVersion) {
@@ -788,22 +801,33 @@ malformed locator -- raises.
 */
 export function decodeReviewSummary(row: Record<string, unknown>): PlaytestReviewSummary {
     const payload = decodePayload<Readonly<Record<string, unknown>>>(row, "reviewId", "version");
-    const { workspace_id: workspaceId, episode_id: episodeId } = row;
+    const { workspace_id: workspaceId } = row;
     const reviewId = row.review_id;
-    if (typeof workspaceId !== "string" || typeof episodeId !== "string" || typeof reviewId !== "string") {
+    if (typeof workspaceId !== "string" || typeof reviewId !== "string") {
         throw new PlaytestSourceUnavailableError("ClickHouse review row is missing its indexed identity columns");
     }
     if (payload.schema !== PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA || typeof payload.workspaceId !== "string") {
         throw new PlaytestSourceUnavailableError("ClickHouse returned an unsupported playtest review schema");
     }
     assertIndexMatches(row, "workspace_id", payload.workspaceId);
-    const payloadEpisodeId = payload.episodeId;
+    const payloadEpisodes = payload.episodes;
     const payloadReviewId = payload.reviewId;
     const payloadVersion = payload.version;
-    if (typeof payloadEpisodeId !== "string" || typeof payloadReviewId !== "string" || typeof payloadVersion !== "number") {
+    if (
+        typeof payloadReviewId !== "string" ||
+        typeof payloadVersion !== "number" ||
+        !Array.isArray(payloadEpisodes) ||
+        payloadEpisodes.length === 0 ||
+        payloadEpisodes.some((episode) => !isRecord(episode) || typeof episode.episodeId !== "string")
+    ) {
         throw new PlaytestSourceUnavailableError("ClickHouse review payload is missing its identity");
     }
-    assertIndexMatches(row, "episode_id", payloadEpisodeId);
+    const episodeIds = (payloadEpisodes as readonly { readonly episodeId: string }[]).map((episode) => episode.episodeId);
+    try {
+        assertReviewEpisodeIndex(row, payloadEpisodes as readonly { readonly episodeId: string }[]);
+    } catch (error) {
+        throw new PlaytestSourceUnavailableError("ClickHouse review row index contradicts its payload", error);
+    }
     assertIndexMatches(row, "review_id", payloadReviewId);
     assertIndexMatches(row, "version", payloadVersion);
 
@@ -817,7 +841,7 @@ export function decodeReviewSummary(row: Record<string, unknown>): PlaytestRevie
     );
     return {
         reviewId,
-        episodeId,
+        episodeIds,
         workspaceId,
         kind: "discovery",
         createdAt: clickHouseDateTimeAsIso(row.created_at),
@@ -1153,6 +1177,27 @@ export function promoteStoredHumanStudy(row: Record<string, unknown>): PlaytestI
     const study = withoutKeys(storedPayload(row), ["benchmarkId"]);
     if (study?.schema !== PLAYTESTS_HUMAN_STUDY_SCHEMA) return null;
     return encodedOrNull(() => encodeHumanStudy(study as unknown as HumanPlaytestStudy));
+}
+
+/**
+A review of one episode as a review of a one-episode packet: the episode it
+named is its packet's only episode, it has no sibling to make a cross-session
+claim about, and its packet carried no measures.
+*/
+export function promoteStoredDiscoveryReview(row: Record<string, unknown>): PlaytestIndexedReviewRow | null {
+    const payload = storedPayload(row);
+    if (payload === null || typeof payload.batchId !== "string" || typeof payload.episodeId !== "string") return null;
+    const review = withoutKeys(payload, ["batchId", "episodeId"]);
+    if (review === null) return null;
+    return encodedOrNull(() =>
+        encodeDiscoveryReview(String(payload.workspaceId), {
+            ...review,
+            schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
+            episodes: [{ batchId: payload.batchId, episodeId: payload.episodeId }],
+            crossSessionContext: [],
+            measures: null
+        } as unknown as PlaytestDiscoverySessionReview)
+    );
 }
 
 export function promoteStoredHumanSummary(row: Record<string, unknown>): PlaytestIndexedHumanSummaryRow | null {

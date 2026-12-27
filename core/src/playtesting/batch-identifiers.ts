@@ -9,9 +9,10 @@ First-milestone bound: one batch freezes at most 1,000 assignments.
 export const PLAYTESTS_MAX_BATCH_ASSIGNMENTS = 1000;
 
 /**
-Runtime reviews one session per analyst dispatch, so the Console offers one.
+How many sessions one analyst dispatch reviews together, and so how many
+episodes one discovery evidence packet covers at most.
 */
-export const PLAYTESTS_MAX_ANALYSIS_SESSIONS = 1;
+export const PLAYTESTS_MAX_ANALYSIS_SESSIONS = 4;
 
 export const PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES = 256 * 1024;
 export const PLAYTESTS_ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;

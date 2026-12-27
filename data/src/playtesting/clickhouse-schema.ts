@@ -144,6 +144,7 @@ const CREATE_PLAYTEST_REVIEWS = `
 CREATE TABLE IF NOT EXISTS ${PLAYTEST_REVIEWS_TABLE} (
   workspace_id String,
   episode_id String,
+  episode_ids Array(String),
   review_id String,
   version UInt32,
   author_role String,
@@ -274,6 +275,15 @@ export const PLAYTEST_FINDING_SCHEMA_MIGRATIONS: readonly string[] = [
 ];
 
 /**
+Idempotent follow-up migration that indexes every episode a review covers;
+a review of a packet over several episodes is stored once and found from
+each of them. `episode_id` stays the first episode, the table's sort key.
+*/
+export const PLAYTEST_REVIEW_SCHEMA_MIGRATIONS: readonly string[] = [
+    `ALTER TABLE ${PLAYTEST_REVIEWS_TABLE} ADD COLUMN IF NOT EXISTS episode_ids Array(String) AFTER episode_id`
+];
+
+/**
 Idempotent follow-up migrations for batch assignment pairing.
 */
 export const PLAYTEST_ASSIGNMENT_SCHEMA_MIGRATIONS: readonly string[] = [ALTER_PLAYTEST_EPISODES_ADD_ASSIGNMENT];
@@ -312,6 +322,12 @@ export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [
     "autodev-playtest-episode-v11",
     "autodev-playtest-episode-v12"
 ] as const;
+
+/**
+The discovery review schemas a review of one episode was stored under before
+reviews covered packets of sibling episodes; the repository promotes them.
+*/
+export const PLAYTEST_PROMOTABLE_REVIEW_SCHEMAS = ["autodev-playtest-discovery-session-review-v1"] as const;
 
 function sqlStrings(values: readonly string[]): string {
     return `(${values.map((value) => `'${value}'`).join(", ")})`;
@@ -461,6 +477,22 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
                 );
             } catch (error) {
                 throw new PlaytestSourceUnavailableError("failed to apply Playtesting launch-intent schema migration", error);
+            }
+        })
+    );
+    await Promise.all(
+        PLAYTEST_REVIEW_SCHEMA_MIGRATIONS.map(async (statement) => {
+            try {
+                await runParameterizedClickHouseStatement(
+                    endpoint,
+                    statement,
+                    {},
+                    {
+                        ...(fetchImpl && { fetchImpl })
+                    }
+                );
+            } catch (error) {
+                throw new PlaytestSourceUnavailableError("failed to apply Playtesting review schema migration", error);
             }
         })
     );

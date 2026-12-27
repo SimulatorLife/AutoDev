@@ -175,9 +175,12 @@ test("the analysis selection is explicit, bounded and shareable", () => {
     // Duplicates name one session, so the selection is not silently doubled.
     assert.deepEqual(parsePlaytestingScope({ sessions: "episode-1,episode-1" }).selectedEpisodeIds, ["episode-1"]);
 
-    // A second session, a malformed id, an empty entry and a repeated key are
+    // Up to four sessions are reviewed together, in the order named.
+    assert.deepEqual(parsePlaytestingScope({ sessions: "episode-2,episode-1" }).selectedEpisodeIds, ["episode-2", "episode-1"]);
+
+    // A fifth session, a malformed id, an empty entry and a repeated key are
     // refused rather than trimmed to something valid.
-    for (const value of ["episode-1,episode-2", "episode-1,", "episode 1", "a".repeat(257), "", "episode-1/../other"]) {
+    for (const value of ["episode-1,episode-2,episode-3,episode-4,episode-5", "episode-1,", "episode 1", "a".repeat(257), "", "episode-1/../other"]) {
         const parsed = parsePlaytestingScope({ sessions: value });
         assert.deepEqual(parsed.selectedEpisodeIds, [], value);
         assert.equal(parsed.invalidSelection, true, value);

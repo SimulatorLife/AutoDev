@@ -8,17 +8,17 @@ Playtesting is zero-setup: no game supplies metrics, evaluators, rubrics, scenar
 
 Each episode records its observation provenance (frames, accessibility snapshots, console/network/process signals), timing clocks, the persona's information boundary, the agent model as reported by routing, and explicit missingness. Claims are bounded by that evidence:
 
-| Claim | Minimum supporting evidence | What is never inferred |
-| --- | --- | --- |
-| The game cannot be started from its declarations | Launch receipt listing the candidates considered, their source files, and each attempt's outcome and logs | That no way to run it exists; that the operator misconfigured anything |
-| The game crashed or logged an error | Page-error, console or process-log event with timestamp, linked to the preceding admitted input and frame | A cause inside the engine without source evidence |
-| A control is broken or unresponsive | Admitted, acknowledged input; before/after frames and accessibility state with no expected change; repetition on a fresh frame | That the control was supposed to do something the game never showed |
-| The agent got stuck | Versioned progress signal below the stuck threshold, recovery attempts and the stopping reason | A softlock in the game rather than an agent limitation, until a reproduction episode or a different persona also stalls |
-| The agent misunderstood a consequence | An expectation note recorded before the input, the observed consequence, and the comparison | A human misunderstanding; a UI defect from one surprise |
-| The game is confusing, unfair or dull | Repeated, cited observations across personas or episodes, framed as a hypothesis | Human confusion or enjoyment without §7 evidence |
-| Build B is better than build A | A §4 comparison under matched launch conditions | Causation from hand-picked sessions; a critic category rise as calibrated fun |
+| Claim                                            | Minimum supporting evidence                                                                                                    | What is never inferred                                                                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| The game cannot be started from its declarations | Launch receipt listing the candidates considered, their source files, and each attempt's outcome and logs                      | That no way to run it exists; that the operator misconfigured anything                                                  |
+| The game crashed or logged an error              | Page-error, console or process-log event with timestamp, linked to the preceding admitted input and frame                      | A cause inside the engine without source evidence                                                                       |
+| A control is broken or unresponsive              | Admitted, acknowledged input; before/after frames and accessibility state with no expected change; repetition on a fresh frame | That the control was supposed to do something the game never showed                                                     |
+| The agent got stuck                              | Versioned progress signal below the stuck threshold, recovery attempts and the stopping reason                                 | A softlock in the game rather than an agent limitation, until a reproduction episode or a different persona also stalls |
+| The agent misunderstood a consequence            | An expectation note recorded before the input, the observed consequence, and the comparison                                    | A human misunderstanding; a UI defect from one surprise                                                                 |
+| The game is confusing, unfair or dull            | Repeated, cited observations across personas or episodes, framed as a hypothesis                                               | Human confusion or enjoyment without §7 evidence                                                                        |
+| Build B is better than build A                   | A §4 comparison under matched launch conditions                                                                                | Causation from hand-picked sessions; a critic category rise as calibrated fun                                           |
 
-**Discovery evidence packets** are the only analyst input. A packet binds the workspace, episode IDs and revisions, snapshot source, launch receipt, selected timeline windows and frames, notes, debrief and missingness. It carries no score fields. An interrupted episode yields a partial packet of its verified prefix, labeled partial.
+**Discovery evidence packets** are the only analyst input. A packet binds the workspace, episode IDs and revisions, snapshot source, launch receipt, selected timeline windows and frames, notes, debrief and missingness of each of its one to four episodes, and the values of the [observational measures](#2-observational-measures) over exactly those episodes. It carries no score fields. The episodes are each other's only cross-session context. An interrupted episode yields a partial packet of its verified prefix, labeled partial.
 
 ## 2. Observational measures
 
@@ -45,11 +45,11 @@ Keep assigned, started, launched, completed, crashed, infrastructure-failed, can
 
 A **PlaytestComparison** compares two builds of one workspace under **matched launch conditions**: the same persona and focus text, agent role and model route, skill and tool-surface versions, budgets and launch kind, with episodes allocated to both builds in the same batch window. A **PlaytestBenchmark** is that frozen condition set: id/version, workspace, reference build, persona × focus inventory with weights, episode counts per cell, measures with direction and meaningful margin, guardrails, independent unit, missingness bound and precision plan. Its content hash covers everything except the hash itself; Data validates it on write and read.
 
-| Mode | Required evidence | Claim permitted |
-| --- | --- | --- |
+| Mode               | Required evidence                                                             | Claim permitted                                        |
+| ------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
 | matched-conditions | Same frozen benchmark cells and versions on both builds, independent episodes | Difference in observed measures under those conditions |
-| observational | Comparable measures, no frozen allocation | Association, with confounders listed |
-| not-comparable | Changed measure, model, tool surface or missing modality | No delta |
+| observational      | Comparable measures, no frozen allocation                                     | Association, with confounders listed                   |
+| not-comparable     | Changed measure, model, tool surface or missing modality                      | No delta                                               |
 
 For an oriented benefit delta d with interval [L,U] and meaningful margin m>0: improved if L>m; regressed if U<−m; no-material-change if [L,U] lies within [−m,m]; otherwise inconclusive. A guardrail with tolerated harm g passes when L>−g, breaches when U<−g, and is uncertain otherwise. The decision is `eligible-for-owner-promotion` only when the primary improves and every guardrail passes with adequate coverage; otherwise `hold-regression`, `hold-inconclusive` or `hold-not-comparable`. `playtest.decideComparison` is root/operator-only, checks the current revision and records an immutable disposition; it never deploys.
 
@@ -103,11 +103,11 @@ Reuse existing orchestration, GitHub/CI events and scheduled jobs; Playtesting h
 
 **Progress view:** Overview shows reference-to-current and previous-build deltas with benchmark version, counts, missingness, cell weights, measurement version and uncertainty, plus new/fixed/recurrent findings. Core's `standardizePlaytestCohortRates` keeps raw and fixed-weight rates side by side so a changed persona mix cannot masquerade as improvement. In the synthetic fixture below the benchmark cells are an easy and a hard persona × focus cell weighted 50/50:
 
-| Synthetic build | Fixed-weight completion | Raw sampled completion | Interpretation |
-| --- | --- | --- | --- |
-| A: rates 90%/50%, sample mix 50/50 | 70% | 70% | Pinned reference |
-| B: rates 90%/40%, sample mix 90/10 | 65% | 85% | Apparent raw gain hides a worse hard-cell outcome; investigate regression |
-| C: rates 90%/50%, sample mix 90/10 | 70% | 86% | Descriptive recovery to A; not evidence of improvement beyond A |
+| Synthetic build                    | Fixed-weight completion | Raw sampled completion | Interpretation                                                            |
+| ---------------------------------- | ----------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| A: rates 90%/50%, sample mix 50/50 | 70%                     | 70%                    | Pinned reference                                                          |
+| B: rates 90%/40%, sample mix 90/10 | 65%                     | 85%                    | Apparent raw gain hides a worse hard-cell outcome; investigate regression |
+| C: rates 90%/50%, sample mix 90/10 | 70%                     | 86%                    | Descriptive recovery to A; not evidence of improvement beyond A           |
 
 Missing cells or zero denominators are explicit unknowns; these are descriptive point estimates, not intervals or promotion verdicts. Immutable aggregate snapshots may outlive their media with explicit evidence-expired labels; consent and withdrawal override ordinary retention.
 

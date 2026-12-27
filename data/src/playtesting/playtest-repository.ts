@@ -42,6 +42,7 @@ import {
     PLAYTEST_LAUNCH_INTENTS_TABLE,
     PLAYTEST_PROMOTABLE_BATCH_SCHEMAS,
     PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS,
+    PLAYTEST_PROMOTABLE_REVIEW_SCHEMAS,
     PLAYTEST_REGISTERED_EXPERIMENTS_TABLE,
     PLAYTEST_REVIEWS_TABLE,
     storedSchemaIn
@@ -79,6 +80,7 @@ import {
     encodeHumanStudy,
     encodeHumanSummary,
     promoteStoredBatch,
+    promoteStoredDiscoveryReview,
     promoteStoredEpisode,
     promoteStoredHumanStudy,
     promoteStoredHumanSummary,
@@ -257,7 +259,7 @@ function buildReviewWhereClause(filter: PlaytestReviewListFilter): ReviewWhereCl
     const innerClauses: string[] = [WORKSPACE_ID_PREDICATE];
     const outerClauses: string[] = [];
     if (filter.episodeId !== undefined) {
-        outerClauses.push("episode_id = {episodeId:String}");
+        outerClauses.push("has(episode_ids, {episodeId:String})");
         parameters.episodeId = filter.episodeId;
     }
     return { innerClauses, outerClauses, params: parameters };
@@ -507,6 +509,12 @@ export class PlaytestRepository {
             stalePredicate: storedSchemaIn(PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS),
             orderBy: "workspace_id, batch_id, episode_id, revision",
             promote: promoteStoredEpisode
+        });
+        await this.promoteStoredRows({
+            table: PLAYTEST_REVIEWS_TABLE,
+            stalePredicate: storedSchemaIn(PLAYTEST_PROMOTABLE_REVIEW_SCHEMAS),
+            orderBy: "workspace_id, episode_id, review_id, version",
+            promote: promoteStoredDiscoveryReview
         });
         await this.promoteStoredRows({
             table: PLAYTEST_HUMAN_STUDIES_TABLE,
@@ -925,14 +933,15 @@ export class PlaytestRepository {
     }
 
     /**
-  Latest immutable discovery review for one episode, if one exists.
+  Latest immutable discovery review covering one episode, if one exists:
+  its own review or a review of a packet it shared with sibling episodes.
   */
     async getLatestDiscoveryReviewForEpisode(workspaceId: string, episodeId: string): Promise<PlaytestDiscoverySessionReview | null> {
         const text = await this.execute(
             `SELECT * FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
         FROM ${PLAYTEST_REVIEWS_TABLE}
-        WHERE workspace_id = {workspaceId:String} AND episode_id = {episodeId:String}
+        WHERE workspace_id = {workspaceId:String} AND has(episode_ids, {episodeId:String})
       ) WHERE rn = 1 ORDER BY created_at DESC, review_id DESC LIMIT 1
       FORMAT JSONEachRow`,
             {
@@ -956,8 +965,8 @@ export class PlaytestRepository {
         return this.listLatestVersionPage<PlaytestReviewSummary>({
             listOptions,
             table: PLAYTEST_REVIEWS_TABLE,
-            selectColumns: "workspace_id, episode_id, review_id, version, created_at, payload_json",
-            partitionBy: "workspace_id, episode_id, review_id",
+            selectColumns: "workspace_id, episode_id, episode_ids, review_id, version, created_at, payload_json",
+            partitionBy: "workspace_id, review_id",
             idColumn: "review_id",
             cursorId: (review) => review.reviewId,
 
@@ -979,7 +988,7 @@ export class PlaytestRepository {
     async countReviews(filter: PlaytestReviewListFilter): Promise<number> {
         const where = buildReviewWhereClause(filter);
         const countQuery = `SELECT count() AS total FROM (
-        SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
         FROM ${PLAYTEST_REVIEWS_TABLE}
         WHERE ${where.innerClauses.join(" AND ")}
       ) WHERE rn = 1 AND ${where.outerClauses.join(" AND ") || "1 = 1"}

@@ -47,7 +47,7 @@ import {
 } from "./playtesting-labels.ts";
 import { playtestingAnalyzeEpisodeHref, playtestingEpisodeHref, playtestingInspectorBackHref, type PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingLaunchReceipt } from "./PlaytestingLaunchReceipt.ts";
-import { PlaytestingMeasures } from "./PlaytestingMeasures.ts";
+import { PlaytestingMeasures, playtestingMeasureTables } from "./PlaytestingMeasures.ts";
 import { PlaytestingReproduction } from "./PlaytestingReproduction.ts";
 import type { PlaytestingRunSetup } from "./PlaytestingRunControls.ts";
 import { PlaytestingSessionLiveWatch } from "./PlaytestingSessionLiveWatch.ts";
@@ -1448,7 +1448,9 @@ function reviewEvidenceLinks(
     if (references.length === 0) return null;
     const links = references.map((reference, index) => {
         const step = typeof reference.step === "number" ? reference.step : null;
-        const href = playtestingEpisodeHref(scope, episodeId, step);
+        // An episode locator names the session it cites, which in a review of
+        // several sessions may be a sibling of this one.
+        const href = reference.kind === "episode" ? playtestingEpisodeHref(scope, reference.id) : playtestingEpisodeHref(scope, episodeId, step);
         const label = reference.kind + (step === null ? " · " + reference.id : " · step " + String(step));
         const dataAttributes = isClaimEvidence
             ? {
@@ -1503,7 +1505,54 @@ function discoveryExperimentRow(
     return React.createElement("li", { key: "experiment:" + String(index), className: "space-y-1" }, summary, evidence);
 }
 
-function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, scope: PlaytestingScope): React.JSX.Element {
+/**
+The sessions a review covers together, this one marked, each linked.
+*/
+function discoveryReviewSessions(review: PlaytestDiscoverySessionReview, scope: PlaytestingScope, episodeId: string): React.JSX.Element | null {
+    if (review.episodes.length < 2) return null;
+    const items = review.episodes.map((reviewed) =>
+        React.createElement(
+            "li",
+            { key: reviewed.episodeId },
+            reviewed.episodeId === episodeId
+                ? React.createElement("span", { className: "text-xs text-fg", "aria-current": "page" }, reviewed.episodeId + " (this session)")
+                : React.createElement(
+                      NavigationLink,
+                      {
+                          href: playtestingEpisodeHref(scope, reviewed.episodeId),
+                          className: EVIDENCE_LINK_CLASS,
+                          dataAttributes: { "data-discovery-review-sibling": reviewed.episodeId }
+                      },
+                      reviewed.episodeId
+                  )
+        )
+    );
+    return React.createElement(
+        "div",
+        { className: "space-y-1", "data-testid": "discovery-review-sessions" },
+        React.createElement("p", { className: META_LABEL_CLASS }, "Sessions reviewed together"),
+        React.createElement("ul", { className: "flex flex-wrap gap-x-3 gap-y-1" }, ...items)
+    );
+}
+
+/**
+The measures over every session the review covers, as stored with it.
+*/
+function discoveryReviewMeasures(review: PlaytestDiscoverySessionReview): React.JSX.Element | null {
+    if (review.measures === null || review.episodes.length < 2) return null;
+    return React.createElement(
+        "details",
+        { className: "rounded-lg border border-border p-3", "data-testid": "discovery-review-measures" },
+        React.createElement(
+            "summary",
+            { className: "cursor-pointer text-xs font-semibold text-fg" },
+            "Measures across these " + String(review.measures.episodes) + " sessions"
+        ),
+        React.createElement("div", { className: "mt-2 space-y-3" }, ...playtestingMeasureTables(review.measures.measures))
+    );
+}
+
+function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, scope: PlaytestingScope, episodeId: string): React.JSX.Element {
     if (review === null) {
         return React.createElement(
             "section",
@@ -1515,7 +1564,8 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
     const claims = [
         ...review.observations.map((claim) => ({ section: "Observation", claim })),
         ...review.interpretations.map((claim) => ({ section: "Interpretation", claim })),
-        ...review.alternativeExplanations.map((claim) => ({ section: "Alternative explanation", claim }))
+        ...review.alternativeExplanations.map((claim) => ({ section: "Alternative explanation", claim })),
+        ...review.crossSessionContext.map((claim) => ({ section: "Cross-session context", claim }))
     ];
     const title = React.createElement("h3", { className: "text-sm font-semibold text-fg" }, "Visual Discovery Review");
     const subtitle = React.createElement("p", { className: MUTED_META_CLASS }, "Unscored analyst hypotheses from the selected visual evidence.");
@@ -1535,12 +1585,12 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
         status
     );
     const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, review.chronologicalSummary);
-    const cards = claims.map(({ section, claim }, index) => discoveryClaimCard(section, claim, index, scope, review.episodeId));
+    const cards = claims.map(({ section, claim }, index) => discoveryClaimCard(section, claim, index, scope, episodeId));
     const claimList =
         cards.length > 0
             ? React.createElement("div", { className: "grid gap-3", "data-testid": "discovery-review-claims" }, ...cards)
             : React.createElement("p", { className: MUTED_META_CLASS }, "No observation or interpretation claims were persisted.");
-    const experimentRows = review.experiments.map((experiment, index) => discoveryExperimentRow(experiment, index, scope, review.episodeId));
+    const experimentRows = review.experiments.map((experiment, index) => discoveryExperimentRow(experiment, index, scope, episodeId));
     const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Suggested follow-ups");
     const followUpList = React.createElement("ul", { className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary" }, ...experimentRows);
     const followUps =
@@ -1554,8 +1604,10 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
             "data-testid": "discovery-analyst-review"
         },
         header,
+        discoveryReviewSessions(review, scope, episodeId),
         summary,
         claimList,
+        discoveryReviewMeasures(review),
         followUps
     );
 }
@@ -2000,7 +2052,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const launchReceipt = React.createElement(PlaytestingLaunchReceipt, { episode, workspaceId: detail.workspaceId });
     const observationalMeasures = React.createElement(PlaytestingMeasures, { episodes: [episode] });
     const reproduction = React.createElement(PlaytestingReproduction, { episode, scope, workspaceId: detail.workspaceId, setup });
-    const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
+    const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope, episode.episodeId);
     const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);
     const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);
     const frames = recordedFramesPanel(episode, detail.workspaceId);

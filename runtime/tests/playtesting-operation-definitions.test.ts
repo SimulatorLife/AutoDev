@@ -292,7 +292,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     const persistedReviewRows = [
         {
             reviewId: "review-discovery-parity",
-            episodeId: DISCOVERY_EPISODE_ID,
+            episodeIds: [DISCOVERY_EPISODE_ID],
             workspaceId: WORKSPACE_ID,
             kind: "discovery" as const,
             status: "complete",
@@ -327,7 +327,9 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         listReviews: async (filters: Readonly<Record<string, unknown>>, page: { readonly limit: number; readonly cursor?: string }) => {
             operationPageQueries.push({ resource: "reviews", filters, page });
             if (reviewReadError !== undefined) throw reviewReadError;
-            const rows = persistedReviewRows.filter((review) => filters.episodeId === undefined || filters.episodeId === review.episodeId);
+            const rows = persistedReviewRows.filter(
+                (review) => filters.episodeId === undefined || review.episodeIds.includes(filters.episodeId as string)
+            );
             return { rows, total: rows.length, nextCursor: null };
         },
         getEpisode: async (_workspaceId: string, episodeId: string) => episodes.get(episodeId) ?? null,
@@ -342,8 +344,8 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         insertBatch: async (batch: PlaytestBatch) => {
             batches.set(batch.batchId, batch);
         },
-        insertDiscoveryReview: async (review: { readonly episodeId: string }) => {
-            discoveryReviews.set(review.episodeId, review);
+        insertDiscoveryReview: async (review: { readonly episodes: readonly { readonly episodeId: string }[] }) => {
+            for (const { episodeId } of review.episodes) discoveryReviews.set(episodeId, review);
         }
     } as unknown as PlaytestingRepositoryOps;
     const humanStudyBuildA = "a".repeat(40);
@@ -712,7 +714,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     sessionState.current = { ...sessionState.current, role: "playtest-analyst", ...discoverySession };
     const discoveryPreparationResult = await registeredTools["playtest.prepareReview"]!.handler({
         workspaceId: WORKSPACE_ID,
-        episodeId: DISCOVERY_EPISODE_ID
+        episodeIds: [DISCOVERY_EPISODE_ID]
     });
     const discoveryPreparationError = discoveryPreparationResult.content.map((block) => block.text).join("\n");
     assert.notEqual(
@@ -733,7 +735,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     };
     const discoveryReviewInput = {
         workspaceId: WORKSPACE_ID,
-        episodeId: DISCOVERY_EPISODE_ID,
+        episodeIds: [DISCOVERY_EPISODE_ID],
         packetId: discoveryPreparation.packet.packetId,
         packetArtifactId: discoveryPreparation.packetArtifact.artifactId,
         packetSha256: discoveryPreparation.packetArtifact.sha256,
@@ -755,6 +757,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             }
         ],
         alternativeExplanations: [],
+        crossSessionContext: [],
         experiments: []
     };
     type RequiredInputOperation = {
@@ -977,7 +980,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         {
             command: "prepareReview",
             mcpName: "playtest.prepareReview",
-            input: { workspaceId: WORKSPACE_ID, episodeId: DISCOVERY_EPISODE_ID },
+            input: { workspaceId: WORKSPACE_ID, episodeIds: [DISCOVERY_EPISODE_ID] },
             role: "playtest-analyst",
             session: discoverySession
         },

@@ -6,7 +6,8 @@ Bounded Console selection and live dispatch to the read-only analyst role.
 import {
     type ControlApiPlaytestingAnalysesResponse,
     type ControlApiPlaytestingAnalysisDispatchResponse,
-    isRecord
+    isRecord,
+    PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
@@ -223,7 +224,7 @@ export function PlaytestingSelectionPanel({
                       "ul",
                       {
                           className: "flex min-w-0 flex-1 flex-wrap gap-2",
-                          "aria-label": "Session selected for analyst review"
+                          "aria-label": "Sessions selected for analyst review"
                       },
                       ...selectedEpisodeIds.map((episodeId) =>
                           React.createElement(
@@ -258,11 +259,11 @@ export function PlaytestingSelectionPanel({
             "data-testid": "playtesting-selection",
             "data-selected": String(selectedEpisodeIds.length)
         },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Analyze the selected session"),
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Analyze the selected sessions"),
         React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
-            "Optional read-only review of the selected session. Runtime checks eligibility, uses a frozen evidence packet, enforces the approved critique budget, and reports why a session was excluded. This does not run gameplay or turn hypotheses into verified findings."
+            "Optional read-only review of the selected sessions together: one analyst reads one frozen evidence packet of every eligible session, so the sessions are each other's only cross-session context. Runtime checks eligibility, enforces the approved critique budget, and reports why a session was excluded. This does not run gameplay or turn hypotheses into verified findings."
         ),
         rejectedSelection
             ? React.createElement(
@@ -272,7 +273,7 @@ export function PlaytestingSelectionPanel({
                       role: "alert",
                       "data-testid": "playtesting-selection-invalid-query"
                   },
-                  "The shared session selection was rejected. Choose one session; nothing was started."
+                  `The shared session selection was rejected. Choose at most ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} sessions; nothing was started.`
               )
             : null,
         selectedSessionsSummary,

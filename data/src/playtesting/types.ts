@@ -81,7 +81,7 @@ mandatory.
 export interface PlaytestReviewListFilter {
     readonly workspaceId: string;
     /**
-  Restrict to one episode.
+  Restrict to the reviews that cover one episode.
   */
     readonly episodeId?: string;
 }
@@ -123,7 +123,10 @@ record of what the analyst concluded about an episode.
 */
 export interface PlaytestReviewSummary {
     readonly reviewId: string;
-    readonly episodeId: string;
+    /**
+  Every episode the review covers, in packet order.
+  */
+    readonly episodeIds: readonly string[];
     readonly workspaceId: string;
     readonly kind: "discovery";
     /**

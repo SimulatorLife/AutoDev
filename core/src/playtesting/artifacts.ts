@@ -6,6 +6,7 @@ import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
 import type { PlaytestLaunchReceipt } from "./launch-receipt.ts";
 import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
+import type { PlaytestObservationalMeasures } from "./observational-measures.ts";
 import type { PlaytestPlayerDebrief, PlaytestPlayerIdentity } from "./player-debrief.ts";
 import {
     type PlaytestAssignmentManifest,
@@ -277,7 +278,8 @@ export interface PlaytestDiscoveryEvidencePacketReference {
 }
 
 /**
-Persisted hypothesis-only analyst output for one visual discovery episode.
+Persisted hypothesis-only analyst output over the one or more visual
+discovery episodes of its packet.
 */
 export interface PlaytestDiscoverySessionReview {
     readonly schema: typeof PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA;
@@ -285,8 +287,10 @@ export interface PlaytestDiscoverySessionReview {
     readonly reviewId: string;
     readonly version: number;
     readonly workspaceId: string;
-    readonly batchId: string;
-    readonly episodeId: string;
+    /**
+  The packet's episodes, in packet order.
+  */
+    readonly episodes: readonly { readonly batchId: string; readonly episodeId: string }[];
     readonly supersedes: string | null;
     readonly evidencePacket: PlaytestDiscoveryEvidencePacketReference;
     readonly authorRole: "playtest-analyst";
@@ -311,6 +315,16 @@ export interface PlaytestDiscoverySessionReview {
         readonly text: string;
         readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
     }[];
+    /**
+  Claims about the packet's episodes together, each citing evidence from at
+  least two of them.
+  */
+    readonly crossSessionContext: readonly {
+        readonly hypothesisId: string;
+        readonly status: "hypothesis" | "not-observed";
+        readonly text: string;
+        readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
+    }[];
     readonly experiments: readonly {
         readonly hypothesis: string;
         readonly falsifier: string;
@@ -318,6 +332,11 @@ export interface PlaytestDiscoverySessionReview {
         readonly budget: string;
         readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
     }[];
+    /**
+  The packet's observational measures, computed by Core over its episodes;
+  null for a review whose packet carried none.
+  */
+    readonly measures: PlaytestObservationalMeasures | null;
     readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
     readonly createdAt: string;
     readonly status: "hypothesis" | "not observed";

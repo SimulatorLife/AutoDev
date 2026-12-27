@@ -276,8 +276,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
         reviewId: "discovery-review-1",
         version: 1,
         workspaceId: "workspace-a/game",
-        batchId: "batch-visual-1",
-        episodeId: "ep-visual-1",
+        episodes: [{ batchId: "batch-visual-1", episodeId: "ep-visual-1" }],
         supersedes: null,
         evidencePacket: {
             packetId: "discovery-packet-1",
@@ -316,6 +315,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
                 evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }]
             }
         ],
+        crossSessionContext: [],
         experiments: [
             {
                 hypothesis: "Check whether selecting the stage begins a race.",
@@ -325,6 +325,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
                 evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }]
             }
         ],
+        measures: null,
         evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }],
         createdAt: "2026-10-17T12:00:00.000Z",
         status: "hypothesis"
@@ -769,7 +770,7 @@ test("Core artifact round-trips preserve full canonical payloads and latest revi
     assert.deepEqual(await repository.getEpisode("workspace-a/game", firstEpisode.episodeId), latestEpisode);
     assert.deepEqual(await repository.getFinding("workspace-a/game", findingArtifact.findingId), findingArtifact);
     assert.deepEqual(await repository.getLatestFindingByFingerprint("workspace-a/game", findingArtifact.fingerprint), findingArtifact);
-    assert.deepEqual(await repository.getLatestDiscoveryReviewForEpisode("workspace-a/game", reviewArtifact.episodeId), reviewArtifact);
+    assert.deepEqual(await repository.getLatestDiscoveryReviewForEpisode("workspace-a/game", reviewArtifact.episodes[0]!.episodeId), reviewArtifact);
     assert.deepEqual(await repository.getLatestHumanStudy("workspace-a/game", humanStudyArtifact.studyId), humanStudyArtifact);
     const summaryResult = await repository.getHumanValidationSummary("workspace-a/game", humanSummaryArtifact.studyId);
     assert.equal(summaryResult?.suppressionState, "unsuppressed");
@@ -1123,9 +1124,9 @@ test("latest-version lists share workspace scope, latest filtering, and keyset p
         },
         {
             table: "playtest_reviews",
-            partitionBy: "workspace_id, episode_id, review_id",
+            partitionBy: "workspace_id, review_id",
             idColumn: "review_id",
-            filter: "episode_id = {episodeId:String}"
+            filter: "has(episode_ids, {episodeId:String})"
         },
         {
             table: "playtest_human_studies",
@@ -1696,7 +1697,7 @@ test("a decision policy's debrief promotes to the report it was, naming no playe
 
 test("schema warmup keeps discovery reviews and current findings and removes the retired ones", async () => {
     const review = encodeDiscoveryReview("workspace-a/game", discoveryReview());
-    const laterReview = storedRow(review, { schema: "autodev-playtest-discovery-session-review-v2" });
+    const laterReview = storedRow(review, { schema: "autodev-playtest-discovery-session-review-v3" });
     const retiredReviews = [1, 2, 3, 4, 5, 6].map((version) => storedRow(review, { schema: `autodev-playtest-session-review-v${String(version)}` }));
     const currentFinding = encodeFinding("workspace-a/game", finding());
     const laterFinding = storedRow(currentFinding, { identity: { identitySchema: "autodev-playtest-finding-identity-v4" } });
@@ -1712,6 +1713,49 @@ test("schema warmup keeps discovery reviews and current findings and removes the
 
     assert.deepEqual(rows("playtest_reviews"), [review, laterReview]);
     assert.deepEqual(rows("playtest_findings"), [currentFinding, laterFinding]);
+});
+
+test("schema warmup promotes a review of one episode to a review of a one-episode packet", async () => {
+    const current = discoveryReview();
+    const { episodes: _episodes, crossSessionContext: _crossSessionContext, measures: _measures, ...rest } = current;
+    const stored = encodeDiscoveryReview("workspace-a/game", current);
+    const oneEpisodeReview = {
+        ...stored,
+        episode_ids: [],
+        payload_json: JSON.stringify({
+            ...rest,
+            schema: "autodev-playtest-discovery-session-review-v1",
+            batchId: "batch-visual-1",
+            episodeId: "ep-visual-1"
+        })
+    };
+    const rows = await warmedTables({ playtest_reviews: [oneEpisodeReview] });
+    assert.deepEqual(rows("playtest_reviews").map(decodeDiscoveryReview), [current]);
+});
+
+test("a review of sibling episodes is stored once, found from each episode and listed once", async () => {
+    const fake = makeClickHouseFetch();
+    const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
+    const review: PlaytestDiscoverySessionReview = {
+        ...discoveryReview(),
+        episodes: [
+            { batchId: "batch-visual-1", episodeId: "ep-visual-1" },
+            { batchId: "batch-visual-2", episodeId: "ep-visual-2" }
+        ]
+    };
+    await repository.insertDiscoveryReview(review);
+    const [row] = fake.tables.get("playtest_reviews") ?? [];
+    assert.deepEqual([row?.episode_id, row?.episode_ids], ["ep-visual-1", ["ep-visual-1", "ep-visual-2"]]);
+    assert.equal(fake.tables.get("playtest_reviews")?.length, 1);
+    assert.throws(() => decodeDiscoveryReview({ ...row, episode_ids: ["ep-visual-1"] }), PlaytestSourceUnavailableError);
+
+    await repository.getLatestDiscoveryReviewForEpisode("workspace-a/game", "ep-visual-2");
+    assert.match(fake.calls.at(-1)!.searchParams.get("query") ?? "", /has\(episode_ids, \{episodeId:String\}\)/u);
+    const page = await repository.listReviews({ workspaceId: "workspace-a/game" });
+    assert.deepEqual(
+        page.rows.map((summary) => summary.episodeIds),
+        [["ep-visual-1", "ep-visual-2"]]
+    );
 });
 
 test("schema warmup keeps every human study, aggregate and withdrawal", async () => {

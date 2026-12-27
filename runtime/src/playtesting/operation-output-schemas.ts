@@ -2,6 +2,7 @@ import {
     assertPlaytestDiscoveryEvidencePacket,
     assertPlaytestDiscoverySessionReview,
     controlApiPlaytestingActiveRunsOperationOutputSchema,
+    controlApiPlaytestingObservationalMeasuresSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupOperationOutputSchema,
@@ -14,6 +15,7 @@ import {
     PLAYTEST_COMPARISON_MODES,
     PLAYTEST_GUARDRAIL_VERDICTS,
     PLAYTEST_MEASURE_DIRECTIONS,
+    PLAYTEST_OBSERVATIONAL_MEASURES_VERSION,
     PLAYTEST_PERSONAS,
     PLAYTEST_PRIMARY_VERDICTS,
     playtestArtifactReferenceSchema,
@@ -342,18 +344,6 @@ const discoveryEvidenceWindowOutputSchema = z.object({
     steps: readonlyArray(discoveryWindowStepOutputSchema)
 });
 
-const discoveryReviewSelectionOutputSchema = z.object({
-    status: z.literal("unavailable"),
-    reason: z.literal("visual-discovery-session-level")
-});
-
-const discoverySessionContextOutputSchema = z.object({
-    status: z.literal("visual-discovery-session-level"),
-    reason: z.literal("visual-discovery-session-level"),
-    batchId: nonEmptyStringSchema,
-    reviewSelection: discoveryReviewSelectionOutputSchema
-});
-
 const discoveryPacketFrameOutputSchema = z.object({
     frameId: nonEmptyStringSchema,
     step: nonNegativeIntegerSchema,
@@ -373,6 +363,61 @@ const omittedDiscoveryPacketFrameOutputSchema = z.object({
     reason: z.enum(PLAYTESTS_DISCOVERY_OMISSION_REASONS)
 });
 
+const discoveryPacketEpisodeOutputSchema = z.object({
+    batchId: nonEmptyStringSchema,
+    episodeId: nonEmptyStringSchema,
+    episodeRevision: nonNegativeIntegerSchema,
+    assignmentId: nonEmptyStringSchema,
+    areasOfFocus: z.string().nullable(),
+    launch: z.object({
+        source: playtestRecordedLaunchSourceSchema,
+        grant: playtestGrantReferenceSchema.nullable(),
+        persona: z.enum(PLAYTEST_PERSONAS).nullable()
+    }),
+    player: playtestPlayerIdentitySchema.nullable(),
+    model: z.object({
+        modelId: z.string().nullable(),
+        modelRevision: z.string().nullable(),
+        promptHash: z.string().nullable()
+    }),
+    observationMode: z.literal("browser"),
+    executionProvenance: playtestExecutionProvenanceSchema,
+    outcome: z.enum(PLAYTESTS_GAME_OUTCOMES),
+    episodeStatus: z.enum(PLAYTESTS_EPISODE_STATES),
+    termination: z.object({
+        reason: z.enum(PLAYTESTS_EPISODE_TERMINATION_REASONS),
+        step: nonNegativeIntegerSchema.nullable()
+    }),
+    completeness: z.enum(["complete", "partial", "unknown"]),
+    missingReasons: readonlyArray(z.enum(PLAYTESTS_MISSING_REASONS)),
+    sourceStepCount: nonNegativeIntegerSchema,
+    chronologicalSummary: z.string(),
+    traceArtifactId: nonEmptyStringSchema,
+    stepEvidence: readonlyArray(discoveryStepEvidenceOutputSchema),
+    frames: readonlyArray(discoveryPacketFrameOutputSchema),
+    omittedFrames: readonlyArray(omittedDiscoveryPacketFrameOutputSchema),
+    selectedWindows: readonlyArray(discoveryEvidenceWindowOutputSchema),
+    omittedWindows: readonlyArray(omittedEvidenceWindowOutputSchema),
+    omittedArtifacts: readonlyArray(omittedEvidenceArtifactOutputSchema),
+    suppliedArtifacts: readonlyArray(suppliedEvidenceArtifactOutputSchema),
+    playerSelfReport: playtestPlayerDebriefSchema
+});
+
+const discoveryPacketMeasureValueOutputSchema = z.object({
+    measureId: nonEmptyStringSchema,
+    numerator: z.number().nonnegative().nullable(),
+    denominator: z.number().nonnegative().nullable(),
+    missingEpisodes: nonNegativeIntegerSchema,
+    status: z.enum(["observed", "unobserved"]),
+    unobservedReason: z.string().nullable()
+});
+
+const discoveryPacketMeasuresOutputSchema = z.object({
+    version: z.literal(PLAYTEST_OBSERVATIONAL_MEASURES_VERSION),
+    episodes: nonNegativeIntegerSchema,
+    values: readonlyArray(discoveryPacketMeasureValueOutputSchema)
+});
+
 const discoveryPacketOutputSchema = z
     .object({
         schema: z.literal(PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA),
@@ -380,44 +425,8 @@ const discoveryPacketOutputSchema = z
         packetHash: z.string().regex(/^[a-f0-9]{64}$/iu),
         analysisKind: z.literal("discovery"),
         workspaceId: nonEmptyStringSchema,
-        batchId: nonEmptyStringSchema,
-        episodeId: nonEmptyStringSchema,
-        episodeRevision: nonNegativeIntegerSchema,
-        assignmentId: nonEmptyStringSchema,
-        areasOfFocus: z.string().nullable(),
-        launch: z.object({
-            source: playtestRecordedLaunchSourceSchema,
-            grant: playtestGrantReferenceSchema.nullable(),
-            persona: z.enum(PLAYTEST_PERSONAS).nullable()
-        }),
-        player: playtestPlayerIdentitySchema.nullable(),
-        model: z.object({
-            modelId: z.string().nullable(),
-            modelRevision: z.string().nullable(),
-            promptHash: z.string().nullable()
-        }),
-        observationMode: z.literal("browser"),
-        executionProvenance: playtestExecutionProvenanceSchema,
-        outcome: z.enum(PLAYTESTS_GAME_OUTCOMES),
-        episodeStatus: z.enum(PLAYTESTS_EPISODE_STATES),
-        termination: z.object({
-            reason: z.enum(PLAYTESTS_EPISODE_TERMINATION_REASONS),
-            step: nonNegativeIntegerSchema.nullable()
-        }),
-        completeness: z.enum(["complete", "partial", "unknown"]),
-        missingReasons: readonlyArray(z.enum(PLAYTESTS_MISSING_REASONS)),
-        sourceStepCount: nonNegativeIntegerSchema,
-        sessionContext: discoverySessionContextOutputSchema,
-        chronologicalSummary: z.string(),
-        traceArtifactId: nonEmptyStringSchema,
-        stepEvidence: readonlyArray(discoveryStepEvidenceOutputSchema),
-        frames: readonlyArray(discoveryPacketFrameOutputSchema),
-        omittedFrames: readonlyArray(omittedDiscoveryPacketFrameOutputSchema),
-        selectedWindows: readonlyArray(discoveryEvidenceWindowOutputSchema),
-        omittedWindows: readonlyArray(omittedEvidenceWindowOutputSchema),
-        omittedArtifacts: readonlyArray(omittedEvidenceArtifactOutputSchema),
-        suppliedArtifacts: readonlyArray(suppliedEvidenceArtifactOutputSchema),
-        playerSelfReport: playtestPlayerDebriefSchema,
+        episodes: readonlyArray(discoveryPacketEpisodeOutputSchema),
+        measures: discoveryPacketMeasuresOutputSchema,
         visibleEvidenceOnly: z.literal(true),
         measurementVersion: nonEmptyStringSchema,
         tokenBudget: nonNegativeIntegerSchema,
@@ -459,8 +468,7 @@ export const playtestDiscoverySessionReviewOutputSchema = z
         reviewId: nonEmptyStringSchema,
         version: z.number().int().positive(),
         workspaceId: nonEmptyStringSchema,
-        batchId: nonEmptyStringSchema,
-        episodeId: nonEmptyStringSchema,
+        episodes: readonlyArray(z.object({ batchId: nonEmptyStringSchema, episodeId: nonEmptyStringSchema })),
         supersedes: z.string().nullable(),
         evidencePacket: z.object({ packetId: nonEmptyStringSchema, artifact: playtestArtifactReferenceSchema }),
         authorRole: z.literal(PLAYTEST_ANALYST_ROLE),
@@ -470,7 +478,9 @@ export const playtestDiscoverySessionReviewOutputSchema = z
         observations: readonlyArray(jsonValueSchema),
         interpretations: readonlyArray(jsonValueSchema),
         alternativeExplanations: readonlyArray(jsonValueSchema),
+        crossSessionContext: readonlyArray(jsonValueSchema),
         experiments: readonlyArray(jsonValueSchema),
+        measures: controlApiPlaytestingObservationalMeasuresSchema.nullable(),
         evidenceRefs: readonlyArray(evidenceLocatorOutputSchema),
         createdAt: nonEmptyStringSchema,
         status: z.enum(["hypothesis", "not observed"])

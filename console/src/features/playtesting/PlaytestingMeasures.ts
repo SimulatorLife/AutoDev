@@ -11,6 +11,7 @@ import {
     type PlaytestEpisode,
     type PlaytestMeasureFamily,
     type PlaytestObservationalMeasure,
+    type PlaytestObservationalMeasures,
     type PlaytestPageSignals
 } from "@simulatorlife/autodev-core";
 import React from "react";
@@ -102,6 +103,13 @@ function pageSignalSamples(signals: PlaytestPageSignals | null): React.JSX.Eleme
     return React.createElement("div", { className: "space-y-3", "data-page-signals": "" }, ...samples);
 }
 
+/**
+The tables of a measures record, one per family that has a measure.
+*/
+export function playtestingMeasureTables(measures: PlaytestObservationalMeasures["measures"]): readonly React.JSX.Element[] {
+    return PLAYTEST_MEASURE_FAMILIES.map((family) => familyTable(family, measures)).filter((element) => element !== null);
+}
+
 export function PlaytestingMeasures({ episodes }: { readonly episodes: readonly PlaytestEpisode[] }): React.JSX.Element {
     const { measures } = computePlaytestObservationalMeasures(episodes);
     const single = episodes.length === 1 ? episodes[0] : undefined;
@@ -109,7 +117,7 @@ export function PlaytestingMeasures({ episodes }: { readonly episodes: readonly 
         "section",
         { className: LIST_PANEL_CLASS, "aria-labelledby": "playtest-measures-heading", "data-testid": "observational-measures" },
         React.createElement("h2", { id: "playtest-measures-heading", className: SECTION_HEADING_CLASS }, "Measures"),
-        ...PLAYTEST_MEASURE_FAMILIES.map((family) => familyTable(family, measures)).filter((element) => element !== null),
+        ...playtestingMeasureTables(measures),
         single === undefined ? null : pageSignalSamples(single.pageSignals)
     );
 }

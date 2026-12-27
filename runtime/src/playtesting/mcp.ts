@@ -8,6 +8,7 @@ import {
     assertPlaytestDiscoveryReviewGroundedInPacket,
     assertPlaytestDiscoverySessionReview,
     canonicalPlaytestJson,
+    computePlaytestObservationalMeasures,
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
@@ -34,6 +35,7 @@ import {
     PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestDiscoveryReviewDraft,
     type PlaytestDiscoverySessionReview,
+    type PlaytestEpisode,
     type PlaytestEvidenceLocator,
     playtestLaunchRequestSchema,
     PLAYTESTS_BATCH_STATES,
@@ -342,6 +344,23 @@ function isReviewerRole(role: string): role is typeof REVIEWER_ROLE {
     return role === REVIEWER_ROLE;
 }
 
+/**
+The sessions a packet covers, each in the authorized workspace.
+*/
+function readPacketEpisodes(
+    repository: Pick<PlaytestingRepositoryOps, "getEpisode">,
+    workspaceId: string,
+    episodeIds: readonly string[]
+): Promise<readonly PlaytestEpisode[]> {
+    return Promise.all(
+        episodeIds.map(async (episodeId) => {
+            const episode = await repository.getEpisode(workspaceId, episodeId);
+            if (!episode) throw new PlaytestMcpValidationError("A requested session does not exist in the authorized workspace.");
+            return episode;
+        })
+    );
+}
+
 function assertAnalystEpisodeSelected(session: PlaytestMcpSession, episodeId: string, toolName: string): void {
     if (!isReviewerRole(session.role)) return;
     if (!session.selectedEpisodeIds?.includes(episodeId)) {
@@ -477,9 +496,18 @@ const readEpisodeOptionsSchema = z.object({
     episodeId: z.string().min(1).max(256),
     workspaceId: z.string().min(1).max(256).optional()
 });
+/**
+The sessions of one discovery packet: the ones Runtime selected for this
+analyst task, in any order.
+*/
+const packetEpisodeIdsSchema = z
+    .array(z.string().min(1).max(256))
+    .min(1)
+    .max(PLAYTESTS_MAX_ANALYSIS_SESSIONS)
+    .refine((episodeIds) => new Set(episodeIds).size === episodeIds.length, "Packet sessions must be distinct.");
 const prepareReviewOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
-    episodeId: z.string().min(1).max(256)
+    episodeIds: packetEpisodeIdsSchema
 });
 const listAnalystReviewRunsOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN)
@@ -1165,17 +1193,17 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 8. playtest.prepareReview
     cli.command("prepareReview", {
         description:
-            "Return the frozen, prebuilt and bounded evidence packet for one completed session. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.",
+            "Return the frozen, prebuilt and bounded evidence packet over the completed sessions selected for this review: each session's evidence and the observational measures over all of them. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.",
         options: registerAutoDevelopmentOperationPolicy(prepareReviewOptionsSchema, { readOnly: true }),
         mcp: { name: "playtest.prepareReview", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestEvidencePacketPreparationOutputSchema,
-        run: ({ options: { workspaceId, episodeId }, error, request }) =>
+        run: ({ options: { workspaceId, episodeIds }, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
                 if (!isReviewerRole(session.role)) {
                     throw new PlaytestMcpAuthorizationError("playtest.prepareReview requires the read-only playtest analyst role.");
                 }
-                assertAnalystEpisodeSelected(session, episodeId, "playtest.prepareReview");
+                for (const episodeId of episodeIds) assertAnalystEpisodeSelected(session, episodeId, "playtest.prepareReview");
                 assertPlaytestRepositoryAvailable(
                     playtestRepository,
                     workspaceId,
@@ -1183,13 +1211,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     "Playtest Data storage is unavailable for analyst packet retrieval."
                 );
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                const episode = await playtestRepository.getEpisode(targetWorkspaceId, episodeId);
-                if (!episode) {
-                    throw new PlaytestMcpValidationError("The requested episode does not exist in the authorized workspace.");
-                }
+                const episodes = await readPacketEpisodes(playtestRepository, targetWorkspaceId, episodeIds);
                 const packet = await readPreparedReviewPacket({
                     workspaceId: targetWorkspaceId,
-                    episode,
+                    episodes,
                     repository: playtestRepository,
                     artifacts: artifactStoreForWorkspace(targetWorkspaceId)
                 });
@@ -1301,10 +1326,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     cli.command("submitDiscoveryReview", {
         description:
-            "Persist one unscored, evidence-cited hypothesis review for an autonomous visual discovery packet. This tool cannot score a session, assert a verified bug, or produce a finding.",
+            "Persist one unscored, evidence-cited hypothesis review for an autonomous visual discovery packet over one or more sessions. Cross-session context claims each cite evidence from at least two of the packet's sessions. This tool cannot score a session, assert a verified bug, or produce a finding.",
         options: z.strictObject({
             workspaceId: z.string().min(1).max(256).optional(),
-            episodeId: z.string().min(1).max(256),
+            episodeIds: packetEpisodeIdsSchema,
             packetId: z.string().min(1).max(128),
             packetArtifactId: z.string().min(1).max(128),
             packetSha256: z.string().regex(SHA256_PATTERN),
@@ -1312,6 +1337,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             observations: z.array(discoveryHypothesisSchema).min(1).max(64),
             interpretations: z.array(discoveryHypothesisSchema).min(1).max(64),
             alternativeExplanations: z.array(discoveryHypothesisSchema).max(32),
+            crossSessionContext: z.array(discoveryHypothesisSchema).max(32),
             experiments: discoveryExperimentListSchema
         }),
         mcp: { name: "playtest.submitDiscoveryReview", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
@@ -1322,7 +1348,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 if (!isReviewerRole(session.role)) {
                     throw new PlaytestMcpAuthorizationError("playtest.submitDiscoveryReview requires the read-only playtest analyst role.");
                 }
-                assertAnalystEpisodeSelected(session, arguments_.episodeId, "playtest.submitDiscoveryReview");
+                for (const episodeId of arguments_.episodeIds) assertAnalystEpisodeSelected(session, episodeId, "playtest.submitDiscoveryReview");
                 assertPlaytestRepositoryCapability(
                     playtestRepository,
                     "insertDiscoveryReview",
@@ -1331,13 +1357,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     "Playtest Data storage does not support discovery review persistence."
                 );
                 const workspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                const episode = await playtestRepository.getEpisode(workspaceId, arguments_.episodeId);
-                if (!episode) {
-                    throw new PlaytestMcpValidationError("The requested visual discovery episode does not exist in the authorized workspace.");
-                }
+                const episodes = await readPacketEpisodes(playtestRepository, workspaceId, arguments_.episodeIds);
                 const prepared = await readPreparedReviewPacket({
                     workspaceId,
-                    episode,
+                    episodes,
                     repository: playtestRepository,
                     artifacts: artifactStoreForWorkspace(workspaceId)
                 });
@@ -1368,6 +1391,12 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                         evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
                     })
                 );
+                const crossSessionContext: PlaytestDiscoveryReviewDraft["crossSessionContext"] = arguments_.crossSessionContext.map((claim) => ({
+                    hypothesisId: claim.hypothesisId,
+                    status: claim.status,
+                    text: claim.text,
+                    evidenceRefs: normalizeEvidenceReferences(claim.evidenceRefs)
+                }));
                 const experiments: PlaytestDiscoveryReviewDraft["experiments"] = arguments_.experiments.map((experiment) => ({
                     ...experiment,
                     evidenceRefs: normalizeEvidenceReferences(experiment.evidenceRefs)
@@ -1379,6 +1408,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     observations,
                     interpretations,
                     alternativeExplanations,
+                    crossSessionContext,
                     experiments,
                     authorRole: "playtest-analyst"
                 };
@@ -1392,7 +1422,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                             : "The discovery review is not grounded in its exact packet."
                     );
                 }
-                const allClaims = [...observations, ...interpretations, ...alternativeExplanations];
+                const allClaims = [...observations, ...interpretations, ...alternativeExplanations, ...crossSessionContext];
                 const allWords = [
                     arguments_.chronologicalSummary,
                     ...allClaims.map((claim) => claim.text),
@@ -1410,33 +1440,41 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     .values()
                     .toArray() as PlaytestEvidenceLocator[];
                 const status = allClaims.some((claim) => claim.status === "hypothesis") ? "hypothesis" : "not observed";
+                const reviewedEpisodes = prepared.packet.episodes.map((packetEpisode) => ({
+                    batchId: packetEpisode.batchId,
+                    episodeId: packetEpisode.episodeId
+                }));
                 const reviewId =
                     "discovery-review-" +
                     createHash("sha256")
                         .update(
                             canonicalPlaytestJson({
                                 workspaceId,
-                                episodeId: episode.episodeId,
+                                episodeIds: reviewedEpisodes.map((reviewed) => reviewed.episodeId),
                                 packetId: prepared.packet.packetId,
                                 packetSha256: prepared.artifact.sha256,
                                 chronologicalSummary: arguments_.chronologicalSummary,
                                 observations,
                                 interpretations,
                                 alternativeExplanations,
+                                crossSessionContext,
                                 experiments
                             })
                         )
                         .digest("hex");
-                const existing = await playtestRepository.getLatestDiscoveryReviewForEpisode(workspaceId, episode.episodeId);
+                const existingReviews = await Promise.all(
+                    reviewedEpisodes.map((reviewed) => playtestRepository.getLatestDiscoveryReviewForEpisode(workspaceId, reviewed.episodeId))
+                );
+                const existing = existingReviews.find((review) => review !== null) ?? null;
                 if (existing) {
                     if (
-                        existing.reviewId === reviewId &&
+                        existingReviews.every((review) => review?.reviewId === reviewId) &&
                         existing.evidencePacket.packetId === prepared.packet.packetId &&
                         existing.evidencePacket.artifact.sha256 === prepared.artifact.sha256
                     ) {
                         return existing;
                     }
-                    throw new PlaytestMcpConflictError("This visual discovery episode already has a persisted analyst review.");
+                    throw new PlaytestMcpConflictError("A session of this packet already has a persisted analyst review.");
                 }
                 const record: PlaytestDiscoverySessionReview = {
                     schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -1444,8 +1482,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     reviewId,
                     version: 1,
                     workspaceId,
-                    batchId: episode.batchId,
-                    episodeId: episode.episodeId,
+                    episodes: reviewedEpisodes,
                     supersedes: null,
                     evidencePacket: {
                         packetId: prepared.packet.packetId,
@@ -1458,7 +1495,9 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     observations,
                     interpretations,
                     alternativeExplanations,
+                    crossSessionContext,
                     experiments,
+                    measures: computePlaytestObservationalMeasures(episodes),
                     evidenceRefs: evidenceReferences,
                     createdAt: new Date().toISOString(),
                     status

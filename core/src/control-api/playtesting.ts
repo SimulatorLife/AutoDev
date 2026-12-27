@@ -30,6 +30,12 @@ import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import { PLAYTEST_PERSONAS, type PlaytestLaunchSourceKind } from "../playtesting/launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "../playtesting/launch-request-schema.ts";
 import {
+    PLAYTEST_MEASURE_DENOMINATOR_UNITS,
+    PLAYTEST_MEASURE_FAMILIES,
+    PLAYTEST_MEASURE_NUMERATOR_UNITS,
+    PLAYTEST_OBSERVATIONAL_MEASURES_VERSION
+} from "../playtesting/observational-measures.ts";
+import {
     type PlaytestFinding,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -490,7 +496,7 @@ export type ControlApiPlaytestingReviewFinding = z.infer<typeof controlApiPlayte
 export const controlApiPlaytestingReviewSchema = z
     .object({
         reviewId: nonEmptyStringSchema,
-        episodeId: nonEmptyStringSchema,
+        episodeIds: z.array(nonEmptyStringSchema).min(1).readonly(),
         workspaceId: workspaceIdSchema,
         kind: z.literal("discovery"),
         status: nonEmptyStringSchema,
@@ -918,6 +924,33 @@ const discoverySessionReviewExperimentSchema = z
     })
     .readonly();
 
+/**
+The deterministic observational measures Core computed over a review's
+episodes.
+*/
+const playtestObservationalMeasureSchema = z
+    .strictObject({
+        measureId: nonEmptyStringSchema,
+        family: z.enum(PLAYTEST_MEASURE_FAMILIES),
+        label: z.string(),
+        numeratorUnit: z.enum(PLAYTEST_MEASURE_NUMERATOR_UNITS),
+        denominatorUnit: z.enum(PLAYTEST_MEASURE_DENOMINATOR_UNITS),
+        numerator: z.number().nonnegative().nullable(),
+        denominator: z.number().nonnegative().nullable(),
+        missingEpisodes: nonNegativeIntSchema,
+        status: z.enum(["observed", "unobserved"]),
+        unobservedReason: z.string().nullable()
+    })
+    .readonly();
+
+export const controlApiPlaytestingObservationalMeasuresSchema = z
+    .strictObject({
+        version: z.literal(PLAYTEST_OBSERVATIONAL_MEASURES_VERSION),
+        episodes: nonNegativeIntSchema,
+        measures: z.array(playtestObservationalMeasureSchema).readonly()
+    })
+    .readonly();
+
 const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = z
     .strictObject({
         schema: z.literal(PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA),
@@ -925,8 +958,10 @@ const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = 
         reviewId: nonEmptyStringSchema,
         version: z.number().int().positive(),
         workspaceId: nonEmptyStringSchema,
-        batchId: nonEmptyStringSchema,
-        episodeId: nonEmptyStringSchema,
+        episodes: z
+            .array(z.strictObject({ batchId: nonEmptyStringSchema, episodeId: nonEmptyStringSchema }).readonly())
+            .min(1)
+            .readonly(),
         supersedes: z.string().nullable(),
         evidencePacket: z
             .strictObject({
@@ -941,7 +976,9 @@ const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = 
         observations: z.array(discoverySessionReviewHypothesisSchema).readonly(),
         interpretations: z.array(discoverySessionReviewHypothesisSchema).readonly(),
         alternativeExplanations: z.array(discoverySessionReviewHypothesisSchema).readonly(),
+        crossSessionContext: z.array(discoverySessionReviewHypothesisSchema).readonly(),
         experiments: z.array(discoverySessionReviewExperimentSchema).readonly(),
+        measures: controlApiPlaytestingObservationalMeasuresSchema.nullable(),
         evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
         createdAt: z.string(),
         status: z.enum(REVIEW_CLAIM_STATUS_VALUES)
@@ -995,7 +1032,8 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
         const episode = data.record;
         if (
             data.latestDiscoveryReview !== null &&
-            (data.latestDiscoveryReview.workspaceId !== data.workspaceId || data.latestDiscoveryReview.episodeId !== episode.episodeId)
+            (data.latestDiscoveryReview.workspaceId !== data.workspaceId ||
+                data.latestDiscoveryReview.episodes.every((reviewed) => reviewed.episodeId !== episode.episodeId))
         ) {
             return false;
         }

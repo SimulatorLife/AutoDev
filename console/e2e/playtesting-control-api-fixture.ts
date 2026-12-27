@@ -321,8 +321,7 @@ const latestReview: PlaytestDiscoverySessionReview = {
     reviewId: "review-fixture-1",
     version: 1,
     workspaceId: WORKSPACE_ID,
-    batchId: episode.batchId,
-    episodeId: episode.episodeId,
+    episodes: [{ batchId: episode.batchId, episodeId: episode.episodeId }],
     supersedes: null,
     evidencePacket: {
         packetId: "packet-fixture-1",
@@ -361,7 +360,9 @@ const latestReview: PlaytestDiscoverySessionReview = {
             evidenceRefs: [WARNING_EVENT]
         }
     ],
+    crossSessionContext: [],
     experiments: [],
+    measures: null,
     evidenceRefs: [{ kind: "episode", id: episode.episodeId }, WARNING_EVENT],
     createdAt: FIXTURE_TIMESTAMP,
     status: "hypothesis"
@@ -378,7 +379,7 @@ projected into the shape the reader validates.
 function reviewSummaryRow(review: PlaytestDiscoverySessionReview) {
     return {
         reviewId: review.reviewId,
-        episodeId: review.episodeId,
+        episodeIds: review.episodes.map((reviewed) => reviewed.episodeId),
         workspaceId: review.workspaceId,
         kind: "discovery" as const,
         status: review.status,
@@ -420,27 +421,28 @@ function syntheticPlaytestingReviews() {
     };
 }
 
-function syntheticReviewForPacket(
-    packet: { readonly episodeId: string; readonly batchId: string; readonly packetId: string },
+/**
+The one review a synthetic analyst records over its run's packet, which
+covers every session the run accepted, as Runtime's analyst does.
+*/
+function syntheticReviewForRun(
+    packets: readonly { readonly episodeId: string; readonly batchId: string; readonly packetId: string }[],
     analysisId: string
 ): PlaytestDiscoverySessionReview {
-    const reviewId = `review-${analysisId}-${packet.episodeId}`;
+    const reviewId = `review-${analysisId}`;
     return {
         ...latestReview,
         reviewId,
-        batchId: packet.batchId,
-        episodeId: packet.episodeId,
+        episodes: packets.map(({ batchId, episodeId }) => ({ batchId, episodeId })),
         evidencePacket: {
             ...latestReview.evidencePacket,
-            packetId: packet.packetId,
+            packetId: packets[0]!.packetId,
             artifact: {
                 ...latestReview.evidencePacket.artifact,
                 artifactId: `packet-artifact-${reviewId}`
             }
         },
-        evidenceRefs: latestReview.evidenceRefs.map((reference) =>
-            reference.kind === "episode" ? { ...reference, id: packet.episodeId } : reference
-        )
+        evidenceRefs: [...packets.map(({ episodeId }) => ({ kind: "episode" as const, id: episodeId })), WARNING_EVENT]
     };
 }
 
@@ -1149,7 +1151,7 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
             return {
                 episodeId,
                 batchId: record.batchId,
-                packetId: `packet-${analysisId}-${episodeId}`
+                packetId: `packet-${analysisId}`
             };
         });
         const packetIds = new Set(packets.map((packet) => packet.episodeId));
@@ -1232,17 +1234,17 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
             } else if (entry.status === "running") {
                 entry.status = "completed";
                 entry.finishedAt = FIXTURE_TIMESTAMP;
-                entry.reviews.push(
-                    ...entry.run.packets.map((packet) => {
-                        const review = syntheticReviewForPacket(packet, entry.run.analysisId);
-                        syntheticRunReviews.set(packet.episodeId, review);
-                        return {
+                if (entry.run.packets.length > 0) {
+                    const review = syntheticReviewForRun(entry.run.packets, entry.run.analysisId);
+                    syntheticRunReviews.set(review.reviewId, review);
+                    entry.reviews.push(
+                        ...entry.run.packets.map((packet) => ({
                             episodeId: packet.episodeId,
                             reviewId: review.reviewId,
                             status: "hypothesis" as const
-                        };
-                    })
-                );
+                        }))
+                    );
+                }
             }
             return {
                 ...entry.run,
@@ -1905,7 +1907,10 @@ function syntheticEpisodeDetail(episodeId: string) {
         resource: "episode",
         readOnly: true,
         record,
-        latestDiscoveryReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
+        latestDiscoveryReview:
+            episodeId === episode.episodeId
+                ? latestReview
+                : (syntheticRunReviews.values().find((review) => review.episodes.some((reviewed) => reviewed.episodeId === episodeId)) ?? null),
         launch: {
             source: record.launchSource,
             grant: record.grant,

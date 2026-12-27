@@ -41,7 +41,7 @@ an evidence citation. Both the visible state of a step and the steps carried
 are bounded, so a session of a real game fits the analyst's byte budget; the
 packet records what it condensed and which steps it left out.
 */
-export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v5" as const;
+export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v6" as const;
 
 /**
 Identifier for the v1 human-study import contract.
@@ -79,7 +79,7 @@ export type PlaytestEpisodeTerminationReason = (typeof PLAYTESTS_EPISODE_TERMINA
 /**
 Unscored, packet-grounded analyst output for autonomous visual discovery.
 */
-export const PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA = "autodev-playtest-discovery-session-review-v1" as const;
+export const PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA = "autodev-playtest-discovery-session-review-v2" as const;
 
 /**
 Allowed evidence locator kinds; closed vocabulary.

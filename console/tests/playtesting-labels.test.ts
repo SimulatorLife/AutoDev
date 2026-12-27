@@ -72,7 +72,7 @@ function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
 function review(overrides: Partial<ControlApiPlaytestingReview> = {}): ControlApiPlaytestingReview {
     return {
         reviewId: "review-1",
-        episodeId: "episode-17",
+        episodeIds: ["episode-17"],
         workspaceId: WORKSPACE,
         kind: "discovery",
         status: "hypothesis",

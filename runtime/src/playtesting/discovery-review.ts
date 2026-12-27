@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 
 import {
     assertPlaytestDiscoveryEvidencePacket,
+    type BuildPlaytestDiscoveryEpisodeEvidenceInput,
     buildPlaytestDiscoveryEvidencePacket,
     canonicalPlaytestJson,
+    compareStrings,
     isRecord,
     type PlaytestArtifactReference,
     type PlaytestBatch,
@@ -516,12 +518,15 @@ function assertTerminalVisualSession(input: {
     }
 }
 
-export function preparePlaytestDiscoveryEvidencePacket(input: {
+/**
+One session of a packet, its evidence read from the artifact store.
+*/
+function readDiscoveryEpisodeEvidence(input: {
     readonly workspaceId: string;
     readonly episode: PlaytestEpisode;
     readonly batch: PlaytestBatch;
     readonly artifacts: PlaytestArtifactStore;
-}): PreparedPlaytestDiscoveryPacket {
+}): { readonly evidence: BuildPlaytestDiscoveryEpisodeEvidenceInput; readonly identity: Readonly<Record<string, unknown>> } {
     const { workspaceId, episode, batch, artifacts } = input;
     assertTerminalVisualSession({ workspaceId, episode, batch });
     const manifest = batch.assignmentInventory.manifest;
@@ -541,50 +546,80 @@ export function preparePlaytestDiscoveryEvidencePacket(input: {
         rows: trace.rows,
         frameIdsByStep
     });
+    return {
+        identity: {
+            episodeId: episode.episodeId,
+            episodeRevision: episode.revision,
+            batchId: batch.batchId,
+            assignmentManifestHash: manifest.contentHash,
+            traceHash: trace.reference.sha256,
+            frameHashes
+        },
+        evidence: {
+            episode,
+            visualBatch: {
+                batchId: batch.batchId,
+                workspaceId,
+                assignmentManifest: manifest
+            },
+            stepEvidence,
+            frames,
+            omittedFrames,
+            omittedArtifacts,
+            frameHashes,
+            traceHash: trace.reference.sha256,
+            modelId: episode.identity.modelId,
+            modelRevision: episode.identity.modelRevision,
+            promptHash: null,
+            chronologicalSummary:
+                "Unscored visual discovery record for " +
+                episode.episodeId +
+                ": " +
+                String(episode.stepCount) +
+                " observed steps; terminal status " +
+                episode.status +
+                "."
+        }
+    };
+}
+
+/**
+The frozen packet over one or more terminal sessions of one workspace,
+persisted as a content-addressed artifact. Its id covers every session's
+identity, so the same sessions, requested in any order, make the same packet.
+*/
+export function preparePlaytestDiscoveryEvidencePacket(input: {
+    readonly workspaceId: string;
+    readonly sessions: readonly { readonly episode: PlaytestEpisode; readonly batch: PlaytestBatch }[];
+    readonly artifacts: PlaytestArtifactStore;
+}): PreparedPlaytestDiscoveryPacket {
+    const { workspaceId, artifacts } = input;
+    const sessions = input.sessions.map((session) => readDiscoveryEpisodeEvidence({ workspaceId, artifacts, ...session }));
+    const measurementVersions = new Set(input.sessions.map((session) => session.batch.measurementVersion));
+    if (measurementVersions.size !== 1) {
+        throw new TypeError("The sessions of one packet must share one measurement version.");
+    }
     const packetId =
         "discovery-" +
         createHash("sha256")
             .update(
-                canonicalPlaytestJson({
-                    episodeId: episode.episodeId,
-                    episodeRevision: episode.revision,
-                    batchId: batch.batchId,
-                    assignmentManifestHash: manifest.contentHash,
-                    traceHash: trace.reference.sha256,
-                    frameHashes
-                })
+                canonicalPlaytestJson(
+                    sessions
+                        .map((session) => session.identity)
+                        .toSorted((left, right) => compareStrings(String(left.episodeId), String(right.episodeId)))
+                )
             )
             .digest("hex");
-    const generatedAt = episode.completedAt ?? episode.startedAt ?? episode.assignedAt;
+    const generatedAt = input.sessions
+        .map(({ episode }) => episode.completedAt ?? episode.startedAt ?? episode.assignedAt)
+        .reduce((latest, candidate) => (Date.parse(candidate) > Date.parse(latest) ? candidate : latest));
     const packet = buildPlaytestDiscoveryEvidencePacket({
         packetId,
-        episode,
-        visualBatch: {
-            batchId: batch.batchId,
-            workspaceId,
-            assignmentManifest: manifest
-        },
-        stepEvidence,
-        frames,
-        omittedFrames,
-        omittedArtifacts,
-        frameHashes,
-        traceHash: trace.reference.sha256,
-        measurementVersion: batch.measurementVersion,
-        modelId: episode.identity.modelId,
-        modelRevision: episode.identity.modelRevision,
-        promptHash: null,
+        workspaceId,
+        episodes: sessions.map((session) => session.evidence),
+        measurementVersion: measurementVersions.values().next().value!,
         tokenBudget: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
-        chronologicalSummary:
-            "Unscored visual discovery record for " +
-            episode.episodeId +
-            ": " +
-            String(episode.stepCount) +
-            " observed steps; terminal status " +
-            episode.status +
-            ".",
-        generatedAt,
-        maxPacketBytes: 262_144
+        generatedAt
     });
     assertPlaytestDiscoveryEvidencePacket(packet);
     const bytes = new TextEncoder().encode(canonicalPlaytestJson(packet));

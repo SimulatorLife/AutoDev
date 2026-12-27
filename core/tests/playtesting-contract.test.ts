@@ -306,7 +306,7 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             rows: [
                 {
                     reviewId: "review-1",
-                    episodeId: "episode-1",
+                    episodeIds: ["episode-1"],
                     workspaceId: "owner/game",
                     kind: "discovery",
                     status: "complete",

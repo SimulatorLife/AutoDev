@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID, CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    PLAYTESTS_MAX_ANALYSIS_SESSIONS
+} from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -67,7 +71,7 @@ test("the Console action starts the bounded read-only analyst role", () => {
 });
 
 test("an oversized shareable selection is explicitly rejected without truncation", () => {
-    const oversizedSelection = Array.from({ length: 2 }, (_, index) => `episode-${String(index + 1)}`).join(",");
+    const oversizedSelection = Array.from({ length: PLAYTESTS_MAX_ANALYSIS_SESSIONS + 1 }, (_, index) => `episode-${String(index + 1)}`).join(",");
     const rejectedScope = parsePlaytestingScope({
         view: "sessions",
         workspaceId: "fixture/game",

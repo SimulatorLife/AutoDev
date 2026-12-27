@@ -14,13 +14,14 @@ Use only the Playtest MCP analysis operations authorized and exposed to the curr
 
 ## Strict `submitDiscoveryReview` shape
 
-`playtest.submitDiscoveryReview` rejects unknown keys. Required inputs are `episodeId`, `packetId`, `packetArtifactId`, `packetSha256`, `chronologicalSummary`, `observations`, `interpretations`, `alternativeExplanations`, and `experiments`.
+`playtest.submitDiscoveryReview` rejects unknown keys. Required inputs are `episodeIds`, `packetId`, `packetArtifactId`, `packetSha256`, `chronologicalSummary`, `observations`, `interpretations`, `alternativeExplanations`, `crossSessionContext`, and `experiments`. `episodeIds` are the sessions the packet covers, the same list given to `playtest.prepareReview`.
 
-- Each observation, interpretation, and alternative explanation is exactly `{hypothesisId, status, text, evidenceRefs}`, with `status` either `hypothesis` or `not-observed`. Provide at least one observation and at least one interpretation; `alternativeExplanations` may be empty.
+- Each observation, interpretation, alternative explanation, and cross-session context claim is exactly `{hypothesisId, status, text, evidenceRefs}`, with `status` either `hypothesis` or `not-observed`. Provide at least one observation and at least one interpretation; `alternativeExplanations` may be empty.
+- A cross-session context claim compares the packet's sessions, so it cites evidence from at least two of them. `crossSessionContext` is empty for a one-session packet.
 - Each experiment is exactly `{hypothesis, falsifier, controls, budget, evidenceRefs}`; `experiments` may be empty.
 - Runtime derives provenance, author, version, and timestamps; do not submit them. There is no score, metric, finding, or verified-bug field.
 
-Runtime rejects a submission when a claim cites evidence outside the prepared packet.
+Runtime rejects a submission when a claim cites evidence outside the prepared packet, or a cross-session claim cites fewer than two of its sessions.
 
 ## Trigger
 
@@ -55,7 +56,7 @@ Inspect only evidence that Runtime returns for the explicitly authorized workspa
 
 Full normative detail: docs/playtesting-target-state.md section 8 ("Analysis").
 
-1. Obtain and verify the frozen critic input. Call `playtest.prepareReview` for the selected session first. Check its packet's workspace, target, and policy identity, completeness, selected-window reasons, source-trace hash, and omitted/missing artifacts. The packet is the citation boundary for the submission; do not substitute ad hoc trace reads or cite evidence that is absent from it. Name missing evidence instead of filling it in.
+1. Obtain and verify the frozen critic input. Call `playtest.prepareReview` once, with every selected session, first. Its packet holds one entry per session in `packet.episodes`, earliest assigned first, and `packet.measures`, the observational measures' values over all of them. Check each entry's workspace, target, and policy identity, completeness, selected-window reasons, source-trace hash, and omitted/missing artifacts. The packet is the citation boundary for the submission; do not substitute ad hoc trace reads or cite evidence that is absent from it. Name missing evidence instead of filling it in.
 2. Reconstruct decisions in context. For each sampled key moment: before-state, player-visible rules/alerts, visible alternatives, chosen action, stated intention/prediction (if collected), and the visible after-state.
 3. Separate observations from interpretations. The recorded steps and frames establish what happened; you suggest why it may be a problem, against the target game's own goals, not universal norms.
 4. Evaluate both interesting and routine play. Sample abnormal moments and representative ordinary phases; distinguish agent weakness, capture or timing limits, intended difficulty, and actual usability defects.
@@ -66,7 +67,7 @@ Full normative detail: docs/playtesting-target-state.md section 8 ("Analysis").
 
 ## Required report sections
 
-Every review covers: provenance/coverage, chronological episode summary, authoritative metrics (only facts Runtime recorded, such as step counts and termination), scored experience dimensions (each null with its reason; describe evidence instead), evidence-linked observations, alternative explanations, cross-session context (only when the packet supplies it, otherwise unavailable), testable hypotheses/experiments (or a reason none is recommended), an evidence-status decision (`hypothesis` or `not-observed`), and suggested follow-up. Sections without their own input field belong in the chronological summary or the claim they support.
+Every review covers: provenance/coverage, chronological episode summary, authoritative metrics (only facts Runtime recorded, such as step counts and termination, and `packet.measures` quoted as reported, never recomputed), scored experience dimensions (each null with its reason; describe evidence instead), evidence-linked observations, alternative explanations, cross-session context (only from the packet's sibling sessions, in `crossSessionContext`; a one-session packet supplies none), testable hypotheses/experiments (or a reason none is recommended), an evidence-status decision (`hypothesis` or `not-observed`), and suggested follow-up. Sections without their own input field belong in the chronological summary or the claim they support.
 
 A review without evidence locators is invalid, not a successful empty report. Every summary, claim, and experiment must name a packet-specific fact supported by its locators (for example an outcome, step, phase, selected action, or visible value). A valid citation attached to generic prose does not make the text evidence-grounded. If the packet cannot support a claim, remove it or state it as not observed.
 

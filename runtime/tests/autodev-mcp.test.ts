@@ -2461,7 +2461,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
     };
     activeRole = "playtest-analyst";
     activeSurface = "fixture";
-    const preparedPacketResult = await mcpToolCall(client, "playtest.prepareReview", { episodeId });
+    const preparedPacketResult = await mcpToolCall(client, "playtest.prepareReview", { episodeIds: [episodeId] });
     assert.notEqual(preparedPacketResult?.isError, true, "the visual fixture prepares a discovery packet");
     const prepared = objectResult(preparedPacketResult);
     const preparedPacket = prepared.packet as Record<string, unknown>;
@@ -2481,7 +2481,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         }
     ];
     const discoverySubmission = {
-        episodeId,
+        episodeIds: [episodeId],
         packetId: preparedPacket.packetId,
         packetArtifactId: preparedArtifact.artifactId,
         packetSha256: preparedArtifact.sha256,
@@ -2503,6 +2503,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             }
         ],
         alternativeExplanations: [],
+        crossSessionContext: [],
         experiments: []
     };
     const operationInputs: Readonly<Record<string, Record<string, unknown>>> = {
@@ -2519,7 +2520,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             fromStep: 0,
             toStep: 0
         },
-        "playtest.prepareReview": { episodeId },
+        "playtest.prepareReview": { episodeIds: [episodeId] },
         "playtest.submitDiscoveryReview": discoverySubmission
     };
     assert.deepEqual(

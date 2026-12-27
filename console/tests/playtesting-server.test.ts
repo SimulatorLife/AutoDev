@@ -421,7 +421,7 @@ test("Playtesting persisted reviews use the generated Incur operation and Core r
                         rows: [
                             {
                                 reviewId: "review-1",
-                                episodeId: "episode-1",
+                                episodeIds: ["episode-1"],
                                 workspaceId,
                                 kind: "discovery",
                                 status: "complete",
@@ -487,8 +487,7 @@ test("Playtesting episode detail uses the generated operation and preserves the 
         reviewId: "discovery-review-1",
         version: 1,
         workspaceId,
-        batchId: "batch-1",
-        episodeId: "episode-1",
+        episodes: [{ batchId: "batch-1", episodeId: "episode-1" }],
         supersedes: null,
         evidencePacket: {
             packetId: "packet-discovery-1",
@@ -513,7 +512,9 @@ test("Playtesting episode detail uses the generated operation and preserves the 
         ],
         interpretations: [],
         alternativeExplanations: [],
+        crossSessionContext: [],
         experiments: [],
+        measures: null,
         evidenceRefs: [{ kind: "episode", id: "episode-1" }],
         createdAt: "2026-10-17T12:00:00.000Z",
         status: "hypothesis"

@@ -1667,7 +1667,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Return the frozen, prebuilt and bounded evidence packet for one completed session. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.
+        Return the frozen, prebuilt and bounded evidence packet over the completed sessions selected for this review: each session's evidence and the observational measures over all of them. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.
         */
         post: operations["postPlaytestingPrepareReview"];
         delete?: never;
@@ -1724,7 +1724,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Persist one unscored, evidence-cited hypothesis review for an autonomous visual discovery packet. This tool cannot score a session, assert a verified bug, or produce a finding.
+        Persist one unscored, evidence-cited hypothesis review for an autonomous visual discovery packet over one or more sessions. Cross-session context claims each cite evidence from at least two of the packet's sessions. This tool cannot score a session, assert a verified bug, or produce a finding.
         */
         post: operations["postPlaytestingSubmitDiscoveryReview"];
         delete?: never;
@@ -2814,7 +2814,7 @@ export interface components {
                 /**
                 @constant
                 */
-                schema: "autodev-playtest-discovery-evidence-packet-v5";
+                schema: "autodev-playtest-discovery-evidence-packet-v6";
                 packetId: string;
                 packetHash: string;
                 /**
@@ -2822,454 +2822,453 @@ export interface components {
                 */
                 analysisKind: "discovery";
                 workspaceId: string;
-                batchId: string;
-                episodeId: string;
-                episodeRevision: number;
-                assignmentId: string;
-                areasOfFocus: string | null;
-                launch: {
-                    source:
-                        | {
-                              /**
-                        @constant
+                readonly episodes: {
+                    batchId: string;
+                    episodeId: string;
+                    episodeRevision: number;
+                    assignmentId: string;
+                    areasOfFocus: string | null;
+                    launch: {
+                        source:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "commit";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "working-tree";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "url";
+                                  origin: string;
+                              };
+                        grant: {
+                            grantId: string;
+                            revision: number;
+                        } | null;
+                        persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
+                    };
+                    player: {
+                        /**
+                        @enum {string}
                         */
-                              kind: "commit";
-                          }
-                        | {
-                              /**
-                        @constant
-                        */
-                              kind: "working-tree";
-                          }
-                        | {
-                              /**
-                        @constant
-                        */
-                              kind: "url";
-                              origin: string;
-                          };
-                    grant: {
-                        grantId: string;
-                        revision: number;
+                        agentRole: "playtester" | "replay";
+                        skillVersion: string;
+                        toolSurfaceVersion: string;
                     } | null;
-                    persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
-                };
-                player: {
+                    model: {
+                        modelId: string | null;
+                        modelRevision: string | null;
+                        promptHash: string | null;
+                    };
                     /**
-                    @enum {string}
+                    @constant
                     */
-                    agentRole: "playtester" | "replay";
-                    skillVersion: string;
-                    toolSurfaceVersion: string;
-                } | null;
-                model: {
-                    modelId: string | null;
-                    modelRevision: string | null;
-                    promptHash: string | null;
-                };
-                /**
-                @constant
-                */
-                observationMode: "browser";
-                readonly executionProvenance: {
-                    /**
-                    @enum {string}
-                    */
-                    mode: "autonomous-visual";
-                    readonly source: {
+                    observationMode: "browser";
+                    readonly executionProvenance: {
                         /**
                         @enum {string}
                         */
-                        kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
-                        repository: string | null;
-                        revision: string | null;
+                        mode: "autonomous-visual";
+                        readonly source: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
+                            repository: string | null;
+                            revision: string | null;
+                            /**
+                            @enum {string}
+                            */
+                            revisionConfidence: "verified" | "unknown" | "not-applicable";
+                            /**
+                            @enum {string}
+                            */
+                            checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
+                            artifactFingerprint: string | null;
+                        } & {
+                            [key: string]: unknown;
+                        };
                         /**
                         @enum {string}
                         */
-                        revisionConfidence: "verified" | "unknown" | "not-applicable";
+                        observationSource: "browser-ui";
                         /**
                         @enum {string}
                         */
-                        checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
-                        artifactFingerprint: string | null;
+                        actionSource: "browser-input";
                     } & {
                         [key: string]: unknown;
                     };
                     /**
                     @enum {string}
                     */
-                    observationSource: "browser-ui";
+                    outcome: "win" | "loss" | "dnf" | "other" | "unknown";
                     /**
                     @enum {string}
                     */
-                    actionSource: "browser-input";
-                } & {
-                    [key: string]: unknown;
-                };
-                /**
-                @enum {string}
-                */
-                outcome: "win" | "loss" | "dnf" | "other" | "unknown";
-                /**
-                @enum {string}
-                */
-                episodeStatus: "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
-                termination: {
+                    episodeStatus: "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                    termination: {
+                        /**
+                        @enum {string}
+                        */
+                        reason:
+                            | "game-terminal"
+                            | "step-limit"
+                            | "usage-budget"
+                            | "loop-guard"
+                            | "cancelled"
+                            | "approval-revoked"
+                            | "action-refused"
+                            | "no-progress"
+                            | "runtime-failure"
+                            | "unknown";
+                        step: number | null;
+                    };
                     /**
                     @enum {string}
                     */
-                    reason:
-                        | "game-terminal"
-                        | "step-limit"
-                        | "usage-budget"
-                        | "loop-guard"
+                    completeness: "complete" | "partial" | "unknown";
+                    readonly missingReasons: (
+                        | "no-consent"
+                        | "withdrawn"
+                        | "missing-ENJ"
+                        | "unsupported-modality"
+                        | "unobserved"
+                        | "infrastructure-failed"
+                        | "budget-truncated"
                         | "cancelled"
-                        | "approval-revoked"
-                        | "action-refused"
-                        | "no-progress"
-                        | "runtime-failure"
-                        | "unknown";
-                    step: number | null;
-                };
-                /**
-                @enum {string}
-                */
-                completeness: "complete" | "partial" | "unknown";
-                readonly missingReasons: (
-                    | "no-consent"
-                    | "withdrawn"
-                    | "missing-ENJ"
-                    | "unsupported-modality"
-                    | "unobserved"
-                    | "infrastructure-failed"
-                    | "budget-truncated"
-                    | "cancelled"
-                    | "revoked"
-                )[];
-                sourceStepCount: number;
-                sessionContext: {
-                    /**
-                    @constant
-                    */
-                    status: "visual-discovery-session-level";
-                    /**
-                    @constant
-                    */
-                    reason: "visual-discovery-session-level";
-                    batchId: string;
-                    reviewSelection: {
-                        /**
-                        @constant
-                        */
-                        status: "unavailable";
-                        /**
-                        @constant
-                        */
-                        reason: "visual-discovery-session-level";
-                    };
-                };
-                chronologicalSummary: string;
-                traceArtifactId: string;
-                readonly stepEvidence: {
-                    step: number;
-                    phaseId: string | null;
-                    /**
-                    @enum {string}
-                    */
-                    observationVisibility: "structured" | "visual-only";
-                    visibleObservation: {
-                        capturedAt: string;
-                        viewport: {
-                            width: number;
-                            height: number;
-                            deviceScaleFactor: number;
-                        } | null;
-                        /**
-                        @enum {string}
-                        */
-                        privacyState: "clear" | "redacted";
-                        phase: string | null;
-                        progress: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
-                        readonly warnings: string[];
-                        readonly controls: {
-                            controlId: string;
-                            role: string;
-                            name: string;
-                            enabled: boolean;
-                        }[];
-                        observedControlCount: number;
-                        omittedControlCount: number;
-                        truncatedNameCount: number;
-                    };
-                    selectedActionId: string | null;
-                    readonly legalActionIds: string[];
-                    preActionPrediction: {
-                        intention: string;
-                        predictedVisibleEffect: string;
-                    } | null;
-                    authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
-                    actionReceipt: {
-                        receiptId: string;
-                        step: number;
-                        observationId: string;
-                        /**
-                        @enum {string}
-                        */
-                        status: "dispatched" | "refused";
-                        refusalReason: string | null;
-                        selectedActionId: string | null;
-                        /**
-                        @enum {string}
-                        */
-                        inputKind: "semantic-control" | "screenshot-coordinate" | "safe-key" | "no-input";
-                        controlId: string | null;
-                        safeKey: string | null;
-                        coordinates: {
-                            x: number;
-                            y: number;
-                        } | null;
-                        intention: string;
-                        predictedVisibleEffect: string;
-                        visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
-                        receivedAt: string;
-                    } | null;
-                    readonly observationNotes: {
-                        noteId: string;
-                        step: number;
-                        label: string;
-                        detail: string;
-                    }[];
-                    readonly frameIds: string[];
-                }[];
-                readonly frames: {
-                    frameId: string;
-                    step: number;
-                    frameIndex: number;
-                    sha256: string;
-                    capturedAt: string;
-                    captureWidthPx: number;
-                    captureHeightPx: number;
-                    visibleStateRef: string | null;
-                    /**
-                    @enum {string}
-                    */
-                    reason: "captured" | "redacted" | "expired";
-                    readonly redactedSurfaces: string[];
-                }[];
-                readonly omittedFrames: {
-                    frameId: string;
-                    step: number;
-                    /**
-                    @enum {string}
-                    */
-                    reason:
-                        | "missing"
-                        | "expired"
-                        | "invalid-reference"
-                        | "unsupported-media"
-                        | "redacted"
-                        | "capture-budget-exhausted"
-                        | "step-not-selected";
-                }[];
-                readonly selectedWindows: {
-                    startStep: number;
-                    endStep: number;
-                    readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
-                    readonly steps: {
+                        | "revoked"
+                    )[];
+                    sourceStepCount: number;
+                    chronologicalSummary: string;
+                    traceArtifactId: string;
+                    readonly stepEvidence: {
                         step: number;
                         phaseId: string | null;
-                        readonly events: {
-                            eventId: string;
-                            type: string;
-                            phaseId: string | null;
-                            revision: number;
-                        }[];
-                        readonly frameRefs: {
+                        /**
+                        @enum {string}
+                        */
+                        observationVisibility: "structured" | "visual-only";
+                        visibleObservation: {
+                            capturedAt: string;
+                            viewport: {
+                                width: number;
+                                height: number;
+                                deviceScaleFactor: number;
+                            } | null;
                             /**
                             @enum {string}
                             */
-                            kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
-                            id: string;
-                            step?: number;
-                            revision?: number;
-                            frameIndex?: number;
-                            phaseId?: string;
+                            privacyState: "clear" | "redacted";
+                            phase: string | null;
+                            progress: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
+                            readonly warnings: string[];
+                            readonly controls: {
+                                controlId: string;
+                                role: string;
+                                name: string;
+                                enabled: boolean;
+                            }[];
+                            observedControlCount: number;
+                            omittedControlCount: number;
+                            truncatedNameCount: number;
+                        };
+                        selectedActionId: string | null;
+                        readonly legalActionIds: string[];
+                        preActionPrediction: {
+                            intention: string;
+                            predictedVisibleEffect: string;
+                        } | null;
+                        authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
+                        actionReceipt: {
+                            receiptId: string;
+                            step: number;
+                            observationId: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "dispatched" | "refused";
+                            refusalReason: string | null;
+                            selectedActionId: string | null;
+                            /**
+                            @enum {string}
+                            */
+                            inputKind: "semantic-control" | "screenshot-coordinate" | "safe-key" | "no-input";
+                            controlId: string | null;
+                            safeKey: string | null;
+                            coordinates: {
+                                x: number;
+                                y: number;
+                            } | null;
+                            intention: string;
+                            predictedVisibleEffect: string;
+                            visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
+                            receivedAt: string;
+                        } | null;
+                        readonly observationNotes: {
+                            noteId: string;
+                            step: number;
+                            label: string;
+                            detail: string;
+                        }[];
+                        readonly frameIds: string[];
+                    }[];
+                    readonly frames: {
+                        frameId: string;
+                        step: number;
+                        frameIndex: number;
+                        sha256: string;
+                        capturedAt: string;
+                        captureWidthPx: number;
+                        captureHeightPx: number;
+                        visibleStateRef: string | null;
+                        /**
+                        @enum {string}
+                        */
+                        reason: "captured" | "redacted" | "expired";
+                        readonly redactedSurfaces: string[];
+                    }[];
+                    readonly omittedFrames: {
+                        frameId: string;
+                        step: number;
+                        /**
+                        @enum {string}
+                        */
+                        reason:
+                            | "missing"
+                            | "expired"
+                            | "invalid-reference"
+                            | "unsupported-media"
+                            | "redacted"
+                            | "capture-budget-exhausted"
+                            | "step-not-selected";
+                    }[];
+                    readonly selectedWindows: {
+                        startStep: number;
+                        endStep: number;
+                        readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                        readonly steps: {
+                            step: number;
+                            phaseId: string | null;
+                            readonly events: {
+                                eventId: string;
+                                type: string;
+                                phaseId: string | null;
+                                revision: number;
+                            }[];
+                            readonly frameRefs: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            }[];
                         }[];
                     }[];
-                }[];
-                readonly omittedWindows: {
-                    startStep: number;
-                    endStep: number;
-                    /**
-                    @enum {string}
-                    */
-                    reason: "ordinary-sampling" | "packet-budget";
-                }[];
-                readonly omittedArtifacts: {
-                    /**
-                    @constant
-                    */
-                    kind: "frame";
-                    artifactId: string;
-                    step: number;
-                    /**
-                    @enum {string}
-                    */
-                    reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
-                }[];
-                readonly suppliedArtifacts: {
-                    /**
-                    @enum {string}
-                    */
-                    kind: "trace" | "frame";
-                    artifactId: string;
-                    sha256: string;
-                }[];
-                readonly playerSelfReport:
-                    | {
-                          /**
-                    @constant
-                    */
-                          schema: "autodev-playtest-player-debrief-v2";
-                          /**
-                    @constant
-                    */
-                          status: "absent";
-                          /**
-                    @enum {string}
-                    */
-                          reason: "legacy-no-report";
-                      }
-                    | {
-                          /**
-                    @constant
-                    */
-                          schema: "autodev-playtest-player-debrief-v2";
-                          /**
-                    @constant
-                    */
-                          status: "pending";
-                          /**
-                    @enum {string}
-                    */
-                          reason: "episode-in-progress";
-                      }
-                    | {
-                          /**
-                    @constant
-                    */
-                          schema: "autodev-playtest-player-debrief-v2";
-                          /**
-                    @constant
-                    */
-                          status: "unavailable";
-                          /**
-                    @enum {string}
-                    */
-                          reason: "player-report-not-authored" | "interrupted-before-checkpoint";
-                      }
-                    | {
-                          /**
-                    @constant
-                    */
-                          schema: "autodev-playtest-player-debrief-v2";
-                          /**
-                    @constant
-                    */
-                          status: "partial";
-                          /**
-                    @enum {string}
-                    */
-                          reason: "checkpoint-only" | "episode-interrupted" | "budget-truncated" | "action-refused";
-                          readonly source: {
-                              /**
+                    readonly omittedWindows: {
+                        startStep: number;
+                        endStep: number;
+                        /**
                         @enum {string}
                         */
-                              authorRole: "player" | "supervising-director";
-                              player: {
-                                  /**
-                            @enum {string}
-                            */
-                                  agentRole: "playtester" | "replay";
-                                  skillVersion: string;
-                                  toolSurfaceVersion: string;
-                              } | null;
-                              modelId: string | null;
-                              modelVersion: string | null;
-                          };
-                          readonly checkpoint: {
+                        reason: "ordinary-sampling" | "packet-budget";
+                    }[];
+                    readonly omittedArtifacts: {
+                        /**
+                        @constant
+                        */
+                        kind: "frame";
+                        artifactId: string;
+                        step: number;
+                        /**
+                        @enum {string}
+                        */
+                        reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                    }[];
+                    readonly suppliedArtifacts: {
+                        /**
+                        @enum {string}
+                        */
+                        kind: "trace" | "frame";
+                        artifactId: string;
+                        sha256: string;
+                    }[];
+                    readonly playerSelfReport:
+                        | {
                               /**
                         @constant
                         */
-                              schema: "autodev-playtest-player-checkpoint-v1";
-                              intention: string;
-                              predictedVisibleEffect: string;
-                              readonly evidence: {
+                              schema: "autodev-playtest-player-debrief-v2";
+                              /**
+                        @constant
+                        */
+                              status: "absent";
+                              /**
+                        @enum {string}
+                        */
+                              reason: "legacy-no-report";
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-player-debrief-v2";
+                              /**
+                        @constant
+                        */
+                              status: "pending";
+                              /**
+                        @enum {string}
+                        */
+                              reason: "episode-in-progress";
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-player-debrief-v2";
+                              /**
+                        @constant
+                        */
+                              status: "unavailable";
+                              /**
+                        @enum {string}
+                        */
+                              reason: "player-report-not-authored" | "interrupted-before-checkpoint";
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-player-debrief-v2";
+                              /**
+                        @constant
+                        */
+                              status: "partial";
+                              /**
+                        @enum {string}
+                        */
+                              reason: "checkpoint-only" | "episode-interrupted" | "budget-truncated" | "action-refused";
+                              readonly source: {
                                   /**
-                            @constant
+                            @enum {string}
                             */
-                                  kind: "frame";
-                                  id: string;
-                                  step: number;
-                                  frameIndex: number;
+                                  authorRole: "player" | "supervising-director";
+                                  player: {
+                                      /**
+                                @enum {string}
+                                */
+                                      agentRole: "playtester" | "replay";
+                                      skillVersion: string;
+                                      toolSurfaceVersion: string;
+                                  } | null;
+                                  modelId: string | null;
+                                  modelVersion: string | null;
                               };
-                          };
-                      }
-                    | {
-                          /**
-                    @constant
-                    */
-                          schema: "autodev-playtest-player-debrief-v2";
-                          /**
-                    @constant
-                    */
-                          status: "complete";
-                          readonly source: {
-                              /**
-                        @enum {string}
-                        */
-                              authorRole: "player" | "supervising-director";
-                              player: {
-                                  /**
-                            @enum {string}
-                            */
-                                  agentRole: "playtester" | "replay";
-                                  skillVersion: string;
-                                  toolSurfaceVersion: string;
-                              } | null;
-                              modelId: string | null;
-                              modelVersion: string | null;
-                          };
-                          readonly focusInterpretation: {
-                              /**
-                        @constant
-                        */
-                              schema: "autodev-playtest-focus-interpretation-v2";
-                              requestedFocus: string | null;
-                              objective: string | null;
-                              readonly inScope: string[];
-                              readonly forbiddenScope: string[];
-                              readonly stopCriteria: string[];
-                              /**
-                        @enum {string}
-                        */
-                              outcome: "achieved" | "partial" | "blocked" | "unattempted" | "unknown";
-                              /**
-                        @constant
-                        */
-                              assessmentSource: "player-self-report";
-                              readonly evidence: {
+                              readonly checkpoint: {
                                   /**
                             @constant
                             */
-                                  kind: "frame";
-                                  id: string;
-                                  step: number;
-                                  frameIndex: number;
-                              }[];
+                                  schema: "autodev-playtest-player-checkpoint-v1";
+                                  intention: string;
+                                  predictedVisibleEffect: string;
+                                  readonly evidence: {
+                                      /**
+                                @constant
+                                */
+                                      kind: "frame";
+                                      id: string;
+                                      step: number;
+                                      frameIndex: number;
+                                  };
+                              };
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-player-debrief-v2";
+                              /**
+                        @constant
+                        */
+                              status: "complete";
+                              readonly source: {
+                                  /**
+                            @enum {string}
+                            */
+                                  authorRole: "player" | "supervising-director";
+                                  player: {
+                                      /**
+                                @enum {string}
+                                */
+                                      agentRole: "playtester" | "replay";
+                                      skillVersion: string;
+                                      toolSurfaceVersion: string;
+                                  } | null;
+                                  modelId: string | null;
+                                  modelVersion: string | null;
+                              };
+                              readonly focusInterpretation: {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-playtest-focus-interpretation-v2";
+                                  requestedFocus: string | null;
+                                  objective: string | null;
+                                  readonly inScope: string[];
+                                  readonly forbiddenScope: string[];
+                                  readonly stopCriteria: string[];
+                                  /**
+                            @enum {string}
+                            */
+                                  outcome: "achieved" | "partial" | "blocked" | "unattempted" | "unknown";
+                                  /**
+                            @constant
+                            */
+                                  assessmentSource: "player-self-report";
+                                  readonly evidence: {
+                                      /**
+                                @constant
+                                */
+                                      kind: "frame";
+                                      id: string;
+                                      step: number;
+                                      frameIndex: number;
+                                  }[];
+                              };
+                              summary: string;
                           };
-                          summary: string;
-                      };
+                }[];
+                measures: {
+                    /**
+                    @constant
+                    */
+                    version: "autodev-playtest-observational-measures-v1";
+                    episodes: number;
+                    readonly values: {
+                        measureId: string;
+                        numerator: number | null;
+                        denominator: number | null;
+                        missingEpisodes: number;
+                        /**
+                        @enum {string}
+                        */
+                        status: "observed" | "unobserved";
+                        unobservedReason: string | null;
+                    }[];
+                };
                 /**
                 @constant
                 */
@@ -3291,7 +3290,7 @@ export interface components {
             /**
             @constant
             */
-            schema: "autodev-playtest-discovery-session-review-v1";
+            schema: "autodev-playtest-discovery-session-review-v2";
             /**
             @constant
             */
@@ -3299,8 +3298,10 @@ export interface components {
             reviewId: string;
             version: number;
             workspaceId: string;
-            batchId: string;
-            episodeId: string;
+            readonly episodes: {
+                batchId: string;
+                episodeId: string;
+            }[];
             supersedes: string | null;
             evidencePacket: {
                 packetId: string;
@@ -3322,7 +3323,39 @@ export interface components {
             readonly observations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
             readonly interpretations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
             readonly alternativeExplanations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
+            readonly crossSessionContext: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
             readonly experiments: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
+            measures: {
+                /**
+                @constant
+                */
+                version: "autodev-playtest-observational-measures-v1";
+                episodes: number;
+                readonly measures: {
+                    measureId: string;
+                    /**
+                    @enum {string}
+                    */
+                    family: "launch" | "stability" | "interaction" | "progress" | "expectation" | "cost-and-time";
+                    label: string;
+                    /**
+                    @enum {string}
+                    */
+                    numeratorUnit: "episodes" | "attempts" | "inputs" | "events" | "expectations" | "usd-cents" | "milliseconds";
+                    /**
+                    @enum {string}
+                    */
+                    denominatorUnit: "episodes" | "inputs" | "episode-hours";
+                    numerator: number | null;
+                    denominator: number | null;
+                    missingEpisodes: number;
+                    /**
+                    @enum {string}
+                    */
+                    status: "observed" | "unobserved";
+                    unobservedReason: string | null;
+                }[];
+            } | null;
             readonly evidenceRefs: {
                 /**
                 @enum {string}
@@ -20067,7 +20100,7 @@ export interface operations {
                             total: number;
                             readonly rows: {
                                 reviewId: string;
-                                episodeId: string;
+                                readonly episodeIds: string[];
                                 workspaceId: string;
                                 /**
                                 @constant
@@ -20992,7 +21025,7 @@ export interface operations {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-playtest-discovery-session-review-v1";
+                                schema: "autodev-playtest-discovery-session-review-v2";
                                 /**
                                 @constant
                                 */
@@ -21000,8 +21033,10 @@ export interface operations {
                                 reviewId: string;
                                 version: number;
                                 workspaceId: string;
-                                batchId: string;
-                                episodeId: string;
+                                readonly episodes: {
+                                    batchId: string;
+                                    episodeId: string;
+                                }[];
                                 supersedes: string | null;
                                 readonly evidencePacket: {
                                     packetId: string;
@@ -21085,6 +21120,27 @@ export interface operations {
                                 } & {
                                     [key: string]: unknown;
                                 })[];
+                                readonly crossSessionContext: ({
+                                    hypothesisId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "hypothesis" | "not-observed";
+                                    text: string;
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 readonly experiments: ({
                                     hypothesis: string;
                                     falsifier: string;
@@ -21104,6 +21160,37 @@ export interface operations {
                                 } & {
                                     [key: string]: unknown;
                                 })[];
+                                measures: {
+                                    /**
+                                    @constant
+                                    */
+                                    version: "autodev-playtest-observational-measures-v1";
+                                    episodes: number;
+                                    readonly measures: {
+                                        measureId: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        family: "launch" | "stability" | "interaction" | "progress" | "expectation" | "cost-and-time";
+                                        label: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        numeratorUnit: "episodes" | "attempts" | "inputs" | "events" | "expectations" | "usd-cents" | "milliseconds";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        denominatorUnit: "episodes" | "inputs" | "episode-hours";
+                                        numerator: number | null;
+                                        denominator: number | null;
+                                        missingEpisodes: number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        status: "observed" | "unobserved";
+                                        unobservedReason: string | null;
+                                    }[];
+                                } | null;
                                 readonly evidenceRefs: {
                                     /**
                                     @enum {string}
@@ -21322,7 +21409,7 @@ export interface operations {
             content: {
                 "application/json": {
                     workspaceId?: string;
-                    episodeId: string;
+                    episodeIds: string[];
                 };
             };
         };
@@ -21712,7 +21799,7 @@ export interface operations {
             content: {
                 "application/json": {
                     workspaceId?: string;
-                    episodeId: string;
+                    episodeIds: string[];
                     packetId: string;
                     packetArtifactId: string;
                     packetSha256: string;
@@ -21756,6 +21843,25 @@ export interface operations {
                         }[];
                     }[];
                     alternativeExplanations: {
+                        hypothesisId: string;
+                        /**
+                        @enum {string}
+                        */
+                        status: "hypothesis" | "not-observed";
+                        text: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    crossSessionContext: {
                         hypothesisId: string;
                         /**
                         @enum {string}

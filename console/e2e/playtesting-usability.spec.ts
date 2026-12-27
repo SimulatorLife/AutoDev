@@ -712,7 +712,7 @@ test("operator can start, watch, and analyze a completed session from the same C
     await expect(assignmentDisclosure.getByRole("link", { name: `Open session ${episodeId}` })).toBeVisible();
     await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame");
     await page.getByRole("checkbox", { name: `Include session ${episodeId} in analyst review` }).check();
-    await expect(page.getByTestId("playtesting-selection-count")).toHaveText("1 of 1 selected");
+    await expect(page.getByTestId("playtesting-selection-count")).toHaveText("1 of 4 selected");
     await expect.poll(() => new URL(page.url()).searchParams.get("sessions")).toBe(episodeId);
     const analystPanel = page.getByRole("region", { name: ANALYST_PANEL_NAME });
     await expect(analystPanel).toHaveAttribute("data-selected", "1");
@@ -792,7 +792,7 @@ test("Console dispatches analyst work, shows stale status, and links to the pers
         name: ANALYST_PANEL_NAME
     });
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole("heading", { name: "Analyze the selected session" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Analyze the selected sessions" })).toBeVisible();
     const submit = panel.getByRole("button", {
         name: START_ANALYST_REVIEW_LABEL
     });
@@ -825,14 +825,32 @@ test("Console dispatches analyst work, shows stale status, and links to the pers
     await expect(review).toContainText(REVIEW_SUMMARY_TEXT);
 });
 
+test("sessions selected together are reviewed as one packet, and each links its siblings", async ({ page }) => {
+    const sessions = ["episode-visual-debrief", "episode-loop-guard"];
+    await page.goto(`/playtesting?view=sessions&workspaceId=fixture%2Fgame&sessions=${encodeURIComponent(sessions.join(","))}`);
+    const panel = page.getByRole("region", { name: ANALYST_PANEL_NAME });
+    await expect(panel).toHaveAttribute("data-selected", "2");
+    await panel.getByRole("button", { name: START_ANALYST_REVIEW_LABEL }).click();
+    const run = panel.getByTestId(ANALYST_RUN_TEST_ID).first();
+    await expect(run).toHaveAttribute(ANALYSIS_STATUS_ATTRIBUTE, COMPLETED_STATUS, { timeout: 15_000 });
+    await run.getByRole("link", { name: "Open hypothesis review for episode-loop-guard" }).click();
+    const review = page.getByTestId("discovery-analyst-review");
+    const together = review.getByTestId("discovery-review-sessions");
+    await expect(together).toContainText("episode-loop-guard (this session)");
+    await together.getByRole("link", { name: "episode-visual-debrief" }).click();
+    await expect(page.getByTestId("discovery-analyst-review").getByTestId("discovery-review-sessions")).toContainText(
+        "episode-visual-debrief (this session)"
+    );
+});
+
 test("an oversized shared analyst selection is refused without truncation", async ({ page }) => {
-    const oversized = "episode-17,episode-18";
+    const oversized = "episode-17,episode-18,episode-19,episode-20,episode-21";
     await page.goto(`/playtesting?view=sessions&workspaceId=fixture%2Fgame&sessions=${encodeURIComponent(oversized)}`);
     const panel = page.getByRole("region", {
         name: ANALYST_PANEL_NAME
     });
     await expect(panel).toHaveAttribute("data-selected", "0");
-    await expect(panel.getByTestId("playtesting-selection-invalid-query")).toContainText("Choose one session; nothing was started.");
+    await expect(panel.getByTestId("playtesting-selection-invalid-query")).toContainText("Choose at most 4 sessions; nothing was started.");
     await expect(panel.getByRole("button", { name: START_ANALYST_REVIEW_LABEL })).toBeDisabled();
 });
 

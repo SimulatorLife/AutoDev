@@ -8,15 +8,20 @@ import {
     assertPlaytestDiscoveryReviewGroundedInPacket,
     assertPlaytestDiscoverySessionReview,
     assertPlaytestEvidenceLocatorsWithinPacket,
+    assertPlaytestObservationalMeasureValues,
     buildPlaytestDiscoveryEvidencePacket,
     canonicalPlaytestJson,
+    computePlaytestObservationalMeasures,
     type PlaytestAssignmentManifest,
     playtestAssignmentManifestHashInput,
+    type PlaytestDiscoveryEpisodeEvidence,
     type PlaytestDiscoveryEvidencePacket,
     playtestDiscoveryEvidencePacketHashInput,
+    type PlaytestDiscoveryHypothesis,
     type PlaytestDiscoveryVisibleControl,
     type PlaytestDiscoveryVisibleState,
     type PlaytestEpisode,
+    playtestObservationalMeasureValues,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
@@ -223,12 +228,15 @@ function stepEvidence(step: number, frameId: string) {
     };
 }
 
-function buildPacket(overrides: Partial<Parameters<typeof buildPlaytestDiscoveryEvidencePacket>[0]> = {}): PlaytestDiscoveryEvidencePacket {
+type PacketInput = Parameters<typeof buildPlaytestDiscoveryEvidencePacket>[0];
+type EpisodeInput = PacketInput["episodes"][number];
+const PACKET_INPUT_KEYS = new Set(["packetId", "workspaceId", "measurementVersion", "tokenBudget", "generatedAt"]);
+
+function episodeInput(overrides: Partial<EpisodeInput> = {}): EpisodeInput {
     const manifest = visualManifest();
     const episode = visualEpisode(manifest);
     const frames = [frame("frame-visual-0", 0, "1".repeat(64)), frame("frame-visual-1", 1, "2".repeat(64))];
-    return buildPlaytestDiscoveryEvidencePacket({
-        packetId: "packet-discovery-visual-1",
+    return {
         episode,
         visualBatch: {
             batchId: manifest.batchId,
@@ -239,35 +247,66 @@ function buildPacket(overrides: Partial<Parameters<typeof buildPlaytestDiscovery
         frames,
         frameHashes: Object.fromEntries(frames.map((candidate) => [candidate.frameId, candidate.sha256])),
         traceHash: "3".repeat(64),
-        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
         modelId: "autodev/smart",
         modelRevision: null,
         promptHash: null,
-        tokenBudget: 8192,
         chronologicalSummary: "The player-visible run opened the race setup and showed two selectable stages.",
-        generatedAt: "2026-10-17T12:01:00.000Z",
         ...overrides
+    };
+}
+
+/**
+A one-episode packet; packet-level overrides apply to the packet and the rest
+to its episode.
+*/
+function buildPacket(overrides: Partial<EpisodeInput> & Partial<Omit<PacketInput, "episodes">> = {}): PlaytestDiscoveryEvidencePacket {
+    const packetOverrides = Object.fromEntries(Object.entries(overrides).filter(([key]) => PACKET_INPUT_KEYS.has(key)));
+    const episodeOverrides = Object.fromEntries(Object.entries(overrides).filter(([key]) => !PACKET_INPUT_KEYS.has(key)));
+    return buildPlaytestDiscoveryEvidencePacket({
+        packetId: "packet-discovery-visual-1",
+        workspaceId: WORKSPACE,
+        episodes: [episodeInput(episodeOverrides)],
+        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
+        tokenBudget: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
+        generatedAt: "2026-10-17T12:01:00.000Z",
+        ...packetOverrides
     });
+}
+
+function only(packet: PlaytestDiscoveryEvidencePacket): PlaytestDiscoveryEpisodeEvidence {
+    return packet.episodes[0]!;
+}
+
+/**
+The packet with its one episode's fields changed, unhashed: a tampered packet.
+*/
+function withEpisode(packet: PlaytestDiscoveryEvidencePacket, changes: Readonly<Record<string, unknown>>): PlaytestDiscoveryEvidencePacket {
+    return { ...packet, episodes: [{ ...only(packet), ...changes } as PlaytestDiscoveryEpisodeEvidence] };
 }
 
 test("a discovery packet names the launch and refuses fields outside its contract", () => {
     const packet = buildPacket();
     assert.equal(packet.schema, PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA);
-    assert.deepEqual(packet.playerSelfReport, visualEpisode().playerDebrief);
-    const { launch, playerSelfReport: _playerSelfReport, ...rest } = packet;
+    assert.deepEqual(only(packet).playerSelfReport, visualEpisode().playerDebrief);
+    const { launch, playerSelfReport: _playerSelfReport, ...rest } = only(packet);
     for (const incomplete of [
-        { ...rest, launch },
         { ...packet, extra: true },
-        { ...packet, schema: "autodev-playtest-discovery-evidence-packet-v6" }
+        { ...packet, schema: "autodev-playtest-discovery-evidence-packet-v7" }
     ]) {
         assert.throws(() => assertPlaytestDiscoveryEvidencePacket(incomplete), /unknown or missing fields/u);
+    }
+    for (const incomplete of [
+        { ...rest, launch },
+        { ...only(packet), extra: true }
+    ]) {
+        assert.throws(() => assertPlaytestDiscoveryEvidencePacket({ ...packet, episodes: [incomplete] }), /episode has unknown or missing fields/u);
     }
     for (const malformed of [
         { ...launch, persona: "expert" },
         { ...launch, grant: { grantId: "grant-racinggame-1" } },
         { ...launch, source: { kind: "url", origin: "http://127.0.0.1:5173/private" } }
     ]) {
-        assert.throws(() => assertPlaytestDiscoveryEvidencePacket({ ...packet, launch: malformed }), /launch identity is malformed/u);
+        assert.throws(() => assertPlaytestDiscoveryEvidencePacket(withEpisode(packet, { launch: malformed })), /launch identity is malformed/u);
     }
 });
 
@@ -277,14 +316,15 @@ test("the packet hash covers playerSelfReport and validates report states and fr
         createHash("sha256").update(playtestDiscoveryEvidencePacketHashInput(value)).digest("hex");
     assert.equal(hash(packet), packet.packetHash);
     assert.notEqual(
-        hash({
-            ...packet,
-            playerSelfReport: {
-                schema: "autodev-playtest-player-debrief-v2",
-                status: "absent",
-                reason: "legacy-no-report"
-            }
-        }),
+        hash(
+            withEpisode(packet, {
+                playerSelfReport: {
+                    schema: "autodev-playtest-player-debrief-v2",
+                    status: "absent",
+                    reason: "legacy-no-report"
+                }
+            })
+        ),
         packet.packetHash
     );
 
@@ -349,13 +389,7 @@ test("the packet hash covers playerSelfReport and validates report states and fr
             summary: "I inspected the stages."
         }
     ];
-    for (const report of reports)
-        assert.doesNotThrow(() =>
-            assertPlaytestDiscoveryEvidencePacket({
-                ...packet,
-                playerSelfReport: report
-            })
-        );
+    for (const report of reports) assert.doesNotThrow(() => assertPlaytestDiscoveryEvidencePacket(withEpisode(packet, { playerSelfReport: report })));
     const invalidReference = {
         ...reports[3]!,
         checkpoint: {
@@ -363,14 +397,7 @@ test("the packet hash covers playerSelfReport and validates report states and fr
             evidence: { kind: "frame", id: "unknown", step: 9, frameIndex: 0 }
         }
     };
-    assert.throws(
-        () =>
-            assertPlaytestDiscoveryEvidencePacket({
-                ...packet,
-                playerSelfReport: invalidReference
-            }),
-        /does not resolve/u
-    );
+    assert.throws(() => assertPlaytestDiscoveryEvidencePacket(withEpisode(packet, { playerSelfReport: invalidReference })), /does not resolve/u);
 
     const omittedReport = {
         ...reports[3]!,
@@ -379,14 +406,13 @@ test("the packet hash covers playerSelfReport and validates report states and fr
             evidence: { kind: "frame", id: "receipt-frame", step: 1, frameIndex: 0 }
         }
     };
-    const omittedPacket = {
-        ...packet,
+    const omittedPacket = withEpisode(packet, {
         playerSelfReport: omittedReport,
-        omittedFrames: [...packet.omittedFrames, { frameId: "receipt-frame", step: 1, reason: "missing" as const }]
-    };
+        omittedFrames: [...only(packet).omittedFrames, { frameId: "receipt-frame", step: 1, reason: "missing" as const }]
+    });
     assert.doesNotThrow(() => assertPlaytestDiscoveryEvidencePacket(omittedPacket));
     assert.throws(
-        () => assertPlaytestEvidenceLocatorsWithinPacket([{ kind: "frame", id: "receipt-frame", step: 1, frameIndex: 0 }], omittedPacket),
+        () => assertPlaytestEvidenceLocatorsWithinPacket([{ kind: "frame", id: "receipt-frame", step: 1, frameIndex: 0 }], only(omittedPacket)),
         /frame locator is absent/u
     );
 });
@@ -396,15 +422,15 @@ test("visual discovery packet is content-addressed, hypothesis-only, and contain
     assertPlaytestDiscoveryEvidencePacket(packet);
     assert.match(packet.packetHash, /^[a-f0-9]{64}$/u);
     assert.equal(packet.analysisKind, "discovery");
-    assert.deepEqual(packet.launch, {
+    assert.deepEqual(only(packet).launch, {
         source: { kind: "url", origin: "http://127.0.0.1:5173" },
         grant: { grantId: "grant-racinggame-1", revision: 1 },
         persona: "first-time-player"
     });
-    assert.equal(packet.model.modelId, "autodev/smart");
-    assert.equal(packet.model.modelRevision, null);
-    assert.equal(packet.stepEvidence.length, 2);
-    assert.equal(packet.frames.length, 2);
+    assert.equal(only(packet).model.modelId, "autodev/smart");
+    assert.equal(only(packet).model.modelRevision, null);
+    assert.equal(only(packet).stepEvidence.length, 2);
+    assert.equal(only(packet).frames.length, 2);
     assert.equal(packet.visibleEvidenceOnly, true);
     assert.equal("metrics" in packet, false);
 });
@@ -435,7 +461,7 @@ test("the packet carries a step's visible evidence once, so a real session fits 
         stepEvidence: [bulky(0, "frame-visual-0"), bulky(1, "frame-visual-1")]
     });
     assertPlaytestDiscoveryEvidencePacket(packet);
-    const window = packet.selectedWindows[0];
+    const window = only(packet).selectedWindows[0];
     assert.ok(window);
     // The window says which steps it covers and which frames they captured;
     // the visible state itself is carried once, in the step evidence.
@@ -537,7 +563,7 @@ test("discovery packet rejects adapter episodes and a manifest that names anothe
         modelId: null,
         modelRevision: null,
         promptHash: null,
-        tokenBudget: 8192,
+        tokenBudget: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
         chronologicalSummary: "The visible stages were selectable.",
         generatedAt: "2026-10-17T12:01:00.000Z"
     } as const;
@@ -551,7 +577,7 @@ test("discovery packet rejects adapter episodes and a manifest that names anothe
     } as unknown as PlaytestEpisode;
     assert.throws(
         () =>
-            buildPlaytestDiscoveryEvidencePacket({
+            buildPacket({
                 ...packetInput,
                 episode: foreignModeEpisode
             }),
@@ -564,7 +590,7 @@ test("discovery packet rejects adapter episodes and a manifest that names anothe
     ]) {
         assert.throws(
             () =>
-                buildPlaytestDiscoveryEvidencePacket({
+                buildPacket({
                     ...packetInput,
                     visualBatch: { ...packetInput.visualBatch, assignmentManifest: { ...manifest, ...other } }
                 }),
@@ -578,7 +604,7 @@ test("discovery packet rejects mismatched frame hash and invalid packet citation
     const packet = buildPacket();
     assert.throws(
         () =>
-            buildPlaytestDiscoveryEvidencePacket({
+            buildPacket({
                 packetId: "packet-discovery-visual-2",
                 episode: visualEpisode(manifest),
                 visualBatch: {
@@ -597,7 +623,7 @@ test("discovery packet rejects mismatched frame hash and invalid packet citation
                 modelId: null,
                 modelRevision: null,
                 promptHash: null,
-                tokenBudget: 8192,
+                tokenBudget: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
                 chronologicalSummary: "The visible stages were selectable.",
                 generatedAt: "2026-10-17T12:01:00.000Z"
             }),
@@ -641,6 +667,7 @@ test("discovery packet rejects mismatched frame hash and invalid packet citation
                 evidenceRefs: [{ kind: "replay-segment" as const, id: "trace-visual-1" }]
             }
         ],
+        crossSessionContext: [],
         authorRole: "playtest-analyst" as const
     };
     assertPlaytestDiscoveryReviewDraft(draft);
@@ -694,8 +721,7 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
         reviewId: "review-discovery-1",
         version: 1,
         workspaceId: WORKSPACE,
-        batchId: BATCH_ID,
-        episodeId: EPISODE_ID,
+        episodes: [{ batchId: BATCH_ID, episodeId: EPISODE_ID }],
         supersedes: null,
         evidencePacket: {
             packetId: "packet-discovery-visual-1",
@@ -720,7 +746,9 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
         ],
         interpretations: [],
         alternativeExplanations: [],
+        crossSessionContext: [],
         experiments: [],
+        measures: null,
         evidenceRefs: [{ kind: "frame", id: "frame-visual-0", step: 0 }],
         createdAt: "2026-10-17T12:02:00.000Z",
         status: "hypothesis"
@@ -767,9 +795,17 @@ function nullFocusManifest(): PlaytestAssignmentManifest {
 
 test("discovery packet propagates operator-requested focus from the frozen manifest and refuses to treat it as evidence", () => {
     const packet = buildPacket();
-    assert.equal(packet.areasOfFocus, "Explore the race setup screen.", "Discovery packet must copy areasOfFocus verbatim from the frozen manifest.");
-    assert.equal(packet.areasOfFocus !== null, true, "areasOfFocus must remain a non-null operator prompt when the manifest declares one.");
-    assert.doesNotMatch(JSON.stringify(packet.stepEvidence), /Explore the race setup screen/u, "areasOfFocus must not appear as recorded evidence.");
+    assert.equal(
+        only(packet).areasOfFocus,
+        "Explore the race setup screen.",
+        "Discovery packet must copy areasOfFocus verbatim from the frozen manifest."
+    );
+    assert.equal(only(packet).areasOfFocus !== null, true, "areasOfFocus must remain a non-null operator prompt when the manifest declares one.");
+    assert.doesNotMatch(
+        JSON.stringify(only(packet).stepEvidence),
+        /Explore the race setup screen/u,
+        "areasOfFocus must not appear as recorded evidence."
+    );
 });
 
 test("discovery packet keeps areasOfFocus as null when the frozen manifest declares null", () => {
@@ -782,23 +818,17 @@ test("discovery packet keeps areasOfFocus as null when the frozen manifest decla
         }
     });
     assertPlaytestDiscoveryEvidencePacket(packet);
-    assert.equal(packet.areasOfFocus, null, "A null operator focus must travel as null, not as an empty string.");
+    assert.equal(only(packet).areasOfFocus, null, "A null operator focus must travel as null, not as an empty string.");
 });
 
 test("discovery packet content-hash identity covers areasOfFocus so tamper changes the hash", () => {
     const packet = buildPacket();
-    const originalFocus = packet.areasOfFocus;
+    const originalFocus = only(packet).areasOfFocus;
     const hashInput = (value: PlaytestDiscoveryEvidencePacket) =>
         createHash("sha256").update(playtestDiscoveryEvidencePacketHashInput(value)).digest("hex");
     assert.equal(packet.packetHash, hashInput(packet), "Recorded packetHash must match the canonical hash of the packet value.");
-    const tamperedFocus: PlaytestDiscoveryEvidencePacket = {
-        ...packet,
-        areasOfFocus: "Switch to a different operator focus."
-    };
-    const tamperedNull: PlaytestDiscoveryEvidencePacket = {
-        ...packet,
-        areasOfFocus: null
-    };
+    const tamperedFocus: PlaytestDiscoveryEvidencePacket = withEpisode(packet, { areasOfFocus: "Switch to a different operator focus." });
+    const tamperedNull: PlaytestDiscoveryEvidencePacket = withEpisode(packet, { areasOfFocus: null });
     assert.notEqual(hashInput(packet), hashInput(tamperedFocus), "Changing areasOfFocus must invalidate the content hash.");
     assert.notEqual(hashInput(packet), hashInput(tamperedNull), "Nulling areasOfFocus must invalidate the content hash.");
     assert.equal(originalFocus, "Explore the race setup screen.", "Tampering comparison must not mutate the source packet.");
@@ -806,15 +836,9 @@ test("discovery packet content-hash identity covers areasOfFocus so tamper chang
 
 test("discovery packet rejects an areasOfFocus outside the bounded focus contract", () => {
     const packet = buildPacket();
-    const oversized: PlaytestDiscoveryEvidencePacket = {
-        ...packet,
-        areasOfFocus: "x".repeat(2001)
-    };
+    const oversized: PlaytestDiscoveryEvidencePacket = withEpisode(packet, { areasOfFocus: "x".repeat(2001) });
     assert.throws(() => assertPlaytestDiscoveryEvidencePacket(oversized), /areasOfFocus is outside its bounded focus contract/u);
-    const blank: PlaytestDiscoveryEvidencePacket = {
-        ...packet,
-        areasOfFocus: ""
-    };
+    const blank: PlaytestDiscoveryEvidencePacket = withEpisode(packet, { areasOfFocus: "" });
     assert.throws(() => assertPlaytestDiscoveryEvidencePacket(blank), /areasOfFocus is outside its bounded focus contract/u);
 });
 
@@ -850,8 +874,8 @@ test("discovery packet binds an episode to its matching non-first assignment in 
         }
     });
     assertPlaytestDiscoveryEvidencePacket(packet);
-    assert.equal(packet.assignmentId, episode.assignmentId);
-    assert.equal(packet.assignmentId, "vis-assign-2");
+    assert.equal(only(packet).assignmentId, episode.assignmentId);
+    assert.equal(only(packet).assignmentId, "vis-assign-2");
 
     assert.throws(
         () =>
@@ -865,4 +889,180 @@ test("discovery packet binds an episode to its matching non-first assignment in 
             }),
         /does not match its frozen visual assignment identity/u
     );
+});
+
+/**
+A second episode of its own batch: another assignment's run with its own
+episode, trace and frame ids, assigned after the first.
+*/
+function siblingInput(): EpisodeInput {
+    const { contentHash: _contentHash, ...draft } = visualManifest();
+    const siblingDraft = { ...draft, batchId: "batch-visual-discovery-2" };
+    const manifest: PlaytestAssignmentManifest = {
+        ...siblingDraft,
+        contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(siblingDraft)).digest("hex")
+    };
+    const renamed = (value: unknown): unknown =>
+        JSON.parse(JSON.stringify(value).replaceAll("frame-visual-", "frame-sibling-").replaceAll("trace-visual-1", "trace-visual-2"));
+    const first = episodeInput();
+    const episode = {
+        ...(renamed(visualEpisode(manifest)) as PlaytestEpisode),
+        episodeId: "ep-visual-discovery-2",
+        assignedAt: "2026-10-17T12:30:00.000Z"
+    };
+    return {
+        ...first,
+        episode,
+        visualBatch: { batchId: manifest.batchId, workspaceId: manifest.workspaceId, assignmentManifest: manifest },
+        stepEvidence: renamed(first.stepEvidence) as EpisodeInput["stepEvidence"],
+        frames: renamed(first.frames) as EpisodeInput["frames"],
+        frameHashes: renamed(first.frameHashes) as EpisodeInput["frameHashes"]
+    };
+}
+
+function siblingPacket(): PlaytestDiscoveryEvidencePacket {
+    return buildPlaytestDiscoveryEvidencePacket({
+        packetId: "packet-discovery-visual-siblings",
+        workspaceId: WORKSPACE,
+        // Requested sibling first: the packet still orders its episodes by assignment.
+        episodes: [siblingInput(), episodeInput()],
+        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
+        tokenBudget: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
+        generatedAt: "2026-10-17T12:31:00.000Z"
+    });
+}
+
+test("a packet covers sibling episodes in assignment order, with measures computed over exactly them", () => {
+    const packet = siblingPacket();
+    assertPlaytestDiscoveryEvidencePacket(packet);
+    assert.deepEqual(
+        packet.episodes.map((episode) => episode.episodeId),
+        [EPISODE_ID, "ep-visual-discovery-2"]
+    );
+    const measures = computePlaytestObservationalMeasures([visualEpisode(), siblingInput().episode]);
+    assert.deepEqual(packet.measures, playtestObservationalMeasureValues(measures));
+    assert.equal(packet.measures.episodes, 2);
+    const hash = createHash("sha256").update(playtestDiscoveryEvidencePacketHashInput(packet)).digest("hex");
+    assert.equal(hash, packet.packetHash);
+
+    assert.throws(
+        () => assertPlaytestDiscoveryEvidencePacket({ ...packet, measures: { ...packet.measures, episodes: 1 } }),
+        /measures must cover exactly/u
+    );
+    assert.throws(() => assertPlaytestDiscoveryEvidencePacket({ ...packet, episodes: [only(packet), only(packet)] }), /each episode once/u);
+    const collidingFrames = { ...packet.episodes[1]!, frames: only(packet).frames };
+    assert.throws(() => assertPlaytestDiscoveryEvidencePacket({ ...packet, episodes: [only(packet), collidingFrames] }));
+    const input = (episodes: readonly EpisodeInput[]) => ({
+        packetId: "packet-discovery-visual-many",
+        workspaceId: WORKSPACE,
+        episodes,
+        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
+        tokenBudget: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
+        generatedAt: "2026-10-17T12:31:00.000Z"
+    });
+    assert.throws(() => buildPlaytestDiscoveryEvidencePacket(input([])), /between 1 and 4 episodes/u);
+    assert.throws(() => buildPlaytestDiscoveryEvidencePacket(input([episodeInput(), episodeInput()])), /each episode once/u);
+    assert.throws(
+        () => buildPlaytestDiscoveryEvidencePacket({ ...input([episodeInput()]), workspaceId: "SimulatorLife/OtherGame" }),
+        /one workspace/u
+    );
+});
+
+test("a cross-session claim must cite evidence from two of the packet's episodes", () => {
+    const packet = siblingPacket();
+    const claim = (hypothesisId: string, evidenceReferences: PlaytestDiscoveryHypothesis["evidenceRefs"]): PlaytestDiscoveryHypothesis => ({
+        hypothesisId,
+        status: "hypothesis",
+        text: "Both sessions stalled on the same race setup screen.",
+        evidenceRefs: evidenceReferences
+    });
+    const draft = {
+        reviewId: "review-discovery-siblings",
+        packetId: packet.packetId,
+        chronologicalSummary: "Two sessions opened the race setup and stopped there.",
+        observations: [claim("obs-1", [{ kind: "frame", id: "frame-sibling-0", step: 0 }])],
+        interpretations: [],
+        alternativeExplanations: [],
+        crossSessionContext: [
+            claim("cross-1", [
+                { kind: "frame", id: "frame-visual-0", step: 0 },
+                { kind: "episode", id: "ep-visual-discovery-2" }
+            ])
+        ],
+        experiments: [],
+        authorRole: "playtest-analyst" as const
+    };
+    assert.doesNotThrow(() => assertPlaytestDiscoveryReviewGroundedInPacket(draft, packet));
+    assert.throws(
+        () =>
+            assertPlaytestDiscoveryReviewGroundedInPacket(
+                {
+                    ...draft,
+                    crossSessionContext: [
+                        claim("cross-1", [
+                            { kind: "frame", id: "frame-visual-0", step: 0 },
+                            { kind: "episode", id: EPISODE_ID }
+                        ])
+                    ]
+                },
+                packet
+            ),
+        /at least two of the packet's episodes/u
+    );
+    assert.throws(
+        () =>
+            assertPlaytestDiscoveryReviewGroundedInPacket(
+                {
+                    ...draft,
+                    crossSessionContext: [
+                        claim("cross-1", [
+                            { kind: "frame", id: "frame-visual-0", step: 0 },
+                            { kind: "episode", id: "ep-not-in-packet" }
+                        ])
+                    ]
+                },
+                packet
+            ),
+        /episode locator points outside/u
+    );
+    // A one-episode packet has no sibling to cite.
+    const single = buildPacket();
+    assert.throws(
+        () =>
+            assertPlaytestDiscoveryReviewGroundedInPacket(
+                {
+                    ...draft,
+                    packetId: single.packetId,
+                    observations: [claim("obs-1", [{ kind: "episode", id: EPISODE_ID }])],
+                    crossSessionContext: [
+                        claim("cross-1", [
+                            { kind: "frame", id: "frame-visual-0", step: 0 },
+                            { kind: "episode", id: EPISODE_ID }
+                        ])
+                    ]
+                },
+                single
+            ),
+        /at least two of the packet's episodes/u
+    );
+});
+
+test("a packet carries each measure's value, not the facts its id fixes", () => {
+    const measures = computePlaytestObservationalMeasures([visualEpisode()]);
+    const values = playtestObservationalMeasureValues(measures);
+    assertPlaytestObservationalMeasureValues(values);
+    assert.deepEqual(
+        values.values.map((value) => value.measureId),
+        measures.measures.map((measure) => measure.measureId)
+    );
+    const [first] = values.values;
+    assert.ok(first);
+    for (const malformed of [
+        { ...values, values: [{ ...first, label: "Episodes whose game reached ready" }] },
+        { ...values, values: [{ ...first, status: "observed" }] },
+        { ...values, episodes: -1 },
+        { ...values, version: "autodev-playtest-observational-measures-v0" }
+    ]) {
+        assert.throws(() => assertPlaytestObservationalMeasureValues(malformed), TypeError);
+    }
 });

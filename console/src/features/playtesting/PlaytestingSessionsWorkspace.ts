@@ -114,27 +114,30 @@ export function PlaytestingSessionsWorkspace({
     /**
   What the analyst recorded about each session.
   
-  A session can carry more than one review, so the counts add up.
+  A session can carry more than one review, and one review can cover several
+  sessions: each session counts every review that covers it.
   */
     const analysisByEpisode = useMemo(() => {
         const byEpisode = new Map<string, SessionAnalysis>();
         if (reviews === null) return byEpisode;
         for (const review of reviews) {
-            const current = byEpisode.get(review.episodeId);
-            byEpisode.set(
-                review.episodeId,
-                current === undefined
-                    ? {
-                          hypotheses: review.interpretationCount,
-                          observations: review.observationCount,
-                          findings: review.findingCount
-                      }
-                    : {
-                          hypotheses: current.hypotheses + review.interpretationCount,
-                          observations: current.observations + review.observationCount,
-                          findings: current.findings + review.findingCount
-                      }
-            );
+            for (const episodeId of review.episodeIds) {
+                const current = byEpisode.get(episodeId);
+                byEpisode.set(
+                    episodeId,
+                    current === undefined
+                        ? {
+                              hypotheses: review.interpretationCount,
+                              observations: review.observationCount,
+                              findings: review.findingCount
+                          }
+                        : {
+                              hypotheses: current.hypotheses + review.interpretationCount,
+                              observations: current.observations + review.observationCount,
+                              findings: current.findings + review.findingCount
+                          }
+                );
+            }
         }
         return byEpisode;
     }, [reviews]);

@@ -315,3 +315,132 @@ export function computePlaytestObservationalMeasures(records: readonly PlaytestE
         ]
     };
 }
+
+const OBSERVATIONAL_MEASURE_KEYS = [
+    "measureId",
+    "family",
+    "label",
+    "numeratorUnit",
+    "denominatorUnit",
+    "numerator",
+    "denominator",
+    "missingEpisodes",
+    "status",
+    "unobservedReason"
+] as const;
+
+function isMeasureCount(value: unknown): boolean {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isObservationalMeasure(value: unknown): boolean {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const record = value as Record<string, unknown>;
+    if (Object.keys(record).length !== OBSERVATIONAL_MEASURE_KEYS.length || OBSERVATIONAL_MEASURE_KEYS.some((key) => !Object.hasOwn(record, key)))
+        return false;
+    const isObserved = record.status === "observed";
+    return (
+        typeof record.measureId === "string" &&
+        record.measureId.length > 0 &&
+        PLAYTEST_MEASURE_FAMILIES.includes(record.family as PlaytestMeasureFamily) &&
+        typeof record.label === "string" &&
+        PLAYTEST_MEASURE_NUMERATOR_UNITS.includes(record.numeratorUnit as PlaytestMeasureNumeratorUnit) &&
+        PLAYTEST_MEASURE_DENOMINATOR_UNITS.includes(record.denominatorUnit as PlaytestMeasureDenominatorUnit) &&
+        Number.isSafeInteger(record.missingEpisodes) &&
+        (record.missingEpisodes as number) >= 0 &&
+        (isObserved
+            ? isMeasureCount(record.numerator) &&
+              isMeasureCount(record.denominator) &&
+              (record.denominator as number) > 0 &&
+              record.unobservedReason === null
+            : record.status === "unobserved" &&
+              record.numerator === null &&
+              record.denominator === null &&
+              typeof record.unobservedReason === "string" &&
+              record.unobservedReason.length > 0)
+    );
+}
+
+/**
+Check a stored or delivered measures record: the current version, a count of
+episodes, and each measure's value present exactly when it was observed.
+*/
+export function assertPlaytestObservationalMeasures(value: unknown): asserts value is PlaytestObservationalMeasures {
+    if (
+        typeof value !== "object" ||
+        value === null ||
+        Object.keys(value).length !== 3 ||
+        (value as { version?: unknown }).version !== PLAYTEST_OBSERVATIONAL_MEASURES_VERSION ||
+        !Number.isSafeInteger((value as { episodes?: unknown }).episodes) ||
+        (value as { episodes: number }).episodes < 0 ||
+        !Array.isArray((value as { measures?: unknown }).measures) ||
+        (value as { measures: readonly unknown[] }).measures.some((entry) => !isObservationalMeasure(entry))
+    ) {
+        throw new TypeError("Observational measures are malformed.");
+    }
+}
+
+/**
+One measure's value without the facts its id fixes (family, label and
+units): what an analyst packet carries, so its byte budget goes to evidence.
+*/
+export type PlaytestObservationalMeasureValue = Pick<
+    PlaytestObservationalMeasure,
+    "measureId" | "numerator" | "denominator" | "missingEpisodes" | "status" | "unobservedReason"
+>;
+
+export interface PlaytestObservationalMeasureValues {
+    readonly version: typeof PLAYTEST_OBSERVATIONAL_MEASURES_VERSION;
+    readonly episodes: number;
+    readonly values: readonly PlaytestObservationalMeasureValue[];
+}
+
+/**
+The values of these measures, in their order.
+*/
+export function playtestObservationalMeasureValues(measures: PlaytestObservationalMeasures): PlaytestObservationalMeasureValues {
+    return {
+        version: measures.version,
+        episodes: measures.episodes,
+        values: measures.measures.map(({ measureId, numerator, denominator, missingEpisodes, status, unobservedReason }) => ({
+            measureId,
+            numerator,
+            denominator,
+            missingEpisodes,
+            status,
+            unobservedReason
+        }))
+    };
+}
+
+const MEASURE_VALUE_FACTS = {
+    family: "launch",
+    label: "value",
+    numeratorUnit: "episodes",
+    denominatorUnit: "episodes"
+} as const satisfies Omit<MeasureFacts, "measureId">;
+
+/**
+Check measure values as {@link assertPlaytestObservationalMeasures} checks
+the measures they came from.
+*/
+export function assertPlaytestObservationalMeasureValues(value: unknown): asserts value is PlaytestObservationalMeasureValues {
+    if (
+        typeof value !== "object" ||
+        value === null ||
+        Object.keys(value).length !== 3 ||
+        !Array.isArray((value as { values?: unknown }).values) ||
+        (value as { values: readonly unknown[] }).values.some(
+            (entry) =>
+                typeof entry !== "object" ||
+                entry === null ||
+                Object.keys(entry).length !== OBSERVATIONAL_MEASURE_KEYS.length - Object.keys(MEASURE_VALUE_FACTS).length ||
+                Object.keys(MEASURE_VALUE_FACTS).some((key) => Object.hasOwn(entry, key)) ||
+                !isObservationalMeasure({ ...entry, ...MEASURE_VALUE_FACTS })
+        )
+    ) {
+        throw new TypeError("Observational measure values are malformed.");
+    }
+    const { version, episodes } = value as { version?: unknown; episodes?: unknown };
+    assertPlaytestObservationalMeasures({ version, episodes, measures: [] });
+}

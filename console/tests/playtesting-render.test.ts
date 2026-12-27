@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
+    computePlaytestObservationalMeasures,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
     type PlaytestDiscoverySessionReview,
@@ -232,7 +233,7 @@ test("session rows own analyst selection and link directly to diagnosis", () => 
     assert.match(html, /Commit not applicable/u);
     assert.match(html, /http:\/\/127\.0\.0\.1:5173/u);
     assert.doesNotMatch(html, /playtesting-selection-option/u);
-    assert.match(html, /0 of 1 selected/u);
+    assert.match(html, /0 of 4 selected/u);
     assert.match(html, /aria-label="List view" aria-pressed="true"/u);
     assert.match(html, /aria-label="Grid view" aria-pressed="false"/u);
 
@@ -1107,8 +1108,10 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
         reviewId: "discovery-review-1",
         version: 1,
         workspaceId: WORKSPACE,
-        batchId: visual.batchId,
-        episodeId: visual.episodeId,
+        episodes: [
+            { batchId: visual.batchId, episodeId: visual.episodeId },
+            { batchId: visual.batchId, episodeId: "ep-sibling" }
+        ],
         supersedes: null,
         evidencePacket: {
             packetId: "discovery-packet-1",
@@ -1140,7 +1143,19 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
             }
         ],
         alternativeExplanations: [],
+        crossSessionContext: [
+            {
+                hypothesisId: "cross-1",
+                status: "hypothesis",
+                text: "Both sessions stopped at the same stage choice.",
+                evidenceRefs: [
+                    { kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0 },
+                    { kind: "episode", id: "ep-sibling" }
+                ]
+            }
+        ],
         experiments: [],
+        measures: computePlaytestObservationalMeasures([visual, { ...visual, episodeId: "ep-sibling" }]),
         evidenceRefs: [{ kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0 }],
         createdAt: "2026-10-17T12:00:00.000Z",
         status: "hypothesis"
@@ -1171,6 +1186,15 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
     assert.match(html, /race setup menu showed a selectable stage/u);
     assert.match(html, /The packet does not show whether selecting the stage starts a race/u);
     assert.match(html, /data-discovery-evidence="frame"/u);
+    // A review of sibling sessions names them, shows its cross-session claims,
+    // links an episode locator to the session it cites, and carries the
+    // measures over every session it covers.
+    assert.match(html, /Sessions reviewed together/u);
+    assert.match(html, /data-discovery-review-sibling="ep-sibling"/u);
+    assert.match(html, /Cross-session context · hypothesis/u);
+    assert.match(html, /Both sessions stopped at the same stage choice/u);
+    assert.match(html, /data-discovery-evidence="episode" data-discovery-evidence-id="ep-sibling" href="\/playtesting\/sessions\/ep-sibling\?/u);
+    assert.match(html, /Measures across these 2 sessions/u);
     assert.doesNotMatch(html, /Verified bug/u);
     assert.doesNotMatch(html, /fun score/u);
 });
@@ -1334,7 +1358,7 @@ test("a session row says what the analyst recorded about that session", () => {
     const current = episode();
     const review = {
         reviewId: "review-episode-17",
-        episodeId: current.episodeId,
+        episodeIds: [current.episodeId],
         workspaceId: WORKSPACE,
         kind: "discovery" as const,
         status: "hypothesis",

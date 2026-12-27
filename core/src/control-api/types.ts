@@ -291,6 +291,7 @@ export {
     controlApiPlaytestingHumanWithdrawalResponseSchema,
     type ControlApiPlaytestingLaunchReadiness,
     controlApiPlaytestingLaunchReadinessSchema,
+    controlApiPlaytestingObservationalMeasuresSchema,
     type ControlApiPlaytestingPageResponse,
     controlApiPlaytestingPageResponseSchema,
     type ControlApiPlaytestingReadinessResponse,
