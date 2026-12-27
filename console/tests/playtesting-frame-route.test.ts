@@ -104,3 +104,39 @@ test("frame proxy refuses missing workspace scope before any backend read", asyn
         restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
     }
 });
+
+test("media proxy serves a launch log, even an empty one, as plain UTF-8 and refuses HTML", async () => {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousBase = process.env.AUTODEV_CONTROL_API_BASE_URL;
+    process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
+    process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
+    const bodies: { readonly body: string; readonly type: string }[] = [
+        { body: "<b>ready</b> on 127.0.0.1:5173\n", type: "text/plain; charset=utf-8" },
+        { body: "", type: "text/plain; charset=utf-8" },
+        { body: "<b>ready</b>", type: "text/html" }
+    ];
+    const fetchMock = mock.method(globalThis, "fetch", (async () => {
+        const next = bodies.shift()!;
+        return new Response(next.body, { status: 200, headers: { "content-type": next.type } });
+    }) as typeof fetch);
+    const read = () =>
+        GET(new NextRequest("http://console.test/api/playtesting/episodes/episode-1/media/launch-log-1?workspaceId=owner%2Fgame"), {
+            params: Promise.resolve({ episodeId: "episode-1", artifactId: "launch-log-1" })
+        });
+    try {
+        const log = await read();
+        assert.equal(log.status, 200);
+        assert.equal(log.headers.get("content-type"), "text/plain; charset=utf-8");
+        assert.equal(log.headers.get("x-content-type-options"), "nosniff");
+        assert.equal(log.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+        assert.equal(await log.text(), "<b>ready</b> on 127.0.0.1:5173\n");
+        const empty = await read();
+        assert.equal(empty.status, 200);
+        assert.equal(await empty.text(), "");
+        assert.equal((await read()).status, 502);
+    } finally {
+        fetchMock.mock.restore();
+        restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
+        restoreEnvironment("AUTODEV_CONTROL_API_BASE_URL", previousBase);
+    }
+});

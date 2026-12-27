@@ -7,7 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME, PLAYTEST_LAUNCH_LOG_MEDIA_TYPE } from "@simulatorlife/autodev-core";
 
 import {
     defaultPlaytestingRepositoryReadiness,
@@ -649,6 +649,57 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
     }
 });
 
+test("media API serves an episode's linked launch logs as inert plain text", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-launch-log-"));
+    try {
+        const store = new PlaytestArtifactStore({ workspaceId: WORKSPACE, rootDirectory: root });
+        const log = store.writeArtifact({
+            artifactId: "launch-log-episode-log-attempt-1-serve",
+            mediaType: PLAYTEST_LAUNCH_LOG_MEDIA_TYPE,
+            bytes: new TextEncoder().encode("<script>alert(1)</script> listening on 127.0.0.1:5173\n")
+        });
+        const mislabeled = store.writeArtifact({
+            artifactId: "launch-log-episode-log-attempt-1-build",
+            mediaType: "text/html",
+            bytes: new Uint8Array([60])
+        });
+        const episode = {
+            episodeId: "episode-log",
+            frames: [],
+            launchLogs: [
+                { logId: "attempt-1-serve", artifact: log.reference },
+                { logId: "attempt-1-build", artifact: mislabeled.reference }
+            ]
+        };
+        const options = {
+            readWorkspaceCatalog: catalog,
+            repository: readRepository({ getEpisode: async () => episode as never }),
+            artifactStoreForWorkspace: () => store
+        };
+        const read = async (artifactId: string) => {
+            const response = responseRecorder();
+            const pathname = `/control/playtesting/episodes/episode-log/media/${artifactId}`;
+            await didHandlePlaytestingControlApiRequest(
+                request(`${pathname}?workspaceId=${encodeURIComponent(WORKSPACE)}`),
+                response as unknown as ServerResponse,
+                pathname,
+                { actor: "console-viewer", role: "viewer" },
+                options
+            );
+            return response;
+        };
+        const served = await read(log.reference.artifactId);
+        assert.equal(served.statusCode, 200);
+        assert.equal(served.headers["content-type"], "text/plain; charset=utf-8");
+        assert.equal(served.headers["x-content-type-options"], "nosniff");
+        assert.equal(served.headers["content-security-policy"], "default-src 'none'; sandbox");
+        assert.equal((await read(mislabeled.reference.artifactId)).statusCode, 503, "a log not stored as plain text is never served");
+        assert.equal((await read("launch-log-episode-other-attempt-1-serve")).statusCode, 404);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("frame API serves only linked, bounded, signature-checked raster images", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-frame-"));
     try {
@@ -663,7 +714,8 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
         });
         const episode = {
             episodeId: "episode-frame",
-            frames: [{ kind: "frame", id: written.reference.artifactId, frameIndex: 0 }]
+            frames: [{ kind: "frame", id: written.reference.artifactId, frameIndex: 0 }],
+            launchLogs: []
         };
         const repository = readRepository({
             getEpisode: async () => episode as never

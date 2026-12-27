@@ -403,7 +403,7 @@ async function executeControlApiRequest<T>(
 
 export interface ControlApiBinaryData {
     readonly bytes: Uint8Array;
-    readonly mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+    readonly mediaType: (typeof DISPLAYABLE_EPISODE_MEDIA_TYPES)[number];
 }
 
 const BINARY_RESPONSE_MAX_BYTES = 8 * 1024 * 1024;
@@ -411,7 +411,10 @@ const CONTENT_LENGTH_PATTERN = /^\d+$/u;
 const PLAYTEST_FRAME_ROUTE_PATTERN = /^\/control\/playtesting\/episodes\/([^/]+)\/media\/([^/]+)$/u;
 const FRAME_ID_PATTERN = /^[A-Za-z0-9._:%-]{1,512}$/u;
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-const DISPLAYABLE_FRAME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+/**
+Inert raster frames, and the plain-text launch logs an episode links.
+*/
+const DISPLAYABLE_EPISODE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "text/plain"] as const;
 
 function isValidPlaytestFramePath(path: string): boolean {
     const url = new URL(path, "http://127.0.0.1");
@@ -428,9 +431,10 @@ function isValidPlaytestFramePath(path: string): boolean {
     );
 }
 
-async function readBoundedBinary(response: Response, maximumBytes: number): Promise<Uint8Array> {
+async function readBoundedBinary(response: Response, maximumBytes: number, isEmptyAllowed: boolean): Promise<Uint8Array> {
     const body = response.body;
     if (body === null) {
+        if (isEmptyAllowed) return new Uint8Array(0);
         throw new TypeError("The Control API returned an empty image body.");
     }
     const reader = body.getReader();
@@ -448,7 +452,7 @@ async function readBoundedBinary(response: Response, maximumBytes: number): Prom
         await readNextChunk();
     };
     await readNextChunk();
-    if (totalBytes === 0) {
+    if (totalBytes === 0 && !isEmptyAllowed) {
         throw new TypeError("The Control API returned an empty image body.");
     }
     const bytes = new Uint8Array(totalBytes);
@@ -461,9 +465,10 @@ async function readBoundedBinary(response: Response, maximumBytes: number): Prom
 }
 
 /**
-Authenticated, bounded image read for an episode-linked Playtesting frame.
-Only the fixed local Control API route and inert raster image types are
-accepted; the service credential never reaches the browser.
+Authenticated, bounded read of episode-linked Playtesting media: a frame or
+a launch log. Only the fixed local Control API route, inert raster image
+types and plain text are accepted; the service credential never reaches the
+browser.
 */
 export function fetchControlApiBinary(
     path: string,
@@ -488,7 +493,7 @@ returned a type the Console will not display.
 function displayableFrameMediaType(contentType: string): string | null {
     const separator = contentType.indexOf(";");
     const mediaType = (separator === -1 ? contentType : contentType.slice(0, separator)).trim().toLowerCase();
-    if (!(DISPLAYABLE_FRAME_TYPES as readonly string[]).includes(mediaType)) {
+    if (!(DISPLAYABLE_EPISODE_MEDIA_TYPES as readonly string[]).includes(mediaType)) {
         return null;
     }
     return mediaType;
@@ -536,7 +541,7 @@ async function readControlApiBinaryFrame(
         headers: {
             Authorization: `Bearer ${config.serviceToken}`,
             "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
-            Accept: DISPLAYABLE_FRAME_TYPES.join(", ")
+            Accept: DISPLAYABLE_EPISODE_MEDIA_TYPES.join(", ")
         },
         signal
     });
@@ -559,7 +564,8 @@ async function readControlApiBinaryFrame(
         };
     }
     try {
-        const bytes = await readBoundedBinary(response, BINARY_RESPONSE_MAX_BYTES);
+        // A launch step that printed nothing has an empty log; a frame never does.
+        const bytes = await readBoundedBinary(response, BINARY_RESPONSE_MAX_BYTES, mediaType === "text/plain");
         return {
             kind: "ok",
             data: {

@@ -255,7 +255,7 @@ async function firstPlay(t: TestContext, files: Readonly<Record<string, string>>
     const episode = episodes.at(-1);
     assert.ok(episode, player.failures.join("\n"));
     assert.ok(played.value, player.failures.join("\n"));
-    return { episode, played: played.value, player, artifacts: new PlaytestArtifactStore({ workspaceId, rootDirectory: artifactRoot }) };
+    return { episode, episodes, played: played.value, player, artifacts: new PlaytestArtifactStore({ workspaceId, rootDirectory: artifactRoot }) };
 }
 
 function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: string): void {
@@ -278,6 +278,10 @@ function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: str
     assert.equal(new URL(ready.origin).hostname, "127.0.0.1", "a server that never named loopback was constrained to it");
     assert.ok(episode.launchLogs.length > 0, "the launch step's output is an episode artifact");
     for (const log of episode.launchLogs) assert.ok(run.artifacts.referenceForId(log.artifact.artifactId));
+    const watched = run.episodes.find((revision) => revision.status === "started" && revision.launchReceipt?.result === "ready");
+    assert.ok(watched, "Watch reads the ready receipt from a revision of the running episode");
+    assert.ok(watched.revision < episode.revision);
+    assert.deepEqual(watched.launchLogs, episode.launchLogs, "a log stored while the episode ran is the one the final revision names");
     assert.ok(episode.toolTimeline);
     assert.equal(episode.stepCount, 2, "one trace step per observation");
     assert.equal(episode.playerDebrief.status, "complete");

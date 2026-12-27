@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { hasControlCharacters } from "@simulatorlife/autodev-core";
+import { hasControlCharacters, PLAYTEST_LAUNCH_LOG_MEDIA_TYPE } from "@simulatorlife/autodev-core";
 import { ConfigRepository } from "@simulatorlife/autodev-data";
 import { PlaytestRepository, PlaytestSourceUnavailableError as DataUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 
@@ -199,7 +199,7 @@ function doesMatchImageSignature(mediaType: string, bytes: Uint8Array): boolean 
     );
 }
 
-async function readEpisodeFrame(
+async function readEpisodeMedia(
     repository: PlaytestingControlRepository,
     route: ParsedRoute,
     workspaceId: string,
@@ -208,9 +208,12 @@ async function readEpisodeFrame(
     const episodeId = route.id;
     const mediaId = route.mediaId;
     const episode = await repository.getEpisode(workspaceId, episodeId);
+    const isLaunchLog = episode?.launchLogs.some((log) => log.artifact.artifactId === mediaId) ?? false;
     const isEpisodeMedia =
         episode !== null &&
-        (episode.frames.some((frame) => frame.id === mediaId) || (episode.highlightClips?.some((clip) => clip.id === mediaId) ?? false));
+        (isLaunchLog ||
+            episode.frames.some((frame) => frame.id === mediaId) ||
+            (episode.highlightClips?.some((clip) => clip.id === mediaId) ?? false));
     if (!isEpisodeMedia) {
         return null;
     }
@@ -218,6 +221,14 @@ async function readEpisodeFrame(
     if (store.boundWorkspaceId() !== workspaceId) return null;
     const reference = store.referenceForId(mediaId);
     if (reference === null) return null;
+    if (isLaunchLog) {
+        if (reference.mediaType !== PLAYTEST_LAUNCH_LOG_MEDIA_TYPE) {
+            throw new PlaytestArtifactFormatError("A launch log must be stored as plain text.");
+        }
+        const log = store.readArtifact(reference);
+        if (log.bytes.byteLength > MAX_CONSOLE_FRAME_BYTES) throw new PlaytestArtifactOversizedError("blob", log.bytes.byteLength);
+        return { mediaType: reference.mediaType, bytes: log.bytes };
+    }
     if (!(FRAME_MEDIA_TYPES as readonly string[]).includes(reference.mediaType)) {
         throw new PlaytestArtifactFormatError("Frame media type is not supported for browser display.");
     }
@@ -358,7 +369,7 @@ async function didServePlaytestingResourceRead(
     const artifactStoreForWorkspace = options.artifactStoreForWorkspace ?? ((workspaceId: string) => new PlaytestArtifactStore({ workspaceId }));
     try {
         const repository = options.repository ?? (await getDefaultPlaytestingRepository());
-        const frame = await readEpisodeFrame(repository, route, query.workspaceId, artifactStoreForWorkspace);
+        const frame = await readEpisodeMedia(repository, route, query.workspaceId, artifactStoreForWorkspace);
         if (frame === null) {
             sendPlaytestingError(response, 404, "autodev_control_playtesting_frame_not_found", "The selected frame is not linked to this episode.");
             return true;

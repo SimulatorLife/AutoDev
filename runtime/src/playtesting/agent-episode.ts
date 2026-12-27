@@ -10,6 +10,7 @@ the tool timeline, the frames, the trace derived from them, the launch
 receipt and its logs -- is what this module returns.
 */
 import {
+    PLAYTEST_LAUNCH_LOG_MEDIA_TYPE,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA,
     type PlaytestArtifactReference,
@@ -159,20 +160,32 @@ function debriefFor(input: {
 }
 
 /**
-Store the redacted output of every launch step as an episode artifact.
+The launch receipt so far and the redacted output of each launch step,
+stored as episode artifacts. A log already stored is reused, so the run
+owner may call this every time the receipt changes.
 */
-function storeLaunchLogs(game: GameSession, artifacts: PlaytestArtifactStore, episodeId: string): PlaytestEpisode["launchLogs"] {
+export function episodeLaunchEvidence(
+    game: GameSession,
+    artifacts: PlaytestArtifactStore,
+    episodeId: string
+): { readonly launchReceipt: PlaytestLaunchReceipt | null; readonly launchLogs: PlaytestEpisode["launchLogs"] } {
     const receipt = game.receipt();
-    if (receipt === null) return [];
+    if (receipt === null) return { launchReceipt: null, launchLogs: [] };
     const stored: PlaytestEpisode["launchLogs"][number][] = [];
     const steps = receipt.attempts.flatMap((attempt) => attempt.steps);
     for (const step of steps) {
+        const artifactId = `launch-log-${episodeId}-${step.log.logId}`;
+        const existing = artifacts.referenceForId(artifactId);
+        if (existing !== null) {
+            stored.push({ logId: step.log.logId, artifact: existing });
+            continue;
+        }
         const text = game.readLog(step.log.logId);
         if (text === null) continue;
         try {
             const { reference } = artifacts.writeArtifact({
-                artifactId: `launch-log-${episodeId}-${step.log.logId}`,
-                mediaType: "text/plain; charset=utf-8",
+                artifactId,
+                mediaType: PLAYTEST_LAUNCH_LOG_MEDIA_TYPE,
                 bytes: new TextEncoder().encode(text)
             });
             stored.push({ logId: step.log.logId, artifact: reference });
@@ -181,7 +194,7 @@ function storeLaunchLogs(game: GameSession, artifacts: PlaytestArtifactStore, ep
             // receipt, with its digest; it is not stored.
         }
     }
-    return stored;
+    return { launchReceipt: receipt, launchLogs: stored };
 }
 
 /**
@@ -288,8 +301,9 @@ export async function runAgentEpisode(input: AgentEpisodeInput): Promise<AgentEp
         steps: trace.steps,
         frames: trace.frames,
         toolTimeline: timeline,
-        launchReceipt: input.source.kind === "snapshot" ? input.source.game.receipt() : null,
-        launchLogs: input.source.kind === "snapshot" ? storeLaunchLogs(input.source.game, input.artifacts, input.episodeId) : [],
+        ...(input.source.kind === "snapshot"
+            ? episodeLaunchEvidence(input.source.game, input.artifacts, input.episodeId)
+            : { launchReceipt: null, launchLogs: [] }),
         playerDebrief: debriefFor({ session, frames: trace.frames, player: input.player.identity, exit }),
         toolCallCount: session.timeline().length
     };

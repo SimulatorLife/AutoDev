@@ -46,6 +46,7 @@ import {
     runtimeFailureExplanation as runtimeFailureSentence
 } from "./playtesting-labels.ts";
 import { playtestingAnalyzeEpisodeHref, playtestingEpisodeHref, playtestingInspectorBackHref, type PlaytestingScope } from "./playtesting-url.ts";
+import { PlaytestingLaunchReceipt } from "./PlaytestingLaunchReceipt.ts";
 import { PlaytestingSessionLiveWatch } from "./PlaytestingSessionLiveWatch.ts";
 import { PlaytestingSpectatorAnalystButton } from "./PlaytestingSpectatorAnalystButton.ts";
 
@@ -1985,6 +1986,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const measurements = playtestingSessionMeasurements(episode);
     const debrief = playerDebriefPanel(episode, detail.launch, detail.workspaceId, traceScope);
     const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);
+    const launchReceipt = React.createElement(PlaytestingLaunchReceipt, { episode, workspaceId: detail.workspaceId });
     const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
     const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);
     const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);
@@ -1997,6 +1999,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
         measurements,
         debrief,
         spectator,
+        launchReceipt,
         discoveryReview,
         trace,
         highlights,

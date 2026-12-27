@@ -60,7 +60,7 @@ import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimePackageManifest, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
-import { type AgentEpisodeExit, type AgentEpisodeResult, runAgentEpisode } from "./agent-episode.ts";
+import { type AgentEpisodeExit, type AgentEpisodeResult, episodeLaunchEvidence, runAgentEpisode } from "./agent-episode.ts";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "./analyst-process.ts";
 import { type PlaytestArtifactStore } from "./artifact-store.ts";
 import { projectPlaytestingCapabilities } from "./capabilities.ts";
@@ -1662,14 +1662,39 @@ async function runBatchEpisode(context: {
     try {
         provenance = episodeExecutionProvenance(input.source, game);
         const startedAt = new Date().toISOString();
-        await persist({
+        const startedRevision = (launch: Pick<EpisodeRevision, "launchReceipt" | "launchLogs">): EpisodeRevision => ({
             ...unstartedRevision("started", { reason: "unknown", step: null }, null),
             completionCounts: visualCompletionCounts("started", true),
             playerDebrief: PENDING_DEBRIEF,
             completedAt: null,
             startedAt,
-            simulationWallMs: 0
+            simulationWallMs: 0,
+            ...launch
         });
+        await persist(startedRevision({ launchReceipt: null, launchLogs: [] }));
+        // Watch shows the launch receipt while the episode plays: each launch
+        // attempt and conclusion is persisted as a revision of the running
+        // episode, in order, before the terminal revision.
+        let launchRevisions = Promise.resolve();
+        let launchRevisionFailure: unknown = null;
+        const persistLaunchRevision = async (previous: Promise<void>, fields: EpisodeRevision): Promise<void> => {
+            await previous;
+            try {
+                await persist(fields);
+            } catch (error) {
+                launchRevisionFailure ??= error;
+            }
+        };
+        const stopWatchingLaunch =
+            game?.onReceiptChanged(() => {
+                const launch = episodeLaunchEvidence(game, input.artifacts, episodeId);
+                launchRevisions = persistLaunchRevision(launchRevisions, startedRevision(launch));
+            }) ?? (() => undefined);
+        const settleLaunchRevisions = async (): Promise<void> => {
+            stopWatchingLaunch();
+            await launchRevisions;
+            if (launchRevisionFailure !== null) throw launchRevisionFailure;
+        };
         let result: AgentEpisodeResult;
         try {
             result = await runAgentEpisode({
@@ -1690,8 +1715,10 @@ async function runBatchEpisode(context: {
                 player: input.player
             });
         } catch (error) {
+            await settleLaunchRevisions();
             return await failedToStart("player_dispatch_failed", error);
         }
+        await settleLaunchRevisions();
         if (result.exit.kind === "player-failed") {
             reportEpisodeInfrastructureFailure({
                 event: "player_dispatch_failed",

@@ -223,6 +223,7 @@ export class GameSession {
     private closing: Promise<boolean> | null = null;
     private endedMs: number | null = null;
     private pathSet: ReadonlySet<string> | null = null;
+    private readonly receiptListeners = new Set<() => void>();
     private readonly onAbort = (): void => {
         void this.close();
     };
@@ -303,8 +304,14 @@ export class GameSession {
         }
         // A process that may have survived could reach whatever runs next.
         if (attempt.steps.some((step) => step.process.result?.isTreeGone === false)) void this.close();
+        this.notifyReceiptChanged();
         return result;
     }
+
+    private notifyReceiptChanged(): void {
+        for (const listener of this.receiptListeners) listener();
+    }
+
 
     private async start(attempt: AttemptRecord, candidate: PlaytestLaunchCandidate): Promise<PlaytestLaunchAttemptResult> {
         if (candidate.kind === "static" && candidate.build === null) {
@@ -644,6 +651,7 @@ export class GameSession {
         await this.stopServing();
         this.ruledOut.push(...candidates.data);
         this.conclusion = conclusion.data;
+        this.notifyReceiptChanged();
     }
 
     /**
@@ -652,6 +660,15 @@ export class GameSession {
     readLog(logId: string): string | null {
         const step = this.attempts.flatMap((attempt) => attempt.steps).find((candidate) => candidate.logId === logId);
         return step === undefined ? null : this.log(step).text;
+    }
+
+    /**
+    Call `listener` each time the receipt changes: after every launch attempt
+    ends and after a conclusion is recorded. Returns the unsubscribe.
+    */
+    onReceiptChanged(listener: () => void): () => void {
+        this.receiptListeners.add(listener);
+        return () => this.receiptListeners.delete(listener);
     }
 
     /**

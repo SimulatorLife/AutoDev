@@ -53,7 +53,8 @@ export async function GET(request: NextRequest, context: FrameRouteContext): Pro
     return new Response(Buffer.from(result.data.bytes), {
         status: 200,
         headers: {
-            "content-type": result.data.mediaType,
+            // A launch log is untrusted text: served as plain UTF-8, never sniffed or rendered.
+            "content-type": result.data.mediaType === "text/plain" ? "text/plain; charset=utf-8" : result.data.mediaType,
             "content-length": String(result.data.bytes.byteLength),
             "cache-control": "private, no-store",
             "x-content-type-options": "nosniff",

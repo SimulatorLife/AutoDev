@@ -6,6 +6,11 @@ launch has none: Runtime starts nothing for it.
 */
 export const PLAYTEST_LAUNCH_RECEIPT_SCHEMA = "autodev-playtest-launch-receipt-v2" as const;
 
+/**
+The media type of a stored launch-step log: redacted, bounded, untrusted text.
+*/
+export const PLAYTEST_LAUNCH_LOG_MEDIA_TYPE = "text/plain; charset=utf-8" as const;
+
 export const PLAYTEST_PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"] as const;
 export type PlaytestPackageManager = (typeof PLAYTEST_PACKAGE_MANAGERS)[number];
 
