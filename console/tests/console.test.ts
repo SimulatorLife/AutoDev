@@ -16398,6 +16398,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Measures a code block's rendered overflow and adds keyboard focus only when it can scroll, with exact caller-authorized copy as an opt-in action."
         ],
         [
+            join("src", "components", "tables", "ColumnHelp.ts"),
+            "Gives ambiguous table headers a keyboard and touch disclosure whose portaled explanation stays readable and dismisses on Escape or outside interaction."
+        ],
+        [
             join("src", "components", "forms", "HierarchicalSelect.ts"),
             "Mounts the closed hierarchical model menu's option DOM only when the operator opens it; native server-rendered forms still own submissions."
         ],

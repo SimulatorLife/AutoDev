@@ -197,9 +197,9 @@ export class RouterIngressSupervisor {
         }
         // Cold-loading a fresh `.src-<hash>` TypeScript worker graph during an
         // install that is concurrently reconciling OpenLIT/Docker and Next.js can
-        // exceed 10 seconds under CPU contention; 20 seconds avoids false startup
-        // timeouts while still failing fast on real hangs (crash/syntax errors exit
-        // immediately via the child `exit` listener).
+        // exceed 10 seconds under CPU contention. The shared startup deadline
+        // remains bounded; phase messages only diagnose where it expired
+        // (crash/syntax errors exit immediately via the child exit listener).
         this.startupTimeoutMs = options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
         this.shutdownTimeoutMs = options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
         this.healthCheckIntervalMs =
@@ -374,7 +374,7 @@ export class RouterIngressSupervisor {
                 stdio: ["ignore", "inherit", "inherit", "ipc", lease]
             });
             let isSettled = false;
-            let lastStage = "module_load";
+            let lastStage = "before_worker_bootstrap";
             const finish = async (error?: Error, port?: number, reportedXacpxSocket?: string | null, xacpxJournalVersion?: number) => {
                 if (isSettled) return;
                 isSettled = true;
@@ -500,6 +500,9 @@ export class RouterIngressSupervisor {
             try {
                 previous = await this.ingress.activateGeneration(endpoint, (previousId) => {
                     this.lifetime.signal.throwIfAborted();
+                    if (child.exitCode !== null || child.signalCode !== null) {
+                        throw new Error("Worker exited before generation activation");
+                    }
                     rollbackId = isReplacement ? this.rollbackGenerationId : (previousId ?? (isRollback ? null : this.rollbackGenerationId));
                     this.persistGenerationsState({
                         required: true,
@@ -512,16 +515,19 @@ export class RouterIngressSupervisor {
                 throw error;
             }
             this.workers.set(id, child);
-            this.superviseWorker(id, child);
             this.releases.set(id, { ...release, lease });
             isRetained = true;
             this.selected = selected;
             this.rollbackGenerationId = rollbackId;
             this.clearRecoveryState();
             this.startHealthMonitor();
+            this.superviseWorker(id, child);
             if (previous) void this.retire(previous);
             this.pruneReleasedGenerations();
             this.persistGenerationsState();
+            if (this.ingress.getStatus().activeGenerationId !== id) {
+                throw new Error("Worker exited during generation activation");
+            }
             return { activeGenerationId: id, retiringGenerationId: previous };
         } finally {
             if (!isRetained) closeSync(lease);
@@ -623,8 +629,11 @@ export class RouterIngressSupervisor {
             }
         };
         child.on("message", onActivity);
-        child.once("exit", () => child.off("message", onActivity));
-        child.once("exit", (exitCode, signal) => {
+        let isExited = false;
+        const onExit = (exitCode: number | null, signal: NodeJS.Signals | null): void => {
+            if (isExited) return;
+            isExited = true;
+            child.off("message", onActivity);
             if (this.stoppingWorkers.has(child)) return;
             this.workers.delete(id);
             this.cleanupGenerationResources(id);
@@ -644,7 +653,14 @@ export class RouterIngressSupervisor {
                 this.pruneReleasedGenerations();
                 this.persistGenerationsState();
             }
-        });
+        };
+        child.once("exit", onExit);
+        // Listener readiness and ingress cutover both await asynchronous work.
+        // A child may already have emitted exit before the final owner adopts
+        // it; do not leave a selected generation with an unobserved dead PID.
+        if (child.exitCode === null && child.signalCode === null) return;
+        child.off("exit", onExit);
+        onExit(child.exitCode, child.signalCode);
     }
 
     private async restart(failedId: string, uptimeMs: number): Promise<void> {

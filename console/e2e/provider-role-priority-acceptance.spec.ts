@@ -83,3 +83,76 @@ test("A role change made before the page's scripts run is still submitted", asyn
     await expect.poll(async () => (await roleWrites(request))["claude:orchestrator"]).toMatchObject({ priority: "disabled" });
     await expect(page.locator(PRIORITY_SELECT)).toHaveValue("disabled");
 });
+
+const AGENT_LIMITS_HELP =
+    "Provider-wide concurrent-agent limits. Unlimited has no ceiling; disabling the provider turns it off entirely while preserving its priorities, models and limits.";
+
+test.describe("provider table column help", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test("opens for keyboard and touch without clipping or changing header geometry", async ({ page }) => {
+        await page.goto(PROVIDERS_URL);
+        const tableRegion = page.locator('[role="region"]').filter({ has: page.getByRole("table") });
+        await expect(tableRegion).toHaveCount(1);
+        await expect(tableRegion).toHaveCSS("overflow-x", "auto");
+
+        const header = tableRegion.getByRole("columnheader", { name: "Agent Limits" });
+        const trigger = tableRegion.getByRole("button", { name: "Help for Agent Limits" });
+        await expect(header).toHaveAccessibleName("Agent Limits");
+        await expect(trigger).toHaveAccessibleName("Help for Agent Limits");
+        await expect(trigger).not.toHaveAttribute("title");
+        const descriptionId = await trigger.getAttribute("aria-describedby");
+        expect(descriptionId).not.toBeNull();
+        await expect(page.locator(`[id="${descriptionId}"]`)).toHaveText(AGENT_LIMITS_HELP);
+        expect(await page.getByText(AGENT_LIMITS_HELP, { exact: true }).count()).toBe(1);
+
+        await trigger.scrollIntoViewIfNeeded();
+        expect(await tableRegion.evaluate((region) => region.scrollLeft)).toBeGreaterThan(0);
+        const headerBeforeOpen = await header.boundingBox();
+        expect(headerBeforeOpen).not.toBeNull();
+
+        await trigger.focus();
+        await page.keyboard.press("Enter");
+        const tooltip = page.getByRole("tooltip");
+        await expect(tooltip).toHaveText(AGENT_LIMITS_HELP);
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect.poll(() => trigger.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+        await expect(trigger).toHaveCSS("outline-style", "solid");
+
+        const tooltipId = await tooltip.getAttribute("id");
+        expect(tooltipId).toBe(descriptionId);
+        await expect(trigger).toHaveAttribute("aria-describedby", descriptionId!);
+        expect(await page.getByText(AGENT_LIMITS_HELP, { exact: true }).count()).toBe(1);
+        expect(await tooltip.evaluate((element) => element.closest('[role="region"]') === null)).toBe(true);
+
+        const geometry = await tooltip.evaluate((element) => {
+            const bounds = element.getBoundingClientRect();
+            return {
+                left: bounds.left,
+                right: bounds.right,
+                top: bounds.top,
+                bottom: bounds.bottom,
+                clientWidth: element.clientWidth,
+                scrollWidth: element.scrollWidth,
+                text: element.textContent
+            };
+        });
+        expect(geometry.left).toBeGreaterThanOrEqual(0);
+        expect(geometry.right).toBeLessThanOrEqual(390);
+        expect(geometry.top).toBeGreaterThanOrEqual(0);
+        expect(geometry.bottom).toBeLessThanOrEqual(844);
+        expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
+        expect(geometry.text).toBe(AGENT_LIMITS_HELP);
+        expect(await header.boundingBox()).toEqual(headerBeforeOpen);
+
+        await page.keyboard.press("Escape");
+        await expect(tooltip).toHaveCount(0);
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+        await expect(trigger).toBeFocused();
+
+        await trigger.tap();
+        await expect(tooltip).toHaveText(AGENT_LIMITS_HELP);
+        await page.getByRole("heading", { name: "Providers" }).tap();
+        await expect(tooltip).toHaveCount(0);
+    });
+});

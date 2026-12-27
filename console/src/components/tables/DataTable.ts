@@ -16,6 +16,7 @@ import React from "react";
 
 import { EmptyState } from "../status/EmptyState.ts";
 import { presentValue } from "../status/StatusBadge.ts";
+import { ColumnHelp } from "./ColumnHelp.ts";
 
 /**
 How a cell lays out its content inside the column.
@@ -51,15 +52,13 @@ declare module "@tanstack/react-table" {
     interface ColumnMeta<in out TFeatures extends TableFeatures, in out TData extends RowData, TValue extends CellData> {
         /* eslint-enable unused-imports/no-unused-vars */
         /**
-    Optional explanation of what this column is for, rendered as a `?`
-    affordance beside the header label and carried on the `title` and
-    `aria-describedby`.
+    Optional explanation of what this column is for, shown from a focusable
+    help button beside the header label. The button references one
+    description, which moves into a portaled tooltip when opened.
     
     Opt-in rather than universal because a help affordance on every column
     would be decoration; it belongs where a label alone is ambiguous, which is
-    a property of the column rather than of the table. The text lives here and
-    in the markup rather than in a hover-only CSS trick so it is reachable by
-    keyboard and by a screen reader, not only by a pointer.
+    a property of the column rather than of the table.
     */
         readonly headerHelp?: string | undefined;
         /**
@@ -555,6 +554,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                             {
                                 key: header.id,
                                 scope: "col",
+                                ...(spec.headerHelp !== undefined && { "aria-label": spec.headerText }),
                                 // A header is a label, not a value: it wraps rather than
                                 // truncating. Column widths are relative, so at a narrower
                                 // viewport a single header can lose the few pixels it needs to
@@ -585,21 +585,9 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                                 className: "px-4 py-2.5 text-xs uppercase leading-tight tracking-wider break-words",
                                 style: spec.widthStyle
                             },
-                            // The label and its help marker are one group.
-                            //
-                            // They were two inline spans, so the only break between them was
-                            // the line break: when the column was a few pixels too narrow the
-                            // marker dropped onto a line of its own, under the label it
-                            // explains. A reader met a bare "?" with nothing to attach it to,
-                            // and the header row grew a line to carry it -- so the same table
-                            // header measured 35.5px on twelve pages and 50.5px on the two
-                            // that carry a marker.
-                            //
-                            // A flex row keeps them together: the label is a flex item that
-                            // still wraps at word boundaries inside itself, and the marker is
-                            // pinned beside it. The width is still the real fix -- "A column's
-                            // weight must be large enough for its own header" -- and the two
-                            // views whose headers did not fit now declare one.
+                            // The label and its help control stay in one group, so the control
+                            // remains beside the label when the label wraps. Its explanation
+                            // opens in a body portal and does not change the header's geometry.
                             React.createElement(
                                 "span",
                                 {
@@ -626,7 +614,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                                         // `min-w-0` makes the label shrinkable, so the inherited
                                         // `break-words` can break the word and the header wraps --
                                         // the same thing it did when the label was the header's
-                                        // own text. The marker beside it already carries
+                                        // own text. The help control beside it carries
                                         // `shrink-0`, so it keeps its size while the label takes
                                         // what is left.
                                         className: "min-w-0",
@@ -636,17 +624,11 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                                 ),
                                 spec.headerHelp === undefined
                                     ? null
-                                    : React.createElement(
-                                          "span",
-                                          {
-                                              className:
-                                                  "inline-flex shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted",
-                                              title: spec.headerHelp,
-                                              "aria-label": `${spec.headerText}: ${spec.headerHelp}`,
-                                              "data-column-help": col.id
-                                          },
-                                          "?"
-                                      )
+                                    : React.createElement(ColumnHelp, {
+                                          columnId: col.id,
+                                          headerText: spec.headerText,
+                                          explanation: spec.headerHelp
+                                      })
                             )
                         );
                     })

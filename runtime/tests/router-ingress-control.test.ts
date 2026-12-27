@@ -17,7 +17,7 @@ import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
 import { GENERATION_RETENTION_MS, materializeRuntimeSourceGeneration } from "../src/platform/runtime-source-generation.ts";
 import { configuredControlApiListener } from "../src/router/control-plane-config.ts";
-import { RouterIngress, type RouterIngressEvent } from "../src/router/ingress.ts";
+import { type RouterGenerationEndpoint, RouterIngress, type RouterIngressEvent } from "../src/router/ingress.ts";
 import { RouterIngressSupervisor } from "../src/router/ingress-control.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
@@ -1264,4 +1264,100 @@ test("transient resume failure triggers automatic background recovery once the r
         await delay(150);
     }
     assert.equal(isRecovered, true, "expected background recovery loop to restore activeGenerationId automatically");
+});
+
+test("startup phase reports do not renew the bounded candidate deadline", { timeout: 15_000 }, async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-phase-timeout-"));
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const entry = publishRouterWorker(
+        releases,
+        [
+            "const generationId = process.env.AUTODEV_ROUTER_WORKER_GENERATION;",
+            'setInterval(() => process.send?.({ type: "autodev-router-worker-stage", generationId, stage: "module_load_started" }), 10);'
+        ].join("\n")
+    );
+    const socket = path.join(directory, "control.sock");
+    await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+    const ingress = new RouterIngress();
+    const supervisor = new RouterIngressSupervisor({
+        ingress,
+        controlSocket: socket,
+        releasesDirectory: releases,
+        workerStartupTimeoutMs: 750,
+        workerShutdownTimeoutMs: 1000,
+        workerHealthCheckIntervalMs: null,
+        xacpxSocketPath: null,
+        sharedStateSocket: null
+    });
+    await supervisor.listen();
+    await supervisor.startInitialWorker(null);
+    t.after(async () => {
+        await supervisor.close();
+        await removeTestDirectory(directory);
+    });
+    await assert.rejects(supervisor.activate("never-ready", entry), /Worker listener announcement timed out \(last stage: module_load_started\)/u);
+    assert.equal(ingress.getStatus().activeGenerationId, null);
+});
+
+test("a real worker that exits during ownership handoff cannot leave stale live generation", { timeout: 15_000 }, async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-handoff-exit-"));
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const fixturePidPath = JSON.stringify(path.join(directory, "fixture.pid"));
+    const entry = publishRouterWorker(
+        releases,
+        workerSource({ exitAfterReadiness: true })
+            .replace("    setTimeout(() => process.exit(3), 50);", '    if (id === "handoff") setTimeout(() => process.exit(3), 50);')
+            .replace(
+                "const id = process.env.AUTODEV_ROUTER_WORKER_GENERATION;",
+                () =>
+                    `const id = process.env.AUTODEV_ROUTER_WORKER_GENERATION; if (id === "handoff") writeFileSync(${fixturePidPath}, String(process.pid));`
+            )
+    );
+    const socket = path.join(directory, "control.sock");
+    await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+    class HeldHandoffIngress extends RouterIngress {
+        override async activateGeneration(endpoint: RouterGenerationEndpoint, commit?: (previousId: string | null) => void): Promise<string | null> {
+            const previous = await super.activateGeneration(endpoint, commit);
+            if (endpoint.id === "handoff") {
+                // The real isolated worker has already answered readiness; let
+                // its own deliberate exit arrive before supervisor adoption.
+                const deadline = performance.now() + 3000;
+                const pid = Number(await readFile(path.join(directory, "fixture.pid"), "utf8"));
+                assert.ok(Number.isSafeInteger(pid) && pid > 0);
+                while (performance.now() < deadline) {
+                    try {
+                        process.kill(pid, 0);
+                    } catch (error) {
+                        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+                        return previous;
+                    }
+                    await delay(10);
+                }
+                assert.fail("fixture worker did not exit during handoff");
+            }
+            return previous;
+        }
+    }
+    const ingress = new HeldHandoffIngress();
+    const supervisor = new RouterIngressSupervisor({
+        ingress,
+        controlSocket: socket,
+        releasesDirectory: releases,
+        workerShutdownTimeoutMs: 1000,
+        workerHealthCheckIntervalMs: null,
+        xacpxSocketPath: null,
+        sharedStateSocket: null
+    });
+    await supervisor.listen();
+    await supervisor.startInitialWorker(null);
+    t.after(async () => {
+        await supervisor.close();
+        await removeTestDirectory(directory);
+    });
+    await assert.rejects(supervisor.activate("handoff", entry), /Worker exited during generation activation/u);
+    const recovered = await waitForStatus(socket, (status) => status.activeGenerationId === "handoff.restart-1");
+    assert.equal(recovered.ready, true);
+    assert.equal(ingress.getStatus().generations.find((generation) => generation.id === "handoff")?.state, "retired");
 });

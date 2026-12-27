@@ -74,3 +74,33 @@ test("a one-word header declares the weight its own header needs", () => {
         assert.match(sourceOf(path), /modelAvailabilityColumn\(/u, `${name} uses shared modelAvailabilityColumn()`);
     }
 });
+
+test("column help keeps the header name clear and gives keyboard users a real control", () => {
+    const helpText = "Explains this column.";
+    const markup = renderToStaticMarkup(
+        React.createElement(DataTable<Row>, {
+            data: [{ id: "item" }],
+            columns: [
+                {
+                    id: "meaning",
+                    header: "Meaning",
+                    cell: ({ row: { original: row } }) => row.id,
+                    meta: { headerHelp: helpText }
+                }
+            ],
+            keyExtractor: (row) => row.id,
+            emptyMessage: "No items."
+        })
+    );
+
+    assert.match(markup, /<th[^>]*aria-label="Meaning"[^>]*>/u, "help does not become part of the column header's accessible name");
+    const trigger = markup.match(/<button[^>]*data-column-help="meaning"[^>]*>\?<\/button>/u)?.[0];
+    assert.notEqual(trigger, undefined, "the help marker is a button in the server-rendered header");
+    assert.match(trigger!, /aria-label="Help for Meaning"/u);
+    assert.match(trigger!, /aria-expanded="false"/u);
+    const descriptionId = trigger!.match(/aria-describedby="([^"]+)"/u)?.[1];
+    assert.notEqual(descriptionId, undefined, "the help control always points to its explanation");
+    assert.match(markup, new RegExp(`id="${descriptionId}" class="sr-only">${helpText}</span>`, "u"));
+    assert.doesNotMatch(trigger!, /title=/u, "the same explanation is not exposed through a duplicate native title");
+    assert.equal(markup.split(helpText).length - 1, 1, "the explanation has one screen-reader source before activation");
+});

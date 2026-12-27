@@ -38,6 +38,7 @@ import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from 
 import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
+import { reportWorkerStartupStage } from "./worker-startup.ts";
 
 const IS_WORKER_ENTRY = isEntryPoint(new URL("server.ts", import.meta.url));
 const updateProviderRouting = createProviderRoutingRpcHandler((role) => SHARED_XACPX_SESSION_MANAGER.providerInventory(role));
@@ -397,19 +398,8 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                 try {
                     const workerGenerationId = process.env.AUTODEV_ROUTER_WORKER_GENERATION?.trim();
                     const workerXacpxSocket = process.env.AUTODEV_WORKER_XACPX_SOCKET?.trim();
-                    const reportWorkerStage = (stage: string) => {
-                        if (!workerGenerationId || !process.connected || !process.send) return;
-                        process.send(
-                            {
-                                type: "autodev-router-worker-stage",
-                                generationId: workerGenerationId,
-                                stage
-                            },
-                            () => {}
-                        );
-                    };
                     if (workerGenerationId) {
-                        reportWorkerStage("shared_state");
+                        reportWorkerStartupStage("shared_state");
                         sharedStateClient = await initializeWorkerSharedState();
                     }
                     const bound = server.address();
@@ -420,7 +410,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                     const configuredXacpxSocket = process.env.AUTODEV_XACPX_ORCHESTRATION_SOCKET?.trim();
                     let startedXacpxSocket: string | null = null;
                     if (workerXacpxSocket) {
-                        reportWorkerStage("xacpx_ipc");
+                        reportWorkerStartupStage("xacpx_ipc");
                         const ipcHandle = await startXacpxOrchestrationIpcServer({
                             socketPath: workerXacpxSocket,
                             manager: SHARED_XACPX_SESSION_MANAGER,
