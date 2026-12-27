@@ -648,8 +648,13 @@ test("[host] a browser that cannot be closed does not hold the episode", { timeo
 /**
 A server that redirects some of its paths and serves one page for the rest.
 */
-async function listenWithRedirects(page: string, redirects: Readonly<Record<string, string>>): Promise<RunningServer> {
+async function listenWithRedirects(
+    page: string,
+    redirects: Readonly<Record<string, string>>
+): Promise<RunningServer & { readonly requested: string[] }> {
+    const requested: string[] = [];
     const server = createServer((request, response) => {
+        requested.push(request.url ?? "/");
         const location = redirects[request.url ?? "/"];
         if (location === undefined) response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
         else response.writeHead(302, { location }).end();
@@ -658,7 +663,12 @@ async function listenWithRedirects(page: string, redirects: Readonly<Record<stri
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address !== "string");
-    return { server, origin: `http://127.0.0.1:${address.port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+    return {
+        server,
+        requested,
+        origin: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+    };
 }
 
 test("[host] a redirect from the bound origin never reaches another host", async () => {
@@ -680,9 +690,20 @@ test("[host] a redirect from the bound origin never reaches another host", async
     try {
         const opened = await openDriver({ source, store });
         driver = opened;
-        assert.ok(await didWaitFor(() => opened.telemetry().blockedRequestCount >= 2), "both redirected subresources are refused and counted");
+        const counted = await didWaitFor(() => opened.telemetry().blockedRequestCount >= 2);
+        // A failure says what reached which host, so a lost count and an escape read differently.
+        assert.ok(
+            counted,
+            "both redirected subresources are refused and counted: " +
+                JSON.stringify({
+                    blockedRequestCount: opened.telemetry().blockedRequestCount,
+                    externalRequests,
+                    sourceRequests: source.requested,
+                    browserRequests: opened.networkRequests(0)
+                })
+        );
         const captured = await opened.observe();
-        assert.equal(captured.status, "observed");
+        assert.equal(captured.status, "observed", JSON.stringify(captured));
         if (captured.status !== "observed") return;
         const link = captured.observation.controls.find((control) => control.name === "Leave the game");
         assert.ok(link);

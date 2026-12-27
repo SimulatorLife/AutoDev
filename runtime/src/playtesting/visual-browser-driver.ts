@@ -859,7 +859,10 @@ export class PlaytestVisualBrowserDriver {
                 recursive: true,
                 mode: 0o700
             });
-            proxy = await openVisualOriginProxy(options.scope.origin);
+            // Playwright's request events miss some refused redirect hops (a fetch whose
+            // cross-origin redirect fails is reported on its first request alone), so the
+            // proxy that refuses a plain-HTTP hop is what counts it.
+            proxy = await openVisualOriginProxy(options.scope.origin, { onRefused: countBlockedRequest });
             browser = await withinOpenBudget(
                 browserType.launch({
                     executablePath: executable,
@@ -901,12 +904,13 @@ export class PlaytestVisualBrowserDriver {
                 await route.abort("blockedbyclient");
                 if (mainFrameNavigation) driver?.closeForOriginEscape();
             });
-            // Routing never sees a redirect hop; the proxy refuses the connection,
-            // and this is what reports it. A main frame sent elsewhere has left the
-            // game.
+            // Routing never sees a redirect hop; the proxy refuses it. The proxy
+            // counts a plain-HTTP hop; a tunnelled one is counted here, where the
+            // page's request is told apart from the browser's own. A main frame sent
+            // elsewhere has left the game.
             context.on("request", (request) => {
                 if (request.redirectedFrom() === null || isBoundOrigin(safeOrigin(request.url()))) return;
-                countBlockedRequest();
+                if (!request.url().startsWith("http:")) countBlockedRequest();
                 if (page !== null && request.isNavigationRequest() && request.frame() === page.mainFrame()) driver?.blockForOriginEscape();
             });
             await context.routeWebSocket("**/*", (socket) => {

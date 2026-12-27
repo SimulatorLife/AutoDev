@@ -43,9 +43,13 @@ function requestOrigin(request: IncomingMessage): string | null {
 }
 
 /**
-Start the proxy for one bound origin.
+Start the proxy for one bound origin. `onRefused` is called once for every
+plain-HTTP request the proxy refuses: that is where a page's HTTP redirect hop
+to another host is stopped, so it is the one place that sees every such hop.
+A refused tunnel is not reported: a CONNECT names only a host, and the
+browser's own services (autofill, for one) open tunnels that no page asked for.
 */
-export async function openVisualOriginProxy(origin: string): Promise<VisualOriginProxy> {
+export async function openVisualOriginProxy(origin: string, options: { readonly onRefused?: () => void } = {}): Promise<VisualOriginProxy> {
     const target = originTarget(origin);
     const tunnels = new Set<Duplex>();
     const trackTunnel = (socket: Duplex, peer: Duplex): void => {
@@ -59,6 +63,7 @@ export async function openVisualOriginProxy(origin: string): Promise<VisualOrigi
 
     const forward = (request: IncomingMessage, response: ServerResponse): void => {
         if (requestOrigin(request) !== origin) {
+            options.onRefused?.();
             response.writeHead(403, { "content-length": "0", connection: "close" }).end();
             return;
         }

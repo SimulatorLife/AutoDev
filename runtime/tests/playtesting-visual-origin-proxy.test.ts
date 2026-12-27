@@ -49,7 +49,12 @@ test("the origin proxy forwards the bound origin and refuses every other one", a
         assert.equal(headers["proxy-connection"], undefined);
     });
     const elsewhere = await game((url) => void other.push(url));
-    const proxy = await openVisualOriginProxy(bound.origin);
+    let refused = 0;
+    const proxy = await openVisualOriginProxy(bound.origin, {
+        onRefused: () => {
+            refused += 1;
+        }
+    });
     try {
         assert.deepEqual(await throughProxy(proxy.server, bound.origin + "/play?level=2"), { status: 200, body: "game" });
         assert.deepEqual(seen, ["/play?level=2"]);
@@ -59,6 +64,7 @@ test("the origin proxy forwards the bound origin and refuses every other one", a
         }
         assert.deepEqual(other, []);
         assert.deepEqual(seen, ["/play?level=2"]);
+        assert.equal(refused, 5, "every refused request is reported, and the forwarded one is not");
     } finally {
         await proxy.close();
         bound.server.close();
@@ -75,7 +81,12 @@ test("the origin proxy tunnels to the bound host and port only", async () => {
     upstream.listen(0, "127.0.0.1");
     await once(upstream, "listening");
     const authority = `127.0.0.1:${String((upstream.address() as AddressInfo).port)}`;
-    const proxy = await openVisualOriginProxy("https://" + authority);
+    let refused = 0;
+    const proxy = await openVisualOriginProxy("https://" + authority, {
+        onRefused: () => {
+            refused += 1;
+        }
+    });
     try {
         assert.match(await tunnelStatus(proxy.server, authority), / 200 /u);
         assert.equal(connections, 1);
@@ -83,6 +94,7 @@ test("the origin proxy tunnels to the bound host and port only", async () => {
             assert.match(await tunnelStatus(proxy.server, target), / 403 /u);
         }
         assert.equal(connections, 1);
+        assert.equal(refused, 0, "a refused tunnel names no page request, so it is not reported");
     } finally {
         await proxy.close();
         upstream.close();
