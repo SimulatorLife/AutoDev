@@ -10,7 +10,7 @@ import {
 } from "../src/playtesting/index.ts";
 
 const REQUEST = {
-    schema: "autodev-playtest-launch-v2",
+    schema: "autodev-playtest-launch-v3",
     workspaceId: "owner/game",
     requestId: "request-1",
     capabilityRevision: "a".repeat(64),
@@ -25,7 +25,8 @@ const REQUEST = {
         modelCostUsdCentsPerEpisode: 10,
         artifactBytesPerEpisode: 1024,
         launchAttemptsPerEpisode: 1
-    }
+    },
+    reproduction: null
 } as const;
 
 test("a launch URL is canonical, HTTPS or loopback HTTP, and carries no credentials, query or fragment", () => {
@@ -63,8 +64,14 @@ test("a launch URL is canonical, HTTPS or loopback HTTP, and carries no credenti
     }
 });
 
-test("a launch request names a source, a persona, a focus and limits, and nothing else", () => {
+test("a launch request names a source, a persona, a focus, limits and what it reproduces, and nothing else", () => {
     assert.deepEqual(playtestLaunchRequestSchema.parse(REQUEST), REQUEST);
+    const reproduction = { source: { batchId: "batch-1", episodeId: "episode-1" }, symptom: { kind: "page-error", text: "lantern is undefined" } };
+    assert.equal(playtestLaunchRequestSchema.safeParse({ ...REQUEST, reproduction }).success, true);
+    assert.equal(
+        playtestLaunchRequestSchema.safeParse({ ...REQUEST, reproduction: { ...reproduction, symptom: { kind: "player-said-so" } } }).success,
+        false
+    );
     for (const launchSource of [{ kind: "working-tree" }, { kind: "url", url: "http://localhost:5173/" }]) {
         assert.equal(playtestLaunchRequestSchema.safeParse({ ...REQUEST, launchSource }).success, true);
     }

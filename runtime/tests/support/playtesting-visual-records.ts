@@ -176,6 +176,7 @@ export function visualEpisodeRecord(input: {
         launchLogs: [],
         pageSignals: null,
         toolCounts: null,
+        reproduction: null,
         frames: [],
         stepCount: 1,
         findingIds: [],

@@ -646,7 +646,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 2. playtest.run
     cli.command("run", {
         description:
-            "Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. The launch runs under the workspace's Playtesting grant, and its limits may only lower the grant's. Only a Console operator may launch a URL source.",
+            "Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. The launch runs under the workspace's Playtesting grant, and its limits may only lower the grant's. Only a Console operator may launch a URL source. A request whose reproduction names an episode and a symptom its record shows plays one reproduction episode: Runtime replays that episode's admitted launch and browser calls on a fresh launch of the same snapshot kind and records whether the symptom appeared again on the same snapshot.",
         options: registerAutoDevelopmentOperationPolicy(
             z.strictObject({
                 launchRequest: playtestLaunchRequestSchema

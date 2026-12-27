@@ -119,7 +119,8 @@ test("the browser acceptance fixture serves the actual Console operation client"
                 launchSource: { kind: "url", url: "http://127.0.0.1:5173/" },
                 persona: "first-time-player",
                 areasOfFocus: null,
-                limits: { ...grant.limits, episodeCount: 1 }
+                limits: { ...grant.limits, episodeCount: 1 },
+                reproduction: null
             }
         },
         config

@@ -15,6 +15,7 @@ export function visualLaunchRequest(overrides: Partial<PlaytestLaunchRequest> = 
         persona: "first-time-player",
         areasOfFocus: null,
         limits: playtestingLimits(),
+        reproduction: null,
         ...overrides
     };
 }

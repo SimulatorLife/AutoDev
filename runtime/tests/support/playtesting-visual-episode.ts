@@ -70,12 +70,12 @@ The repository an episode writes to, with nothing else in it.
 */
 function inMemoryRepository(episodes: PlaytestEpisode[], batches: PlaytestBatch[]): PlaytestingRepositoryOps {
     return {
-        getBatch: async () => batches.at(-1) ?? null,
+        getBatch: async (_workspaceId, batchId) => batches.findLast((batch) => batch.batchId === batchId) ?? null,
         listBatches: async () => ({ rows: [], total: 0, nextCursor: null }),
         listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
         listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
         listHumanStudies: async () => ({ rows: [], total: 0, nextCursor: null }),
-        getEpisode: async () => null,
+        getEpisode: async (_workspaceId, episodeId) => episodes.findLast((episode) => episode.episodeId === episodeId) ?? null,
         getLatestDiscoveryReviewForEpisode: async () => null,
         insertDiscoveryReview: async () => {},
         getFinding: async () => null,

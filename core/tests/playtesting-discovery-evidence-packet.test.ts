@@ -126,6 +126,7 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
         launchLogs: [],
         pageSignals: null,
         toolCounts: null,
+        reproduction: null,
         frames: [
             { kind: "frame", id: "frame-visual-0", step: 0, frameIndex: 0 },
             { kind: "frame", id: "frame-visual-1", step: 1, frameIndex: 1 }

@@ -1,6 +1,6 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
-import type { PlaytestEpisodeToolCounts, PlaytestPageSignals } from "./episode-observations.ts";
+import type { PlaytestEpisodeToolCounts, PlaytestPageSignals, PlaytestReproduction } from "./episode-observations.ts";
 import type { PlaytestArtifactReference, PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
@@ -129,6 +129,10 @@ export interface PlaytestEpisode {
   null when the episode predates them or no tool session ran.
   */
     readonly toolCounts: PlaytestEpisodeToolCounts | null;
+    /**
+  What a reproduction episode replayed and showed; null for a playtest.
+  */
+    readonly reproduction: PlaytestReproduction | null;
     readonly frames: readonly PlaytestEvidenceLocator[];
     /**
   Bounded animated highlight GIFs synthesized from recorded step frames.

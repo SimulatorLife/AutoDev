@@ -65,6 +65,7 @@ export async function urlLaunchRequest(
         persona: "first-time-player",
         areasOfFocus: null,
         limits: capabilities.grant?.limits ?? playtestingLimits(),
+        reproduction: null,
         ...overrides
     };
 }

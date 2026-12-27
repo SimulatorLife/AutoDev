@@ -1099,21 +1099,22 @@ function promotedPlayerDebrief(value: unknown): unknown {
 }
 
 /**
-The schema whose rows already carry the player, the tool timeline and the
-launch logs.
+Schemas whose rows already carry the player, the tool timeline and the
+launch logs; v12 rows also carry the page signals and tool counts.
 */
 const PLAYTEST_EPISODE_V11_SCHEMA = "autodev-playtest-episode-v11";
+const PLAYTEST_EPISODE_V12_SCHEMA = "autodev-playtest-episode-v12";
 
 export function promoteStoredEpisode(row: Record<string, unknown>): PlaytestIndexedEpisodeRow | null {
     const payload = storedPayload(row);
     if (payload === null) return null;
-    // No episode before this schema recorded the page's signals or its tool
-    // counts: they are unrecorded, never a clean page or an episode without input.
-    const unrecordedObservations = { pageSignals: null, toolCounts: null };
-    if (payload.schema === PLAYTEST_EPISODE_V11_SCHEMA) {
-        return encodedOrNull(() =>
-            encodeEpisode({ ...payload, ...unrecordedObservations, schema: PLAYTESTS_EPISODE_SCHEMA } as unknown as PlaytestEpisode)
-        );
+    // No episode before v12 recorded the page's signals or its tool counts:
+    // they are unrecorded, never a clean page or an episode without input. No
+    // episode before v13 was a reproduction.
+    const unrecordedObservations = { pageSignals: null, toolCounts: null, reproduction: null };
+    if (payload.schema === PLAYTEST_EPISODE_V12_SCHEMA || payload.schema === PLAYTEST_EPISODE_V11_SCHEMA) {
+        const recorded = payload.schema === PLAYTEST_EPISODE_V12_SCHEMA ? { reproduction: null } : unrecordedObservations;
+        return encodedOrNull(() => encodeEpisode({ ...payload, ...recorded, schema: PLAYTESTS_EPISODE_SCHEMA } as unknown as PlaytestEpisode));
     }
     const episode = withoutKeys(payload, [...RETIRED_EPISODE_KEYS, "strategy", "policyInferenceMs", "stuckPolicy"]);
     const identity = withoutKeys(payload.identity, [...RETIRED_EPISODE_IDENTITY_KEYS, "policyId", "policyVersion"]);

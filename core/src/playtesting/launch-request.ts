@@ -1,9 +1,10 @@
 import type { WorkspacePlaytestingLimits } from "../workspaces/playtesting-grant-contract.ts";
+import type { PlaytestReproductionSymptom } from "./episode-observations.ts";
 
 /**
 Versioned, game-neutral request accepted by the single Runtime launch owner.
 */
-export const PLAYTEST_LAUNCH_REQUEST_SCHEMA = "autodev-playtest-launch-v2" as const;
+export const PLAYTEST_LAUNCH_REQUEST_SCHEMA = "autodev-playtest-launch-v3" as const;
 
 /**
 How a recorded episode was played. Recorded evidence, never a launch input.
@@ -52,6 +53,17 @@ export interface PlaytestLaunchRequest {
     readonly persona: PlaytestPersona;
     readonly areasOfFocus: string | null;
     readonly limits: WorkspacePlaytestingLimits;
+    /**
+  The episode this launch reproduces, and the symptom of it to look for; null
+  for a playtest. A reproduction replays the source episode's admitted calls
+  on a fresh launch of the same snapshot kind and plays one episode.
+  */
+    readonly reproduction: PlaytestReproductionRequest | null;
+}
+
+export interface PlaytestReproductionRequest {
+    readonly source: { readonly batchId: string; readonly episodeId: string };
+    readonly symptom: PlaytestReproductionSymptom;
 }
 
 /**

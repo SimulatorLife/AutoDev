@@ -431,7 +431,8 @@ export function PlaytestingLaunchForm({
             launchSource,
             persona,
             areasOfFocus: focus.trim() || null,
-            limits: read.limits
+            limits: read.limits,
+            reproduction: null
         });
     }
 

@@ -6,6 +6,7 @@ use them without loading Zod.
 import { z } from "zod";
 
 import { workspacePlaytestingLimitsSchema } from "../workspaces/playtesting-grant.ts";
+import { playtestReproductionSymptomSchema } from "./episode-observations.ts";
 import {
     isPlaytestLaunchOrigin,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -42,6 +43,10 @@ export const playtestGrantReferenceSchema = z.strictObject({
     revision: z.number().int().positive()
 }) satisfies z.ZodType<PlaytestGrantReference>;
 
+const reproductionSourceSchema = z.strictObject({ batchId: z.string().min(1).max(256), episodeId: z.string().min(1).max(256) });
+
+const playtestReproductionRequestSchema = z.strictObject({ source: reproductionSourceSchema, symptom: playtestReproductionSymptomSchema });
+
 export const playtestLaunchRequestSchema = z.strictObject({
     schema: z.literal(PLAYTEST_LAUNCH_REQUEST_SCHEMA),
     workspaceId: z.string().regex(/^[^/\\\s]+\/[^/\\\s]+$/u),
@@ -50,5 +55,6 @@ export const playtestLaunchRequestSchema = z.strictObject({
     launchSource: playtestLaunchSourceSchema,
     persona: z.enum(PLAYTEST_PERSONAS),
     areasOfFocus: z.string().max(2000).nullable(),
-    limits: workspacePlaytestingLimitsSchema
+    limits: workspacePlaytestingLimitsSchema,
+    reproduction: playtestReproductionRequestSchema.nullable()
 }) satisfies z.ZodType<PlaytestLaunchRequest>;

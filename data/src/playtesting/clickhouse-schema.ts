@@ -242,7 +242,8 @@ export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [
     ...MIXED_MODE_EPISODE_SCHEMAS,
     "autodev-playtest-episode-v9",
     "autodev-playtest-episode-v10",
-    "autodev-playtest-episode-v11"
+    "autodev-playtest-episode-v11",
+    "autodev-playtest-episode-v12"
 ] as const;
 
 function sqlStrings(values: readonly string[]): string {

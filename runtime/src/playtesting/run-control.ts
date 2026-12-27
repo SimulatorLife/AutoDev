@@ -7,8 +7,10 @@ import path from "node:path";
 
 import {
     assertPlaytestAssignmentManifest,
+    assertPlaytestEpisodeToolEvent,
     canonicalPlaytestJson,
     type ControlApiPlaytestingCapabilitiesResponse,
+    isPlaytestSymptomObserved,
     PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
@@ -27,12 +29,15 @@ import {
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestEpisodeState,
+    type PlaytestEpisodeToolEvent,
     type PlaytestEvidenceLocator,
     type PlaytestFinding,
     type PlaytestLaunchRequest,
     playtestLaunchRequestSchema,
     type PlaytestMissingReason,
     type PlaytestPlayerDebrief,
+    playtestReproductionOutcome,
+    type PlaytestReproductionSymptom,
     type PlaytestRunAssignmentOutcome,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
@@ -68,6 +73,7 @@ import { preparePlaytestDiscoveryEvidencePacket } from "./discovery-review.ts";
 import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-registry.ts";
 import { type GameSession, GameSessionSandbox, type OpenGameSessionResult } from "./game-session/index.ts";
 import type { PlaytestPlayerLauncher } from "./player-process.ts";
+import { createPlaytestReplayLauncher, playtestReplayPlayerIdentity, type PlaytestReplayProgress, replayedPlaytestCalls } from "./replay-player.ts";
 import {
     isPlaytestVisualBrowserDriverAvailable,
     PlaytestVisualBrowserDriver,
@@ -115,7 +121,9 @@ export const PLAYTEST_LAUNCH_REFUSAL_STATUSES = {
     autodev_control_playtesting_url_not_granted: 403,
     autodev_control_playtesting_url_operator_required: 403,
     autodev_control_playtesting_limits_above_grant: 400,
-    autodev_control_playtesting_persona_unavailable: 400
+    autodev_control_playtesting_persona_unavailable: 400,
+    autodev_control_playtesting_reproduction_invalid: 400,
+    autodev_control_playtesting_reproduction_source_unavailable: 409
 } as const;
 
 export type PlaytestLaunchRefusal = keyof typeof PLAYTEST_LAUNCH_REFUSAL_STATUSES;
@@ -1141,6 +1149,17 @@ interface ExecuteVisualBatchInput {
     readonly gameSandbox: Pick<GameSessionSandbox, "open">;
     readonly episodeTools: PlaytestEpisodeToolRegistry;
     readonly onRegistered: OnRunRegistered;
+    /**
+  The episode a reproduction replays and the symptom it looks for; null for a
+  playtest.
+  */
+    readonly reproduction: BatchReproduction | null;
+}
+
+interface BatchReproduction {
+    readonly source: PlaytestEpisode;
+    readonly symptom: PlaytestReproductionSymptom;
+    readonly progress: () => PlaytestReplayProgress;
 }
 
 /**
@@ -1268,6 +1287,7 @@ interface EpisodeRevision {
     readonly launchLogs: PlaytestEpisode["launchLogs"];
     readonly pageSignals: PlaytestEpisode["pageSignals"];
     readonly toolCounts: PlaytestEpisode["toolCounts"];
+    readonly reproduction: PlaytestEpisode["reproduction"];
     readonly frames: readonly PlaytestEvidenceLocator[];
     readonly stepCount: number;
     readonly startedAt: string | null;
@@ -1300,6 +1320,7 @@ function unstartedRevision(
         launchLogs: [],
         pageSignals: null,
         toolCounts: null,
+        reproduction: null,
         frames: [],
         stepCount: 0,
         startedAt: null,
@@ -1624,6 +1645,7 @@ async function runBatchEpisode(context: {
             launchLogs: fields.launchLogs,
             pageSignals: fields.pageSignals,
             toolCounts: fields.toolCounts,
+            reproduction: fields.reproduction,
             frames: fields.frames,
             stepCount: fields.stepCount,
             findingIds: [],
@@ -1748,6 +1770,15 @@ async function runBatchEpisode(context: {
             launchLogs: result.launchLogs,
             pageSignals: result.pageSignals,
             toolCounts: result.toolCounts,
+            reproduction:
+                input.reproduction === null
+                    ? null
+                    : playtestReproductionOutcome({
+                          source: input.reproduction.source,
+                          reproduction: { launchSource: context.launchSource, launchReceipt: result.launchReceipt, pageSignals: result.pageSignals },
+                          symptom: input.reproduction.symptom,
+                          ...input.reproduction.progress()
+                      }),
             frames: result.frames,
             stepCount: result.steps.length,
             startedAt,
@@ -1768,6 +1799,62 @@ async function runBatchEpisode(context: {
         episodeEnd.abort();
         await game?.close();
     }
+}
+
+function refuseReproduction(message: string): never {
+    throw new PlaytestLaunchRefusedError("autodev_control_playtesting_reproduction_invalid", message);
+}
+
+/**
+The source episode's tool timeline, as Runtime recorded it.
+*/
+function readSourceTimeline(artifacts: PlaytestArtifactStore, source: PlaytestEpisode): readonly PlaytestEpisodeToolEvent[] {
+    if (source.toolTimeline === null) refuseReproduction("The source episode has no tool timeline to replay.");
+    let text: string;
+    try {
+        text = new TextDecoder().decode(artifacts.readWindow(source.toolTimeline).bytes);
+    } catch {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_reproduction_source_unavailable",
+            "The source episode's tool timeline is no longer stored."
+        );
+    }
+    const lines = text.split("\n").filter((line) => line.length > 0);
+    return lines.map((line, index) => {
+        const event: unknown = JSON.parse(line);
+        assertPlaytestEpisodeToolEvent(event, index);
+        return event;
+    });
+}
+
+/**
+Admit a reproduction: one episode, of the source's snapshot kind and
+persona, looking for a symptom the source episode's record shows, replaying
+the source's own admitted calls.
+*/
+async function admitReproduction(input: {
+    readonly request: PlaytestLaunchRequest;
+    readonly reproduction: NonNullable<PlaytestLaunchRequest["reproduction"]>;
+    readonly repository: PlaytestingRepositoryOps;
+    readonly workspaceId: string;
+    readonly artifacts: PlaytestArtifactStore;
+    readonly episodeTools: PlaytestEpisodeToolRegistry;
+    readonly toolSurfaceVersion: string;
+}): Promise<{ readonly launcher: PlaytestPlayerLauncher; readonly reproduction: BatchReproduction }> {
+    const { request, reproduction } = input;
+    if (request.limits.episodeCount !== 1) refuseReproduction("A reproduction plays exactly one episode.");
+    const source = await input.repository.getEpisode(input.workspaceId, reproduction.source.episodeId);
+    if (source?.batchId !== reproduction.source.batchId) refuseReproduction("The source episode is not in this workspace's batch.");
+    if (source.launchSource.kind === "url") refuseReproduction("A running URL attests no build, so it cannot be reproduced on the same game.");
+    if (request.launchSource.kind !== source.launchSource.kind) refuseReproduction("A reproduction launches the source episode's snapshot kind.");
+    if (source.persona !== null && request.persona !== source.persona) refuseReproduction("A reproduction plays as the source episode's persona.");
+    if (!isPlaytestSymptomObserved(reproduction.symptom, source)) refuseReproduction("The source episode's record does not show that symptom.");
+    const launcher = createPlaytestReplayLauncher({
+        registry: input.episodeTools,
+        identity: playtestReplayPlayerIdentity(input.toolSurfaceVersion),
+        calls: replayedPlaytestCalls(readSourceTimeline(input.artifacts, source))
+    });
+    return { launcher, reproduction: { source, symptom: reproduction.symptom, progress: () => launcher.progress() } };
 }
 
 function parsePlaytestLaunchRequest(request: unknown): PlaytestLaunchRequest {
@@ -2137,6 +2224,18 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                     );
                 }
                 const artifacts = artifactStoreForWorkspace(targetWorkspaceId, grant.evidenceRetentionDays * MILLISECONDS_PER_DAY);
+                const replay =
+                    parsed.reproduction === null
+                        ? null
+                        : await admitReproduction({
+                              request: parsed,
+                              reproduction: parsed.reproduction,
+                              repository,
+                              workspaceId: targetWorkspaceId,
+                              artifacts,
+                              episodeTools,
+                              toolSurfaceVersion: player.identity.toolSurfaceVersion
+                          });
                 return startWithLaunchIntent({
                     workspaceId: targetWorkspaceId,
                     actorId: session.actor,
@@ -2158,10 +2257,11 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             grantRepository,
                             activeRuns,
                             openVisualDriver: options.openVisualDriver ?? ((driverOptions) => PlaytestVisualBrowserDriver.open(driverOptions)),
-                            player,
+                            player: replay?.launcher ?? player,
                             gameSandbox,
                             episodeTools,
-                            onRegistered
+                            onRegistered,
+                            reproduction: replay?.reproduction ?? null
                         })
                 });
             });

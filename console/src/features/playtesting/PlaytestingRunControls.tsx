@@ -57,7 +57,8 @@ const LAUNCH_REQUEST_FIELDS: ReadonlySet<string> = new Set([
     "launchSource",
     "persona",
     "areasOfFocus",
-    "limits"
+    "limits",
+    "reproduction"
 ]);
 
 function isLaunchSource(value: unknown): value is PlaytestLaunchSource {
@@ -86,6 +87,8 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Playtest
         !isPlaytestPersona(value.persona) ||
         (value.areasOfFocus !== null && (typeof value.areasOfFocus !== "string" || value.areasOfFocus.length > 2000)) ||
         !isWorkspacePlaytestingLimits(value.limits) ||
+        // The Play dialog launches playtests; a reproduction is not launched from it.
+        value.reproduction !== null ||
         Object.keys(value).length !== LAUNCH_REQUEST_FIELDS.size ||
         Object.keys(value).some((key) => !LAUNCH_REQUEST_FIELDS.has(key))
     ) {

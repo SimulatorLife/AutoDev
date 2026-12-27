@@ -246,7 +246,8 @@ async function firstPlay(t: TestContext, files: Readonly<Record<string, string>>
         launchSource: { kind: "commit" },
         persona: "first-time-player",
         areasOfFocus: null,
-        limits: grants.grant!.limits
+        limits: grants.grant!.limits,
+        reproduction: null
     });
     for (let wait = 0; wait < 5; wait += 1) {
         const status = await control.waitForRun(session, workspaceId, receipt.batchId, 30_000);
@@ -255,7 +256,17 @@ async function firstPlay(t: TestContext, files: Readonly<Record<string, string>>
     const episode = episodes.at(-1);
     assert.ok(episode, player.failures.join("\n"));
     assert.ok(played.value, player.failures.join("\n"));
-    return { episode, episodes, played: played.value, player, artifacts: new PlaytestArtifactStore({ workspaceId, rootDirectory: artifactRoot }) };
+    return {
+        episode,
+        episodes,
+        played: played.value,
+        player,
+        artifacts: new PlaytestArtifactStore({ workspaceId, rootDirectory: artifactRoot }),
+        control,
+        session,
+        workspaceId,
+        limits: grants.grant!.limits
+    };
 }
 
 function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: string): void {
@@ -305,4 +316,70 @@ test("[host] a first-time player starts and plays a canvas game that has no Auto
     const run = await firstPlay(t, COMET_DRIFT);
     assertFirstPlay(run, "dev");
     assert.deepEqual(run.played.controlsBefore, [], "a canvas game offers no controls to read; it is played by pointer and keys");
+});
+
+/**
+Lantern Keeper with a defect on its main path: beginning the night throws.
+*/
+const FOGGY_LANTERN_KEEPER: Readonly<Record<string, string>> = {
+    ...LANTERN_KEEPER,
+    "public/game.js": LANTERN_KEEPER["public/game.js"]!.replace(
+        'document.getElementById("menu").remove();',
+        'document.getElementById("menu").remove();\n    setTimeout(() => { throw new TypeError("the fog layer is missing"); }, 0);'
+    )
+};
+
+test("[host] a page error the player met is reproduced by replaying its admitted calls on the same snapshot", host, async (t) => {
+    const run = await firstPlay(t, FOGGY_LANTERN_KEEPER);
+    const source = run.episode;
+    const symptom = { kind: "page-error", text: "the fog layer is missing" } as const;
+    assert.ok(
+        source.pageSignals?.pageErrors.samples.some((entry) => entry.text === symptom.text),
+        JSON.stringify(source.pageSignals)
+    );
+    const capabilities = await run.control.getCapabilities(run.session, run.workspaceId);
+    const request = {
+        schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+        workspaceId: run.workspaceId,
+        requestId: "zero-setup-reproduction",
+        capabilityRevision: capabilities.capabilityRevision,
+        launchSource: { kind: "commit" },
+        persona: "first-time-player",
+        areasOfFocus: null,
+        limits: { ...run.limits, episodeCount: 1 },
+        reproduction: { source: { batchId: source.batchId, episodeId: source.episodeId }, symptom }
+    } as const;
+    // A symptom the source episode never showed is not reproduced; it is refused.
+    await assert.rejects(
+        run.control.startRun(run.session, {
+            ...request,
+            requestId: "unseen",
+            reproduction: { ...request.reproduction, symptom: { kind: "page-error", text: "never seen" } }
+        }),
+        /does not show that symptom/u
+    );
+    const receipt = await run.control.startRun(run.session, request);
+    for (let wait = 0; wait < 5; wait += 1) {
+        const status = await run.control.waitForRun(run.session, run.workspaceId, receipt.batchId, 30_000);
+        if (status.status !== "running") break;
+    }
+    const reproduced = run.episodes.findLast((episode) => episode.batchId === receipt.batchId);
+    assert.ok(reproduced);
+    assert.equal(reproduced.identity.player?.agentRole, "replay", "Runtime replayed the calls; no agent was dispatched");
+    assert.equal(reproduced.launchReceipt?.snapshot.contentDigest, source.launchReceipt?.snapshot.contentDigest);
+    assert.deepEqual(
+        { ...reproduced.reproduction, replayedCalls: undefined, admittedCalls: undefined },
+        {
+            schema: "autodev-playtest-reproduction-v1",
+            source: { batchId: source.batchId, episodeId: source.episodeId },
+            symptom,
+            conditions: "matched",
+            outcome: "reproduced",
+            replayedCalls: undefined,
+            admittedCalls: undefined
+        }
+    );
+    assert.ok((reproduced.reproduction?.replayedCalls ?? 0) >= 3, "the launch, the reads and the click were replayed");
+    assert.equal(reproduced.reproduction?.admittedCalls, reproduced.reproduction?.replayedCalls);
+    assert.equal(reproduced.toolCounts?.inputs.admitted, source.toolCounts?.inputs.admitted);
 });

@@ -125,6 +125,7 @@ function episode(index: number, workspaceId = "workspace-a/game"): PlaytestEpiso
         launchLogs: [],
         pageSignals: null,
         toolCounts: null,
+        reproduction: null,
         frames: [],
         stepCount: 0,
         findingIds: [],
@@ -1443,8 +1444,12 @@ A visual episode exactly as the release that wrote its version stored it.
 */
 function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: unknown = "http://localhost:5173"): Record<string, unknown> {
     const current = episode(episodeIndex);
+    if (version === 12) {
+        const { reproduction: _reproduction, ...v12 } = current;
+        return storedRow(encodeEpisode(current), { ...v12, schema: "autodev-playtest-episode-v12" });
+    }
     if (version === 11) {
-        const { pageSignals: _pageSignals, toolCounts: _toolCounts, ...v11 } = current;
+        const { pageSignals: _pageSignals, toolCounts: _toolCounts, reproduction: _reproduction, ...v11 } = current;
         return storedRow(encodeEpisode(current), { ...v11, schema: "autodev-playtest-episode-v11" });
     }
     const {
@@ -1457,6 +1462,7 @@ function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: un
         launchLogs: _launchLogs,
         pageSignals: _pageSignals,
         toolCounts: _toolCounts,
+        reproduction: _reproduction,
         identity: { player: _player, ...identity },
         ...recorded
     } = current;
@@ -1552,7 +1558,7 @@ test("schema warmup keeps every visual batch and removes the retired ones", asyn
 
 test("schema warmup keeps every visual episode and removes the retired ones", async () => {
     const current = encodeEpisode(episode(1));
-    const later = storedRow(current, { ...episode(1), schema: "autodev-playtest-episode-v12" });
+    const later = storedRow(current, { ...episode(1), schema: "autodev-playtest-episode-v14" });
     const visualVersions = [5, 6, 7, 8, 9];
     const retired = [
         ...[1, 2, 3, 4].map((version) => ({ schema: `autodev-playtest-episode-v${String(version)}` })),
@@ -1569,13 +1575,14 @@ test("schema warmup keeps every visual episode and removes the retired ones", as
             ...visualVersions.map((version) => storedVisualEpisode(version, version)),
             storedVisualEpisode(10, 10),
             storedVisualEpisode(11, 11),
+            storedVisualEpisode(12, 12),
             ...retired
         ]
     });
 
     const [keptCurrent, keptLater, ...promotedRows] = rows("playtest_episodes");
     const promoted = promotedRows.slice(0, visualVersions.length);
-    const [promotedDecisionEpisode, promotedPlayerEpisode] = promotedRows.slice(visualVersions.length);
+    const [promotedDecisionEpisode, promotedPlayerEpisode, promotedObservedEpisode] = promotedRows.slice(visualVersions.length);
     assert.deepEqual([keptCurrent, keptLater], [current, later]);
     assert.deepEqual(
         promoted.map((row) => decodeEpisode(row)),
@@ -1592,7 +1599,9 @@ test("schema warmup keeps every visual episode and removes the retired ones", as
     // A v11 episode keeps its player, tool timeline and launch logs; only the
     // page signals and tool counts it never recorded are unrecorded.
     assert.deepEqual(decodeEpisode(promotedPlayerEpisode!), episode(11));
-    assert.equal(promotedRows.length, visualVersions.length + 2);
+    // A v12 episode keeps its page signals and tool counts; it was no reproduction.
+    assert.deepEqual(decodeEpisode(promotedObservedEpisode!), episode(12));
+    assert.equal(promotedRows.length, visualVersions.length + 3);
 });
 
 test("a decision policy's debrief promotes to the report it was, naming no player", async () => {

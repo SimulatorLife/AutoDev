@@ -1458,7 +1458,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-        Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. The launch runs under the workspace's Playtesting grant, and its limits may only lower the grant's. Only a Console operator may launch a URL source.
+        Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. The launch runs under the workspace's Playtesting grant, and its limits may only lower the grant's. Only a Console operator may launch a URL source. A request whose reproduction names an episode and a symptom its record shows plays one reproduction episode: Runtime replays that episode's admitted launch and browser calls on a fresh launch of the same snapshot kind and records whether the symptom appeared again on the same snapshot.
         */
         post: operations["postPlaytestingRun"];
         delete?: never;
@@ -2666,9 +2666,9 @@ export interface components {
                 };
                 player: {
                     /**
-                    @constant
+                    @enum {string}
                     */
-                    agentRole: "playtester";
+                    agentRole: "playtester" | "replay";
                     skillVersion: string;
                     toolSurfaceVersion: string;
                 } | null;
@@ -2998,9 +2998,9 @@ export interface components {
                               authorRole: "player" | "supervising-director";
                               player: {
                                   /**
-                            @constant
+                            @enum {string}
                             */
-                                  agentRole: "playtester";
+                                  agentRole: "playtester" | "replay";
                                   skillVersion: string;
                                   toolSurfaceVersion: string;
                               } | null;
@@ -3041,9 +3041,9 @@ export interface components {
                               authorRole: "player" | "supervising-director";
                               player: {
                                   /**
-                            @constant
+                            @enum {string}
                             */
-                                  agentRole: "playtester";
+                                  agentRole: "playtester" | "replay";
                                   skillVersion: string;
                                   toolSurfaceVersion: string;
                               } | null;
@@ -19068,7 +19068,7 @@ export interface operations {
                         /**
                         @constant
                         */
-                        schema: "autodev-playtest-launch-v2";
+                        schema: "autodev-playtest-launch-v3";
                         workspaceId: string;
                         requestId: string;
                         capabilityRevision: string;
@@ -19106,6 +19106,39 @@ export interface operations {
                             artifactBytesPerEpisode: number;
                             launchAttemptsPerEpisode: number;
                         };
+                        reproduction: {
+                            source: {
+                                batchId: string;
+                                episodeId: string;
+                            };
+                            symptom:
+                                | {
+                                      /**
+                                @enum {string}
+                                */
+                                      kind: "page-error" | "console-error";
+                                      text: string;
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "failed-request";
+                                      method: string;
+                                      url: string;
+                                      status: number | null;
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "launch-failure";
+                                      /**
+                                @enum {string}
+                                */
+                                      result: "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                  };
+                        } | null;
                     };
                 };
             };
@@ -20106,7 +20139,7 @@ export interface operations {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-playtest-episode-v12";
+                                schema: "autodev-playtest-episode-v13";
                                 episodeId: string;
                                 revision: number;
                                 batchId: string;
@@ -20435,9 +20468,9 @@ export interface operations {
                                               authorRole: "player" | "supervising-director";
                                               player: {
                                                   /**
-                                            @constant
+                                            @enum {string}
                                             */
-                                                  agentRole: "playtester";
+                                                  agentRole: "playtester" | "replay";
                                                   skillVersion: string;
                                                   toolSurfaceVersion: string;
                                               } | null;
@@ -20478,9 +20511,9 @@ export interface operations {
                                               authorRole: "player" | "supervising-director";
                                               player: {
                                                   /**
-                                            @constant
+                                            @enum {string}
                                             */
-                                                  agentRole: "playtester";
+                                                  agentRole: "playtester" | "replay";
                                                   skillVersion: string;
                                                   toolSurfaceVersion: string;
                                               } | null;
@@ -20524,9 +20557,9 @@ export interface operations {
                                     gameBuild: string | null;
                                     player: {
                                         /**
-                                        @constant
+                                        @enum {string}
                                         */
-                                        agentRole: "playtester";
+                                        agentRole: "playtester" | "replay";
                                         skillVersion: string;
                                         toolSurfaceVersion: string;
                                     } | null;
@@ -20663,6 +20696,53 @@ export interface operations {
                                         refusal: unknown;
                                         count: number;
                                     }[];
+                                } | null;
+                                reproduction: {
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-reproduction-v1";
+                                    source: {
+                                        batchId: string;
+                                        episodeId: string;
+                                    };
+                                    symptom:
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              kind: "page-error" | "console-error";
+                                              text: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "failed-request";
+                                              method: string;
+                                              url: string;
+                                              status: number | null;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "launch-failure";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              result: "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                          };
+                                    /**
+                                    @enum {string}
+                                    */
+                                    conditions: "matched" | "changed";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "reproduced" | "not-reproduced" | "not-comparable";
+                                    replayedCalls: number;
+                                    admittedCalls: number;
                                 } | null;
                                 readonly frames: {
                                     /**

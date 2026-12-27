@@ -48,6 +48,7 @@ import {
 import { playtestingAnalyzeEpisodeHref, playtestingEpisodeHref, playtestingInspectorBackHref, type PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingLaunchReceipt } from "./PlaytestingLaunchReceipt.ts";
 import { PlaytestingMeasures } from "./PlaytestingMeasures.ts";
+import { PlaytestingReproduction } from "./PlaytestingReproduction.ts";
 import { PlaytestingSessionLiveWatch } from "./PlaytestingSessionLiveWatch.ts";
 import { PlaytestingSpectatorAnalystButton } from "./PlaytestingSpectatorAnalystButton.ts";
 
@@ -1989,6 +1990,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);
     const launchReceipt = React.createElement(PlaytestingLaunchReceipt, { episode, workspaceId: detail.workspaceId });
     const observationalMeasures = React.createElement(PlaytestingMeasures, { episodes: [episode] });
+    const reproduction = React.createElement(PlaytestingReproduction, { episode, scope });
     const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
     const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);
     const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);
@@ -1998,6 +2000,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
         pageProperties,
         navigation,
         header,
+        reproduction,
         measurements,
         debrief,
         spectator,

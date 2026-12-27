@@ -15,7 +15,7 @@ import {
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_REPLAY_STATUSES
 } from "./artifacts.ts";
-import { playtestEpisodeInputCountsSchema, playtestPageSignalsSchema } from "./episode-observations.ts";
+import { playtestEpisodeInputCountsSchema, playtestPageSignalsSchema, playtestReproductionSchema } from "./episode-observations.ts";
 import { type PlaytestArtifactReference, playtestEvidenceLocatorSchema } from "./evidence-locator.ts";
 import {
     assertPlaytestEpisodeIdentity,
@@ -32,6 +32,7 @@ import { playtestLaunchReceiptSchema } from "./launch-receipt-schema.ts";
 import { PLAYTEST_EXECUTION_MODES, PLAYTEST_PERSONAS } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import {
+    PLAYTEST_PLAYER_AGENT_ROLES,
     PLAYTEST_PLAYER_CHECKPOINT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_ABSENT_REASONS,
     PLAYTEST_PLAYER_DEBRIEF_PARTIAL_REASONS,
@@ -60,7 +61,7 @@ const sha256Schema = z.string().regex(/^[a-f\d]{64}$/u);
 
 export const playtestPlayerIdentitySchema = z
     .strictObject({
-        agentRole: z.literal("playtester"),
+        agentRole: z.enum(PLAYTEST_PLAYER_AGENT_ROLES),
         skillVersion: sha256Schema,
         toolSurfaceVersion: sha256Schema
     })
@@ -264,6 +265,7 @@ const playtestEpisodeShapeSchema = z
         launchLogs: z.array(z.strictObject({ logId: nonEmptyStringSchema, artifact: playtestArtifactReferenceSchema }).readonly()).readonly(),
         pageSignals: playtestPageSignalsSchema.nullable(),
         toolCounts: playtestEpisodeToolCountsSchema.nullable(),
+        reproduction: playtestReproductionSchema.nullable(),
         frames: z.array(playtestEvidenceLocatorSchema).readonly(),
         highlightClips: z.array(highlightClipSchema).readonly().optional(),
         stepCount: nonNegativeIntegerSchema,

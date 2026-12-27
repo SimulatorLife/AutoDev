@@ -214,7 +214,7 @@ test("Play submits the chosen source, player, focus and lowered budgets without 
     expect(requestId).toMatch(REQUEST_ID_PATTERN);
     expect(capabilityRevision).toMatch(CAPABILITY_REVISION_PATTERN);
     expect(chosen).toEqual({
-        schema: "autodev-playtest-launch-v2",
+        schema: "autodev-playtest-launch-v3",
         workspaceId: FIXTURE_WORKSPACE_ID,
         launchSource: { kind: "url", url: GAME_URL },
         persona: "exploratory-stress-tester",
@@ -227,7 +227,8 @@ test("Play submits the chosen source, player, focus and lowered budgets without 
             modelCostUsdCentsPerEpisode: 100,
             artifactBytesPerEpisode: 67_108_864,
             launchAttemptsPerEpisode: 1
-        }
+        },
+        reproduction: null
     });
     await expect(dialog.getByRole("alert")).toContainText("Synthetic launch request captured; no browser or game was started.");
 });

@@ -33,8 +33,15 @@ The agent that played an episode, as Runtime dispatched it: its role, and
 the versions of the skill and the tool surface it played with. The model is
 recorded beside it only when routing telemetry reports one.
 */
+/**
+Who plays an episode: the `playtester` agent, or Runtime replaying another
+episode's admitted calls for a reproduction.
+*/
+export const PLAYTEST_PLAYER_AGENT_ROLES = ["playtester", "replay"] as const;
+export type PlaytestPlayerAgentRole = (typeof PLAYTEST_PLAYER_AGENT_ROLES)[number];
+
 export interface PlaytestPlayerIdentity {
-    readonly agentRole: "playtester";
+    readonly agentRole: PlaytestPlayerAgentRole;
     /**
   SHA-256 of the playtester role prompt and the `game-playtesting` skill.
   */
@@ -51,7 +58,7 @@ export function isPlaytestPlayerIdentity(value: unknown): value is PlaytestPlaye
     return (
         isRecord(value) &&
         hasExactKeys(value, ["agentRole", "skillVersion", "toolSurfaceVersion"]) &&
-        value.agentRole === "playtester" &&
+        (PLAYTEST_PLAYER_AGENT_ROLES as readonly unknown[]).includes(value.agentRole) &&
         typeof value.skillVersion === "string" &&
         SHA256_PATTERN.test(value.skillVersion) &&
         typeof value.toolSurfaceVersion === "string" &&
