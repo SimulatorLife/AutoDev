@@ -483,6 +483,7 @@ named `[host] ...` need host capabilities a confined command cannot have.
 */
 const HOST_TEST_SKIP = String.raw`--test-skip-pattern='^\[host\] '`;
 const HOST_TEST_ONLY = String.raw`--test-name-pattern='^\[host\] '`;
+const ROOT_TEST_SKIP = String.raw`--test-skip-pattern='^(?:\[host\] |\[serial\] )'`;
 
 test("root quality scripts validate all code workspaces", () => {
     const manifest = JSON.parse(readFileSync(new URL("package.json", repositoryRoot), "utf8")) as { scripts: Record<string, string> };
@@ -533,16 +534,18 @@ test("root quality scripts validate all code workspaces", () => {
         );
     }
     const rootTestScript = manifest.scripts["test:root"] ?? "";
-    assert.ok(rootTestScript.includes(HOST_TEST_SKIP), "the root suite must skip its host tests");
-    const serialTestExclusion = String.raw`--test-name-pattern='^(?!\[serial\] )'`;
-    assert.ok(rootTestScript.includes(serialTestExclusion), "the parallel root suite must leave serial tests for their own lane");
+    assert.ok(rootTestScript.includes(ROOT_TEST_SKIP), "the parallel root suite must skip host and serial tests");
     assert.ok(rootTestScript.includes("pnpm run test:root:serial"), "the root suite must run its serial tests");
-    const parallelRootScript = rootTestScript.split("; root_suite_exit=")[0] ?? "";
-    const hostCompatibleScript = parallelRootScript.replace(` ${serialTestExclusion}`, "");
-    assert.equal(
-        manifest.scripts["test:root:host"],
-        hostCompatibleScript.replace(HOST_TEST_SKIP, () => HOST_TEST_ONLY)
-    );
+    const serialLaneSeparator = rootTestScript.indexOf("; root_suite_exit=");
+    const parallelRootScript = serialLaneSeparator === -1 ? rootTestScript : rootTestScript.slice(0, serialLaneSeparator);
+    const rootSkipIndex = parallelRootScript.indexOf(ROOT_TEST_SKIP);
+    assert.notEqual(rootSkipIndex, -1, "the parallel root suite must use the combined skip pattern");
+    const hostCompatibleScript = [
+        parallelRootScript.slice(0, rootSkipIndex),
+        HOST_TEST_ONLY,
+        parallelRootScript.slice(rootSkipIndex + ROOT_TEST_SKIP.length)
+    ].join("");
+    assert.equal(manifest.scripts["test:root:host"], hostCompatibleScript);
     assert.match(manifest.scripts["test:host"] ?? "", /test:root:host.*--recursive.*--workspace-concurrency=1.*test:host/u);
 });
 

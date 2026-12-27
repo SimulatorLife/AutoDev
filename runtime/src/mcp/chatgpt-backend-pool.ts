@@ -1455,7 +1455,14 @@ class PooledBackendController {
         const { progressToken } = parsed.data.params;
         if (typeof progressToken !== "string") return;
         const pending = this.pending.get(progressToken);
-        if (!pending || pending.backend !== backend || pending.cancelled || pending.progressToken === undefined || !pending.sessionId) {
+        if (
+            !pending ||
+            pending.backend !== backend ||
+            pending.cancelled ||
+            pending.replyProcessing ||
+            pending.progressToken === undefined ||
+            !pending.sessionId
+        ) {
             return;
         }
         const session = this.resolveSession?.(pending.sessionId) ?? this.sessions.get(pending.sessionId);

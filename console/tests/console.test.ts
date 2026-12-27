@@ -15604,14 +15604,7 @@ test("CodeBlock and CodeEditor share one chrome instead of seven spellings", () 
     assert.ok(block.includes(CODE_BLOCK_CLASS));
     // The client enhancement adds a tab stop only after measuring real overflow.
     assert.doesNotMatch(block, /tabindex/);
-    assert.doesNotMatch(block, /Copy exact/);
-    const copyableBlock = renderToStaticMarkup(
-        React.createElement(CodeBlock, {
-            content: "{\n  \"approvalPolicy\": \"on-request\"\n}",
-            copyLabel: "permission source"
-        })
-    );
-    assert.match(copyableBlock, /aria-label="Copy exact permission source"/);
+
     // The default cap is a named value from the closed set, not a literal the
     // caller appended -- Tailwind resolves same-property utilities by
     // stylesheet order, so a composed max-h would silently lose.
@@ -16399,6 +16392,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "components", "code", "SourceView.ts"),
             "Switches between the rendered reading of one already loaded canonical source and its raw text; it fetches nothing and writes nothing."
+        ],
+        [
+            join("src", "components", "code", "CodeBlockScrollRegion.ts"),
+            "Measures a code block's rendered overflow and adds keyboard focus only when it can scroll, with exact caller-authorized copy as an opt-in action."
         ],
         [
             join("src", "components", "forms", "HierarchicalSelect.ts"),

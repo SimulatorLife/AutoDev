@@ -91,12 +91,11 @@ for (const item of cases) {
     });
 }
 
-
 test("canonical permission source copies its exact whitespace and scrolls by keyboard only when needed", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await page.addInitScript(() => {
-        type CopyWindow = Window & { __copiedCode?: string[] };
-        const testWindow = window as CopyWindow;
+        type CopyWindow = typeof globalThis & { __copiedCode?: string[] };
+        const testWindow = globalThis as CopyWindow;
         testWindow.__copiedCode = [];
         Object.defineProperty(navigator, "clipboard", {
             configurable: true,
@@ -115,9 +114,7 @@ test("canonical permission source copies its exact whitespace and scrolls by key
     await view.getByRole("button", { name: "JSONC", exact: true }).click();
     const source = view.locator('pre[aria-label="Canonical source"]');
     await expect(source).toBeVisible();
-    await expect
-        .poll(() => source.evaluate((element) => element.hasAttribute("tabindex")))
-        .toBe(false);
+    await expect.poll(() => source.evaluate((element) => element.hasAttribute("tabindex"))).toBe(false);
 
     const displayedText = await source.textContent();
     expect(displayedText).toMatch(/\n[ \t]+/u);
@@ -126,7 +123,7 @@ test("canonical permission source copies its exact whitespace and scrolls by key
     await copy.focus();
     await page.keyboard.press("Enter");
     await expect
-        .poll(async () => page.evaluate(() => (window as Window & { __copiedCode?: string[] }).__copiedCode ?? []))
+        .poll(async () => page.evaluate(() => (globalThis as typeof globalThis & { __copiedCode?: string[] }).__copiedCode ?? []))
         .toEqual([displayedText]);
     await expect(page.getByText("Copied exact permission source.", { exact: true })).toBeVisible();
 
@@ -136,17 +133,11 @@ test("canonical permission source copies its exact whitespace and scrolls by key
     await source.evaluate((element, value) => {
         element.textContent = value;
     }, tallSource);
-    await expect
-        .poll(() => source.getAttribute("tabindex"))
-        .toBe("0");
-    await expect
-        .poll(() => source.getAttribute("role"))
-        .toBe("region");
+    await expect.poll(() => source.getAttribute("tabindex")).toBe("0");
+    await expect.poll(() => source.getAttribute("role")).toBe("region");
 
     await page.keyboard.press("Tab");
-    await expect
-        .poll(() => source.evaluate((element) => document.activeElement === element))
-        .toBe(true);
+    await expect.poll(() => source.evaluate((element) => document.activeElement === element)).toBe(true);
     const focusRing = await source.evaluate((element) => {
         const style = getComputedStyle(element);
         return {
@@ -162,11 +153,7 @@ test("canonical permission source copies its exact whitespace and scrolls by key
     expect(focusRing.color).not.toBe("rgba(0, 0, 0, 0)");
 
     await page.keyboard.press("End");
-    await expect
-        .poll(() =>
-            source.evaluate((element) => element.scrollTop >= element.scrollHeight - element.clientHeight - 1)
-        )
-        .toBe(true);
+    await expect.poll(() => source.evaluate((element) => element.scrollTop >= element.scrollHeight - element.clientHeight - 1)).toBe(true);
     await expect(source).toContainText("final-line-300");
 
     const dimensions = await page.evaluate(() => ({

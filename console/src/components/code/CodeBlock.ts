@@ -104,7 +104,14 @@ export interface CodeBlockProperties {
     readonly className?: string | undefined;
 }
 
-export function CodeBlock({ content, height = "secondary", ariaLabel, copyLabel, dataAttributes, className }: CodeBlockProperties): React.JSX.Element {
+export function CodeBlock({
+    content,
+    height = "secondary",
+    ariaLabel,
+    copyLabel,
+    dataAttributes,
+    className
+}: CodeBlockProperties): React.JSX.Element {
     return React.createElement(
         CodeBlockScrollRegion,
         { copy: copyLabel === undefined ? undefined : { label: copyLabel, value: content } },
