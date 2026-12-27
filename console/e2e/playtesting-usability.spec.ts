@@ -106,6 +106,11 @@ async function setVisualReadiness(request: APIRequestContext, mode: "ready" | "r
     expect(response.ok()).toBe(true);
 }
 
+async function setEvidenceLoop(request: APIRequestContext, mode: "play" | "complete"): Promise<void> {
+    const response = await request.get(`${FIXTURE_BASE_URL}/fixture/evidence-loop?mode=${mode}`);
+    expect(response.ok()).toBe(true);
+}
+
 test.beforeEach(async ({ request }) => {
     const response = await request.post(`${FIXTURE_BASE_URL}/fixture/reset`);
     expect(response.ok()).toBe(true);
@@ -914,4 +919,73 @@ test("a hypothesis row keeps its counts and says how to read the review", async 
     await expect(row).toContainText("hypothesis");
     // The way into the review is stated.
     await expect(page.locator("[data-review-read]").first()).toBeVisible();
+});
+
+/**
+The Z4 acceptance loop, played by deterministic stand-ins (the fixture's
+player, analyst and replay) with no model or provider: Play a commit snapshot,
+Watch it with its launch receipt, read the debrief, ask the analyst for
+hypotheses, reproduce the page error the play met, create the finding the
+reproduction supports, and read its issue draft.
+*/
+test("Play, Watch, debrief, analyst hypotheses, reproduction, finding and issue draft run end to end", async ({ page, request }) => {
+    await setEvidenceLoop(request, "play");
+    await page.goto(PLAYTESTING_OVERVIEW_URL);
+    const form = (await openNewPlaytest(page)).getByTestId(LAUNCH_FORM_TEST_ID);
+    await form.getByRole("radio", { name: "Current commit" }).check();
+    const launch = form.locator(LAUNCH_SUBMIT_SELECTOR);
+    await expect(launch).toBeEnabled();
+    await launch.click();
+
+    // Watch: the running session shows what Runtime launched.
+    const playedEpisodeId = visualEpisodeId("batch-visual-live-001", 0);
+    await page.getByTestId(LIVE_SESSION_LINKS_TEST_ID).getByRole("link", { name: WATCH_SESSION_LINK_NAME }).click();
+    await expect(page).toHaveURL(new RegExp(String.raw`/playtesting/sessions/${playedEpisodeId}\?`, "u"));
+    const receipt = page.getByTestId("launch-receipt");
+    await expect(receipt).toBeVisible();
+    await expect(receipt.locator('[data-launch-result="ready"]')).toBeVisible();
+
+    // The play finishes; session detail shows the debrief and the page error.
+    await setEvidenceLoop(request, "complete");
+    const activeRuns = await request.post(`${FIXTURE_BASE_URL}/control/operations/playtesting/activeRuns`, {
+        data: { workspaceId: FIXTURE_WORKSPACE_ID }
+    });
+    expect(activeRuns.ok()).toBe(true);
+    await page.reload();
+    await expect(page.getByTestId("visual-player-debrief")).toBeVisible();
+    await expect(page.getByTestId("observational-measures")).toContainText("Uncaught TypeError: lantern is undefined");
+
+    // Analyst hypotheses over the played session.
+    await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame");
+    await page.getByRole("checkbox", { name: `Include session ${playedEpisodeId} in analyst review` }).check();
+    const analystPanel = page.getByRole("region", { name: ANALYST_PANEL_NAME });
+    await analystPanel.getByRole("button", { name: START_ANALYST_REVIEW_LABEL }).click();
+    const analystRun = analystPanel.getByTestId(ANALYST_RUN_TEST_ID);
+    await expect(analystRun).toHaveAttribute(ANALYSIS_STATUS_ATTRIBUTE, COMPLETED_STATUS);
+    await analystRun.getByRole("link", { name: `Open hypothesis review for ${playedEpisodeId}` }).click();
+    await expect(page).toHaveURL(new RegExp(String.raw`/playtesting/sessions/${playedEpisodeId}\?`, "u"));
+    const review = page.getByTestId("discovery-analyst-review");
+    await expect(review).toContainText(REVIEW_HYPOTHESIS_TEXT);
+
+    // Reproduce the page error: Runtime replays the play on the same snapshot.
+    const reproduce = page.getByTestId("reproduce-action");
+    await expect(reproduce.getByLabel("Symptom to look for")).toContainText("lantern is undefined");
+    await reproduce.getByRole("button", { name: "Reproduce" }).click();
+    const replayEpisodeId = visualEpisodeId("batch-visual-live-002", 0);
+    await expect(page).toHaveURL(new RegExp(String.raw`/playtesting/sessions/${replayEpisodeId}\?`, "u"));
+    const reproduction = page.getByTestId("reproduction");
+    await expect(reproduction).toHaveAttribute("data-reproduction-outcome", "reproduced");
+    await expect(reproduction.getByRole("link", { name: `episode ${playedEpisodeId}` })).toBeVisible();
+
+    // The reproduced symptom becomes a finding, and its issue draft is ready to review.
+    await page.getByTestId("create-finding-action").getByRole("button", { name: "Create finding" }).click();
+    const findingLink = page.getByTestId("create-finding-action").getByRole("status");
+    await expect(findingLink).toBeVisible();
+    await findingLink.click();
+    await expect(page).toHaveURL(PLAYTESTING_FINDINGS_VIEW_PATTERN);
+    const draft = page.locator('[data-finding-issue-draft="draft"]');
+    await expect(draft).toBeVisible();
+    await expect(draft.getByRole("button", { name: "Copy issue title" })).toBeVisible();
+    await expect(draft.locator("[data-finding-issue-draft-body]")).toContainText("lantern is undefined");
+    await expect(draft.locator("[data-finding-issue-draft-body]")).toContainText(replayEpisodeId);
 });

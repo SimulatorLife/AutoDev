@@ -45,6 +45,7 @@ import {
     controlApiRuntimeResponseSchema,
     type ControlApiSearchResponse,
     type ControlApiSearchResult,
+    EMPTY_PLAYTEST_PAGE_SIGNALS,
     exactSessionReference,
     exactTaskId,
     hasAllSearchWords,
@@ -52,13 +53,19 @@ import {
     isExactExecutionReference,
     isRecord,
     PENDING_NOT_APPLIED_EXPLANATION,
+    PLAYTEST_PAGE_SIGNALS_SCHEMA,
+    PLAYTEST_REPRODUCTION_SCHEMA,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
+    playtestFindingFromReproduction,
     playtestFindingIdentity,
     playtestFindingIdentityHashInput,
+    playtestFindingRefusal,
     playtestIssueDraft,
+    type PlaytestLaunchRequest,
     playtestLaunchRequestSchema,
+    playtestReproducedFindingIdentity,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
@@ -76,6 +83,7 @@ import {
 import { createUsageOperationDefinition } from "@simulatorlife/autodev-runtime/operations/usage";
 import { Cli } from "incur";
 
+import { readyLaunchReceipt } from "../../core/tests/support/playtesting-launch-receipt.ts";
 import { playtestingGrant, playtestingLimits, readyPlaytestingCapabilities } from "../../runtime/tests/support/playtesting-grant.ts";
 import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
@@ -188,6 +196,20 @@ const SYNTHETIC_PLAYTESTING_GRANT = playtestingGrant(WORKSPACE_ID, {
     approvedAt: FIXTURE_TIMESTAMP,
     approvedBy: "fixture-operator"
 });
+/**
+The grant of the evidence-loop scenario: the same limits, with findings
+reported for review so a reproduced finding drafts an issue.
+*/
+const EVIDENCE_LOOP_GRANT = playtestingGrant(WORKSPACE_ID, {
+    limits: SYNTHETIC_PLAYTESTING_GRANT.limits,
+    issueReporting: "review",
+    approvedAt: FIXTURE_TIMESTAMP,
+    approvedBy: "fixture-operator"
+});
+/**
+The uncaught error every evidence-loop play meets, and its replay meets again.
+*/
+const EVIDENCE_LOOP_PAGE_ERROR = "Uncaught TypeError: lantern is undefined";
 const TRACE_ID = "trace-window-1";
 const FRAME_ID = "frame-1";
 const FRAME_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4nQAAAAASUVORK5CYII=", "base64");
@@ -922,6 +944,7 @@ type SyntheticRun = {
     readonly assignmentIds: readonly string[];
     status: "running" | "completed" | "cancelled";
     cancellationRequested: boolean;
+    readonly launch: PlaytestLaunchRequest;
 };
 function syntheticSessionReferences(
     batchId: string,
@@ -1002,13 +1025,17 @@ function initialPlaytestingState() {
         syntheticReadinessPollCount: 0,
         isSyntheticReadinessUnavailable: false,
         isSyntheticAnalystRunsReadFails: false,
-        isSyntheticAnalystTaskHistoryMissing: false
+        isSyntheticAnalystTaskHistoryMissing: false,
+        // The evidence loop plays a commit snapshot that shows a page error,
+        // replays it, and drafts the finding a reproduction supports.
+        isEvidenceLoop: false
     };
 }
 
 const playtestingState = initialPlaytestingState();
 const syntheticRunEpisodes = new Map<string, PlaytestEpisode>();
 const syntheticRunReviews = new Map<string, PlaytestDiscoverySessionReview>();
+const syntheticFindings = new Map<string, PlaytestFinding>();
 
 async function readJsonBody(request: IncomingMessage): Promise<Record<string, unknown> | null> {
     const chunks: Buffer[] = [];
@@ -1310,7 +1337,16 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
     );
     const sessions = syntheticSessionReferences(batchId, assignmentIds);
     const createdAt = new Date().toISOString();
-    syntheticRuns.set(batchId, { workspaceId: WORKSPACE_ID, createdAt, assignmentIds, status: "running", cancellationRequested: false });
+    const run: SyntheticRun = {
+        workspaceId: WORKSPACE_ID,
+        createdAt,
+        assignmentIds,
+        status: "running",
+        cancellationRequested: false,
+        launch: parsed.data
+    };
+    syntheticRuns.set(batchId, run);
+    if (playtestingState.isEvidenceLoop) startEvidenceLoopRun(batchId, run);
     syntheticLaunchIntents.set(requestKey, {
         launchIntentHash,
         batchId,
@@ -1441,6 +1477,18 @@ function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse)
             });
             return true;
         }
+        case "/fixture/evidence-loop": {
+            // "play" launches commit plays that stay running for Watch; "complete"
+            // lets them finish at the next status read.
+            const mode = url.searchParams.get("mode");
+            playtestingState.isEvidenceLoop = mode === "play" || mode === "complete";
+            playtestingState.isSyntheticVisualReadinessEnabled = playtestingState.isEvidenceLoop;
+            playtestingState.isSyntheticVisualRunEnabled = playtestingState.isEvidenceLoop;
+            playtestingState.isSyntheticVisualRunCompleting = mode === "complete";
+            playtestingState.playtestingGrant = playtestingState.isEvidenceLoop ? EVIDENCE_LOOP_GRANT : null;
+            sendJson(response, { evidenceLoop: mode });
+            return true;
+        }
         case "/fixture/analyses-read-fail": {
             playtestingState.isSyntheticAnalystRunsReadFails = url.searchParams.get("mode") !== "off";
             sendJson(response, {
@@ -1467,6 +1515,9 @@ in for.
 */
 function syntheticCapabilities(): ControlApiPlaytestingCapabilitiesResponse {
     const { playtestingGrant: grant, isSyntheticVisualReadinessEnabled: isDriverAvailable } = playtestingState;
+    if (playtestingState.isEvidenceLoop) {
+        return readyPlaytestingCapabilities(WORKSPACE_ID, { grant, isDriverAvailable, sandbox: { status: "available" }, hasCheckout: true });
+    }
     return readyPlaytestingCapabilities(WORKSPACE_ID, { grant, isDriverAvailable });
 }
 
@@ -1482,9 +1533,88 @@ async function didRespondSyntheticCapabilitiesOperation(request: IncomingMessage
     return true;
 }
 
+/**
+An evidence-loop episode as Runtime would record it: the commit snapshot it
+launched with its ready receipt and, once played, the debrief and the page
+error the stand-in player met. A reproduction is Runtime's replay of its
+source on the same snapshot, which met the same error.
+*/
+function evidenceLoopEpisode(batchId: string, assignmentId: string, run: SyntheticRun, status: "started" | "completed"): PlaytestEpisode {
+    const isPlayed = status === "completed";
+    const reproduction = run.launch.reproduction;
+    return visualEpisodeRecord({
+        workspaceId: WORKSPACE_ID,
+        batchId,
+        assignmentId,
+        overrides: {
+            launchSource: { kind: "commit" },
+            launchReceipt: readyLaunchReceipt,
+            executionProvenance: {
+                mode: "autonomous-visual",
+                source: {
+                    kind: "repo-checkout",
+                    repository: null,
+                    revision: readyLaunchReceipt.snapshot.commit,
+                    revisionConfidence: "unknown",
+                    checkoutState: "clean",
+                    artifactFingerprint: readyLaunchReceipt.snapshot.contentDigest
+                },
+                observationSource: "browser-ui",
+                actionSource: "browser-input"
+            },
+            status,
+            ...(isPlayed && {
+                termination: episode.termination,
+                completionCounts: counts,
+                replayStatus: episode.replayStatus,
+                trace: episode.trace,
+                frames: episode.frames,
+                stepCount: episode.stepCount,
+                completeness: "complete" as const,
+                missingReasons: [],
+                pageSignals: {
+                    ...EMPTY_PLAYTEST_PAGE_SIGNALS,
+                    schema: PLAYTEST_PAGE_SIGNALS_SCHEMA,
+                    pageErrors: { count: 1, samples: [{ at: FIXTURE_TIMESTAMP, type: "pageerror", text: EVIDENCE_LOOP_PAGE_ERROR }] },
+                    observedMs: 4000
+                },
+                reproduction:
+                    reproduction === null
+                        ? null
+                        : {
+                              schema: PLAYTEST_REPRODUCTION_SCHEMA,
+                              source: reproduction.source,
+                              symptom: reproduction.symptom,
+                              conditions: "matched" as const,
+                              outcome: "reproduced" as const,
+                              replayedCalls: 6,
+                              admittedCalls: 6
+                          }
+            })
+        }
+    });
+}
+
+/**
+An evidence-loop play is watched while it runs, so its sessions exist from the
+start with their launch receipt. A reproduction replays at once.
+*/
+function startEvidenceLoopRun(batchId: string, run: SyntheticRun): void {
+    const isReplay = run.launch.reproduction !== null;
+    for (const assignmentId of run.assignmentIds) {
+        const record = evidenceLoopEpisode(batchId, assignmentId, run, isReplay ? "completed" : "started");
+        syntheticRunEpisodes.set(record.episodeId, record);
+    }
+    if (isReplay) run.status = "completed";
+}
+
 function completeSyntheticRunIfReady(batchId: string, run: SyntheticRun): void {
     if (run.status !== "running" || !playtestingState.isSyntheticVisualRunCompleting) return;
     run.status = "completed";
+    if (playtestingState.isEvidenceLoop) {
+        startEvidenceLoopPlayCompletion(batchId, run);
+        return;
+    }
     for (const assignmentId of run.assignmentIds) {
         const record = visualEpisodeRecord({
             workspaceId: WORKSPACE_ID,
@@ -1502,6 +1632,13 @@ function completeSyntheticRunIfReady(batchId: string, run: SyntheticRun): void {
                 missingReasons: []
             }
         });
+        syntheticRunEpisodes.set(record.episodeId, record);
+    }
+}
+
+function startEvidenceLoopPlayCompletion(batchId: string, run: SyntheticRun): void {
+    for (const assignmentId of run.assignmentIds) {
+        const record = evidenceLoopEpisode(batchId, assignmentId, run, "completed");
         syntheticRunEpisodes.set(record.episodeId, record);
     }
 }
@@ -1784,22 +1921,59 @@ finding drafts as Core writes it.
 */
 async function didRespondSyntheticDraftIssueOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     if (url.pathname !== operationPath("playtesting/draftIssue")) return false;
+    const operation = "playtest.draftIssue";
     if (request.method !== "POST") {
-        sendPostMethodNotAllowed(response, "playtest.draftIssue");
+        sendPostMethodNotAllowed(response, operation);
         return true;
     }
     const body = await readJsonBody(request);
-    if (body?.workspaceId !== WORKSPACE_ID || body.findingId !== finding.findingId) {
-        sendOperationFailure(
-            response,
-            "playtest.draftIssue",
-            "autodev_control_playtesting_finding_not_found",
-            "The requested finding was not found.",
-            404
-        );
+    const requested = typeof body?.findingId === "string" ? (syntheticFindings.get(body.findingId) ?? null) : null;
+    if (requested !== null && body?.workspaceId === WORKSPACE_ID) {
+        const cited = requested.evidenceRefs.flatMap((reference) => {
+            const record = reference.kind === "episode" ? syntheticRunEpisodes.get(reference.id) : undefined;
+            return record ? [record] : [];
+        });
+        sendOperationSuccess(response, operation, { ...playtestIssueDraft(requested, cited) });
         return true;
     }
-    sendOperationSuccess(response, "playtest.draftIssue", { ...playtestIssueDraft(finding, [episode]) });
+    if (body?.workspaceId !== WORKSPACE_ID || body.findingId !== finding.findingId) {
+        sendOperationFailure(response, operation, "autodev_control_playtesting_finding_not_found", "The requested finding was not found.", 404);
+        return true;
+    }
+    sendOperationSuccess(response, operation, { ...playtestIssueDraft(finding, [episode]) });
+    return true;
+}
+
+/**
+The fixture's answer to playtest.createFinding, derived from the reproduction
+episode exactly as Runtime derives it: Core's refusal, identity, fingerprint
+and finding.
+*/
+async function didRespondSyntheticCreateFindingOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== operationPath("playtesting/createFinding")) return false;
+    const operation = "playtest.createFinding";
+    if (request.method !== "POST") {
+        sendPostMethodNotAllowed(response, operation);
+        return true;
+    }
+    const body = await readJsonBody(request);
+    const source = typeof body?.episodeId === "string" && body.workspaceId === WORKSPACE_ID ? syntheticRunEpisodes.get(body.episodeId) : undefined;
+    if (source === undefined) {
+        sendOperationFailure(response, operation, "autodev_control_playtesting_episode_not_found", "The requested episode was not found.", 404);
+        return true;
+    }
+    const refusal = playtestFindingRefusal(source);
+    if (refusal !== null) {
+        sendOperationFailure(response, operation, "autodev_control_playtesting_finding_refused", refusal, 409);
+        return true;
+    }
+    const fingerprint = createHash("sha256")
+        .update(playtestFindingIdentityHashInput(playtestReproducedFindingIdentity(source)))
+        .digest("hex");
+    const previous = syntheticFindings.values().find((entry) => entry.fingerprint === fingerprint) ?? null;
+    const created = playtestFindingFromReproduction({ episode: source, fingerprint, previous });
+    syntheticFindings.set(created.findingId, created);
+    sendOperationSuccess(response, operation, { ...created });
     return true;
 }
 
@@ -1822,7 +1996,8 @@ async function didRespondSyntheticFindingsOperation(request: IncomingMessage, re
     }
 
     const requestedFindingId = typeof body?.findingId === "string" ? body.findingId : null;
-    const rows = requestedFindingId === null || requestedFindingId === finding.findingId ? [finding] : [];
+    const stored = [...syntheticFindings.values(), finding];
+    const rows = requestedFindingId === null ? stored : stored.filter((entry) => entry.findingId === requestedFindingId);
     sendOperationSuccess(response, "playtest.findings", page("findings", rows, rows.length));
     return true;
 }
@@ -2090,6 +2265,7 @@ function didResetSyntheticFixture(request: IncomingMessage, response: ServerResp
     syntheticLaunchIntents.clear();
     syntheticRunEpisodes.clear();
     syntheticRunReviews.clear();
+    syntheticFindings.clear();
     syntheticAnalystRuns.clear();
     skillAssignment.revision = INITIAL_SKILL_ASSIGNMENT_REVISION;
     skillAssignment.roles["code-review"] = [...INITIAL_SKILL_ROLES];
@@ -4507,6 +4683,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         (await didRespondSyntheticActiveRunsOperation(request, response, url)) ||
         (await didRespondSyntheticInitializeDataOperation(request, response, url)) ||
         (await didRespondSyntheticFindingsOperation(request, response, url)) ||
+        (await didRespondSyntheticCreateFindingOperation(request, response, url)) ||
         (await didRespondSyntheticDraftIssueOperation(request, response, url))
     )
         return;
