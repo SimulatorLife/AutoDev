@@ -14503,6 +14503,7 @@ test("the resource failure shell breaks an error code only at its own separators
     );
 
     assert.match(markup, new RegExp(`data-error-code="${code}"`));
+    assert.match(markup, /aria-label="Copy exact error code"/u);
     assert.match(markup, /bg-error\/10/);
     assert.doesNotMatch(markup, /bg-surface/, "the default panel surface must not win over the error tint");
     assert.match(markup, /rounded-lg border shadow p-6/);

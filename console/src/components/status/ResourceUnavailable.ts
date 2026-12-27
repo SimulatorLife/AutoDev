@@ -10,6 +10,7 @@ imports nothing server-only.
 
 import React from "react";
 
+import { CopyTextButton } from "../ui/CopyTextButton.ts";
 import { DETAIL_PANEL_SHAPE } from "../layout/Panel.ts";
 import { MUTED_META_CLASS } from "../ui/text-classes.ts";
 import { ERROR_TONE_CLASS } from "../ui/tones.ts";
@@ -154,6 +155,12 @@ export function ResourceUnavailable({ title, code, message, hint }: UnavailableP
         },
         breakableToken(code)
     );
+    const errorCode = React.createElement(
+        "span",
+        { className: "inline-flex max-w-full flex-wrap items-center gap-2" },
+        codeBadge,
+        React.createElement(CopyTextButton, { value: code, label: "error code" })
+    );
     return React.createElement(
         "div",
         {
@@ -179,7 +186,7 @@ export function ResourceUnavailable({ title, code, message, hint }: UnavailableP
                 },
                 title
             ),
-            codeBadge
+            errorCode
         ),
         React.createElement("p", { className: "text-sm text-fg-secondary leading-relaxed" }, doesRepeatTitle(title, message) ? null : message),
         React.createElement(

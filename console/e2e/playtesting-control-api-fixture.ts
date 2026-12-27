@@ -79,6 +79,7 @@ import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/supp
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
 import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
+import { COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID } from "./copy-text-button-fixture.ts";
 import {
     DIAGNOSTICS_SESSION_ID,
     fleetScanResponse,
@@ -4445,6 +4446,11 @@ function didRespondOperation(url: URL, response: ServerResponse): boolean {
             }
             const report = sessionDiagnosticsReport();
             data = requested === DIAGNOSTICS_SESSION_ID ? report : { ...report, found: false, requestedId: requested, threads: [] };
+            break;
+        }
+        case "get-chatgpt-conversation-lookup": {
+            if (url.searchParams.get("conversationId") !== COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID) return false;
+            data = { status: "unresolved" };
             break;
         }
         default: {

@@ -933,6 +933,8 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         assert.match(overviewMarkup, /Delegated tasks/u);
         assert.match(overviewMarkup, /task-5bd04a9a-74e/u);
         assert.match(overviewMarkup, /Peer requests/u);
+        assert.equal((overviewMarkup.match(/aria-label="Copy exact goal ID"/gu) ?? []).length, 2);
+        assert.equal((overviewMarkup.match(/aria-label="Copy exact goal link"/gu) ?? []).length, 2);
         assert.match(overviewMarkup, /Associated goals/u);
         assert.match(overviewMarkup, /MCP calls in session/u);
         assert.match(overviewMarkup, /4 calls/u);
@@ -962,6 +964,8 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         );
         assert.match(threadsMarkup, /Browser-observed native turns/u);
         assert.match(threadsMarkup, /inst-1:1:prompt-1/u);
+        assert.equal((threadsMarkup.match(/aria-label="Copy exact goal ID"/gu) ?? []).length, 1);
+        assert.equal((threadsMarkup.match(/aria-label="Copy exact goal link"/gu) ?? []).length, 1);
         assert.ok(
             isControlOperationRequest(goalUsageQueries[1] ?? "", "get-usage", { scope: "goal-usage", goalId, sessionId: nativeId, range: "24H" })
         );

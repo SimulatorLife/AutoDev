@@ -14,6 +14,7 @@ import {
     type UsageCustomRange
 } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
+import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
@@ -175,7 +176,12 @@ function buildEvidenceColumns(
                 if (item.kind === "git_commit") {
                     const sha = item.commitSha ? item.commitSha.slice(0, 12) : NOT_OBSERVED_LABEL;
                     const filesLabel = item.filesChanged === null ? "" : ` (${formatCount(item.filesChanged)} files)`;
-                    return React.createElement("span", { className: MONO_XS_CLASS }, `${sha}${filesLabel}`);
+                    return React.createElement(
+                        "span",
+                        { className: "inline-flex flex-wrap items-center gap-2" },
+                        React.createElement("span", { className: MONO_XS_CLASS }, `${sha}${filesLabel}`),
+                        item.commitSha ? React.createElement(CopyTextButton, { value: item.commitSha, label: "commit SHA" }) : null
+                    );
                 }
                 const target = item.previousPath && item.path ? `${item.previousPath} -> ${item.path}` : (item.path ?? NOT_OBSERVED_VALUE);
                 return React.createElement("span", { className: `${MONO_XS_CLASS} break-all` }, target);

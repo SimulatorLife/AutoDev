@@ -102,6 +102,40 @@ function sampleReport(overrides?: Partial<SessionChangeAttributionReport>): Sess
     };
 }
 
+test("commit evidence keeps the short SHA visible and offers the exact SHA for copying", () => {
+    const fullSha = "0123456789abcdef0123456789abcdef01234567";
+    const base = sampleReport();
+    const fileEvent = base.eventsPage.items[0];
+    assert.ok(fileEvent);
+    const report = sampleReport({
+        eventsPage: {
+            ...base.eventsPage,
+            items: [
+                {
+                    ...fileEvent,
+                    eventId: "commit-1",
+                    kind: "git_commit",
+                    source: "mcp_commands",
+                    tool: "git_commit",
+                    operation: "commit",
+                    path: null,
+                    previousPath: null,
+                    commitSha: fullSha,
+                    isAmend: false,
+                    filesChanged: 2,
+                    linesAdded: null,
+                    linesRemoved: null
+                }
+            ]
+        }
+    });
+    const markup = renderToStaticMarkup(React.createElement(ChangeAttributionPanel, { report }));
+
+    assert.ok(markup.includes(fullSha.slice(0, 12)));
+    assert.equal(markup.includes(fullSha), false);
+    assert.match(markup, /aria-label="Copy exact commit SHA"/u);
+});
+
 test("changeAttributionWindowForSelection resolves preset ranges from now and expands custom date-only bounds inclusively", () => {
     const now = new Date("2026-12-08T12:00:00.000Z");
 

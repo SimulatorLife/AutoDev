@@ -61,6 +61,7 @@ import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { formatDurationMs } from "../../components/ui/duration.ts";
+import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
@@ -396,6 +397,18 @@ function sessionViewHref(state: SessionDiagnosticsViewState, changes: Readonly<R
         ...changes
     });
 }
+
+function goalIdentifierLink(goalId: string): React.JSX.Element {
+    const href = `/usage?${new URLSearchParams({ goalId })}`;
+    return React.createElement(
+        "span",
+        { className: "inline-flex flex-wrap items-center gap-2" },
+        React.createElement(NavigationLink, { href, className: ACTION_LINK_CLASS }, goalId.slice(0, 8)),
+        React.createElement(CopyTextButton, { value: goalId, label: "goal ID" }),
+        React.createElement(CopyTextButton, { value: href, label: "goal link", absoluteUrl: true })
+    );
+}
+
 function panel(title: string, children: React.ReactNode): React.JSX.Element {
     return React.createElement(
         "section",
@@ -1416,18 +1429,7 @@ function renderDelegatedTasksPanel(
                           id: "goal",
                           header: "Goal",
                           cell: ({ row: { original: task } }) =>
-                              task.goalId
-                                  ? React.createElement(
-                                        NavigationLink,
-                                        {
-                                            href: `/usage?${new URLSearchParams({ goalId: task.goalId })}`,
-                                            className: ACTION_LINK_CLASS
-                                        },
-                                        task.goalId.slice(0, 8)
-                                    )
-                                  : task.provenanceRecorded
-                                    ? "No goal"
-                                    : NOT_OBSERVED_VALUE,
+                              task.goalId ? goalIdentifierLink(task.goalId) : task.provenanceRecorded ? "No goal" : NOT_OBSERVED_VALUE,
                           meta: { weight: 110, align: "tokens" }
                       },
                       {
@@ -1473,17 +1475,7 @@ function renderPeerRequestsPanel(peerRequests: readonly SessionPeerRequestEviden
                       {
                           id: "goal",
                           header: "Goal",
-                          cell: ({ row: { original: peer } }) =>
-                              peer.goalId
-                                  ? React.createElement(
-                                        NavigationLink,
-                                        {
-                                            href: `/usage?${new URLSearchParams({ goalId: peer.goalId })}`,
-                                            className: ACTION_LINK_CLASS
-                                        },
-                                        peer.goalId.slice(0, 8)
-                                    )
-                                  : NOT_OBSERVED_VALUE,
+                          cell: ({ row: { original: peer } }) => (peer.goalId ? goalIdentifierLink(peer.goalId) : NOT_OBSERVED_VALUE),
                           meta: { weight: 110, align: "tokens" }
                       },
                       {
@@ -2288,17 +2280,7 @@ function renderNativeObservedTurnsPanel(
                     {
                         id: "goal",
                         header: "Goal",
-                        cell: ({ row: { original: turn } }) =>
-                            turn.goalId
-                                ? React.createElement(
-                                      NavigationLink,
-                                      {
-                                          href: `/usage?${new URLSearchParams({ goalId: turn.goalId })}`,
-                                          className: ACTION_LINK_CLASS
-                                      },
-                                      turn.goalId.slice(0, 8)
-                                  )
-                                : NOT_OBSERVED_VALUE,
+                        cell: ({ row: { original: turn } }) => (turn.goalId ? goalIdentifierLink(turn.goalId) : NOT_OBSERVED_VALUE),
                         meta: { weight: 100, align: "tokens" }
                     }
                 ],

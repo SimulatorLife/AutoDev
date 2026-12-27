@@ -3,6 +3,7 @@
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
+import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
@@ -36,12 +37,10 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
     const [pending, setPending] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
     const [challenge, setChallenge] = React.useState<VerificationChallengeResult | null>(null);
-    const [copied, setCopied] = React.useState(false);
 
     async function handleGenerate(): Promise<void> {
         setPending(true);
         setError(null);
-        setCopied(false);
         try {
             const response = await fetch("/api/mcp-gateway/conversation-verification", {
                 method: "POST",
@@ -70,16 +69,6 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
         }
     }
 
-    async function handleCopy(): Promise<void> {
-        if (!challenge) return;
-        try {
-            await navigator.clipboard.writeText(challenge.prompt);
-            setCopied(true);
-        } catch {
-            setCopied(false);
-        }
-    }
-
     const generateButtonLabel = pending
         ? React.createElement(LoadingSpinner, { label: "Generating verification challenge", size: 14 })
         : "Verify conversation identity";
@@ -95,17 +84,15 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
         },
         generateButtonLabel
     );
-    const copyButton = React.createElement(
-        Button,
-        {
-            type: "button",
-            variant: "outline",
-            onClick: () => {
-                void handleCopy();
-            }
-        },
-        copied ? "Copied" : "Copy prompt"
-    );
+    const copyButton = React.createElement(CopyTextButton, {
+        value: challenge?.prompt ?? "",
+        label: "verification prompt"
+    });
+    const conversationLinkButton = React.createElement(CopyTextButton, {
+        value: "/usage?" + new URLSearchParams({ sessionId: conversationUuid }),
+        label: "conversation link",
+        absoluteUrl: true
+    });
     const challengeSection = challenge
         ? React.createElement(
               "div",
@@ -116,7 +103,7 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
                   `Send this single-use prompt once in ChatGPT conversation ${challenge.browserConversationId} before ${challenge.expiresAt}, then reload this page. This verifies read-only diagnostics identity only and does not enable /goal continuation.`
               ),
               React.createElement("pre", { className: "overflow-x-auto rounded border border-border p-3 text-xs select-all" }, challenge.prompt),
-              React.createElement("div", { className: "flex items-center gap-3" }, copyButton)
+              React.createElement("div", { className: "flex flex-wrap items-center gap-3" }, copyButton, conversationLinkButton)
           )
         : null;
 
