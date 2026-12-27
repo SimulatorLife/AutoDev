@@ -215,7 +215,7 @@ export type PlaytestingListData =
 /**
 The finding whose detail is open, and Runtime's answer for its issue draft.
 */
-export interface PlaytestingSelectedFinding {
+interface PlaytestingSelectedFinding {
     readonly finding: PlaytestFinding;
     readonly issueDraft: PlaytestingIssueDraftState;
 }

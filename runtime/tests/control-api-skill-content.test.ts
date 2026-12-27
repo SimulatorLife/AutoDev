@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { readPromptDetail } from "../src/control-api/prompt-catalog.ts";
 import { readSkillContent } from "../src/control-api/skill-catalog.ts";
 import { userSkillDirectories } from "../src/platform/user-level-skills.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 const SKILL_NAME = "release-checklist";
 const SKILL_PATH = `.rulesync/skills/${SKILL_NAME}/SKILL.md`;
@@ -24,8 +24,10 @@ Check the release.
 `;
 const REPOSITORY_SOURCE = ORIGINAL_SOURCE.replace("targets: []\n", "");
 
-function harness(options: { readonly installed?: boolean; readonly projectCopy?: string; readonly repositoryScoped?: boolean } = {}) {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-skill-content-"));
+function harness(t: TestContext, options: { readonly installed?: boolean; readonly projectCopy?: string; readonly repositoryScoped?: boolean } = {}) {
+    // The fixture root belongs to the test context: it is gone when the test
+    // finishes, whether the test passed, failed or returned early.
+    const root = temporaryDirectory(t, "autodev-skill-content-");
     const repositoryRoot = path.join(root, "repo");
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
@@ -96,13 +98,12 @@ function harness(options: { readonly installed?: boolean; readonly projectCopy?:
             if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
             else process.env.CODEX_HOME = previousCodexHome;
             reloadExecutionContract();
-            rmSync(root, { recursive: true, force: true });
         }
     };
 }
 
-test("the canonical skill reader returns the RuleSync source without changing it", () => {
-    const h = harness();
+test("the canonical skill reader returns the RuleSync source without changing it", (t) => {
+    const h = harness(t);
     try {
         const result = h.readSkill();
         assert.equal(result.status, "found");
@@ -116,9 +117,9 @@ test("the canonical skill reader returns the RuleSync source without changing it
     }
 });
 
-test("the skill reader reports the Runtime's observation of the canonical source", () => {
+test("the skill reader reports the Runtime's observation of the canonical source", (t) => {
     resetOperationHistoryForTests();
-    const installed = harness();
+    const installed = harness(t);
     try {
         const result = installed.readSkill();
         assert.equal(result.status, "found");
@@ -132,7 +133,7 @@ test("the skill reader reports the Runtime's observation of the canonical source
         installed.restore();
     }
 
-    const missing = harness({ installed: false });
+    const missing = harness(t, { installed: false });
     try {
         const result = missing.readSkill();
         assert.equal(result.status, "found");
@@ -147,9 +148,9 @@ test("the skill reader reports the Runtime's observation of the canonical source
     }
 });
 
-test("a user-level skill is observed only when every user directory has its canonical link", () => {
+test("a user-level skill is observed only when every user directory has its canonical link", (t) => {
     resetOperationHistoryForTests();
-    const h = harness();
+    const h = harness(t);
     try {
         const claudeLink = path.join(userSkillDirectories(h.home)[1]!, SKILL_NAME);
         rmSync(claudeLink);
@@ -163,10 +164,10 @@ test("a user-level skill is observed only when every user directory has its cano
     }
 });
 
-test("a repository-scoped skill is observed when its generated copy carries the canonical body", () => {
+test("a repository-scoped skill is observed when its generated copy carries the canonical body", (t) => {
     resetOperationHistoryForTests();
     const convergence = (projectCopy: string) => {
-        const h = harness({ installed: false, projectCopy, repositoryScoped: true });
+        const h = harness(t, { installed: false, projectCopy, repositoryScoped: true });
         try {
             const result = h.readSkill();
             assert.equal(result.status, "found");
@@ -200,9 +201,9 @@ An older body.
     assert.equal(stale?.observedGeneration, null);
 });
 
-test("a prompt is observed live from its projection's body", () => {
+test("a prompt is observed live from its projection's body", (t) => {
     resetOperationHistoryForTests();
-    const h = harness();
+    const h = harness(t);
     try {
         const command = path.join(h.repositoryRoot, ".rulesync", "commands", "ship-notes.md");
         mkdirSync(path.dirname(command), { recursive: true });

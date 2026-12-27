@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { readObservedProjectCatalog } from "@simulatorlife/autodev-data";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { ensureLocalAdmission, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
 import { MCP_ATTRIBUTION_CONTEXT_ENV, MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
@@ -874,6 +875,88 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             } catch {
                 // Best effort cleanup.
             }
+        }
+
+        const projectG = path.join(home, "project-g");
+        const projectH = path.join(home, "project-h");
+        mkdirSync(projectG);
+        mkdirSync(projectH);
+        const catalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
+        assert.equal(catalog.status, "valid");
+        const busyRootsClient = new Client({ name: "gui-busy-catalog", version: "1" }, { capabilities: { roots: { listChanged: true } } });
+        let busyRoot = projectF;
+        busyRootsClient.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [{ uri: pathToFileURL(busyRoot).href }] }));
+        const busyRootsTransport = new StdioClientTransport({
+            command: process.execPath,
+            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+            cwd: projectB,
+            env: baseEnvironment,
+            stderr: "pipe"
+        });
+        let lease: number | null = null;
+        let waitForBusy = Promise.withResolvers<void>();
+        let busyStderr = "";
+        busyRootsTransport.stderr?.on("data", (chunk: Buffer) => {
+            busyStderr = (busyStderr + chunk.toString("utf8")).slice(-4096);
+            if (!busyStderr.includes("local project observation is waiting")) {
+                return;
+            }
+
+            busyStderr = "";
+            waitForBusy.resolve();
+        });
+        const awaitBusy = async (): Promise<void> => {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                await Promise.race([
+                    waitForBusy.promise,
+                    new Promise<never>((_resolve, reject) => {
+                        timer = setTimeout(() => reject(new Error("Expected a bounded, confirmed catalog-busy retry.")), 1500);
+                    })
+                ]);
+            } finally {
+                if (timer !== undefined) clearTimeout(timer);
+            }
+        };
+        try {
+            await busyRootsClient.connect(busyRootsTransport, { timeout: 10_000 });
+            lease = tryAcquireDirectoryLease(catalog.directory, "exclusive");
+            assert.notEqual(lease, null);
+            const callCount = observedCalls.length;
+            await busyRootsClient.callTool({ name: "ping_workspace", arguments: {} });
+            await awaitBusy();
+            assert.equal(observedCalls.length, callCount + 1);
+            assert.equal(
+                readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectF),
+                false
+            );
+            closeSync(lease!);
+            lease = null;
+            await waitForObservedProject(projectF);
+            assert.equal(observedCalls.length, callCount + 1, "observation retry does not repeat the tool call");
+
+            busyRoot = projectG;
+            await busyRootsClient.sendRootsListChanged();
+            lease = tryAcquireDirectoryLease(catalog.directory, "exclusive");
+            assert.notEqual(lease, null);
+            waitForBusy = Promise.withResolvers<void>();
+            await busyRootsClient.callTool({ name: "ping_workspace", arguments: {} });
+            await awaitBusy();
+            busyRoot = projectH;
+            await busyRootsClient.sendRootsListChanged();
+            await busyRootsClient.callTool({ name: "ping_workspace", arguments: {} });
+            closeSync(lease!);
+            lease = null;
+            await waitForObservedProject(projectH);
+            await delay(400);
+            assert.equal(observedCalls.length, callCount + 3);
+            assert.equal(
+                readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectG),
+                false
+            );
+        } finally {
+            if (lease !== null) closeSync(lease);
+            await busyRootsClient.close();
         }
 
         // 7. Explicit AUTODEV_MCP_WORKSPACE pointing at `$HOME` still fails fast.

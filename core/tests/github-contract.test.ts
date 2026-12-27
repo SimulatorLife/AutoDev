@@ -281,6 +281,15 @@ test("the GitHub contract refuses a workflow row the view cannot render", () => 
     );
 });
 
+test("the GitHub contract publishes every known workflow state and refuses the rest", () => {
+    for (const state of ["active", "disabled_manually", "disabled_inactivity", "deleted"]) {
+        assert.equal(isAccepted(unavailableResponse({ workflows: [{ ...OBSERVED_ROW, actionsState: state }] })), true, state);
+    }
+    assert.equal(isAccepted(unavailableResponse({ workflows: [{ ...OBSERVED_ROW, actionsState: "unknown" }] })), true);
+    assert.equal(isAccepted(unavailableResponse({ workflows: [{ ...OBSERVED_ROW, actionsState: "unavailable" }] })), true);
+    assert.equal(isAccepted(unavailableResponse({ workflows: [{ ...OBSERVED_ROW, actionsState: "paused" }] })), false);
+});
+
 test("the GitHub contract refuses a recent run the view cannot render", () => {
     assert.equal(isAccepted(observedResponse({ recentRuns: [{}] })), false);
     assert.equal(isAccepted(observedResponse({ recentRuns: [{ ...RUN, id: "7" }] })), false);

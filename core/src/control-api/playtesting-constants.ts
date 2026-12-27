@@ -38,6 +38,13 @@ export const PLAYTEST_CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
 export const PLAYTEST_RUN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 export const PLAYTEST_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 export const PLAYTEST_ENTITY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+/**
+The identifiers one run's assignment manifest names, and the identifiers one
+session record carries. The Core schemas and the browser-safe contract guards
+read the same patterns, so a published identifier is read the same way twice.
+*/
+export const PLAYTEST_ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+export const PLAYTEST_EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 
 /**
 The canonical run-state set. Runtime validates against it and the Console
@@ -48,6 +55,27 @@ export const CONTROL_API_PLAYTESTING_RUN_STATES = ["running", "persisting", "com
 
 export type ControlApiPlaytestingRunState = (typeof CONTROL_API_PLAYTESTING_RUN_STATES)[number];
 
+/**
+The states one analyst run can be in.
+*/
+export const CONTROL_API_PLAYTESTING_ANALYST_RUN_STATUSES = ["running", "completed", "partial", "failed"] as const;
+
 export function isControlApiPlaytestingRunState(value: unknown): value is ControlApiPlaytestingRunState {
     return typeof value === "string" && (CONTROL_API_PLAYTESTING_RUN_STATES as readonly string[]).includes(value);
 }
+
+/**
+Reasons the current Runtime emits when it refuses one requested episode in
+an analyst dispatch. The wire response accepts any non-empty reason string,
+so this tuple narrows the Runtime producer without closing the Core contract.
+*/
+export const CONTROL_API_PLAYTESTING_ANALYSIS_RECEIPT_REASONS = [
+    "critique-budget-exhausted",
+    "measurement-version-differs",
+    "packet-unavailable",
+    "review-already-running",
+    "review-already-submitted",
+    "run-not-terminal"
+] as const;
+
+export type ControlApiPlaytestingAnalysisReceiptReason = (typeof CONTROL_API_PLAYTESTING_ANALYSIS_RECEIPT_REASONS)[number];

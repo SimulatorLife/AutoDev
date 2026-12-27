@@ -8,6 +8,8 @@ export * from "./github/index.ts";
 export * from "./hooks/index.ts";
 export * from "./mcps/index.ts";
 export * from "./permissions/index.ts";
+// The playtesting folder barrel is at its file-dependency cap, so the artifact schemas it owns are published from here.
+export * from "./playtesting/artifact-schemas.ts";
 export * from "./playtesting/index.ts";
 export * from "./prompts/index.ts";
 export * from "./reconciliation/index.ts";

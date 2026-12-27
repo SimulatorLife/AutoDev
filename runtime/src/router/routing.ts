@@ -9,6 +9,7 @@ import {
     type AllocationRoleVerdict,
     type ControlApiDiscoveredProviderModel,
     isHardLimitClass,
+    isProviderRolePriority,
     isRecord,
     type LiveProviderAgent,
     type ManagedTurnDenial,
@@ -17,6 +18,7 @@ import {
     PROVIDER_ROLES,
     providerAgentLimitReason,
     type ProviderAgentLimits,
+    type ProviderModelDiscoveryStatus,
     type ProviderRole,
     type ProviderRoleAssignment,
     type RoleEligibilitySnapshot,
@@ -54,15 +56,12 @@ import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts
 import { QUOTA_POLL } from "./quota-poll.ts";
 import { recordRouterAllocationDecision } from "./telemetry.ts";
 
-const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
-
-function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment["priority"] {
-    return PROVIDER_ROLE_PRIORITIES.has(value);
-}
-
 const DEFAULT_ORCHESTRATOR_ALIAS = "autodev/orchestrator";
 
-export type ProviderDiscoveryStatus = "observed" | "declared" | "stale" | "unavailable";
+/**
+Provider discovery status, projected from Core's canonical provider-model-discovery schema.
+*/
+export type ProviderDiscoveryStatus = ProviderModelDiscoveryStatus;
 
 export interface ProviderRoute {
     provider: string;

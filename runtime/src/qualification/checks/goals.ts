@@ -7,6 +7,7 @@ observation is work that has not settled: it is not a completed goal, and it
 is never quietly counted as one.
 */
 import { listGatewayOperatorGoals } from "../../mcp/chatgpt-goal-operator.ts";
+import { goalPersistedStatusSchema } from "../../mcp/chatgpt-goals.ts";
 import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
 import { blocked, failed, passed, type QualificationCheck, untested } from "../types.ts";
 
@@ -20,44 +21,53 @@ export const goalChecks: readonly QualificationCheck[] = [
             if (goals.length === 0) {
                 return untested("No goal has been recorded on this host.");
             }
-            const outstanding = goals.flatMap((goal) => goal.evidence.outstanding);
-            if (outstanding.length > 0) {
-                return failed(
-                    `${String(outstanding.length)} goal observation(s) are outstanding: ${outstanding
-                        .map((observation) => observation.name)
-                        .join(", ")}.`,
-                    "Resolve the outstanding observations; a goal does not complete on a pending check."
-                );
+            let outstanding = 0;
+            let pending = 0;
+            let clearBlocked = 0;
+            const byStatus = goalPersistedStatusSchema.options.map((status) => {
+                const matching = goals.filter((goal) => goal.goal.status === status);
+                const failedChecks = matching.reduce((sum, goal) => sum + goal.evidence.outstanding.length, 0);
+                const pendingChecks = matching.reduce((sum, goal) => sum + goal.evidence.pending.length, 0);
+                const blockedCount = matching.filter((goal) => goal.clearBlockedReason !== null).length;
+                outstanding += failedChecks;
+                pending += pendingChecks;
+                clearBlocked += blockedCount;
+                return `${status}: ${String(matching.length)} goal(s), ${String(failedChecks)} outstanding, ${String(pendingChecks)} pending, ${String(blockedCount)} clear-blocked`;
+            });
+            const detail = `Retained goals: ${String(goals.length)} total, ${String(outstanding)} outstanding observation(s), ${String(pending)} pending, ${String(clearBlocked)} clear-blocked. ${byStatus.join("; ")}. This describes retained evidence, not current continuation delivery.`;
+            const inspect = "Inspect exact goal records with get-chatgpt-goal-status; do not clear or replay uncertain work.";
+            if (outstanding > 0) {
+                return failed(detail, inspect);
             }
-            const blockedGoals = goals.filter((goal) => goal.clearBlockedReason !== null);
-            if (blockedGoals.length > 0) {
-                return blocked(
-                    `${String(blockedGoals.length)} goal(s) cannot be cleared: ${blockedGoals
-                        .map((goal) => goal.clearBlockedReason ?? "unknown")
-                        .join(", ")}.`
-                );
+            if (pending > 0 || clearBlocked > 0) {
+                return blocked(detail, inspect);
             }
-            const open = goals.filter((goal) => goal.goal.status === "open").length;
-            return passed(`${String(goals.length)} goal(s) are recorded with settled evidence (${String(open)} still open).`);
+            return passed(detail);
         }
     },
     {
         id: "goals.recovery",
         area: "goals",
-        title: "The supervised turn reservations have settled",
+        title: "Retained supervised turn reservations have verified settlement",
         run: (context) => {
-            const report = collectRecoveryDiagnostics(context.codexHome);
-            const unverified = report.specializedTurns.reservations.filter((reservation) => reservation.state === "unverified");
-            if (unverified.length > 0) {
-                return failed(
-                    `${String(unverified.length)} supervised turn reservation(s) have no verified settlement.`,
-                    "Inspect the retained reservations; an uncertain turn is never replayed."
+            const { specializedTurns } = collectRecoveryDiagnostics(context.codexHome, { environment: context.environment, home: context.home });
+            const inspect = "Inspect the retained reservations with get-recovery-diagnostics; never replay an uncertain turn.";
+            if (specializedTurns.status === "unreadable") {
+                return blocked("The retained supervised-turn recovery index is unreadable; settlement cannot be verified.", inspect);
+            }
+            const { reservations } = specializedTurns;
+            if (reservations.length === 0) {
+                return untested(
+                    "No supervised turn reservation is retained on this host; ordinary ChatGPT-web continuation is not qualified by this check."
                 );
             }
-            if (report.specializedTurns.reservations.length === 0) {
-                return untested("No supervised turn reservation is retained on this host.");
-            }
-            return passed(`All ${String(report.specializedTurns.reservations.length)} retained turn reservations have settled.`);
+            const unverified = reservations.filter((reservation) => reservation.state === "unverified").length;
+            const settled = reservations.filter((reservation) => reservation.state === "settled_pending_reclaim").length;
+            const active = reservations.length - settled - unverified;
+            const detail = `Retained supervised turns: ${String(settled)} verified settled pending reclaim, ${String(active)} active or awaiting registration, ${String(unverified)} unverified.`;
+            if (unverified > 0) return blocked(detail, inspect);
+            if (active > 0) return blocked(detail, "Wait for the owning turn to settle; do not interrupt or replay active work.");
+            return passed(detail + " This is retained settlement evidence, not ordinary ChatGPT-web continuation qualification.");
         }
     }
 ];

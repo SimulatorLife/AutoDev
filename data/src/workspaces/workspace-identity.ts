@@ -1,9 +1,17 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 
+import { isGithubWorkspace } from "@simulatorlife/autodev-core";
+
 import { ConfigRepository, type WorkspaceCatalogRead } from "../config/config-repository.ts";
 import { isPathWithin } from "../files/path-containment.ts";
-import { nearestRepositoryBoundary, readRepositoryCommonDirectory, readRepositoryWorkspaceId } from "./repository-identity.ts";
+import { isUserControlledProjectDirectory, physicalProjectDirectoryIdentity, projectIdForIdentity } from "./project-identity.ts";
+import {
+    nearestRepositoryBoundary,
+    readRepositoryCommonDirectory,
+    readRepositoryRemoteIds,
+    readRepositoryWorkspaceId
+} from "./repository-identity.ts";
 
 export interface WorkspaceIdentityOptions {
     readonly repositoryRoot?: string;
@@ -85,4 +93,36 @@ export function resolveWorkspaceIdentity(workspacePath: string, options: Workspa
     if (remoteWorkspaceId) return { workspaceId: remoteWorkspaceId, repositoryRoot };
 
     return { workspaceId: null, repositoryRoot };
+}
+
+/**
+Project display evidence only. A configured GitHub ID is a label for the
+same verified physical common Git directory only when it is also a real
+local remote alias. Never infer an entitlement or merge unrelated clones.
+*/
+export function configuredObservedRepositoryIds(catalog: WorkspaceCatalogRead, observedProjectIds: ReadonlySet<string>): ReadonlyMap<string, string> {
+    const candidates = new Map<string, Set<string>>();
+    if (catalog.status === "valid" && observedProjectIds.size > 0) {
+        for (const entry of catalog.workspaces) {
+            if (!entry.localPath || !isGithubWorkspace(entry)) continue;
+            try {
+                const checkout = realpathSync(entry.localPath);
+                const common = readRepositoryCommonDirectory(checkout);
+                if (!common || !isUserControlledProjectDirectory(checkout) || !isUserControlledProjectDirectory(common)) continue;
+                const projectId = projectIdForIdentity("git", physicalProjectDirectoryIdentity(common));
+                if (!observedProjectIds.has(projectId) || !readRepositoryRemoteIds(checkout, "github.com").includes(entry.id)) continue;
+                const aliases = candidates.get(projectId) ?? new Set<string>();
+                aliases.add(entry.id);
+                candidates.set(projectId, aliases);
+            } catch {
+                // No current, exact physical evidence for this configured label.
+            }
+        }
+    }
+    const verified = new Map<string, string>();
+    for (const [projectId, aliases] of candidates) {
+        const [id] = aliases;
+        if (id !== undefined && aliases.size === 1) verified.set(projectId, id);
+    }
+    return verified;
 }

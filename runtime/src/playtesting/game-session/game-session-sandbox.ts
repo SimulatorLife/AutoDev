@@ -11,11 +11,11 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 
 import { asRecord, isBoundedText, type WorkspacePlaytestingGrant, type WorkspacePlaytestingLimits } from "@simulatorlife/autodev-core";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { readProcessStartIdentitySync } from "../../mcp/command-process-tree.ts";
 import { autodevRunDirectory } from "../../shared/autodev-home.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../../shared/runtime-directory-lease.ts";
 import type { GameSandboxAvailability } from "./availability.ts";
 import { createGameSessionDirectories, createGameToolResolver, gameSandboxAvailability, type ResolveGameTools } from "./game-sandbox.ts";
 import { GameSession, type GameSessionBounds } from "./game-session.ts";
@@ -115,7 +115,7 @@ session without a readable record never started a process: the record is
 written before the first one can.
 */
 async function reapSession(directory: string): Promise<void> {
-    const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+    const lease = tryAcquireDirectoryLease(directory, "exclusive");
     if (lease === null) return;
     try {
         const record = readSessionRecord(directory);
@@ -195,7 +195,7 @@ export class GameSessionSandbox {
             signal.throwIfAborted();
             const directory = path.join(this.root, "s", randomBytes(4).toString("hex"));
             mkdirSync(directory, { mode: 0o700 });
-            const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+            const lease = tryAcquireDirectoryLease(directory, "exclusive");
             if (lease === null) throw new Error("The game session directory could not be claimed.");
             const directories = createGameSessionDirectories(path.join(directory, "box"));
             const preload = writeListenLoopbackPreload(directory);

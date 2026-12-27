@@ -53,9 +53,15 @@ export const coordinatorJournalSummarySchema = z
 
 export type CoordinatorJournalSummaryContract = z.infer<typeof coordinatorJournalSummarySchema>;
 
+export const commandLeaseProcessEvidenceSchema = z.enum(["active", "unresolved", "not_launched", "settled"]);
+export type CommandLeaseProcessEvidence = z.infer<typeof commandLeaseProcessEvidenceSchema>;
+
 export const commandLeaseReportSchema = z
     .object({
+        rootIndex: z.number().int().positive().max(2),
         workspaceKey: z.string(),
+        processEvidence: commandLeaseProcessEvidenceSchema,
+        launchProvenNotStarted: z.boolean(),
         recoveryGuardPresent: z.boolean(),
         state: z.enum(["held", "abandoned", "unverifiable"]),
         supervised: z.boolean(),
@@ -68,6 +74,20 @@ export const commandLeaseReportSchema = z
     .readonly();
 
 export type CommandLeaseReportContract = z.infer<typeof commandLeaseReportSchema>;
+
+/**
+Snapshot-local root index, not a state path or recovery selector.
+*/
+export const commandLeaseRootReportSchema = z
+    .object({
+        rootIndex: z.number().int().positive().max(2),
+        status: z.enum(["observed", "absent", "unreadable"]),
+        active: z.number().int().nonnegative(),
+        unresolved: z.number().int().nonnegative(),
+        notLaunched: z.number().int().nonnegative(),
+        settled: z.number().int().nonnegative()
+    })
+    .readonly();
 
 export const specializedTurnRecoveryEntrySchema = z
     .object({
@@ -100,6 +120,8 @@ export const recoveryDiagnosticsReportSchema = z
             })
             .readonly(),
         xacpxCoordinators: z.array(coordinatorJournalSummarySchema).readonly(),
+        // Null means the configured root selection itself could not be verified.
+        commandLeaseRoots: z.array(commandLeaseRootReportSchema).max(2).readonly().nullable(),
         commandLeases: z.array(commandLeaseReportSchema).readonly(),
         specializedTurns: specializedTurnRecoveryReportSchema
     })

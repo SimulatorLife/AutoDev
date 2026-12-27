@@ -254,7 +254,7 @@ test("[host] MCP launcher resolves newly added github and xacpx servers", () => 
     assert.deepEqual(xacpxCommand.args.slice(1), ["mcp-stdio", "--coordinator-session", "coord-1", "--workspace", "AutoDev"]);
 });
 
-test("ACP sessions reach their role's MCP servers only through the gateway client under their own grant", () => {
+test("ACP sessions reach their role's MCP servers only through the gateway client under their own grant", (t) => {
     const options = {
         provider: "claude" as const,
         role: "docs-researcher",
@@ -309,7 +309,9 @@ test("ACP sessions reach their role's MCP servers only through the gateway clien
         );
     }
     // Without an installed gateway, or in the home directory, no MCP is offered.
-    const empty = mkdtempSync(path.join(tmpdir(), "autodev-no-gateway-"));
+    // The empty home belongs to the test context, so it is gone when the test
+    // finishes, whether the assertions passed or one of them threw.
+    const empty = temporaryDirectory(t, "autodev-no-gateway-");
     assert.throws(
         () =>
             buildAcpProviderLaunchSpec({
@@ -319,7 +321,6 @@ test("ACP sessions reach their role's MCP servers only through the gateway clien
         /MCP gateway is not installed/u
     );
     assert.throws(() => buildAcpProviderLaunchSpec({ ...options, cwd: homedir() }), /AutoDev MCP is unavailable here/u);
-    rmSync(empty, { recursive: true, force: true });
 });
 
 test("ACP MCP tools are checked against canonical role permissions", () => {

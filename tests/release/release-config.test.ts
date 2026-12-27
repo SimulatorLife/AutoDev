@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import rootPackage from "../../package.json" with { type: "json" };
+import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 
 const { MAX_GITHUB_RELEASE_BODY_LENGTH } = (await import(new URL("../../release-gate.js", import.meta.url).href)) as {
     MAX_GITHUB_RELEASE_BODY_LENGTH: number;
@@ -52,8 +52,7 @@ function git(cwd: string, ...gitArguments: readonly string[]): string {
 
 test("semantic-release creates and advances real local Git releases without publishing to npm", async (context) => {
     type LocalReleaseResult = false | { nextRelease: { version: string; gitTag: string } };
-    const temporary = await mkdtemp(path.join(tmpdir(), "autodev-release-"));
-    context.after(async () => rm(temporary, { recursive: true, force: true }));
+    const temporary = temporaryDirectory(context, "autodev-release-");
     const repository = path.join(temporary, "work");
     const remote = path.join(temporary, "remote.git");
     await mkdir(repository);
@@ -177,8 +176,7 @@ test("release gate requires exact successful push checks and safely recovers inc
             repositoryUrl: string;
         }) => boolean;
     };
-    const repository = await mkdtemp(path.join(tmpdir(), "autodev-release-gate-"));
-    context.after(async () => rm(repository, { recursive: true, force: true }));
+    const repository = temporaryDirectory(context, "autodev-release-gate-");
     git(repository, "init", "-b", "main");
     git(repository, "config", "user.name", "Release Test");
     git(repository, "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");

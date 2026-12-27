@@ -29,6 +29,7 @@ import {
     type ControlApiProvidersResetResponse,
     controlApiProvidersResetResponseSchema,
     isAntigravityProvider,
+    isProviderRolePriority,
     isSelectableProviderModelDiscovery,
     type ProviderRole,
     type ProviderRoleAssignment
@@ -70,7 +71,6 @@ const BAD_BODY_ERROR = "autodev_control_api_bad_body";
 const PERSISTENCE_ERROR = "autodev_control_api_persistence_failed";
 const ROUTING_SYNC_ERROR = "autodev_control_api_provider_routing_sync_failed";
 const EMPTY_REASONING_EFFORTS: ReadonlySet<unknown> = new Set([undefined, null, ""]);
-const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
 
 /**
 Bind the canonical mutation to the live Router's inventory and persistence owner.
@@ -93,10 +93,6 @@ export type ProviderRoutingMutationResult<T> =
     | { readonly kind: "provider-role"; readonly data: ControlApiProviderRolePatchResponse }
     | { readonly kind: "provider-agent-model"; readonly data: ControlApiProviderAgentModelPatchResponse }
     | { readonly kind: "provider-enabled"; readonly data: ControlApiProviderEnabledPatchResponse };
-
-function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment["priority"] {
-    return PROVIDER_ROLE_PRIORITIES.has(value);
-}
 
 function isProviderKnown(provider: string): boolean {
     return Object.hasOwn(ROUTING_POLICY.config.providers ?? {}, provider) || ROUTES.some((route) => route.provider === provider);

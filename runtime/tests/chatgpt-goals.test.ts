@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { chatgptGoalProgressEvaluationSchema, compareStrings } from "@simulatorlife/autodev-core";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import {
     chatgptGoalSetInputSchema,
@@ -24,7 +25,6 @@ import {
     summarizeGoalEvidence
 } from "../src/mcp/chatgpt-goals.ts";
 import { commandInputProofKey } from "../src/mcp/commands-catalogue.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
 
 /**
 The coverage a check without an explicit narrower one is measured under: the
@@ -1992,7 +1992,7 @@ test("goal writes respect the live lease and recover after a writer exits", () =
     const directory = path.join(root.path, "goals");
     mkdirSync(directory, { mode: 0o700 });
     const store = createChatgptGoalStore(directory);
-    const descriptor = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+    const descriptor = tryAcquireDirectoryLease(directory, "exclusive");
     assert.notEqual(descriptor, null);
     if (descriptor === null) throw new Error("Expected lease");
     try {
@@ -2004,14 +2004,14 @@ test("goal writes respect the live lease and recover after a writer exits", () =
 
     // Exit while holding the kernel lease without running a release callback.
     // No real service processes or operator state are touched.
-    const leaseModule = new URL("../src/shared/runtime-directory-lease.ts", import.meta.url).href;
+    const leaseModule = import.meta.resolve("@simulatorlife/autodev-data/files");
     const child = spawnSync(
         process.execPath,
         [
             "--input-type=module",
             "-e",
-            `import { tryAcquireRuntimeDirectoryLease } from ${JSON.stringify(leaseModule)};
-      if (tryAcquireRuntimeDirectoryLease(process.argv[1], "exclusive") === null) process.exit(1);
+            `import { tryAcquireDirectoryLease } from ${JSON.stringify(leaseModule)};
+      if (tryAcquireDirectoryLease(process.argv[1], "exclusive") === null) process.exit(1);
       process.exit(0);`,
             directory
         ],

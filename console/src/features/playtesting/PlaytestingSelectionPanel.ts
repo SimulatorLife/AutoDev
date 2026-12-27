@@ -9,6 +9,10 @@ import {
     isRecord,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
+import {
+    isControlApiPlaytestingAnalysesResponse,
+    isControlApiPlaytestingAnalysisDispatchResponse
+} from "@simulatorlife/autodev-core/control-api/playtesting-guards";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
@@ -16,7 +20,6 @@ import { CALLOUT_BAR_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
-import { isPlaytestingAnalysesResponse, isPlaytestingAnalysisDispatchResponse } from "./playtesting-client-guards.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingAnalysisResults } from "./PlaytestingAnalysisResults.ts";
@@ -66,10 +69,13 @@ export async function dispatchAnalystReview(
         return { ok: false, message: responseMessage(payload) };
     }
     const envelope = isRecord(payload) ? payload : null;
-    if (envelope?.kind !== "ok" || !isPlaytestingAnalysisDispatchResponse(envelope.data, workspaceId, episodeIds.length)) {
+    const data = envelope?.kind === "ok" ? envelope.data : null;
+    // The shape is Core's contract; the workspace this read asked for and the
+    // selection it asked about are this caller's own correlation.
+    if (!isControlApiPlaytestingAnalysisDispatchResponse(data) || data.workspaceId !== workspaceId || data.requested !== episodeIds.length) {
         return { ok: false, message: responseMessage(payload) };
     }
-    return { ok: true, data: envelope.data };
+    return { ok: true, data };
 }
 
 export interface PlaytestingSelectionPanelProperties {
@@ -134,12 +140,13 @@ export function PlaytestingSelectionPanel({
                 });
                 const payload: unknown = await readJsonOrNull(response);
                 const envelope = isRecord(payload) ? payload : null;
-                if (!response.ok || envelope?.kind !== "ok" || !isPlaytestingAnalysesResponse(envelope.data, workspaceId)) {
+                const data = envelope?.kind === "ok" ? envelope.data : null;
+                if (!response.ok || !isControlApiPlaytestingAnalysesResponse(data) || data.workspaceId !== workspaceId) {
                     throw new Error(responseMessage(payload));
                 }
                 if (isCancelled) return;
                 hasSuccessfulRead = true;
-                const incomingRuns = envelope.data.runs;
+                const incomingRuns = data.runs;
                 const previousRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
                 const incomingIds = new Set(incomingRuns.map((run) => run.analysisId));
                 const missingActiveRuns = previousRuns.filter((run) => run.status === "running" && !incomingIds.has(run.analysisId));

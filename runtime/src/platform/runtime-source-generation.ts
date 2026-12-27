@@ -45,10 +45,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
 import { isPathEntryPresent } from "../shared/path-entry.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,
     isRuntimeSourceGenerationNameMatchingTree,
@@ -122,7 +122,7 @@ export function materializeRuntimeSourceGeneration(
         publishGeneration(codexHome, generation, tree);
     }
     if (previous !== generation) {
-        const lease = tryAcquireRuntimeDirectoryLease(path.join(codexHome, generation), "shared");
+        const lease = tryAcquireDirectoryLease(path.join(codexHome, generation), "shared");
         if (lease === null) {
             throw new Error("Runtime release is unavailable for publication: " + generation);
         }
@@ -224,7 +224,7 @@ function didPrepareExistingGeneration(
         throw new Error("Refusing to replace protected Runtime source generation with mismatched content: " + generation);
     }
 
-    const lease = tryAcquireRuntimeDirectoryLease(target, "exclusive");
+    const lease = tryAcquireDirectoryLease(target, "exclusive");
     if (lease === null) {
         throw new Error("Runtime source generation is in use and cannot be repaired: " + generation);
     }
@@ -427,7 +427,7 @@ function collectGenerations(codexHome: string, current: string, now: number, pro
 function didCollectExpiredGeneration(codexHome: string, name: string, now: number): boolean {
     const directory = path.join(codexHome, name);
     if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return false;
-    const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+    const lease = tryAcquireDirectoryLease(directory, "exclusive");
     if (lease === null) return false;
     try {
         if (now - lstatSync(directory).mtimeMs < GENERATION_RETENTION_MS || resolveProtectedRuntimeGenerations(codexHome).has(name)) {

@@ -3,7 +3,7 @@ import { closeSync, constants, lstatSync, openSync, readdirSync, rmSync } from "
 import path from "node:path";
 
 import type { DelegatedTaskEvidence, DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
-import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, physicalPath, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
@@ -15,7 +15,6 @@ import {
     privateWrite,
     writeAndSyncPrivateRecord
 } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import {
@@ -573,7 +572,7 @@ export function xacpxCheckpointRequiredVersion(root: string, session: string, wo
     const journalDirectory = directory(root, session);
     if (!lstatSync(journalDirectory, { throwIfNoEntry: false })) return null;
     assertPrivateDirectory(journalDirectory);
-    const lease = tryAcquireRuntimeDirectoryLease(journalDirectory, "shared");
+    const lease = tryAcquireDirectoryLease(journalDirectory, "shared");
     if (lease === null) return null; // a predecessor still owns the journal
     try {
         const raw = privateRead(path.join(journalDirectory, CHECKPOINT_FILE_NAME));
@@ -640,7 +639,7 @@ export function openXacpxCoordinatorJournal(
     ensurePrivateDirectory(root);
     const journalDirectory = directory(root, session);
     ensurePrivateDirectory(journalDirectory);
-    const lease = tryAcquireRuntimeDirectoryLease(journalDirectory, "exclusive");
+    const lease = tryAcquireDirectoryLease(journalDirectory, "exclusive");
     if (lease === null) throw new XacpxJournalLeaseUnavailable();
     const file = path.join(journalDirectory, CHECKPOINT_FILE_NAME);
     try {
@@ -981,7 +980,7 @@ export function listCoordinatorJournals(root: string): CoordinatorJournalSummary
         let lease: number | null = null;
         try {
             assertPrivateDirectory(journalDirectory);
-            const acquired = tryAcquireRuntimeDirectoryLease(journalDirectory, "shared");
+            const acquired = tryAcquireDirectoryLease(journalDirectory, "shared");
             lease = acquired;
             const isLiveOwner = acquired === null;
             const raw = privateRead(path.join(journalDirectory, CHECKPOINT_FILE_NAME));

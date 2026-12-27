@@ -140,6 +140,10 @@ export const controlApiProviderModelsResponseSchema = z
 export type ControlApiDiscoveredProviderModel = z.infer<typeof discoveredProviderModelSchema>;
 export type ControlApiProviderModelDiscovery = z.infer<typeof providerModelDiscoverySchema>;
 /**
+Provider model discovery status, projected from the canonical schema.
+*/
+export type ProviderModelDiscoveryStatus = ControlApiProviderModelDiscovery["status"];
+/**
 Model selection additionally requires supported routeability.
 */
 export function isSelectableProviderModelDiscovery<T extends { readonly status: string }>(

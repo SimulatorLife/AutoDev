@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { mock } from "node:test";
 
+import { concurrencyConfigFileSourceSchema, concurrencyLimitSourceSchema } from "@simulatorlife/autodev-core";
 import { createAgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { ConcurrencyManager, parseConcurrencyConfig, PROCESS_FALLBACK_SESSION_KEY } from "@simulatorlife/autodev-runtime/router/concurrency";
 
@@ -355,4 +357,32 @@ test("ConcurrencyManager restores serialized telemetry", () => {
     const status = manager.concurrencyStatus();
     assert.equal(status.denials, 4);
     assert.equal(status.lastDenial?.requestId, "req-restored");
+});
+
+test("the concurrency status names only the words Core's contract accepts", () => {
+    // The words the Runtime publishes are the Control API's contract, so they
+    // come from Core rather than from a second list beside it: a word Core
+    // drops stops being published, and a word Core gains is published without
+    // anyone editing the Runtime.
+    const manager = new ConcurrencyManager({
+        agentActivity: createAgentActivityTracker(),
+        configFileSource: "env_override",
+        initialConfig: {
+            file: "/nonexistent/autodev-codex-concurrency.toml",
+            maxConcurrentThreadsPerSession: 8
+        }
+    });
+    const status = manager.concurrencyStatus();
+    assert.equal(concurrencyLimitSourceSchema.safeParse(status.configSource).success, true);
+    assert.equal(concurrencyConfigFileSourceSchema.safeParse(status.configFileSource).success, true);
+    manager.setMaxConcurrentThreadsPerSession(3);
+    assert.equal(concurrencyLimitSourceSchema.safeParse(manager.concurrencyStatus().configSource).success, true);
+});
+
+test("the concurrency layer keeps no second copy of the source vocabulary", () => {
+    const source = readFileSync(join(import.meta.dirname, "..", "..", "runtime", "src", "router", "concurrency", "index.ts"), "utf8");
+    assert.doesNotMatch(source, /type ConcurrencyLimitSource =/u);
+    assert.doesNotMatch(source, /type ConcurrencyConfigFileSource =/u);
+    assert.match(source, /ControlApiConcurrencyLimitSource/u);
+    assert.match(source, /ControlApiConcurrencyConfigFileSource/u);
 });

@@ -249,6 +249,30 @@ const excludedInputSchema = z.strictObject({
 export type ExcludedInput = z.infer<typeof excludedInputSchema>;
 const MAX_EXCLUDED_INPUTS = 32;
 const MAX_TOOLCHAIN_COVERAGE_PATHS = 64;
+const MAX_COVERAGE_ROOTS = 2048;
+
+const commandAwareCoverageSchema = z.strictObject({
+    /**
+    Normalized package directories selected by the admitted command.
+    */
+    workspaceSelection: z.array(generatedOutputPathSchema).min(1).max(MAX_SELECTED_WORKSPACES),
+    /**
+    Installed dependency directories outside the command workspace.
+    */
+    externalRoots: z.array(z.string().min(1).max(4096)).max(MAX_COVERAGE_ROOTS),
+    /**
+    Current installed transitive dependency-resolution graph.
+    */
+    dependencyClosure: z.string().regex(/^[a-f0-9]{64}$/u),
+    /**
+    Toolchain roots admitted by the same Seatbelt profile.
+    */
+    toolchainRoots: z.array(z.string().min(1).max(1024)).max(MAX_TOOLCHAIN_COVERAGE_PATHS),
+    /**
+    Digest of the exact workspace and installed-dependency read roots enforced by Seatbelt.
+    */
+    enforcedBoundary: z.string().regex(/^[a-f0-9]{64}$/u)
+});
 
 /**
 A workspace-relative input the coverage names. "." is the workspace root
@@ -271,7 +295,7 @@ export const commandInputCoverageSchema = z.strictObject({
     /**
     The covered inputs, workspace-relative and canonically ordered.
     */
-    roots: z.array(coverageRootPathSchema).min(1).max(64),
+    roots: z.array(coverageRootPathSchema).min(1).max(MAX_COVERAGE_ROOTS),
     /**
     The workspace entries this coverage leaves out.
     */
@@ -281,7 +305,12 @@ export const commandInputCoverageSchema = z.strictObject({
     executables and the reviewed toolchain roots. Their identity is part of
     the revision, so a replaced toolchain cannot keep an earlier pass valid.
     */
-    toolchain: z.array(z.string().min(1).max(1024)).max(MAX_TOOLCHAIN_COVERAGE_PATHS).optional()
+    toolchain: z.array(z.string().min(1).max(1024)).max(MAX_TOOLCHAIN_COVERAGE_PATHS).optional(),
+    /**
+    Command-aware provenance for a partial root set. Legacy descriptors do
+    not carry this proof and remain ineligible for partial re-observation.
+    */
+    commandAware: commandAwareCoverageSchema.optional()
 });
 export type CommandInputCoverage = z.infer<typeof commandInputCoverageSchema>;
 
@@ -1287,7 +1316,16 @@ export function canonicalCommandInputCoverage(coverage: CommandInputCoverage): C
         version: 1,
         roots: [...coverage.roots].sort(compareStrings),
         excluded: canonicalExcludedInputs(coverage.excluded),
-        ...(coverage.toolchain && { toolchain: [...new Set(coverage.toolchain)].sort(compareStrings) })
+        ...(coverage.toolchain && { toolchain: [...new Set(coverage.toolchain)].sort(compareStrings) }),
+        ...(coverage.commandAware && {
+            commandAware: {
+                workspaceSelection: [...new Set(coverage.commandAware.workspaceSelection)].sort(compareStrings),
+                externalRoots: [...new Set(coverage.commandAware.externalRoots)].sort(compareStrings),
+                dependencyClosure: coverage.commandAware.dependencyClosure,
+                toolchainRoots: [...new Set(coverage.commandAware.toolchainRoots)].sort(compareStrings),
+                enforcedBoundary: coverage.commandAware.enforcedBoundary
+            }
+        })
     };
 }
 

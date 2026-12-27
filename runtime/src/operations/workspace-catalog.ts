@@ -27,6 +27,7 @@ import {
 import {
     boundReconciliationError,
     ConfigRepository,
+    configuredObservedRepositoryIds,
     readObservedProjectCatalog,
     reconcileDiffSummary,
     reconcileDiffWithIdentifier,
@@ -35,6 +36,7 @@ import {
     upsertWorkspaceCatalogEntry,
     type WorkspaceCatalogEntry,
     type WorkspaceCatalogField,
+    type WorkspaceCatalogRead,
     WorkspaceCatalogValidationError,
     type WorkspaceCatalogWrite
 } from "@simulatorlife/autodev-data";
@@ -101,7 +103,7 @@ function workspaceConfigDiff(arguments_: {
     });
 }
 
-function readObservedProjectCatalogResponse(): ControlApiWorkspacesResponse["observedProjectCatalog"] {
+function readObservedProjectCatalogResponse(configuredCatalog: WorkspaceCatalogRead): ControlApiWorkspacesResponse["observedProjectCatalog"] {
     let catalog: ReturnType<typeof readObservedProjectCatalog>;
     try {
         catalog = readObservedProjectCatalog();
@@ -115,7 +117,7 @@ function readObservedProjectCatalogResponse(): ControlApiWorkspacesResponse["obs
         string,
         {
             repositoryIds: Set<string>;
-            checkouts: Array<{ checkoutId: string; checkoutRoot: string; branch: string | null; identityKind: "git" | "directory" }>;
+            checkouts: ControlApiWorkspacesResponse["observedProjectCatalog"]["projects"][number]["checkouts"][number][];
         }
     >();
     for (const checkout of catalog.projects) {
@@ -129,15 +131,18 @@ function readObservedProjectCatalogResponse(): ControlApiWorkspacesResponse["obs
             checkoutId: checkout.checkoutId,
             checkoutRoot: checkout.checkoutRoot,
             branch: checkout.currentBranch,
+            ...(checkout.remoteRepositoryId !== null && { remoteRepositoryId: checkout.remoteRepositoryId }),
             identityKind: checkout.kind
         });
     }
     const collator = new Intl.Collator("en");
+    const configuredLabels = configuredObservedRepositoryIds(configuredCatalog, new Set(projects.keys()));
     return {
         readOnly: true,
         status: "available",
         projects: Array.from(projects, ([projectId, project]) => ({
             projectId,
+            ...(configuredLabels.has(projectId) && { configuredRepositoryId: configuredLabels.get(projectId)! }),
             repositoryIds: Array.from(project.repositoryIds).sort((left, right) => collator.compare(left, right)),
             checkouts: project.checkouts.sort((left, right) => collator.compare(left.checkoutId, right.checkoutId))
         })).sort((left, right) => collator.compare(left.projectId, right.projectId))
@@ -167,7 +172,7 @@ export function readWorkspaceCatalog(repositoryRoot: string): ControlApiWorkspac
                       runtime: workspaceRuntimeAvailability(workspace.id, liveAgents)
                   }))
                 : [],
-        observedProjectCatalog: readObservedProjectCatalogResponse()
+        observedProjectCatalog: readObservedProjectCatalogResponse(catalog)
     });
 }
 

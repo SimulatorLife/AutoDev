@@ -5,10 +5,13 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PLAYTEST_LAUNCH_REQUEST_SCHEMA } from "@simulatorlife/autodev-core";
+import {
+    isControlApiPlaytestingRunRequestLookup,
+    isControlApiPlaytestingRunStarted
+} from "@simulatorlife/autodev-core/control-api/playtesting-guards";
 import { OpenLITUsageClient } from "@simulatorlife/autodev-data/usage";
 
 import { readActiveRuns } from "../src/features/playtesting/active-runs/state.ts";
-import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "../src/features/playtesting/playtesting-client-guards.ts";
 import {
     cancelPlaytestingRun,
     dispatchPlaytestingAnalysis,
@@ -126,8 +129,8 @@ test("the browser acceptance fixture serves the actual Console operation client"
         config
     );
     assert.equal(launch.kind, "ok", JSON.stringify(launch));
-    assert.ok(isPlaytestingRunStarted(launch.data));
-    assert.equal(isPlaytestingRunStarted({ ...launch.data, sessions: [] }), false);
+    assert.ok(isControlApiPlaytestingRunStarted(launch.data));
+    assert.equal(isControlApiPlaytestingRunStarted({ ...launch.data, sessions: [] }), false);
     const batchId = launch.data.batchId;
     const active = await fetchPlaytestingActiveRuns(WORKSPACE_ID, config);
     assert.equal(active.kind, "ok", JSON.stringify(active));
@@ -136,9 +139,11 @@ test("the browser acceptance fixture serves the actual Console operation client"
     const lookup = await lookupPlaytestingRequest({ workspaceId: WORKSPACE_ID, requestId }, config);
     assert.equal(lookup.kind, "ok", JSON.stringify(lookup));
     assert.equal(lookup.data.batchId, batchId);
-    assert.ok(isPlaytestingRunRequestLookup(lookup.data, requestId));
-    assert.equal(isPlaytestingRunRequestLookup(lookup.data, "other-request"), false);
-    assert.equal(isPlaytestingRunRequestLookup({ ...lookup.data, assignmentCount: 2 }, requestId), false);
+    // The shape is Core's contract; the request this read asked about is the
+    // caller's own correlation.
+    assert.equal(isControlApiPlaytestingRunRequestLookup(lookup.data) && lookup.data.requestId === requestId, true);
+    assert.equal(isControlApiPlaytestingRunRequestLookup(lookup.data) && lookup.data.requestId === "other-request", false);
+    assert.equal(isControlApiPlaytestingRunRequestLookup({ ...lookup.data, assignmentCount: 2 }), false);
     const waiting = await waitForPlaytestingRun({ workspaceId: WORKSPACE_ID, batchId, waitMs: 0 }, config);
     assert.equal(waiting.kind, "ok", JSON.stringify(waiting));
     assert.equal(waiting.data.status, "running");

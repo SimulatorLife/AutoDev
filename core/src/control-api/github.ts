@@ -7,6 +7,7 @@ schema id, the reader validates against it, and the types are read out of it.
 */
 import { z } from "zod";
 
+import { GITHUB_WORKFLOW_STATES, githubWorkflowMutableStateSchema, githubWorkflowStateSchema } from "../github/workflow-state.ts";
 import { controlApiRevisionSchema } from "./shared.ts";
 
 /**
@@ -16,7 +17,12 @@ export const CONTROL_API_GITHUB_SCHEMA_ID = "autodev-control-github-v2" as const
 export const CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID = "autodev-control-github-workflow-enablement-v1" as const;
 export const CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID = "autodev-control-github-managed-job-patch-v1" as const;
 
-export const githubWorkflowMutableStateSchema = z.enum(["active", "disabled_manually", "disabled_inactivity"]);
+/**
+The state a workflow row carries: a state the GitHub Actions API reports,
+"unknown" when GitHub reported something outside that vocabulary, and
+"unavailable" when the runtime facts could not be loaded at all.
+*/
+export const controlApiGithubWorkflowStateSchema = z.enum([...GITHUB_WORKFLOW_STATES, "unknown", "unavailable"]);
 
 export const controlApiGithubWriteCapabilitySchema = z
     .object({
@@ -82,7 +88,7 @@ export const controlApiGithubWorkflowRowSchema = z
     Observed GitHub Actions workflow state; "unavailable" when runtime facts
     could not be loaded.
     */
-        actionsState: z.enum(["active", "disabled_manually", "disabled_inactivity", "deleted", "unknown", "unavailable"]).exactOptional(),
+        actionsState: controlApiGithubWorkflowStateSchema.exactOptional(),
         actionsWorkflowId: z.number().nullable().exactOptional(),
         actionsHtmlUrl: z.string().nullable().exactOptional(),
         recentRunsCount: z.number().nullable().exactOptional(),
@@ -279,7 +285,7 @@ export const controlApiGithubWorkflowEnablementPatchResponseSchema = z
         actionsWorkflowId: z.number(),
         enabled: z.boolean(),
         previousState: githubWorkflowMutableStateSchema,
-        observedState: z.enum(["active", "disabled_manually", "disabled_inactivity", "deleted", "unknown"]),
+        observedState: githubWorkflowStateSchema,
         confirmed: z.boolean(),
         actor: z.string().min(1)
     })

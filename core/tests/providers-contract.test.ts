@@ -3,6 +3,7 @@ import test from "node:test";
 
 import type { z } from "zod";
 
+import { type ProviderModelDiscoveryStatus } from "../src/control-api/provider-model-discovery.ts";
 import {
     CONTROL_API_PROVIDER_CHECK_SCHEMA_ID,
     CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID,
@@ -15,7 +16,13 @@ import {
     type providerRolePrioritySchema,
     providerRoleSchema
 } from "../src/control-api/providers.ts";
-import { PROVIDER_ROLES, type ProviderRole, type ProviderRoleAssignment, type ProviderRolePriority } from "../src/routing/types.ts";
+import {
+    isProviderRolePriority,
+    PROVIDER_ROLES,
+    type ProviderRole,
+    type ProviderRoleAssignment,
+    type ProviderRolePriority
+} from "../src/routing/types.ts";
 
 const TS = "2026-11-27T08:00:00.000Z";
 const RECONCILIATION = {
@@ -144,4 +151,25 @@ test("routing provider role assignment types match their canonical Control API s
     assert.equal(providerRoleSchema.safeParse("orchestrator").success, true);
     assert.equal(providerRoleSchema.safeParse("subagent").success, true);
     assert.equal(providerRoleSchema.safeParse("worker").success, false);
+});
+
+test("the Core schema is the membership source for provider role priorities", () => {
+    // One membership source, not one per consumer: a persisted assignment, a
+    // submitted update and an operator control all ask this schema, so the
+    // set of priorities that exist is the set the schema declares.
+    for (const priority of [1, 2, 3, "auto", "disabled"] as const) {
+        assert.equal(isProviderRolePriority(priority), true, `${String(priority)} is a priority`);
+    }
+    for (const value of [0, 4, -1, "1", "Auto", "AUTO", "", null, undefined, {}, ["auto"]]) {
+        assert.equal(isProviderRolePriority(value), false, `${JSON.stringify(value)} is not a priority`);
+    }
+});
+
+test("provider model discovery status is projected from the canonical schema", () => {
+    // The status type is extracted from the discriminated union of
+    // ControlApiProviderModelDiscovery. This test ensures that the extracted
+    // type remains in sync with the schema and prevents silent changes.
+    type ProviderDiscoveryStatusCheck = AreMutuallyAssignable<ProviderModelDiscoveryStatus, "observed" | "declared" | "stale" | "unavailable">;
+    const statusCheck: ProviderDiscoveryStatusCheck = true;
+    assert.equal(statusCheck, true);
 });

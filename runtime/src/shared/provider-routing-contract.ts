@@ -1,20 +1,21 @@
+import { type ProviderRole, type ProviderRolePriority, providerRolePrioritySchema, providerRoleSchema } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 const providerRoutingUpdateShape = {
     provider: z.string().trim().min(1),
     enabled: z.boolean().optional(),
-    scope: z.enum(["orchestrator", "subagent"]).optional(),
+    scope: providerRoleSchema.optional(),
     agentRole: z.string().trim().min(1).optional(),
-    priority: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("auto"), z.literal("disabled")]).optional(),
+    priority: providerRolePrioritySchema.optional(),
     model: z.string().trim().min(1).nullable().optional(),
     reasoningEffort: z.string().trim().min(1).nullable().optional()
 };
 
 interface ProviderRoutingSchemaValue {
     readonly enabled?: boolean | undefined;
-    readonly scope?: "orchestrator" | "subagent" | undefined;
+    readonly scope?: ProviderRole | undefined;
     readonly agentRole?: string | undefined;
-    readonly priority?: 1 | 2 | 3 | "auto" | "disabled" | undefined;
+    readonly priority?: ProviderRolePriority | undefined;
     readonly model?: string | null | undefined;
     readonly reasoningEffort?: string | null | undefined;
 }
@@ -117,9 +118,9 @@ export function classifyProviderRoutingUpdate(update: ProviderRoutingUpdateSetti
 
 export interface ProviderRoutingUpdateSettings {
     readonly enabled?: boolean;
-    readonly scope?: "orchestrator" | "subagent";
+    readonly scope?: ProviderRole;
     readonly agentRole?: string;
-    readonly priority?: 1 | 2 | 3 | "auto" | "disabled";
+    readonly priority?: ProviderRolePriority;
     readonly model?: string | null;
     readonly reasoningEffort?: string | null;
 }

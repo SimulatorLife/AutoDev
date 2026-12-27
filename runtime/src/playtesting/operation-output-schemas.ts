@@ -4,51 +4,31 @@ import {
     controlApiPlaytestingActiveRunsOperationOutputSchema,
     controlApiPlaytestingObservationalMeasuresSchema,
     controlApiPlaytestingPageResponseSchema,
-    controlApiPlaytestingRunCancellationResponseSchema,
+    controlApiPlaytestingRunCancellationOperationOutputSchema,
+    controlApiPlaytestingRunRecordSchema,
     controlApiPlaytestingRunRequestLookupOperationOutputSchema,
     controlApiPlaytestingRunStartedOperationOutputSchema,
-    controlApiPlaytestingRunStatusResponseSchema,
-    PLAYTEST_BENCHMARK_MEASURE_ROLES,
-    PLAYTEST_COMPARISON_DECISIONS,
-    PLAYTEST_COMPARISON_DISPOSITIONS,
-    PLAYTEST_COMPARISON_MEASURE_IDS,
-    PLAYTEST_COMPARISON_MODES,
-    PLAYTEST_GUARDRAIL_VERDICTS,
-    PLAYTEST_MEASURE_DIRECTIONS,
     PLAYTEST_OBSERVATIONAL_MEASURES_VERSION,
     PLAYTEST_PERSONAS,
-    PLAYTEST_PRIMARY_VERDICTS,
     playtestArtifactReferenceSchema,
-    type PlaytestBenchmark,
-    type PlaytestComparison,
+    playtestEvidenceLocatorSchema,
     playtestExecutionProvenanceSchema,
-    type PlaytestExperiment,
-    type PlaytestFinding,
+    playtestFindingSchema,
     playtestGrantReferenceSchema,
     type PlaytestIssueDraft,
     playtestJsonValueSchema as jsonValueSchema,
     playtestPlayerDebriefSchema,
     playtestPlayerIdentitySchema,
     playtestRecordedLaunchSourceSchema,
-    playtestReproductionSymptomSchema,
-    PLAYTESTS_BENCHMARK_SCHEMA,
-    PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_OMISSION_REASONS,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_EXPERIMENT_SCHEMA,
-    PLAYTESTS_FINDING_EVIDENCE_STATUSES,
-    PLAYTESTS_FINDING_IDENTITY_SCHEMA,
-    PLAYTESTS_FINDING_INVESTIGATION_STATUSES,
-    PLAYTESTS_FINDING_SYMPTOM_CLASSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_ISSUE_DRAFT_SCHEMA,
-    PLAYTESTS_LOCATOR_KINDS,
     PLAYTESTS_MISSING_REASONS,
-    PLAYTESTS_SEVERITIES,
-    PLAYTESTS_VERIFICATION_STAGES
+    PLAYTESTS_SEVERITIES
 } from "@simulatorlife/autodev-core";
 import { z } from "incur";
 
@@ -64,47 +44,8 @@ const PLAYTEST_ANALYST_ROLE = "playtest-analyst" as const;
 
 const nonEmptyStringSchema = z.string().min(1);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
-const finiteNumberSchema = z.number().finite();
+const finiteNumberSchema = z.number();
 const readonlyArray = <Schema extends z.ZodType>(schema: Schema) => z.array(schema).readonly();
-
-const evidenceLocatorOutputSchema = z.object({
-    kind: z.enum(PLAYTESTS_LOCATOR_KINDS),
-    id: nonEmptyStringSchema,
-    step: nonNegativeIntegerSchema.exactOptional(),
-    revision: nonNegativeIntegerSchema.exactOptional(),
-    frameIndex: nonNegativeIntegerSchema.exactOptional(),
-    phaseId: z.string().exactOptional()
-});
-
-const findingIdentityOutputSchema = z.object({
-    identitySchema: z.literal(PLAYTESTS_FINDING_IDENTITY_SCHEMA),
-    workspaceId: nonEmptyStringSchema,
-    symptomClass: z.enum(PLAYTESTS_FINDING_SYMPTOM_CLASSES),
-    signature: nonEmptyStringSchema
-});
-
-export const playtestFindingOutputSchema: z.ZodType<PlaytestFinding> = z.object({
-    identity: findingIdentityOutputSchema,
-    fingerprint: z.string().regex(/^[a-f\d]{64}$/iu),
-    findingId: nonEmptyStringSchema,
-    version: nonNegativeIntegerSchema,
-    title: nonEmptyStringSchema,
-    description: z.string(),
-    symptom: playtestReproductionSymptomSchema,
-    severity: z.enum(PLAYTESTS_SEVERITIES),
-    investigationStatus: z.enum(PLAYTESTS_FINDING_INVESTIGATION_STATUSES),
-    verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
-    evidenceStatus: z.enum(PLAYTESTS_FINDING_EVIDENCE_STATUSES),
-    affectedEpisodes: nonNegativeIntegerSchema.nullable(),
-    totalEligibleEpisodes: nonNegativeIntegerSchema.nullable(),
-    affectedOpportunities: nonNegativeIntegerSchema.nullable(),
-    totalEligibleOpportunities: nonNegativeIntegerSchema.nullable(),
-    affectedCohorts: readonlyArray(z.string()),
-    evidenceRefs: readonlyArray(evidenceLocatorOutputSchema),
-    issueRefs: readonlyArray(z.string()),
-    lastVerifiedBuild: z.string().nullable(),
-    nextReviewAt: z.string().nullable()
-});
 
 export const playtestIssueDraftOutputSchema: z.ZodType<PlaytestIssueDraft> = z.object({
     schema: z.literal(PLAYTESTS_ISSUE_DRAFT_SCHEMA),
@@ -113,137 +54,6 @@ export const playtestIssueDraftOutputSchema: z.ZodType<PlaytestIssueDraft> = z.o
     findingVersion: nonNegativeIntegerSchema,
     title: nonEmptyStringSchema,
     body: nonEmptyStringSchema
-});
-
-const benchmarkReferenceOutputSchema = z.object({
-    benchmarkId: nonEmptyStringSchema,
-    version: nonNegativeIntegerSchema,
-    contentHash: z.string().regex(/^[a-f\d]{64}$/u)
-});
-const benchmarkMeasureOutputShape = {
-    measureId: z.enum(PLAYTEST_COMPARISON_MEASURE_IDS),
-    role: z.enum(PLAYTEST_BENCHMARK_MEASURE_ROLES),
-    direction: z.enum(PLAYTEST_MEASURE_DIRECTIONS),
-    margin: finiteNumberSchema
-};
-
-const benchmarkLimitsOutputSchema = z.object({
-    episodeCount: nonNegativeIntegerSchema,
-    wallTimeMs: nonNegativeIntegerSchema,
-    inputsPerEpisode: nonNegativeIntegerSchema,
-    toolCallsPerEpisode: nonNegativeIntegerSchema.nullable(),
-    modelCostUsdCentsPerEpisode: nonNegativeIntegerSchema.nullable(),
-    artifactBytesPerEpisode: nonNegativeIntegerSchema,
-    launchAttemptsPerEpisode: nonNegativeIntegerSchema.nullable()
-});
-const benchmarkModelOutputSchema = z.object({ modelId: z.string().nullable(), modelRevision: z.string().nullable() });
-const benchmarkConditionsOutputSchema = z.object({
-    launchKind: z.enum(["commit", "working-tree"]),
-    player: playtestPlayerIdentitySchema.nullable(),
-    model: benchmarkModelOutputSchema,
-    limits: benchmarkLimitsOutputSchema,
-    measurementVersion: nonEmptyStringSchema
-});
-const benchmarkPersonaOutputSchema = z.enum(PLAYTEST_PERSONAS).nullable();
-const benchmarkCellOutputSchema = z.object({
-    persona: benchmarkPersonaOutputSchema,
-    areasOfFocus: z.string().nullable(),
-    episodes: nonNegativeIntegerSchema
-});
-const benchmarkMeasureOutputSchema = z.object(benchmarkMeasureOutputShape);
-const benchmarkPrecisionOutputSchema = z.object({
-    confidenceLevel: finiteNumberSchema,
-    resamples: nonNegativeIntegerSchema,
-    seed: nonNegativeIntegerSchema
-});
-const sha256OutputSchema = z.string().regex(/^[a-f\d]{64}$/u);
-
-export const playtestBenchmarkOutputSchema: z.ZodType<PlaytestBenchmark> = z.object({
-    schema: z.literal(PLAYTESTS_BENCHMARK_SCHEMA),
-    benchmarkId: nonEmptyStringSchema,
-    version: nonNegativeIntegerSchema,
-    workspaceId: nonEmptyStringSchema,
-    referenceBuild: nonEmptyStringSchema,
-    referenceBatchIds: readonlyArray(nonEmptyStringSchema),
-    conditions: benchmarkConditionsOutputSchema,
-    cells: readonlyArray(benchmarkCellOutputSchema),
-    measures: readonlyArray(benchmarkMeasureOutputSchema),
-    batchWindowMs: nonNegativeIntegerSchema,
-    missingnessBound: finiteNumberSchema,
-    precision: benchmarkPrecisionOutputSchema,
-    createdAt: nonEmptyStringSchema,
-    createdBy: nonEmptyStringSchema,
-    contentHash: sha256OutputSchema
-});
-
-export const playtestExperimentOutputSchema: z.ZodType<PlaytestExperiment> = z.object({
-    schema: z.literal(PLAYTESTS_EXPERIMENT_SCHEMA),
-    experimentId: nonEmptyStringSchema,
-    workspaceId: nonEmptyStringSchema,
-    benchmark: benchmarkReferenceOutputSchema,
-    candidateBuild: nonEmptyStringSchema,
-    hypothesis: nonEmptyStringSchema,
-    registeredAt: nonEmptyStringSchema,
-    registeredBy: nonEmptyStringSchema
-});
-
-const cohortRatesOutputSchema = z.object({
-    raw: finiteNumberSchema.nullable(),
-    fixedWeight: finiteNumberSchema.nullable(),
-    observedEpisodes: nonNegativeIntegerSchema,
-    unknownCells: nonNegativeIntegerSchema
-});
-const comparisonArmOutputSchema = z.object({
-    build: nonEmptyStringSchema,
-    batchIds: readonlyArray(nonEmptyStringSchema),
-    episodeIds: readonlyArray(nonEmptyStringSchema)
-});
-
-const comparisonIntervalOutputSchema = z.object({
-    lower: finiteNumberSchema,
-    upper: finiteNumberSchema,
-    method: nonEmptyStringSchema,
-    libraryVersion: nonEmptyStringSchema,
-    confidenceLevel: finiteNumberSchema,
-    resamples: nonNegativeIntegerSchema.nullable(),
-    seed: z.string().nullable()
-});
-const comparisonVerdictOutputSchema = z.union([z.enum(PLAYTEST_PRIMARY_VERDICTS), z.enum(PLAYTEST_GUARDRAIL_VERDICTS)]);
-const comparisonMeasureOutputSchema = z.object({
-    ...benchmarkMeasureOutputShape,
-    reference: cohortRatesOutputSchema,
-    candidate: cohortRatesOutputSchema,
-    pairs: nonNegativeIntegerSchema,
-    expectedPairs: nonNegativeIntegerSchema,
-    interval: comparisonIntervalOutputSchema.nullable(),
-    verdict: comparisonVerdictOutputSchema
-});
-const comparisonCoverageOutputSchema = z.object({ pairs: nonNegativeIntegerSchema, expectedPairs: nonNegativeIntegerSchema, adequate: z.boolean() });
-const comparisonDispositionOutputSchema = z.object({
-    disposition: z.enum(PLAYTEST_COMPARISON_DISPOSITIONS),
-    reason: nonEmptyStringSchema,
-    decidedAt: nonEmptyStringSchema,
-    decidedBy: nonEmptyStringSchema
-});
-
-export const playtestComparisonOutputSchema: z.ZodType<PlaytestComparison> = z.object({
-    schema: z.literal(PLAYTESTS_COMPARISON_SCHEMA),
-    comparisonId: nonEmptyStringSchema,
-    revision: nonNegativeIntegerSchema,
-    workspaceId: nonEmptyStringSchema,
-    experimentId: nonEmptyStringSchema,
-    benchmark: benchmarkReferenceOutputSchema,
-    reference: comparisonArmOutputSchema,
-    candidate: comparisonArmOutputSchema,
-    mode: z.enum(PLAYTEST_COMPARISON_MODES),
-    reasons: readonlyArray(nonEmptyStringSchema),
-    coverage: comparisonCoverageOutputSchema,
-    measures: readonlyArray(comparisonMeasureOutputSchema),
-    decision: z.enum(PLAYTEST_COMPARISON_DECISIONS),
-    decisionReason: nonEmptyStringSchema,
-    computedAt: nonEmptyStringSchema,
-    computedBy: nonEmptyStringSchema,
-    disposition: comparisonDispositionOutputSchema.nullable()
 });
 
 const evidenceTraceEventOutputSchema = z.object({
@@ -334,7 +144,7 @@ const discoveryWindowStepOutputSchema = z.object({
     step: nonNegativeIntegerSchema,
     phaseId: z.string().nullable(),
     events: readonlyArray(evidenceTraceEventOutputSchema),
-    frameRefs: readonlyArray(evidenceLocatorOutputSchema)
+    frameRefs: readonlyArray(playtestEvidenceLocatorSchema)
 });
 
 const discoveryEvidenceWindowOutputSchema = z.object({
@@ -447,12 +257,10 @@ export const playtestActiveRunsOutputSchema: z.ZodType<{ readonly runs: readonly
 
 export const playtestRunRequestLookupOutputSchema: z.ZodType<PlaytestRunRequestLookup> = controlApiPlaytestingRunRequestLookupOperationOutputSchema;
 
-export const playtestRunStatusOutputSchema: z.ZodType<PlaytestRunStatus> = controlApiPlaytestingRunStatusResponseSchema.unwrap().shape.run;
+export const playtestRunStatusOutputSchema: z.ZodType<PlaytestRunStatus> = controlApiPlaytestingRunRecordSchema;
 
-export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellationResult> = controlApiPlaytestingRunCancellationResponseSchema
-    .unwrap()
-    .omit({ schema: true, workspaceId: true })
-    .loose();
+export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellationResult> =
+    controlApiPlaytestingRunCancellationOperationOutputSchema;
 
 export const playtestEpisodePageOutputSchema = controlApiPlaytestingPageResponseSchema("episodes");
 
@@ -481,7 +289,7 @@ export const playtestDiscoverySessionReviewOutputSchema = z
         crossSessionContext: readonlyArray(jsonValueSchema),
         experiments: readonlyArray(jsonValueSchema),
         measures: controlApiPlaytestingObservationalMeasuresSchema.nullable(),
-        evidenceRefs: readonlyArray(evidenceLocatorOutputSchema),
+        evidenceRefs: readonlyArray(playtestEvidenceLocatorSchema),
         createdAt: nonEmptyStringSchema,
         status: z.enum(["hypothesis", "not observed"])
     })
@@ -495,7 +303,7 @@ export const playtestDiscoverySessionReviewOutputSchema = z
 
 const triagedFindingOutputSchema = z.object({
     rank: z.number().int().positive(),
-    finding: playtestFindingOutputSchema,
+    finding: playtestFindingSchema,
     effectiveSeverity: z.enum(PLAYTESTS_SEVERITIES),
     priorityScoreKey: nonEmptyStringSchema,
     explanation: z.string(),

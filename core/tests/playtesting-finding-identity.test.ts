@@ -9,6 +9,7 @@ import {
     playtestFindingFromReproduction,
     playtestFindingIdentity,
     playtestFindingIdentityHashInput,
+    playtestFindingIdentitySchema,
     playtestFindingIdFromFingerprint,
     playtestFindingRefusal,
     playtestIssueDraft,
@@ -17,6 +18,7 @@ import {
     type PlaytestReproductionSymptom,
     PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS,
     PLAYTESTS_FINDING_IDENTITY_SCHEMA,
+    PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH,
     PLAYTESTS_ISSUE_DRAFT_SCHEMA
 } from "../src/playtesting/index.ts";
 import { sha256 } from "./support/hash.ts";
@@ -45,6 +47,47 @@ test("an identity carries only the schema, workspace, symptom class and signatur
     assert.doesNotThrow(() => assertPlaytestFindingIdentity(identity));
     assert.throws(() => assertPlaytestFindingIdentity({ ...identity, buildSha: "a".repeat(40) }), /exactly the identity/u);
     assert.throws(() => assertPlaytestFindingIdentity({ ...identity, symptomClass: "softlock" }), /exactly the identity/u);
+});
+
+test("the canonical identity schema is the only reader of an identity's shape", () => {
+    const identity = playtestFindingIdentity(WORKSPACE, { kind: "page-error", text: "lantern is undefined" });
+    assert.equal(playtestFindingIdentitySchema.safeParse(identity).success, true);
+
+    // An identity is exactly four fields: a field that is not one of them and
+    // a field that is missing are both refused.
+    assert.equal(playtestFindingIdentitySchema.safeParse({ ...identity, buildSha: "a".repeat(40) }).success, false);
+    assert.equal(
+        playtestFindingIdentitySchema.safeParse({
+            identitySchema: identity.identitySchema,
+            workspaceId: identity.workspaceId,
+            symptomClass: identity.symptomClass
+        }).success,
+        false
+    );
+    // Another version of the identity schema, a workspace that is not
+    // owner/repository, and a symptom class outside the vocabulary.
+    assert.equal(playtestFindingIdentitySchema.safeParse({ ...identity, identitySchema: "autodev-playtest-finding-identity-v2" }).success, false);
+    assert.equal(playtestFindingIdentitySchema.safeParse({ ...identity, workspaceId: "not-a-workspace" }).success, false);
+    assert.equal(playtestFindingIdentitySchema.safeParse({ ...identity, symptomClass: "softlock" }).success, false);
+    // A signature that is empty, and one that is longer than the cap.
+    assert.equal(playtestFindingIdentitySchema.safeParse({ ...identity, signature: "" }).success, false);
+    assert.equal(
+        playtestFindingIdentitySchema.safeParse({ ...identity, signature: "x".repeat(PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH + 1) }).success,
+        false
+    );
+    assert.equal(
+        playtestFindingIdentitySchema.safeParse({ ...identity, signature: "x".repeat(PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH) }).success,
+        true
+    );
+
+    // The validator reads that same schema, so it refuses the same values and
+    // says the same thing when it refuses one.
+    assert.doesNotThrow(() => assertPlaytestFindingIdentity(identity));
+    assert.throws(() => assertPlaytestFindingIdentity({ ...identity, workspaceId: "not-a-workspace" }), /exactly the identity/u);
+    assert.throws(
+        () => assertPlaytestFindingIdentity({ ...identity, signature: "x".repeat(PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH + 1) }),
+        /exactly the identity/u
+    );
 });
 
 test("the canonical hash input does not depend on key order", () => {

@@ -1,7 +1,10 @@
 /**
 Core-owned, versioned player-authored report contracts.
 */
+import { z } from "zod";
+
 import { isRecord } from "../shared/object-guards.ts";
+import { SHA256_PATTERN } from "../shared/sha256.ts";
 import { isBoundedText } from "../shared/text-guards.ts";
 
 export const PLAYTEST_PLAYER_DEBRIEF_SCHEMA = "autodev-playtest-player-debrief-v2" as const;
@@ -33,12 +36,20 @@ The agent that played an episode, as Runtime dispatched it: its role, and
 the versions of the skill and the tool surface it played with. The model is
 recorded beside it only when routing telemetry reports one.
 */
-/**
-Who plays an episode: the `playtester` agent, or Runtime replaying another
-episode's admitted calls for a reproduction.
-*/
 export const PLAYTEST_PLAYER_AGENT_ROLES = ["playtester", "replay"] as const;
 export type PlaytestPlayerAgentRole = (typeof PLAYTEST_PLAYER_AGENT_ROLES)[number];
+
+/**
+The player identity, stated as the schema that every reader of it validates
+against.
+*/
+export const playtestPlayerIdentitySchema = z
+    .strictObject({
+        agentRole: z.enum(PLAYTEST_PLAYER_AGENT_ROLES),
+        skillVersion: z.string().regex(SHA256_PATTERN),
+        toolSurfaceVersion: z.string().regex(SHA256_PATTERN)
+    })
+    .readonly();
 
 export interface PlaytestPlayerIdentity {
     readonly agentRole: PlaytestPlayerAgentRole;
@@ -51,8 +62,6 @@ export interface PlaytestPlayerIdentity {
   */
     readonly toolSurfaceVersion: string;
 }
-
-const SHA256_PATTERN = /^[a-f\d]{64}$/u;
 
 export function isPlaytestPlayerIdentity(value: unknown): value is PlaytestPlayerIdentity {
     return (

@@ -37,6 +37,11 @@ The contract revision the Runtime and the Console must agree on.
 export const CONTROL_API_QUALIFICATION_SCHEMA_ID = "autodev-control-qualification-v1" as const;
 
 /**
+The text limit shared by the journal contract and its producer.
+*/
+export const QUALIFICATION_DIAGNOSTIC_MAX_LENGTH = 2000;
+
+/**
 Every verdict a qualification check can carry.
 */
 export const QUALIFICATION_STATUSES = ["passed", "failed", "blocked", "unsupported", "untested"] as const;
@@ -83,8 +88,8 @@ export const qualificationEvidenceSchema = z
         */
         generation: z.string().min(1).max(128),
         observedAt: canonicalTimestampSchema,
-        detail: z.string().max(2000).optional(),
-        remediation: z.string().max(2000).optional()
+        detail: z.string().max(QUALIFICATION_DIAGNOSTIC_MAX_LENGTH).optional(),
+        remediation: z.string().max(QUALIFICATION_DIAGNOSTIC_MAX_LENGTH).optional()
     })
     .readonly();
 

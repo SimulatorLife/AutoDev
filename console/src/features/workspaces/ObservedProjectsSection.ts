@@ -108,6 +108,16 @@ function observedCheckout(checkout: ObservedCheckout): React.JSX.Element {
         { className: "flex flex-wrap items-center gap-x-3 gap-y-1" },
         React.createElement("span", { className: MONO_META_CLASS, "data-observed-checkout-id": checkout.checkoutId }, checkout.checkoutId),
         React.createElement("span", { className: MUTED_META_CLASS, "data-observed-checkout-branch": branch }, `Branch: ${branch}`),
+        checkout.remoteRepositoryId === undefined
+            ? null
+            : React.createElement(
+                  "span",
+                  {
+                      className: MUTED_META_CLASS,
+                      "data-observed-checkout-remote": checkout.remoteRepositoryId
+                  },
+                  `Remote: ${checkout.remoteRepositoryId}`
+              ),
         React.createElement(
             "span",
             { className: MUTED_META_CLASS, "data-observed-checkout-identity": checkout.identityKind },
@@ -137,7 +147,7 @@ function observedProject(project: ObservedProject): React.JSX.Element {
             : React.createElement(
                   "span",
                   { className: MUTED_META_CLASS, "data-observed-project-repositories": repositories },
-                  `Repository: ${repositories}`
+                  `Observed remotes: ${repositories}`
               );
     const checkouts =
         project.checkouts.length === 0
@@ -157,7 +167,17 @@ function observedProject(project: ObservedProject): React.JSX.Element {
         React.createElement(
             "div",
             { className: "flex flex-wrap items-baseline gap-x-3 gap-y-1" },
-            React.createElement("span", { className: MONO_ID_CLASS }, project.projectId),
+            project.configuredRepositoryId === undefined
+                ? null
+                : React.createElement(
+                      "span",
+                      {
+                          className: MONO_ID_CLASS,
+                          "data-configured-repository": project.configuredRepositoryId
+                      },
+                      `Configured repository: ${project.configuredRepositoryId}`
+                  ),
+            React.createElement("span", { className: project.configuredRepositoryId ? MUTED_META_CLASS : MONO_ID_CLASS }, project.projectId),
             repository
         ),
         checkouts

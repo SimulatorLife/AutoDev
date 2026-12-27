@@ -20,19 +20,36 @@ export function useNonDelegatingContract(provider: string): () => void {
     };
     shipped.providers[provider] = {
         ...shipped.providers[provider],
-        spawnTools: [],
         delegation: "none"
     };
     const directory = mkdtempSync(join(tmpdir(), "autodev-contract-"));
     const file = join(directory, "execution-contract.json");
-    writeFileSync(file, JSON.stringify(shipped));
     const previous = process.env.CODEX_EXECUTION_CONTRACT_FILE;
-    process.env.CODEX_EXECUTION_CONTRACT_FILE = file;
-    reloadExecutionContract();
-    return () => {
-        if (previous === undefined) delete process.env.CODEX_EXECUTION_CONTRACT_FILE;
-        else process.env.CODEX_EXECUTION_CONTRACT_FILE = previous;
+    try {
+        writeFileSync(file, JSON.stringify(shipped));
+        process.env.CODEX_EXECUTION_CONTRACT_FILE = file;
         reloadExecutionContract();
-        rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+        try {
+            if (previous === undefined) delete process.env.CODEX_EXECUTION_CONTRACT_FILE;
+            else process.env.CODEX_EXECUTION_CONTRACT_FILE = previous;
+            reloadExecutionContract();
+        } catch (restoreError) {
+            throw new AggregateError([error, restoreError], "Failed to restore the execution contract after fixture setup failed");
+        } finally {
+            rmSync(directory, { recursive: true, force: true });
+        }
+        throw error;
+    }
+    return () => {
+        try {
+            if (previous === undefined) delete process.env.CODEX_EXECUTION_CONTRACT_FILE;
+            else process.env.CODEX_EXECUTION_CONTRACT_FILE = previous;
+            reloadExecutionContract();
+        } finally {
+            // The contract copy is removed even when the restore itself threw, so
+            // a failed restore never leaves the directory behind.
+            rmSync(directory, { recursive: true, force: true });
+        }
     };
 }

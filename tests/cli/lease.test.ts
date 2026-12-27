@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createLeaseCommandBackend, type LeaseCommandBackend, leaseRunDirectories } from "../../runtime/src/cli/lease.ts";
-import { createWorkspaceLease } from "../../runtime/src/mcp/commands-main.ts";
+import { createLeaseCommandBackend, type LeaseCommandBackend } from "../../runtime/src/cli/lease.ts";
+import { createWorkspaceLease, leaseRunDirectories } from "../../runtime/src/mcp/commands-main.ts";
 import { createLeaseCli } from "../../runtime/src/operations/host/lifecycle.ts";
 
 interface CliResult {

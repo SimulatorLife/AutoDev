@@ -11,6 +11,8 @@ import { opencliPatchFileName, opencliPatchKey, pinnedOpencliVersion } from "@si
 import { geminiModelLimit, OpencliCommandError } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
 import { type Browser, chromium } from "playwright-core";
 
+import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
+
 /**
 The ChatGPT adapter AutoDev patches: how a prompt reaches the site.
 
@@ -886,7 +888,7 @@ test("a Gemini reply still coming is waited for, not read from the page around i
     assert.equal(response, reply);
 });
 
-test("a Gemini reply being written is reported on the progress descriptor, not on the result", async () => {
+test("a Gemini reply being written is reported on the progress descriptor, not on the result", async (t) => {
     // The bridge shows prose as it is written. Each new reading of the reply
     // while Gemini is still generating is one JSON line on the descriptor
     // OPENCLI_PROGRESS_FD names; the result stays the finished reply alone.
@@ -900,7 +902,7 @@ test("a Gemini reply being written is reported on the progress descriptor, not o
     });
     const done = geminiSnapshot([user, { Role: "Assistant", Text: "First line.\nSecond line." }], []);
     const chat = geminiChat([geminiSnapshot([user], []), writing("First"), writing("First"), writing("First line.\nSec"), done, done]);
-    const directory = mkdtempSync(resolve(tmpdir(), "autodev-opencli-progress-"));
+    const directory = temporaryDirectory(t, "autodev-opencli-progress-");
     const file = resolve(directory, "progress");
     const fd = openSync(file, "w");
     const saved = process.env.OPENCLI_PROGRESS_FD;
@@ -914,7 +916,6 @@ test("a Gemini reply being written is reported on the progress descriptor, not o
         closeSync(fd);
     }
     const lines = readFileSync(file, "utf8").trim().split("\n");
-    rmSync(directory, { recursive: true, force: true });
     // A reading is reported once, when it changes; the finished reply is the
     // result, not progress.
     assert.deepEqual(
@@ -1169,10 +1170,10 @@ test("a stored ChatGPT turn is read along its current branch and ends only when 
     assert.equal(utilities.chatgptReplyFromConversation({ current_node: null, mapping: {} }), null);
 });
 
-test("ChatGPT stored reply progress is written on fd 3, separate from stdout/stderr", async () => {
+test("ChatGPT stored reply progress is written on fd 3, separate from stdout/stderr", async (t) => {
     const utilities = await chatgptReplyUtilities();
     assert.ok(utilities, "the patched OpenCLI adapter must be installed");
-    const directory = mkdtempSync(resolve(tmpdir(), "autodev-chatgpt-progress-"));
+    const directory = temporaryDirectory(t, "autodev-chatgpt-progress-");
     const file = resolve(directory, "progress");
     const fd = openSync(file, "w");
     const saved = process.env.OPENCLI_PROGRESS_FD;
@@ -1191,7 +1192,6 @@ test("ChatGPT stored reply progress is written on fd 3, separate from stdout/std
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as { text: string; url: string });
-    rmSync(directory, { recursive: true, force: true });
     assert.deepEqual(records, [
         {
             text: CHATGPT_STORED_REPLY,
@@ -1200,10 +1200,10 @@ test("ChatGPT stored reply progress is written on fd 3, separate from stdout/std
     ]);
 });
 
-test("ChatGPT publishes changing stored text while generation is still active", async () => {
+test("ChatGPT publishes changing stored text while generation is still active", async (t) => {
     const utilities = await chatgptReplyUtilities();
     assert.ok(utilities, "the patched OpenCLI adapter must be installed");
-    const directory = mkdtempSync(resolve(tmpdir(), "autodev-chatgpt-live-"));
+    const directory = temporaryDirectory(t, "autodev-chatgpt-live-");
     const file = resolve(directory, "progress");
     const fd = openSync(file, "w");
     const saved = process.env.OPENCLI_PROGRESS_FD;
@@ -1236,7 +1236,6 @@ test("ChatGPT publishes changing stored text while generation is still active", 
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as { text: string; url: string });
-    rmSync(directory, { recursive: true, force: true });
     assert.deepEqual(
         records.map((record) => record.text),
         ["Working.", "Working.\nStill working.", "Working.\nStill working.\nDone."]

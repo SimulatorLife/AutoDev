@@ -1,23 +1,7 @@
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 
 import { defineConfig, devices } from "@playwright/test";
-
-/**
-Where the Playwright browsers are, when the environment does not say.
-
-The fallback is this machine's own browser cache; a machine that keeps them
-elsewhere names its own path in the environment instead.
-*/
-function publishBrowserPath(): void {
-    if (process.env.PLAYWRIGHT_BROWSERS_PATH) return;
-    const fallback = "/Users/henrykirk/Library/Caches/ms-playwright";
-    if (!existsSync(fallback)) return;
-    process.env.PLAYWRIGHT_BROWSERS_PATH = fallback;
-}
-
-publishBrowserPath();
 
 async function availablePort(): Promise<number> {
     const server = createServer();

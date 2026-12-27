@@ -11,7 +11,7 @@ import coerce from "semver/functions/coerce.js";
 
 import { readJsonFile } from "../config/config-files.ts";
 import { readNodeRuntimeRange } from "../config/node-runtime.ts";
-import { resolveManagedToolchain } from "../shared/managed-toolchain.ts";
+import { type ManagedToolchainMode, resolveManagedToolchain } from "../shared/managed-toolchain.ts";
 
 export interface ManagedToolchainReport {
     readonly node: { readonly path: string; readonly version: string; readonly required: string };
@@ -42,8 +42,12 @@ function pnpmVersion(pnpm: string, binDirectory: string): string | null {
     return coerce(result.stdout.trim())?.version ?? null;
 }
 
-export function inspectManagedToolchain(repositoryRoot: string, environment: NodeJS.ProcessEnv = process.env): ManagedToolchainReport {
-    const toolchain = resolveManagedToolchain(environment);
+export function preflightManagedToolchain(
+    repositoryRoot: string,
+    environment: NodeJS.ProcessEnv,
+    mode: ManagedToolchainMode
+): ManagedToolchainReport {
+    const toolchain = resolveManagedToolchain(environment, mode);
     const range = readNodeRuntimeRange(repositoryRoot);
     const required = requiredPnpmVersion(repositoryRoot);
     const problems: string[] = [];
@@ -56,7 +60,9 @@ export function inspectManagedToolchain(repositoryRoot: string, environment: Nod
     if (toolchain.pnpm === null) {
         problems.push("pnpm is not installed in the pnpm home ($PNPM_HOME/bin/pnpm); install pnpm and rerun the installer.");
     } else if (toolchain.binDirectory === null) {
-        problems.push("The managed toolchain directory could not be published under the AutoDev run directory; check its ownership and permissions.");
+        problems.push(
+            "The managed toolchain directory is missing or does not match the current Node/pnpm links; check its ownership and run the installer."
+        );
     } else {
         version = pnpmVersion(toolchain.pnpm, toolchain.binDirectory);
         if (!version) problems.push(`pnpm at ${toolchain.pnpm} did not report a version under the managed Node.`);

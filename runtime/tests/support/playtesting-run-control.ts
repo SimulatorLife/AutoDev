@@ -35,7 +35,7 @@ export function hostReadyRunControl(options: PlaytestRunControlOptions) {
 /**
 A host that cannot confine a game, so only URL sources are ready.
 */
-export function unavailableGameSandbox(): NonNullable<PlaytestRunControlOptions["gameSandbox"]> {
+function unavailableGameSandbox(): NonNullable<PlaytestRunControlOptions["gameSandbox"]> {
     return {
         availability: () => ({
             status: "unavailable" as const,

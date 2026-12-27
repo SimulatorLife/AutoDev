@@ -73,8 +73,8 @@ export {
     controlApiGithubWorkflowEnablementUpdateOptionsSchema,
     controlApiGithubWorkflowRowSchema,
     controlApiGithubWorkflowRunSchema,
-    controlApiGithubWriteCapabilitySchema,
-    githubWorkflowMutableStateSchema
+    controlApiGithubWorkflowStateSchema,
+    controlApiGithubWriteCapabilitySchema
 } from "./github.ts";
 export {
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
@@ -252,14 +252,21 @@ export {
 } from "./permissions.ts";
 export {
     CONTROL_API_PLAYTESTING_RESOURCES,
+    type ControlApiPlaytestingActiveRunEntry,
     type ControlApiPlaytestingActiveRunsOperationOutput,
     controlApiPlaytestingActiveRunsOperationOutputSchema,
     type ControlApiPlaytestingActiveRunsResponse,
     controlApiPlaytestingActiveRunsResponseSchema,
+    type ControlApiPlaytestingAnalysesOperationOutput,
+    controlApiPlaytestingAnalysesOperationOutputSchema,
     type ControlApiPlaytestingAnalysesResponse,
     controlApiPlaytestingAnalysesResponseSchema,
+    type ControlApiPlaytestingAnalysisBudgetEntry,
     type ControlApiPlaytestingAnalysisDispatchResponse,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
+    type ControlApiPlaytestingAnalysisPacketReference,
+    type ControlApiPlaytestingAnalysisReceipt,
+    type ControlApiPlaytestingAnalystReviewSummary,
     type ControlApiPlaytestingAnalystRun,
     controlApiPlaytestingAnalystRunSchema,
     type ControlApiPlaytestingCancellationReason,
@@ -307,6 +314,8 @@ export {
     controlApiPlaytestingReviewSchema,
     type ControlApiPlaytestingReviewsResponse,
     controlApiPlaytestingReviewsResponseSchema,
+    type ControlApiPlaytestingRunCancellationOperationOutput,
+    controlApiPlaytestingRunCancellationOperationOutputSchema,
     type ControlApiPlaytestingRunCancellationRequest,
     controlApiPlaytestingRunCancellationRequestSchema,
     type ControlApiPlaytestingRunCancellationResponse,
@@ -330,6 +339,7 @@ export {
 } from "./playtesting.ts";
 export {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_RECEIPT_REASONS,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
@@ -351,6 +361,7 @@ export {
     CONTROL_API_PLAYTESTING_RUN_STATES,
     CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
+    type ControlApiPlaytestingAnalysisReceiptReason,
     type ControlApiPlaytestingRunState,
     isControlApiPlaytestingRunState,
     PLAYTEST_ENTITY_ID_PATTERN,
@@ -396,7 +407,8 @@ export {
     isSelectableProviderModelDiscovery,
     PROVIDER_MODEL_ID_PATTERN,
     providerModelDiscoveryEntrySchema,
-    providerModelDiscoverySchema
+    providerModelDiscoverySchema,
+    type ProviderModelDiscoveryStatus
 } from "./provider-model-discovery.ts";
 export {
     CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID,
@@ -479,6 +491,7 @@ export {
     type ControlApiQualificationResponse,
     controlApiQualificationResponseSchema,
     QUALIFICATION_AREAS,
+    QUALIFICATION_DIAGNOSTIC_MAX_LENGTH,
     QUALIFICATION_STATUSES,
     type QualificationArea,
     type QualificationCounts,

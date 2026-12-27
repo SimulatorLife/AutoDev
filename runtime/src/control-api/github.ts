@@ -17,6 +17,8 @@ import {
     type GithubWorkflowMutableState,
     type GithubWorkflowRun,
     type GithubWorkflowState,
+    isGithubWorkflowKnownState,
+    isGithubWorkflowMutableState,
     isGithubWorkspace
 } from "@simulatorlife/autodev-core";
 import {
@@ -350,19 +352,14 @@ function addToIndex<Key, Value>(index: Map<Key, Value[]>, key: Key, value: Value
     }
 }
 
-const KNOWN_GITHUB_WORKFLOW_STATES: ReadonlySet<string> = new Set(["active", "disabled_manually", "disabled_inactivity", "deleted"]);
-const MUTABLE_GITHUB_WORKFLOW_STATES: ReadonlySet<string> = new Set(["active", "disabled_manually", "disabled_inactivity"]);
+/**
+The state the Control API reports for one workflow.
 
-function isKnownGithubWorkflowState(state: string | undefined): state is GithubWorkflowState {
-    return state !== undefined && KNOWN_GITHUB_WORKFLOW_STATES.has(state);
-}
-
-function isMutableGithubWorkflowState(state: string | undefined): state is GithubWorkflowMutableState {
-    return state !== undefined && MUTABLE_GITHUB_WORKFLOW_STATES.has(state);
-}
-
+Core owns the vocabulary of states the GitHub Actions API reports, so a state
+outside it is never guessed at: it is reported as "unknown".
+*/
 function githubWorkflowState(state: string | undefined): GithubWorkflowState {
-    if (isKnownGithubWorkflowState(state)) {
+    if (isGithubWorkflowKnownState(state)) {
         return state;
     }
     return "unknown";
@@ -591,7 +588,7 @@ function resolveMutableGithubWorkflow(
         };
     }
     const workflow = matchingWorkflows[0]!;
-    if (!isMutableGithubWorkflowState(workflow.state)) {
+    if (!isGithubWorkflowMutableState(workflow.state)) {
         return {
             ok: false,
             failure: {

@@ -33,6 +33,12 @@ export interface CommandInputObservation {
   */
     readonly coverage?: CommandInputCoverage;
     /**
+  The exact workspace and installed dependency roots this admission will
+  enforce in the command's Seatbelt profile, when command-aware coverage is
+  complete. This remains in-process and is not part of the command receipt.
+  */
+    readonly workspaceReadRoots?: readonly string[];
+    /**
   Bounded reason from this submission's most recent observation.
   */
     failure?(): CommandInputObservationFailure | undefined;

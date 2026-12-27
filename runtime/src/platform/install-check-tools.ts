@@ -9,6 +9,7 @@ for every external tool rather than the install check that orchestrates them.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
+import { type ExecutionContractWriteInput, isExecutionContractCurrent } from "@simulatorlife/autodev-runtime/config";
 import { MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -31,7 +32,7 @@ import {
     resolveDependencyOptions
 } from "./dependencies.ts";
 import { isMcodeManagedRegionSignedIn, reconcileMcodeProfiles } from "./mcode-profile.ts";
-import { inspectManagedToolchain } from "./toolchain-preflight.ts";
+import { preflightManagedToolchain } from "./toolchain-preflight.ts";
 
 export interface RunInstallPaths {
     repositoryRoot: string;
@@ -48,6 +49,30 @@ export function check(label: string, isConditionMet: boolean, failures: { value:
     else {
         writeLine(`missing-or-drifted ${label}`);
         failures.value = 1;
+    }
+}
+
+/**
+All consumers must enforce the same generated role permissions, not just the Codex copy.
+*/
+export function checkExecutionContracts(
+    paths: RunInstallPaths,
+    input: Omit<ExecutionContractWriteInput, "outputPath">,
+    failures: { value: number }
+): void {
+    check("execution contract", isExecutionContractCurrent({ ...input, outputPath: input.contractPath }), failures);
+    check(
+        "installed execution contract",
+        isExecutionContractCurrent({ ...input, outputPath: path.join(paths.codexHome, "config", "execution-contract.json") }),
+        failures
+    );
+    const runtimeHome = autodevHome(process.env, paths.home);
+    if (path.resolve(runtimeHome) !== path.resolve(paths.codexHome)) {
+        check(
+            "AutoDev Runtime execution contract",
+            isExecutionContractCurrent({ ...input, outputPath: path.join(runtimeHome, "config", "execution-contract.json") }),
+            failures
+        );
     }
 }
 
@@ -210,7 +235,7 @@ export function checkMcodeProfile(paths: RunInstallPaths, failures: { value: num
 }
 
 export function checkManagedToolchain(paths: RunInstallPaths, failures: { value: number }): void {
-    const report = inspectManagedToolchain(paths.repositoryRoot, { ...process.env, HOME: paths.home, CODEX_HOME: paths.codexHome });
+    const report = preflightManagedToolchain(paths.repositoryRoot, { ...process.env, HOME: paths.home, CODEX_HOME: paths.codexHome }, "observe");
     for (const problem of report.problems) writeLine(`missing-or-drifted managed toolchain: ${problem}`);
     if (report.problems.length > 0) failures.value = 1;
     else writeLine(`ok managed toolchain (Node ${report.node.version}, pnpm ${report.pnpm.version ?? "unknown"} at ${report.binDirectory})`);

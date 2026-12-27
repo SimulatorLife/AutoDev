@@ -61,6 +61,7 @@ import { chatgptConversationDigest } from "../shared/native-session-observation.
 import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { AUTODEV_DISABLE_KEYCHAIN_ENV, KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
     GOAL_CONTINUE_TOOL,
     MCP_SERVER_AUTODEV,
@@ -360,6 +361,12 @@ export function commandRequestTimeout(ordinaryTimeoutMs: number, approvedTimeout
 const MAX_SESSIONS_PER_SERVER = 256;
 // Limit gateway lifetime bookkeeping, not the backend's own task store.
 const MAX_PINNED_TASKS = 256;
+// Public pages describe only the caller's owned tasks. Upstream pagination is
+// private and bounded by the same gateway task capacity and request deadline.
+const TASK_LIST_PAGE_SIZE = 10;
+const MAX_TASK_LIST_PAGES = MAX_PINNED_TASKS + 1;
+const MAX_BACKEND_TASK_CURSOR_LENGTH = 1024;
+const TASK_LIST_CURSOR_PATTERN = /^task-list:[a-f0-9]{64}$/u;
 const MAX_TIMER_MS = 2_147_483_647;
 
 function externalSwitchKey(key: string, role: string): string {
@@ -750,6 +757,7 @@ interface PendingRpc {
     readonly changeCapture?: PendingChangeAttribution;
     // Who may see the task this request creates or names.
     readonly taskOwner: string | null;
+    readonly taskListSeenIds?: Set<string>;
     readonly timer: NodeJS.Timeout;
     readonly detachAbort: () => void;
     cancelled: boolean;
@@ -1281,23 +1289,153 @@ class PooledBackendController {
         return this.taskResultEnvelope(pending, { task });
     }
 
-    private ownedTaskPin(pending: PendingRpc, taskId: string): TaskPin | undefined {
+    private taskPinForOwner(backend: LiveBackend, owner: string | null, taskId: string): TaskPin | undefined {
         const pin = this.taskPins.get(taskId);
-        return pin && pin.backend === pending.backend && pin.owner === pending.taskOwner ? pin : undefined;
+        return pin && pin.backend === backend && pin.owner === owner ? pin : undefined;
     }
 
+    private ownedTaskPin(pending: PendingRpc, taskId: string): TaskPin | undefined {
+        return this.taskPinForOwner(pending.backend, pending.taskOwner, taskId);
+    }
+
+    /**
+    A private backend page, never a public Task list. The caller's bounded
+    collection owns all upstream cursor and duplicate-detection state.
+    */
     private listTasksReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+        const seen = pending.taskListSeenIds;
+        if (!seen) return this.unavailableTaskReply(pending);
         const parsed = ListTasksResultSchema.safeParse(message.result);
         if (!parsed.success) return this.unavailableTaskReply(pending);
         const { tasks, nextCursor } = parsed.data;
-        const uniqueIds = new Set(tasks.map((task) => task.taskId));
-        if (uniqueIds.size !== tasks.length) return this.unavailableTaskReply(pending);
-        for (const task of tasks) this.observeTask(pending.backend, task);
+        if (
+            tasks.length + seen.size > MAX_PINNED_TASKS ||
+            (nextCursor !== undefined && (nextCursor.length === 0 || nextCursor.length > MAX_BACKEND_TASK_CURSOR_LENGTH))
+        )
+            return this.unavailableTaskReply(pending);
+        const uniqueIds = new Set<string>();
+        for (const task of tasks) {
+            const created = Date.parse(task.createdAt);
+            const updated = Date.parse(task.lastUpdatedAt);
+            const owned = this.ownedTaskPin(pending, task.taskId);
+            if (
+                !task.taskId ||
+                uniqueIds.has(task.taskId) ||
+                seen.has(task.taskId) ||
+                !Number.isFinite(created) ||
+                !Number.isFinite(updated) ||
+                updated < created ||
+                (owned && owned.createdAt !== created)
+            )
+                return this.unavailableTaskReply(pending);
+            uniqueIds.add(task.taskId);
+        }
+        for (const task of tasks) {
+            seen.add(task.taskId);
+            this.observeTask(pending.backend, task);
+        }
         const ownedTasks = tasks.filter((task) => this.ownedTaskPin(pending, task.taskId) !== undefined);
         return this.taskResultEnvelope(pending, {
             tasks: ownedTasks,
             ...(nextCursor !== undefined && { nextCursor })
         });
+    }
+
+    private scopedTaskCursor(owner: string, taskId: string, createdAt: number): string {
+        return (
+            "task-list:" +
+            createHash("sha256")
+                .update(JSON.stringify(["autodev.task-list.v1", this.name, owner, taskId, createdAt]))
+                .digest("hex")
+        );
+    }
+
+    private isCurrentTaskListCursor(backend: LiveBackend, owner: string, cursor: unknown): cursor is string {
+        if (typeof cursor !== "string" || !TASK_LIST_CURSOR_PATTERN.test(cursor)) return false;
+        this.pruneTaskPins();
+        return this.taskPins
+            .entries()
+            .some(
+                ([taskId, pin]) => pin.backend === backend && pin.owner === owner && this.scopedTaskCursor(owner, taskId, pin.createdAt) === cursor
+            );
+    }
+
+    /**
+    Fetch the backend's complete bounded listing before making a public page.
+    A transport cursor may name another caller's task: it never crosses our
+    boundary, and a public cursor is validated only in the caller's own list.
+    */
+    private async listOwnedTasks(options: {
+        readonly backend: LiveBackend;
+        readonly owner: string;
+        readonly id: JsonRpcId;
+        readonly sessionId: string | null;
+        readonly parameters: unknown;
+        readonly signal: AbortSignal | undefined;
+    }): Promise<JsonRecord> {
+        const { backend, owner, id, sessionId, parameters, signal } = options;
+        const { cursor: requestedCursor, ...query } = isRecord(parameters) ? parameters : {};
+        const invalidCursor = (): JsonRecord => errorResponse(id, "Invalid task list cursor", -32_602);
+        if (requestedCursor !== undefined && !this.isCurrentTaskListCursor(backend, owner, requestedCursor)) return invalidCursor();
+        const unavailable = (): JsonRecord => errorResponse(id, "Backend task list unavailable", -32_603);
+        const deadline = performance.now() + this.requestTimeoutMs;
+        const sourceIds = new Set<string>();
+        const cursors = new Set<string>();
+        const tasks: Task[] = [];
+        // Sequential recursion is intentional: the next private cursor only
+        // exists after the previous page. Both count and time are bounded.
+        const collectPage = async (page: number, upstreamCursor?: string): Promise<JsonRecord | null> => {
+            const remaining = Math.ceil(deadline - performance.now());
+            if (this.closing || this.live !== backend || remaining <= 0 || page >= MAX_TASK_LIST_PAGES) return unavailable();
+            const reply = await this.sendRawRequest(
+                backend,
+                TASK_LIST_METHOD,
+                { ...query, ...(upstreamCursor !== undefined && { cursor: upstreamCursor }) },
+                id,
+                sessionId,
+                remaining,
+                owner,
+                signal,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                sourceIds
+            );
+            if (reply.error) return reply;
+            const parsed = ListTasksResultSchema.safeParse(reply.result);
+            if (!parsed.success) return unavailable();
+            tasks.push(...parsed.data.tasks);
+            const nextCursor = parsed.data.nextCursor;
+            if (nextCursor === undefined) return null;
+            if (cursors.has(nextCursor)) return unavailable();
+            cursors.add(nextCursor);
+            return collectPage(page + 1, nextCursor);
+        };
+        const failedPage = await collectPage(0);
+        if (failedPage) return failedPage;
+        if (this.closing || this.live !== backend || performance.now() > deadline) return unavailable();
+
+        this.pruneTaskPins();
+        const owned = tasks
+            .filter((task) => this.taskPinForOwner(backend, owner, task.taskId)?.createdAt === Date.parse(task.createdAt))
+            .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || compareStrings(left.taskId, right.taskId));
+        const offset =
+            requestedCursor === undefined
+                ? 0
+                : owned.findIndex((task) => this.scopedTaskCursor(owner, task.taskId, Date.parse(task.createdAt)) === requestedCursor) + 1;
+        if (requestedCursor !== undefined && offset === 0) return invalidCursor();
+        const page = owned.slice(offset, offset + TASK_LIST_PAGE_SIZE);
+        const last = page.at(-1);
+        const nextCursor =
+            last && offset + TASK_LIST_PAGE_SIZE < owned.length ? this.scopedTaskCursor(owner, last.taskId, Date.parse(last.createdAt)) : undefined;
+        return {
+            jsonrpc: "2.0",
+            id,
+            result: { tasks: page, ...(nextCursor !== undefined && { nextCursor }) }
+        };
     }
 
     private async taskResultReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): Promise<JsonRecord> {
@@ -2339,7 +2477,8 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         goalCommand?: GoalCommandObservation,
         changeCapture?: PendingChangeAttribution,
         hostedSubmissionId?: string,
-        isAdmissionCurrent?: () => boolean
+        isAdmissionCurrent?: () => boolean,
+        taskListSeenIds?: Set<string>
     ): Promise<JsonRecord> {
         const createsTask = method === TOOL_CALL_METHOD && isRecord(parameters) && parameters.task !== undefined;
         const refusal = this.rawRequestAdmissionRefusal(backend, createsTask, signal, hostedSubmissionId, isAdmissionCurrent);
@@ -2388,6 +2527,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 ...(createsTask && goalCommand && { goalCommand }),
                 ...(createsTask && changeCapture && { changeCapture }),
                 taskOwner: taskOwnerId,
+                ...(taskListSeenIds !== undefined && { taskListSeenIds }),
                 ...(progressToken.success && { progressToken: progressToken.data }),
                 timer,
                 detachAbort: () => signal?.removeEventListener("abort", onAbort),
@@ -2966,7 +3106,7 @@ changes the tool reply.
         try {
             const binding = this.workspaceControl?.get(conversation, role);
             if (!binding || !this.workspaceControl) return next;
-            next = { ...next, workspace: path.basename(binding.workspace) };
+            next = { ...next, workspace: this.admission?.workspaceKey(binding.workspace) ?? null };
             const scope = { conversationKey: conversation, role, ...binding };
             if (GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
                 const arguments_ = parameters?.arguments;
@@ -3020,7 +3160,7 @@ changes the tool reply.
             try {
                 const updatedBinding = this.workspaceControl?.get(conversation, this.spec.role);
                 if (updatedBinding) {
-                    this.chatgptSessions?.begin(conversation, path.basename(updatedBinding.workspace))?.finish();
+                    this.chatgptSessions?.begin(conversation, this.admission?.workspaceKey(updatedBinding.workspace) ?? null)?.finish();
                 }
             } catch {
                 // Best-effort workspace observation refresh.
@@ -3254,6 +3394,9 @@ tasks its caller created.
         this.clearIdleTimer();
         try {
             const backend = await this.ensureStarted();
+            if (method === TASK_LIST_METHOD) {
+                return await this.listOwnedTasks({ backend, owner, id, sessionId, parameters: message.params, signal });
+            }
             const reply = await this.sendRawRequest(
                 backend,
                 method,

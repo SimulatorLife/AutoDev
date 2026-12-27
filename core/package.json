@@ -4,6 +4,10 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./control-api/playtesting-guards": "./src/control-api/playtesting-guards.ts"
+  },
   "sideEffects": false,
   "scripts": {
     "test": "node --import ../runtime/tests/support/isolate-autodev-state.ts --test",

@@ -41,6 +41,7 @@ import {
     resolveCommandOnPath,
     resolvePinnedReleaseBinary,
     resolvePlaywrightChromium,
+    resolvePlaywrightMcpChromium,
     resolveRuntimePackageBin,
     UV_RELEASE
 } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -53,26 +54,25 @@ export interface DependencyOptions {
     readonly skipPlaywrightChromium: boolean;
 }
 
+export interface PlaywrightBrowserDependency {
+    readonly name: string;
+    readonly executable: () => string | null;
+    readonly cli: () => string;
+    readonly installArguments: readonly string[];
+}
+
 export interface DependencyDependencies {
     readonly commandPath: (command: string) => string | null;
     readonly capture: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv) => string | null;
     readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
     readonly fileExists: (filePath: string) => boolean;
     /**
-  Download one HTTPS resource to `file`, rejecting on failure.
-  */
+    Download one HTTPS resource to `file`, rejecting on failure.
+    */
     readonly download: (url: string, file: string, timeoutMs: number) => Promise<void>;
     readonly platform: NodeJS.Platform;
     readonly arch: NodeJS.Architecture;
-    /**
-  The installed Chromium the pinned `playwright-core` launches, or null.
-  */
-    readonly playwrightChromium: () => string | null;
-    /**
-  The pinned `playwright-core` CLI, which installs the browser revision that
-  same package launches.
-  */
-    readonly playwrightCli: () => string;
+    readonly playwrightBrowsers: readonly PlaywrightBrowserDependency[];
 }
 
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
@@ -109,8 +109,20 @@ function defaultDependencies(): DependencyDependencies {
         download: downloadHttps,
         platform: process.platform,
         arch: process.arch,
-        playwrightChromium: resolvePlaywrightChromium,
-        playwrightCli: () => resolveRuntimePackageBin("playwright-core", "playwright-core")
+        playwrightBrowsers: [
+            {
+                name: "Playwright Chromium",
+                executable: resolvePlaywrightChromium,
+                cli: () => resolveRuntimePackageBin("playwright-core", "playwright-core"),
+                installArguments: ["install", "chromium"]
+            },
+            {
+                name: "Playwright MCP Chromium",
+                executable: resolvePlaywrightMcpChromium,
+                cli: () => resolveRuntimePackageBin("@playwright/mcp", "playwright-mcp"),
+                installArguments: ["install-browser", "chromium"]
+            }
+        ]
     };
 }
 
@@ -570,36 +582,28 @@ export function checkGitHubMcpServer(options = resolveDependencyOptions(), envir
 }
 
 /**
-Install the Chromium revision the pinned `playwright-core` launches. Visual
-playtesting drives it, and the Console's browser acceptance resolves the same
-revision through the same catalog version. The browser is downloaded into
-Playwright's own cache rather than declared as a package, because no package
-manager installs it; an already-installed revision is adopted without a
-download.
+Install every Chromium revision the pinned Playwright packages launch. Each
+package uses its own CLI to provision its matching build into Playwright's
+managed browser cache; an installed revision is adopted without a download.
 */
 export function installPlaywrightChromium(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
     if (options.skipPlaywrightChromium) {
         writeErrorLine("skipping Playwright Chromium installation (AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1)");
         return 0;
     }
-    const existing = dependencies.playwrightChromium();
-    if (existing) {
-        writeErrorLine(`ok Playwright Chromium (${existing})`);
-        return 0;
+    for (const browser of dependencies.playwrightBrowsers) {
+        const existing = browser.executable();
+        if (existing) {
+            writeErrorLine(`ok ${browser.name} (${existing})`);
+            continue;
+        }
+        writeErrorLine(`installing ${browser.name} from its pinned package`);
+        if (dependencies.run(process.execPath, [browser.cli(), ...browser.installArguments], undefined, PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS) !== 0)
+            fail(`${browser.name} installation failed`);
+        const installed = browser.executable();
+        if (!installed) fail(`${browser.name} installation did not produce the revision its package launches`);
+        writeErrorLine(`ok ${browser.name} (${installed})`);
     }
-    writeErrorLine("installing Playwright Chromium for the pinned playwright-core");
-    if (
-        dependencies.run(
-            process.execPath,
-            [dependencies.playwrightCli(), "install", "chromium"],
-            undefined,
-            PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS
-        ) !== 0
-    )
-        fail("Playwright Chromium installation failed");
-    const installed = dependencies.playwrightChromium();
-    if (!installed) fail("Playwright Chromium installation did not produce the revision playwright-core launches");
-    writeErrorLine(`ok Playwright Chromium (${installed})`);
     return 0;
 }
 
@@ -608,13 +612,17 @@ export function checkPlaywrightChromium(options = resolveDependencyOptions(), de
         writeLine("skipping Playwright Chromium check (AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1)");
         return 0;
     }
-    const executable = dependencies.playwrightChromium();
-    if (!executable) {
-        writeLine("missing Playwright Chromium for the pinned playwright-core; run the AutoDev installer");
-        return 1;
+    let isAvailable = true;
+    for (const browser of dependencies.playwrightBrowsers) {
+        const executable = browser.executable();
+        if (executable) {
+            writeLine(`ok ${browser.name} (${executable})`);
+        } else {
+            writeLine(`missing ${browser.name}; run the AutoDev installer`);
+            isAvailable = false;
+        }
     }
-    writeLine(`ok Playwright Chromium (${executable})`);
-    return 0;
+    return isAvailable ? 0 : 1;
 }
 
 export function checkCocoIndex(

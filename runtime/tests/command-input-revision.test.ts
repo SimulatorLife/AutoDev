@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    symlinkSync,
+    truncateSync,
+    utimesSync,
+    writeFileSync
+} from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -1038,6 +1050,29 @@ test("unchanged input identities reuse content digests while changed files are r
         assert.equal(changed.diagnostics.cacheHits, 0);
         assert.equal(changed.diagnostics.cacheMisses, 1);
         assert.equal(changed.diagnostics.bytesProcessed, Buffer.byteLength("changed contents"));
+    } finally {
+        dispose();
+    }
+});
+
+test("a transient mutation restored before observation cannot reuse the earlier file digest", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        const file = path.join(workspace, "source.ts");
+        const originalMtime = new Date("2001-01-01T00:00:00.000Z");
+        writeFileSync(file, "stable contents");
+        utimesSync(file, originalMtime, originalMtime);
+        const first = runProbe([workspace]);
+
+        writeFileSync(file, "transient contents");
+        writeFileSync(file, "stable contents");
+        utimesSync(file, originalMtime, originalMtime);
+        const restored = runProbe([workspace]);
+
+        assert.notEqual(restored.revision, first.revision);
+        assert.equal(restored.diagnostics.cacheHits, 0);
+        assert.equal(restored.diagnostics.cacheMisses, 1);
+        assert.equal(restored.diagnostics.bytesProcessed, Buffer.byteLength("stable contents"));
     } finally {
         dispose();
     }

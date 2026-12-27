@@ -86,6 +86,18 @@ test("the execution contract writer and freshness check share the canonical proj
     writeExecutionContractToFile(input);
     assert.equal(isExecutionContractCurrent(input), true);
 
+    // The tracked JSON formatter uses four spaces; installed copies may have
+    // different formatting. The authorization data, not whitespace, is the contract.
+    const expected = render(options);
+    writeFileSync(outputPath, `${JSON.stringify(expected, null, 4)}\n`, "utf8");
+    assert.equal(isExecutionContractCurrent(input), true);
+
+    const changed = { ...expected, roles: { ...expected.roles, explorer: { ...expected.roles.explorer, readOnly: false } } };
+    writeFileSync(outputPath, `${JSON.stringify(changed, null, 4)}\n`, "utf8");
+    assert.equal(isExecutionContractCurrent(input), false);
+    writeFileSync(outputPath, "{ malformed\n", "utf8");
+    assert.equal(isExecutionContractCurrent(input), false);
+
     writeFileSync(outputPath, "{}\n", "utf8");
     assert.equal(isExecutionContractCurrent(input), false);
 });

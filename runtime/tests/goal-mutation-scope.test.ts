@@ -36,12 +36,12 @@ const setInput = chatgptGoalSetInputSchema.parse({
 A goal with two verified checks: one that leaves scratch out of its inputs
 and one that covers the whole workspace.
 */
-function goalWithTwoChecks(store: ReturnType<typeof createChatgptGoalStore>): { at: (offset: number) => string } {
-    store.set(BINDING, setInput);
-    const createdAt = store.get(BINDING).goal!.createdAt;
+function goalWithTwoChecks(store: ReturnType<typeof createChatgptGoalStore>, binding = BINDING): { at: (offset: number) => string } {
+    store.set(binding, setInput);
+    const createdAt = store.get(binding).goal!.createdAt;
     const at = (offset: number) => new Date(Date.parse(createdAt) + offset).toISOString();
     const revision = "a".repeat(64);
-    store.recordObservedCheck(BINDING, {
+    store.recordObservedCheck(binding, {
         source: "gateway_command",
         name: "test",
         outcome: "passed",
@@ -50,7 +50,7 @@ function goalWithTwoChecks(store: ReturnType<typeof createChatgptGoalStore>): { 
         startedAt: at(1),
         observedAt: at(2)
     });
-    store.recordObservedCheck(BINDING, {
+    store.recordObservedCheck(binding, {
         source: "gateway_command",
         name: "lint",
         outcome: "passed",
@@ -90,6 +90,41 @@ test("a mutation confined to excluded scratch preserves the checks whose coverag
             ["test", false],
             ["lint", true]
         ]
+    );
+});
+
+test("a shared scratch mutation stays scoped to exact workspace roots", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-shared-mutation-scope-"));
+    const sibling = { ...BINDING, conversationKey: "234567890abcdef123456789", session: "session-beta" };
+    const nested = {
+        ...BINDING,
+        conversationKey: "34567890abcdef1234567890",
+        workspace: path.join(BINDING.workspace, "nested"),
+        session: "session-nested"
+    };
+    const bindings = [BINDING, sibling, nested];
+    const store = createChatgptGoalStore(path.join(root.path, "goals"), { listBindings: () => bindings });
+    for (const binding of bindings) goalWithTwoChecks(store, binding);
+
+    store.recordSharedWorkspaceMutation(BINDING.workspace, ["tmp/scratch.txt"]);
+
+    for (const binding of [BINDING, sibling]) {
+        assert.deepEqual(
+            store.get(binding).goal?.observedChecks.map(({ name, stale }) => [name, stale]),
+            [
+                ["test", false],
+                ["lint", true]
+            ],
+            "same-root goals preserve evidence whose coverage excludes the changed path"
+        );
+    }
+    assert.deepEqual(
+        store.get(nested).goal?.observedChecks.map(({ name, stale }) => [name, stale]),
+        [
+            ["test", true],
+            ["lint", true]
+        ],
+        "overlapping roots remain conservative until path translation is proven"
     );
 });
 

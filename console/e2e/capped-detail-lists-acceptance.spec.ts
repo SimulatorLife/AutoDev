@@ -32,7 +32,11 @@ function recoveryReportWithThirteenDetails(): RecoveryDiagnosticsReportContract 
             settledTickets: 0,
             checkpointDigest: `digest-${index}`
         })),
+        commandLeaseRoots: [{ rootIndex: 1, status: "observed", active: 0, unresolved: count, notLaunched: 0, settled: 0 }],
         commandLeases: Array.from({ length: count }, (_, index) => ({
+            rootIndex: 1,
+            processEvidence: "unresolved",
+            launchProvenNotStarted: false,
             workspaceKey: `workspace-${index + 1}`,
             recoveryGuardPresent: true,
             state: "unverifiable",

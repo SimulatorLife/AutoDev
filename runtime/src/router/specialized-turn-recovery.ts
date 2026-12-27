@@ -13,13 +13,13 @@ import {
     type ManagedTurnReservations,
     type SpecializedTurnRecoveryReportContract
 } from "@simulatorlife/autodev-core";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
 import { type OpencliExecutionLookupResult, verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { MANAGED_TURN_AUTHORIZED, MANAGED_TURN_SETTLED, MANAGED_TURN_UNCERTAIN } from "../shared/managed-turn-receipt.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { ACP_EXECUTOR_SETTLED } from "../xacpx/executor-supervisor.ts";
 
 const MAX_RESERVATIONS = 1024;
@@ -239,7 +239,7 @@ export class SpecializedTurnRecovery {
         this.processObservation = processObservation;
         ensurePrivateDirectory(directory);
         this.indexFile = path.join(directory, "reservations.json");
-        this.lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+        this.lease = tryAcquireDirectoryLease(directory, "exclusive");
         if (this.lease === null) throw new Error("Specialized turn recovery already has an owner.");
         try {
             ensurePrivateDirectory(executorDirectory(directory));

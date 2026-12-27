@@ -33,7 +33,7 @@ import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { hasModeBits } from "@simulatorlife/autodev-core";
+import { type CommandLeaseProcessEvidence, hasModeBits } from "@simulatorlife/autodev-core";
 import { ConfigRepository, loadEffectiveConsumerConfig, readWorkspaceCatalogFile } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
@@ -96,6 +96,8 @@ const COMMANDS_REGISTRY_ENV = "AUTODEV_COMMAND_REGISTRY";
 The installed catalogue's file name inside the Runtime's config directory.
 */
 export const COMMAND_CATALOGUE_FILE = "commands.json";
+
+const ABSOLUTE_COMMAND_STATE_ERROR = "Command state directory must be absolute.";
 
 class CommandsAdmissionError extends Error {
     constructor(message: string) {
@@ -259,7 +261,7 @@ function commandDirectoryIdentity(directory: string, isPrivateDirectory: boolean
 
 function ensureCommandRunDirectory(runDirectory: string, workspace?: string): string {
     if (!path.isAbsolute(runDirectory)) {
-        throw new CommandsAdmissionError("Command state directory must be absolute.");
+        throw new CommandsAdmissionError(ABSOLUTE_COMMAND_STATE_ERROR);
     }
     const absolute = path.resolve(runDirectory);
     // A not-yet-created run directory has no realpath. Resolve its nearest
@@ -300,6 +302,7 @@ interface CommandLeaseRecord {
     readonly command: number | null;
     readonly commandStart: string | null;
     readonly prepared: boolean;
+    readonly supervisedNotStarted: boolean;
     readonly settled: boolean;
     readonly cleanupUncertain: boolean;
 }
@@ -317,6 +320,17 @@ type CommandLeaseState = "held" | "abandoned" | "unverifiable";
 export interface CommandLeaseReport extends CommandLeaseAssessment {
     readonly workspaceKey: string;
     readonly recoveryGuardPresent: boolean;
+}
+
+/**
+Retained process/lease evidence, never a native command-task receipt.
+*/
+export function classifyRetainedCommandLease(lease: CommandLeaseReport): CommandLeaseProcessEvidence {
+    if (lease.recoveryGuardPresent || lease.settlement === "uncertain" || lease.settlement === "unreadable") return "unresolved";
+    if (lease.isHolderAlive || lease.isCommandAlive || lease.state === "held") return "active";
+    if (lease.state === "unverifiable") return "unresolved";
+    if (lease.launchProvenNotStarted) return "not_launched";
+    return lease.settlement === "settled" ? "settled" : "unresolved";
 }
 
 const LEASE_PROCESS_ID = /^[0-9]+$/u;
@@ -479,6 +493,7 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
         command: facts.command,
         commandStart: facts.commandStart,
         prepared: facts.isPrepared,
+        supervisedNotStarted: facts.isSupervisedNotStarted,
         settled: facts.isSettled || facts.isSupervisedSettled || facts.isSupervisedNotStarted,
         cleanupUncertain: facts.isCleanupUncertain && !facts.isSupervisedSettled && !facts.isSupervisedNotStarted
     };
@@ -537,6 +552,7 @@ interface CommandLeaseAssessment {
     readonly command: number | null;
     readonly isHolderAlive: boolean;
     readonly isCommandAlive: boolean;
+    readonly launchProvenNotStarted: boolean;
     readonly settlement: "not_started" | "settled" | "uncertain" | "unrecorded" | "unreadable";
 }
 
@@ -552,6 +568,7 @@ function assessLease(record: CommandLeaseRecord | null): CommandLeaseAssessment 
             command: null,
             isHolderAlive: false,
             isCommandAlive: false,
+            launchProvenNotStarted: false,
             settlement: "unreadable"
         };
     }
@@ -569,6 +586,9 @@ function assessLease(record: CommandLeaseRecord | null): CommandLeaseAssessment 
         command: record.command,
         isHolderAlive,
         isCommandAlive,
+        // Keep nonlaunch evidence even when it also certifies cleanup.
+        // Existing settlement/reclamation semantics remain unchanged.
+        launchProvenNotStarted: record.supervisedNotStarted || (record.prepared && record.command === null && !record.cleanupUncertain),
         settlement: record.settled ? "settled" : record.cleanupUncertain ? "uncertain" : notStarted ? "not_started" : "unrecorded"
     };
 }
@@ -885,27 +905,101 @@ export function inspectCommandWorkspaceActivity(
 }
 
 /**
-The leases the run directory holds, and what can be said about each.
+The existing Runtime and gateway run directories. The gateway may project a
+different CODEX_HOME from a standalone Runtime's AUTODEV_HOME; neither is
+inferred from the workspace. Preserve the existing operator scope selection.
 */
-export function inspectCommandLeases(runDirectory: string): CommandLeaseReport[] {
-    const physicalRun = ensureCommandRunDirectory(runDirectory);
-    const reports: CommandLeaseReport[] = [];
+export function leaseRunDirectories(
+    environment: NodeJS.ProcessEnv = process.env,
+    home = environment.HOME?.trim() || homedir(),
+    gatewayHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex")
+): string[] {
+    return [
+        ...new Set(
+            [autodevRunDirectory(environment, home), autodevRunDirectory({ CODEX_HOME: gatewayHome }, home)].map((directory) => {
+                if (!path.isAbsolute(directory)) throw new CommandsAdmissionError(ABSOLUTE_COMMAND_STATE_ERROR);
+                return path.normalize(directory);
+            })
+        )
+    ];
+}
+
+export type CommandLeaseRootObservation =
+    | { readonly status: "observed"; readonly directory: string; readonly leases: readonly CommandLeaseReport[] }
+    | { readonly status: "absent" | "unreadable"; readonly directory: string; readonly leases: readonly [] };
+
+function commandLeaseKeyFromEntry(name: string): string | null {
+    const lockName = name.endsWith(LEASE_RECOVERY_SUFFIX) ? name.slice(0, -LEASE_RECOVERY_SUFFIX.length) : name;
+    if (!lockName.startsWith(LEASE_FILE_PREFIX) || !lockName.endsWith(LEASE_FILE_SUFFIX)) return null;
+    const key = lockName.slice(LEASE_FILE_PREFIX.length, -LEASE_FILE_SUFFIX.length);
+    return LEASE_WORKSPACE_KEY.test(key) ? key : null;
+}
+
+function readCommandLeaseDirectory(runDirectory: string): Extract<CommandLeaseRootObservation, { status: "observed" }> | null {
+    if (!path.isAbsolute(runDirectory)) throw new CommandsAdmissionError(ABSOLUTE_COMMAND_STATE_ERROR);
+    const expected = resolvePathWithExistingAncestor(runDirectory);
+    let identity;
+    try {
+        identity = commandDirectoryIdentity(runDirectory, false);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+    }
+    const physicalRun = realpathSync(runDirectory);
+    if (physicalRun !== expected || !isSameDirectory(physicalRun, identity)) {
+        throw new CommandsAdmissionError("Command state directory changed during inspection.");
+    }
+    const keys = new Set<string>();
     const entries = readdirSync(physicalRun, { withFileTypes: true });
     for (const entry of entries) {
-        if (!entry.name.startsWith(LEASE_FILE_PREFIX) || !entry.name.endsWith(LEASE_FILE_SUFFIX)) {
-            continue;
-        }
-        const workspaceKey = entry.name.slice(LEASE_FILE_PREFIX.length, entry.name.length - LEASE_FILE_SUFFIX.length);
-        if (!LEASE_WORKSPACE_KEY.test(workspaceKey)) continue;
-        const lockPath = path.join(physicalRun, entry.name);
-        const assessment = assessLease(readLeaseSnapshot(lockPath)?.record ?? null);
-        reports.push({
-            workspaceKey,
-            ...assessment,
-            recoveryGuardPresent: hasLeaseRecoveryGuard(lockPath)
-        });
+        const key = commandLeaseKeyFromEntry(entry.name);
+        if (key !== null) keys.add(key);
     }
-    return reports.sort((left, right) => LEASE_KEY_ORDER.compare(left.workspaceKey, right.workspaceKey));
+    const leases = Array.from(keys)
+        .sort(LEASE_KEY_ORDER.compare)
+        .map((workspaceKey) => {
+            const lockPath = commandWorkspaceLeasePath(physicalRun, workspaceKey);
+            return {
+                workspaceKey,
+                ...assessLease(readLeaseSnapshot(lockPath)?.record ?? null),
+                recoveryGuardPresent: hasLeaseRecoveryGuard(lockPath)
+            };
+        });
+    // Guard-only entries also carry uncertainty, even if the corresponding
+    // lease file has been removed by an interrupted recovery owner.
+    if (!isSameDirectory(physicalRun, identity) || realpathSync(runDirectory) !== physicalRun) {
+        throw new CommandsAdmissionError("Command state directory changed during inspection.");
+    }
+    return { status: "observed", directory: physicalRun, leases };
+}
+
+/**
+Read an existing directory without creating, reclaiming, or changing it.
+*/
+export function inspectCommandLeases(runDirectory: string): CommandLeaseReport[] {
+    return [...(readCommandLeaseDirectory(runDirectory)?.leases ?? [])];
+}
+
+/**
+Observe each canonical run root once, preserving unreadable versus absent.
+An unreadable or redirected root never establishes that no work was retained.
+*/
+export function inspectCommandLeaseRoots(environment: NodeJS.ProcessEnv, home: string, gatewayHome?: string): readonly CommandLeaseRootObservation[] {
+    const roots: CommandLeaseRootObservation[] = [];
+    const seen = new Set<string>();
+    for (const directory of leaseRunDirectories(environment, home, gatewayHome)) {
+        try {
+            const evidence = readCommandLeaseDirectory(directory);
+            if (evidence) {
+                if (seen.has(evidence.directory)) continue;
+                seen.add(evidence.directory);
+                roots.push(evidence);
+            } else roots.push({ status: "absent", directory, leases: [] });
+        } catch {
+            roots.push({ status: "unreadable", directory, leases: [] });
+        }
+    }
+    return roots;
 }
 
 /**
@@ -1181,7 +1275,7 @@ alone, so it is resolved here rather than read back from the filesystem.
 */
 function commandRunDirectoryPath(runDirectory: string): string {
     if (!path.isAbsolute(runDirectory)) {
-        throw new CommandsAdmissionError("Command state directory must be absolute.");
+        throw new CommandsAdmissionError(ABSOLUTE_COMMAND_STATE_ERROR);
     }
     return resolvePathWithExistingAncestor(runDirectory);
 }

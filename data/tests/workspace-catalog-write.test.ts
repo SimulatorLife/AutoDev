@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
+import { type ChildProcess, fork } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import {
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    truncateSync,
+    unlinkSync,
+    writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import {
+    ensureWorkspaceCatalogFile,
     loadWorkspaceCatalog,
     readWorkspaceCatalogFile,
     removeWorkspaceCatalogEntry,
@@ -350,9 +369,12 @@ test("a write replaces the catalog atomically and leaves no half-written file be
     const after = statSync(catalogPath);
     assert.notEqual(after.ino, before.ino);
     assert.equal(after.mode & 0o777, before.mode & 0o777);
-    // Nothing but the catalog is left in its directory: a write that failed
-    // half way would leave a temporary file there.
-    assert.deepEqual(readdirSync(path.dirname(catalogPath)), ["workspaces.json"]);
+    // No temporary write is left behind. Windows uses the existing stable
+    // directory-lease sidecar; it must never be deleted between writers.
+    assert.deepEqual(
+        readdirSync(path.dirname(catalogPath)).sort(compareStrings),
+        process.platform === "win32" ? [".autodev-directory.lock", "workspaces.json"] : ["workspaces.json"]
+    );
     assert.equal(written.revision, revisionOf(catalogPath));
 });
 
@@ -365,4 +387,148 @@ test("the read publishes the revision of the file it read", async () => {
     const missing = readWorkspaceCatalogFile(path.join(path.dirname(catalogPath), "nothing.json"));
     assert.equal(missing.status, "unavailable");
     assert.equal(missing.revision, null);
+});
+
+const PROCESS_FIXTURE = fileURLToPath(new URL("support/workspace-catalog-process.ts", import.meta.url));
+
+interface ProcessWriteResult {
+    readonly ok: boolean;
+    readonly conflict?: boolean;
+    readonly result?: { readonly created: boolean; readonly revision: string };
+}
+
+interface CatalogProcess {
+    readonly child: ChildProcess;
+    readonly exited: Promise<unknown>;
+    write(): Promise<ProcessWriteResult>;
+}
+
+async function writerProcess(
+    t: TestContext,
+    action: "hold" | "upsert" | "ensure" | "update" | "remove",
+    catalog: string,
+    id = "",
+    revision = ""
+): Promise<CatalogProcess> {
+    const child = fork(PROCESS_FIXTURE, [action, catalog, id, revision], { execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    const exited = once(child, "exit");
+    t.after(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await exited;
+    });
+    const exitBefore = async (stage: string): Promise<never> => {
+        await exited;
+        throw new Error(`Catalog process exited before ${stage}.`);
+    };
+    const [ready] = await Promise.race([once(child, "message"), exitBefore("readiness")]);
+    assert.deepEqual(ready, { ready: true });
+    return {
+        child,
+        exited,
+        async write() {
+            const response = Promise.race([once(child, "message"), exitBefore("write receipt")]);
+            child.send("write");
+            const [result] = await response;
+            await exited;
+            return result as ProcessWriteResult;
+        }
+    };
+}
+
+test("actual concurrent writers cannot both replace the same expected catalog revision", { timeout: 15_000 }, async (t) => {
+    const catalog = fixture();
+    const expected = revisionOf(catalog);
+    const left = await writerProcess(t, "upsert", catalog, "local/left", expected);
+    const right = await writerProcess(t, "upsert", catalog, "local/right", expected);
+    const [a, b] = await Promise.all([left.write(), right.write()]);
+    assert.equal(Number(a.ok) + Number(b.ok), 1);
+    assert.equal((a.ok ? b : a).conflict, true);
+    assert.equal((a.ok ? a : b).result?.revision, revisionOf(catalog));
+    // A deliberate retry from newly read bytes preserves the winning write;
+    // the original caller revision is never silently replayed.
+    const absent = a.ok ? "local/right" : "local/left";
+    const retry = await writerProcess(t, "upsert", catalog, absent, revisionOf(catalog));
+    assert.equal((await retry.write()).ok, true);
+    const ids = loadWorkspaceCatalog(catalog).workspaces;
+    assert.ok(ids.has("local/left"));
+    assert.ok(ids.has("local/right"));
+    assert.equal(ids.size, 4);
+});
+
+test("all catalog writers respect an actual foreign directory lease and recover after its owner dies", { timeout: 15_000 }, async (t) => {
+    const catalog = fixture();
+    const before = readFileSync(catalog);
+    const revision = revisionOf(catalog);
+    const missing = path.join(path.dirname(catalog), "new-catalog.json");
+    const held = await writerProcess(t, "hold", catalog);
+    const alias = path.join(path.dirname(path.dirname(catalog)), "alias");
+    symlinkSync(path.dirname(catalog), alias, "junction");
+    for (const [action, file, id, expected] of [
+        ["upsert", catalog, "local/blocked", revision],
+        ["update", catalog, "SimulatorLife/AutoDev", revision],
+        ["update", path.join(alias, "workspaces.json"), "SimulatorLife/AutoDev", revision],
+        ["remove", catalog, "SimulatorLife/AutoDev", revision],
+        ["ensure", missing, "", ""],
+        ["upsert", missing, "local/new", "missing"]
+    ] as const) {
+        const writer = await writerProcess(t, action, file, id, expected);
+        assert.deepEqual(await writer.write(), { ok: false, conflict: true });
+        assert.deepEqual(readFileSync(catalog), before);
+        assert.equal(existsSync(missing), false);
+    }
+    // Terminate only the known subprocess owning the fixture lease. Kernel
+    // release, not stale lock age/PID guessing, permits the next transaction.
+    assert.equal(held.child.kill("SIGKILL"), true);
+    await held.exited;
+    const created = ensureWorkspaceCatalogFile(missing);
+    assert.equal(created.created, true);
+    assert.ok(updateWorkspaceCatalogEntry(catalog, "SimulatorLife/AutoDev", revision, { enabled: false }).changed);
+});
+
+test("concurrent missing-catalog initialization creates a single complete document", { timeout: 15_000 }, async (t) => {
+    const catalog = fixture();
+    const missing = path.join(path.dirname(catalog), "new-catalog.json");
+    const left = await writerProcess(t, "ensure", missing);
+    const right = await writerProcess(t, "ensure", missing);
+    const [a, b] = await Promise.all([left.write(), right.write()]);
+    assert.equal(a.ok, true);
+    assert.equal(b.ok, true);
+    assert.equal(Number(a.result?.created) + Number(b.result?.created), 1);
+    assert.equal(a.result?.revision, b.result?.revision);
+    assert.equal(a.result?.revision, revisionOf(missing));
+    assert.equal(loadWorkspaceCatalog(missing).workspaces.size, 0);
+});
+
+test("an ambiguous extra catalog link refuses writes without deleting the linked file", () => {
+    const catalog = fixture();
+    const extra = path.join(path.dirname(catalog), "uncertain-staging-link");
+    const before = readFileSync(catalog);
+    const revision = revisionOf(catalog);
+    linkSync(catalog, extra);
+    assert.throws(() => updateWorkspaceCatalogEntry(catalog, "SimulatorLife/AutoDev", revision, { enabled: false }), /multiple hard links/u);
+    assert.deepEqual(readFileSync(catalog), before);
+    assert.deepEqual(readFileSync(extra), before);
+    // Only the test removes its own known extra link. The writer never
+    // guesses which other name an interrupted initializer may have left.
+    unlinkSync(extra);
+    assert.ok(updateWorkspaceCatalogEntry(catalog, "SimulatorLife/AutoDev", revision, { enabled: false }).changed);
+});
+
+test("a symlink at the catalog filename cannot redirect a conditional write", () => {
+    const catalog = fixture();
+    const before = readFileSync(catalog);
+    const revision = revisionOf(catalog);
+    const alias = path.join(path.dirname(catalog), "redirected.json");
+    symlinkSync(catalog, alias, "file");
+    assert.throws(() => updateWorkspaceCatalogEntry(alias, "SimulatorLife/AutoDev", revision, { enabled: false }), /symbolic link/u);
+    assert.deepEqual(readFileSync(catalog), before);
+    assert.deepEqual(readFileSync(alias), before);
+});
+
+test("an oversized existing catalog is refused before a writer allocates or replaces it", () => {
+    const catalog = fixture();
+    const size = 16 * 1024 * 1024 + 1;
+    truncateSync(catalog, size);
+    assert.throws(() => updateWorkspaceCatalogEntry(catalog, "SimulatorLife/AutoDev", "a".repeat(64), { enabled: false }), /16 MiB write capacity/u);
+    assert.equal(statSync(catalog).size, size);
 });

@@ -13,12 +13,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { compareStrings, type PlaytestLaunchSnapshot } from "@simulatorlife/autodev-core";
-import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { commandFailureMessage, type CommandOptions, runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import { mapConcurrentOrdered } from "../../shared/map-concurrent-ordered.ts";
 import { ensurePrivateDirectory } from "../../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../../shared/runtime-directory-lease.ts";
 import { removePrivateTree } from "./private-tree.ts";
 
 export type GameSnapshotFailure = "not-a-repository" | "no-commit" | "snapshot-too-large" | "snapshot-unstable" | "git-failed";
@@ -468,7 +467,7 @@ async function publishSnapshot(
         } catch (error) {
             if (!["ENOTEMPTY", "EEXIST", "ENOENT"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
         }
-        const lease = tryAcquireRuntimeDirectoryLease(directory, "shared");
+        const lease = tryAcquireDirectoryLease(directory, "shared");
         if (lease !== null) return { directory, lease };
     }
     /* eslint-enable no-await-in-loop */
@@ -510,7 +509,7 @@ export async function materializeGameSnapshot(input: GameSnapshotRequest): Promi
     await assertRepositoryRoot(request);
     const staging = await mkdtemp(path.join(stagingRoot, "s-"));
     // Held for as long as the copy runs, so a prune never takes it.
-    const stagingLease = tryAcquireRuntimeDirectoryLease(staging, "shared");
+    const stagingLease = tryAcquireDirectoryLease(staging, "shared");
     try {
         const tree = path.join(staging, "tree");
         await mkdir(tree, { mode: 0o700 });
@@ -548,7 +547,7 @@ export async function materializeGameSnapshot(input: GameSnapshotRequest): Promi
 }
 
 async function removeUnleased(directory: string): Promise<void> {
-    const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+    const lease = tryAcquireDirectoryLease(directory, "exclusive");
     if (lease === null) return;
     try {
         await removePrivateTree(directory);

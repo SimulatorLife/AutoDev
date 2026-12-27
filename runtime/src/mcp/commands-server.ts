@@ -632,7 +632,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         invocation.argv,
                         grant.scope,
                         requiresGoalInputObservation(commandId, definition) && grant.allowGoalObservation?.(commandId) === true,
-                        invocation.selection?.paths
+                        invocation.selection?.paths,
+                        invocation.selection?.workspaces
                     );
                     const outcome = await scheduler.submit({
                         workspace: grant.scope.workspace,
@@ -662,13 +663,20 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                         definition,
                                         invocation.selection,
                                         (isDependencyRepair) => {
+                                            const executionScope = {
+                                                ...grant.scope,
+                                                isDependencyRepair,
+                                                ...(inputObservation?.workspaceReadRoots && {
+                                                    workspaceReadRoots: inputObservation.workspaceReadRoots
+                                                })
+                                            };
                                             if (definition.requiresGitHubPushTransport) {
                                                 return runAuthorizedGitHubPush(
                                                     commandId,
                                                     definition,
                                                     invocation.argv,
                                                     grant.role,
-                                                    { ...grant.scope, isDependencyRepair },
+                                                    executionScope,
                                                     grant.gitHubPushAuthorization,
                                                     grant.workspaceId,
                                                     runSignal,
@@ -682,7 +690,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                 commandId,
                                                 definition,
                                                 invocation.argv,
-                                                { ...grant.scope, isDependencyRepair },
+                                                executionScope,
                                                 runSignal,
                                                 (pid) => lease.noteCommand(pid),
                                                 cleanupUncertain,

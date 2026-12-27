@@ -32,7 +32,8 @@ review. The draft is text an operator reads, edits and files; nothing here or
 in Runtime files, edits or reopens an issue.
 */
 
-import { isRecord } from "../shared/object-guards.ts";
+import { z } from "zod";
+
 import type { WorkspacePlaytestingGrant } from "../workspaces/playtesting-grant-contract.ts";
 import type { PlaytestEpisode } from "./artifacts.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
@@ -50,8 +51,12 @@ export const PLAYTESTS_FINDING_IDENTITY_SCHEMA = "autodev-playtest-finding-ident
 The symptom classes a finding can carry: the visible-play symptoms an episode's
 Runtime record shows and a reproduction can look for again.
 */
-export const PLAYTESTS_FINDING_SYMPTOM_CLASSES = ["launch-failure", "page-error", "console-error", "failed-request"] as const;
-export type PlaytestFindingSymptomClass = (typeof PLAYTESTS_FINDING_SYMPTOM_CLASSES)[number] & PlaytestReproductionSymptom["kind"];
+export const PLAYTESTS_FINDING_SYMPTOM_CLASSES = [
+    "launch-failure",
+    "page-error",
+    "console-error",
+    "failed-request"
+] as const satisfies readonly PlaytestReproductionSymptom["kind"][];
 
 /**
 Canonical public ID namespace for a SHA-256 finding fingerprint.
@@ -99,22 +104,40 @@ export const PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS = [
 ] as const;
 
 /**
-The frozen, canonically-serializable identity Runtime hashes with SHA-256.
+The longest normalized signature an identity may carry.
 */
-export interface PlaytestFindingIdentity {
-    readonly identitySchema: typeof PLAYTESTS_FINDING_IDENTITY_SCHEMA;
-    readonly workspaceId: string;
-    readonly symptomClass: PlaytestFindingSymptomClass;
+export const PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH = 500;
+const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
+
+/**
+The canonical schema of a finding's identity: exactly the identity schema, the
+workspace, the symptom class and the signature, and nothing else.
+
+Core owns these rules. The Data layer reads a stored identity with this
+schema, the Control API publishes one with it, and Runtime returns one with
+it, so an identity is read the same way everywhere it is written.
+*/
+export const playtestFindingIdentitySchema = z.strictObject({
+    identitySchema: z.literal(PLAYTESTS_FINDING_IDENTITY_SCHEMA),
+    workspaceId: z.string().regex(WORKSPACE_ID_PATTERN),
+    symptomClass: z.enum(PLAYTESTS_FINDING_SYMPTOM_CLASSES),
     /**
   The normalized shape of the evidence: an error message with its numbers,
   addresses and long hexadecimal runs masked; a request's method, path shape
   and status; or the launch result.
   */
-    readonly signature: string;
-}
+    signature: z.string().min(1).max(PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH)
+});
 
-const MAX_SIGNATURE_LENGTH = 500;
-const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
+/**
+The frozen, canonically-serializable identity Runtime hashes with SHA-256.
+*/
+export type PlaytestFindingIdentity = z.infer<typeof playtestFindingIdentitySchema>;
+
+/**
+The symptom class an identity carries.
+*/
+export type PlaytestFindingSymptomClass = PlaytestFindingIdentity["symptomClass"];
 
 /**
 A URL inside message text: a scheme, then everything up to a space, quote or
@@ -142,7 +165,7 @@ function messageShape(text: string): string {
         .replaceAll(NUMBER, "<n>")
         .replaceAll(WHITESPACE_RUN, " ")
         .trim()
-        .slice(0, MAX_SIGNATURE_LENGTH);
+        .slice(0, PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH);
 }
 
 /**
@@ -163,7 +186,7 @@ function requestPathShape(url: string): string {
         .split("/")
         .map((segment) => (ID_SEGMENT.test(segment) ? "<id>" : segment))
         .join("/")
-        .slice(0, MAX_SIGNATURE_LENGTH);
+        .slice(0, PLAYTESTS_FINDING_MAX_SIGNATURE_LENGTH);
 }
 
 /**
@@ -197,24 +220,14 @@ export function playtestFindingIdentity(workspaceId: string, symptom: PlaytestRe
     return { identitySchema: PLAYTESTS_FINDING_IDENTITY_SCHEMA, workspaceId, symptomClass: symptom.kind, signature };
 }
 
-const IDENTITY_KEYS = ["identitySchema", "workspaceId", "symptomClass", "signature"] as const;
-
 /**
 Validate a stored identity: exactly the identity fields, nothing else.
+
+The canonical schema is the only reader of an identity's shape, so a stored
+identity is refused for exactly the reasons the schema refuses one.
 */
 export function assertPlaytestFindingIdentity(value: unknown): asserts value is PlaytestFindingIdentity {
-    if (
-        !isRecord(value) ||
-        Object.keys(value).length !== IDENTITY_KEYS.length ||
-        IDENTITY_KEYS.some((key) => !Object.hasOwn(value, key)) ||
-        value.identitySchema !== PLAYTESTS_FINDING_IDENTITY_SCHEMA ||
-        typeof value.workspaceId !== "string" ||
-        !WORKSPACE_ID_PATTERN.test(value.workspaceId) ||
-        !(PLAYTESTS_FINDING_SYMPTOM_CLASSES as readonly unknown[]).includes(value.symptomClass) ||
-        typeof value.signature !== "string" ||
-        value.signature.length === 0 ||
-        value.signature.length > MAX_SIGNATURE_LENGTH
-    ) {
+    if (!playtestFindingIdentitySchema.safeParse(value).success) {
         throw new TypeError("Finding identity must carry exactly the identity schema, workspace, symptom class and signature.");
     }
 }

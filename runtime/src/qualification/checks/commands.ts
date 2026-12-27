@@ -1,17 +1,13 @@
 /**
-The Commands area: the durable receipts of executed commands, and how fresh
-the gateway's published command-scheduler evidence is.
-
-A receipt is the record that a command's execution settled. An unsettled or
-unverifiable receipt is quarantined work: it is neither a success nor a
-failure, and it is never replayed. Freshness is separate: evidence that is
-stale says nothing about the current state, so it is untested rather than
-healthy.
+The Commands area: retained workspace lease/process-settlement evidence and
+freshness of the gateway command-scheduler publication. A lease is not a
+terminal command-task receipt. Never infer command execution success, or
+absence of historical execution, from a reclaimed or missing lease.
 */
 import { readMcpGatewayRuntimeEvidence } from "@simulatorlife/autodev-runtime/platform";
 
-import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
-import { failed, passed, type QualificationCheck, untested } from "../types.ts";
+import { classifyRetainedCommandLease, inspectCommandLeaseRoots } from "../../mcp/commands-main.ts";
+import { blocked, passed, type QualificationCheck, untested } from "../types.ts";
 
 /**
 How old the gateway's published evidence may be before it stops describing
@@ -23,22 +19,34 @@ export const commandsChecks: readonly QualificationCheck[] = [
     {
         id: "commands.receipts",
         area: "commands",
-        title: "Every recorded command receipt settled",
+        title: "Retained command workspace leases have verified process settlement",
         run: (context) => {
-            const report = collectRecoveryDiagnostics(context.codexHome);
-            if (report.commandLeases.length === 0) {
-                return untested("No command has been executed on this host, so no receipt could be qualified.");
-            }
-            const unsettled = report.commandLeases.filter(
-                (lease) => lease.state === "unverifiable" || lease.settlement === "uncertain" || lease.settlement === "unreadable"
-            );
-            if (unsettled.length > 0) {
-                return failed(
-                    `${String(unsettled.length)} command receipt(s) did not settle: ${unsettled.map((lease) => lease.workspaceKey).join(", ")}.`,
-                    "Inspect the quarantined command leases; unsettled work is never replayed."
+            let roots: ReturnType<typeof inspectCommandLeaseRoots>;
+            try {
+                roots = inspectCommandLeaseRoots(context.environment, context.home, context.codexHome);
+            } catch {
+                return blocked(
+                    "Command state root configuration could not be resolved safely.",
+                    "Inspect the configured AutoDev and gateway state roots."
                 );
             }
-            return passed(`All ${String(report.commandLeases.length)} recorded command receipts settled.`);
+            const unreadableRoots = roots.filter((root) => root.status === "unreadable").length;
+            const leases = roots.flatMap((root) => root.leases);
+            const counts = { settled: 0, not_launched: 0, active: 0, unresolved: 0 };
+            for (const lease of leases) {
+                counts[classifyRetainedCommandLease(lease)] += 1;
+            }
+            const { settled, not_launched: notStarted, active, unresolved } = counts;
+            const detail = `Retained command leases: ${String(settled)} verified settled, ${String(notStarted)} proven not launched, ${String(active)} active, ${String(unresolved)} unresolved; ${String(unreadableRoots)} unreadable run directories.`;
+            if (unresolved > 0 || unreadableRoots > 0) {
+                return blocked(detail, "Inspect the retained workspace leases with pnpm autodev -- lease list; never replay uncertain work.");
+            }
+            if (active > 0) return blocked(detail, "Wait for the owning commands to settle; active work is not a failed command.");
+            if (settled === 0)
+                return untested(
+                    detail + " No retained execution-settlement evidence was observed; completed commands may have released their leases."
+                );
+            return passed(detail + " This is process/lease evidence, not terminal MCP command-task results.");
         }
     },
     {

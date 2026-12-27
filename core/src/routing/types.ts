@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { type providerRoleAssignmentSchema, type providerRolePrioritySchema, providerRoleSchema } from "../control-api/providers.ts";
+import { type providerRoleAssignmentSchema, providerRolePrioritySchema, providerRoleSchema } from "../control-api/providers.ts";
 
 /**
 Request-scoped exact provider, optionally one exact model.
@@ -52,6 +52,18 @@ Priority a provider holds in a role. `auto` means unset/neutral (no explicit
 operator priority band), and `disabled` excludes the provider from the role.
 */
 export type ProviderRolePriority = z.infer<typeof providerRolePrioritySchema>;
+
+/**
+Whether a value is one of the priorities a provider can hold in a role.
+
+The Core schema is the membership source: a persisted assignment, a submitted
+update and an operator-facing control all ask this one schema what a priority
+is, so a priority the schema gains is one every consumer accepts and a
+priority the schema drops stops being one everywhere at once.
+*/
+export function isProviderRolePriority(value: unknown): value is ProviderRolePriority {
+    return providerRolePrioritySchema.safeParse(value).success;
+}
 
 export interface RouteDefinition {
     readonly provider: string;

@@ -9,10 +9,10 @@ import { isDeepStrictEqual } from "node:util";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import { CallToolResultSchema, type Task } from "@modelcontextprotocol/sdk/types.js";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
 import { commandNotAdmittedResult, type HostedRecovery } from "./command-task-store.ts";
 import { commandResultSchema } from "./commands-catalogue.ts";
@@ -186,7 +186,7 @@ export class HostedCommandIndex {
     }
 
     private mutate(didChange: (entries: Map<string, DurableHostedCommandEntry>) => boolean): void {
-        const lease = tryAcquireRuntimeDirectoryLease(path.dirname(this.file), "exclusive");
+        const lease = tryAcquireDirectoryLease(path.dirname(this.file), "exclusive");
         if (lease === null) throw new Error("Hosted command recovery index is busy; retry the same request.");
         try {
             const entries = this.read();

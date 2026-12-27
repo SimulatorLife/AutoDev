@@ -1,30 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
 import type { WorkspacePlaytestingGrant } from "@simulatorlife/autodev-core";
 
+import { temporaryDirectory } from "../../../runtime/tests/support/temporary-directory.ts";
 import {
     WorkspacePlaytestingGrantConflictError,
     WorkspacePlaytestingGrantRepository,
     WorkspacePlaytestingGrantStoreError
 } from "../../src/workspaces/playtesting-grant-repository.ts";
 
-function temporaryDirectory(prefix: string): string {
-    const directory = mkdtempSync(path.join(tmpdir(), prefix));
-    return realpathSync(directory);
-}
-
 const WORKSPACE = "owner/game";
 const REVOCATION = { revokedAt: "2026-10-16T12:30:00.000Z", revokedBy: "operator-2", revocationReason: "Stop browser access" };
 
 function temporaryRoot(context: TestContext): string {
-    const root = temporaryDirectory("autodev-playtesting-grants-");
-    context.after(() => rmSync(root, { recursive: true, force: true }));
-    return root;
+    return realpathSync(temporaryDirectory(context, "autodev-playtesting-grants-"));
 }
 
 function grant(overrides: Partial<WorkspacePlaytestingGrant> = {}): WorkspacePlaytestingGrant {

@@ -16,6 +16,8 @@ import {
     runRouterEnsure
 } from "@simulatorlife/autodev-runtime/platform/router-ensure";
 
+import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
+
 function withTemporaryHome<T>(callback: (home: string) => T): T {
     const previous = process.env.CODEX_HOME;
     const home = mkdtempSync(join(tmpdir(), "autodev-router-ensure-"));
@@ -869,15 +871,14 @@ test("createDefaultRouterEnsureDependencies probe returns false when the configu
     assert.equal(await dependencies.probe(), false);
 });
 
-test("lockDirCleanup removes the pid marker and the lock directory when owned", () => {
-    const lockDirectory = mkdtempSync(join(tmpdir(), "autodev-cleanup-"));
+test("lockDirCleanup removes the pid marker and the lock directory when owned", (t) => {
+    const lockDirectory = temporaryDirectory(t, "autodev-cleanup-");
     writeFileSync(join(lockDirectory, "pid"), `${process.pid}\n`);
     chmodSync(lockDirectory, 0o700);
     __testing.lockDirCleanup(lockDirectory, true);
     assert.equal(existsSync(join(lockDirectory, "pid")), false);
     assert.equal(existsSync(lockDirectory), false);
     __testing.lockDirCleanup(lockDirectory, false);
-    rmSync(lockDirectory, { recursive: true, force: true });
 });
 
 const PROBE_WAIT_TEST_HOME = "/tmp/router-ensure-probe-test";

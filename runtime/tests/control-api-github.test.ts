@@ -753,6 +753,79 @@ test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation res
     }
 });
 
+test("GitHub workflow states come from Core's canonical vocabulary", async () => {
+    const savedEnvironment = {
+        AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
+        AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
+    };
+    const root = createFixtureRepository();
+
+    let workflowState = "deleted";
+    const workflow = () => ({
+        id: 101,
+        name: "scheduler",
+        path: ".github/workflows/_scheduler.yml",
+        state: workflowState,
+        html_url: "https://github.com/SimulatorLife/AutoDev/actions/workflows/_scheduler.yml",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z"
+    });
+    const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (method === "GET" && (url.includes("/actions/workflows?") || url.endsWith("/actions/workflows"))) {
+            return Response.json({ total_count: 1, workflows: [workflow()] });
+        }
+        if (method === "GET" && url.includes("/actions/runs")) {
+            return Response.json({ total_count: 0, workflow_runs: [] });
+        }
+        if (method === "GET" && url.endsWith("/actions/workflows/101")) {
+            return Response.json(workflow());
+        }
+        return new Response("Not Found", { status: 404 });
+    };
+
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a" });
+    try {
+        process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
+        process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
+        setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
+        resetOperationHistoryForTests();
+
+        // "deleted" is a state Core knows, so the read publishes it as it is.
+        const deletedRead = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
+        assert.equal(deletedRead.statusCode, 200);
+        const deletedData = controlApiGithubResponseSchema.parse(operationData(deletedRead.body));
+        assert.equal(deletedData.workflows[0]?.actionsState, "deleted");
+
+        // It is not a mutable state, so the write is refused before it reaches GitHub.
+        const deletedWrite = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
+            role: "operator",
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
+            repositoryRoot: root
+        });
+        assert.equal(deletedWrite.statusCode, 409);
+        assert.equal((deletedWrite.body.error as { readonly code: string }).code, "autodev_control_github_state_not_mutable");
+
+        // A state outside Core's vocabulary is published as unknown, never guessed at.
+        workflowState = "paused";
+        const unknownRead = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
+        assert.equal(unknownRead.statusCode, 200);
+        const unknownData = controlApiGithubResponseSchema.parse(operationData(unknownRead.body));
+        assert.equal(unknownData.workflows[0]?.actionsState, "unknown");
+    } finally {
+        setGithubActionsAdapterForTests(null);
+        resetOperationHistoryForTests();
+        for (const [key, value] of Object.entries(savedEnvironment)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        restoreCredential();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("Workflow enablement rejects basename-only matches, rejects ambiguous paths, and invalidates cache on failed writes", async () => {
     const savedEnvironment = {
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,

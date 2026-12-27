@@ -32,6 +32,7 @@ import { autodevHome, resolveAutodevConfigDirectory } from "@simulatorlife/autod
 import {
     isUserControlledProjectDirectory,
     MAX_PROJECT_RESOLUTION_PATHS,
+    ObservedProjectCatalogBusyError,
     physicalProjectDirectoryIdentity,
     type ProjectDirectoryIdentity,
     type ProjectIdentity,
@@ -70,6 +71,8 @@ const SESSION_RENEWAL_TIMEOUT_MS = 10_000;
 const ROOTS_LIST_TIMEOUT_MS = 5000;
 const ROOTS_REQUEST_ID_PREFIX = "autodev-roots-";
 const MAX_OBSERVATION_ATTEMPTS = 128;
+const OBSERVATION_RETRY_DELAYS_MS = [50, 100, 200] as const;
+const OBSERVATION_DO_NOT_RETRY = "do-not-retry";
 const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
 
 export interface GatewayClientContext {
@@ -272,11 +275,15 @@ function isSameObservedProject(left: ProjectIdentity, right: ProjectIdentity): b
 Best-effort local observation, after actual scoped forwarding. The Data
 catalogue owns the only durable write and rechecks expected selection.
 */
-function recordLocallySelectedProject(context: GatewayClientContext, surface: ResolvedGatewaySurface, scope: ScopedGrant): void {
-    if (!scope.workspace || !scope.identity || !scope.observation) return;
+function recordLocallySelectedProject(
+    context: GatewayClientContext,
+    surface: ResolvedGatewaySurface,
+    scope: ScopedGrant
+): "retry-busy" | "do-not-retry" {
+    if (!scope.workspace || !scope.identity || !scope.observation) return OBSERVATION_DO_NOT_RETRY;
     try {
         if (!isOrdinaryLocalSelection(context, surface) || !isSameWorkspaceIdentity(scope.identity, currentWorkspaceIdentity(scope.workspace)))
-            return;
+            return OBSERVATION_DO_NOT_RETRY;
         const admission = readLocalAdmission(surface.codexHome);
         const claims = admission && admission.key === surface.key ? verifySessionGrant(admission.secret, scope.token) : null;
         if (
@@ -287,14 +294,14 @@ function recordLocallySelectedProject(context: GatewayClientContext, surface: Re
             claims.parentCoordinator ||
             !isTrustedObservationConfig(context, surface)
         )
-            return;
+            return OBSERVATION_DO_NOT_RETRY;
 
         const protectedRoots = workspaceAdmissionBoundaries(surface.home, surface.codexHome, context.env);
         const options = { environment: context.env, home: surface.home };
         const selected = scope.observation.candidates.find(
             (candidate) => candidate.workspace === scope.workspace && isSameWorkspaceIdentity(candidate.identity, scope.identity)
         );
-        if (!selected) return;
+        if (!selected) return OBSERVATION_DO_NOT_RETRY;
         const expected = selected.project;
         const isAdmissibleDirectory = (directory: string): boolean => {
             const admitted = admitWorkspace(directory, protectedRoots);
@@ -316,18 +323,20 @@ function recordLocallySelectedProject(context: GatewayClientContext, surface: Re
                 !isAdmissibleDirectory(candidate.workspace) ||
                 !isSameObservedProject(candidate.project, currentProjects[index]!)
             )
-                return;
+                return OBSERVATION_DO_NOT_RETRY;
         }
         if (!isAdmissibleDirectory(scope.workspace) || !isAdmissibleDirectory(expected.checkoutRoot) || !isAdmissibleDirectory(expected.projectRoot))
-            return;
+            return OBSERVATION_DO_NOT_RETRY;
         recordProjectObservation(scope.workspace, options, {
             isCanonicalProjectRootAdmissible: isAdmissibleDirectory,
             expectedSelection: { directory: scope.workspace, identity: scope.identity, project: expected }
         });
-    } catch {
+    } catch (error) {
+        if (error instanceof ObservedProjectCatalogBusyError) return "retry-busy";
         // Never leak paths or interfere with the admitted tool result.
         writeErrorLine("autodev mcp: local project observation was not confirmed. Ordinary tools remain available.");
     }
+    return OBSERVATION_DO_NOT_RETRY;
 }
 
 function createRenewableWorkspaceGrant(
@@ -579,20 +588,32 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         )
             return;
         cancelPendingObservation();
-        const owner = {
-            scope,
-            timer: setTimeout(() => {
-                if (pendingObservation !== owner) return;
-                pendingObservation = undefined;
-                if (!isCurrentObservation(scope)) return;
-                recordLocallySelectedProject(context, surface, scope);
-                // Bound repeated best-effort work; a new local adapter can
-                // observe again. No durable suppression or authority is created.
-                attemptedObservations.add(key);
-            }, 0)
+        const schedule = (attempt: number, delayMs: number): void => {
+            const owner = {
+                scope,
+                timer: setTimeout(() => {
+                    if (pendingObservation !== owner) return;
+                    pendingObservation = undefined;
+                    if (!isCurrentObservation(scope)) return;
+                    const isBusy = recordLocallySelectedProject(context, surface, scope);
+                    if (isBusy) {
+                        const retryDelay = OBSERVATION_RETRY_DELAYS_MS[attempt];
+                        if (retryDelay !== undefined && isCurrentObservation(scope)) {
+                            if (attempt === 0) writeErrorLine("autodev mcp: local project observation is waiting for another catalog writer.");
+                            schedule(attempt + 1, retryDelay);
+                            return;
+                        }
+                        writeErrorLine("autodev mcp: local project observation was not confirmed. Ordinary tools remain available.");
+                    }
+                    // Only definite prewrite contention can retry. Every
+                    // attempt verifies the original scope and signed grant.
+                    attemptedObservations.add(key);
+                }, delayMs)
+            };
+            owner.timer.unref();
+            pendingObservation = owner;
         };
-        owner.timer.unref();
-        pendingObservation = owner;
+        schedule(0, 0);
     };
     let nextLocalRequestId = 0;
     const pendingLocalRequests = new Map<

@@ -1056,3 +1056,64 @@ test("POST /api/providers/[provider] calls update-provider-routing with provider
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
     }
 });
+
+test("POST /api/providers/[provider]/roles/[role] validates the submitted priority through the Core schema", async () => {
+    // The form carries priorities as strings, and Core's schema decides which
+    // of them is a priority. The wire is unchanged: the numeric bands travel
+    // as numbers and the named bands as their names, and a value the schema
+    // does not accept never reaches the Runtime.
+    const previousFetch = fetch;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
+    const capturedRequests: { readonly body: Record<string, unknown> }[] = [];
+    Reflect.set(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        capturedRequests.push({ body: (await request.clone().json()) as Record<string, unknown> });
+        return Response.json({
+            ok: true,
+            data: {
+                schema: "autodev-control-provider-role-v3",
+                provider: "claude",
+                role: "orchestrator",
+                priority: "auto",
+                model: null,
+                reasoningEffort: null,
+                effectiveReasoningEffort: null,
+                reasoningEffortInForce: true,
+                previous: null,
+                actor: "operator",
+                reconciliation: providerReconciliation
+            }
+        });
+    }) as typeof fetch);
+    const parameters = { params: Promise.resolve({ provider: "claude", role: "orchestrator" }) };
+    const makeRoleRequest = (priority: string): NextRequest =>
+        orchestratorRoleRequest({ provider: "claude", role: "orchestrator", priority, model: "", returnTo: "/providers" });
+    try {
+        for (const [formValue, wireValue] of [
+            ["auto", "auto"],
+            ["1", 1],
+            ["2", 2],
+            ["3", 3],
+            ["disabled", "disabled"]
+        ] as const) {
+            const response = await POST(makeRoleRequest(formValue), parameters);
+            assert.equal(response.status, 303);
+            assert.equal(response.headers.get("location"), "/providers");
+            assert.equal(capturedRequests.length, 1, `${formValue} must make one Control API request`);
+            const [capturedRequest] = capturedRequests.splice(0);
+            assert.ok(capturedRequest, `${formValue} must reach the Control API`);
+            assert.equal(capturedRequest.body.priority, wireValue, `${formValue} travels as ${String(wireValue)}`);
+        }
+        for (const formValue of ["", "0", "4", "01", "P1", "Auto", "AUTO", "disabled "]) {
+            const response = await POST(makeRoleRequest(formValue), parameters);
+            assert.equal(response.status, 303);
+            assert.equal(capturedRequests.length, 0, `${formValue} must not reach the Control API`);
+            assert.equal(response.headers.get("location"), "/providers?control=failed");
+        }
+    } finally {
+        Reflect.set(globalThis, "fetch", previousFetch);
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+    }
+});

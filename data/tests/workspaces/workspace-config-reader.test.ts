@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import { WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
 
+import { temporaryDirectory } from "../../../runtime/tests/support/temporary-directory.ts";
 import { readWorkspaceConfig } from "../../src/workspaces/index.ts";
 
 function temporary(t: test.TestContext, prefix: string): string {
-    const created = mkdtempSync(path.join(tmpdir(), prefix));
-    const directory = realpathSync(created);
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
-    return directory;
+    return realpathSync(temporaryDirectory(t, prefix));
 }
 
 test("autodev.jsonc is read as JSONC from the workspace root, never through a link", (t) => {

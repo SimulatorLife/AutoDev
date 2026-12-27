@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, CONTROL_API_WORKSPACES_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
 import { CANONICAL_NAVIGATION } from "../console/src/lib/navigation.ts";
 
@@ -848,7 +848,7 @@ test("canonical target and migration tracker track gaps without claiming prematu
     // they are carried, rather than leaving the gap open or claiming it done
     // without a name.
     assert.match(migration, /per-workspace configuration-health[\s\S]{0,200}runtime-availability/u);
-    assert.match(migration, /autodev-control-workspaces-v3/u);
+    assert.ok(migration.includes(CONTROL_API_WORKSPACES_SCHEMA_ID));
     assert.match(migration, /liveAgents\.byWorkspace/u);
     // The rest of this area's gap must stay visible: the role scope is still
     // unassigned for every workspace, and per-workspace usage is not on the

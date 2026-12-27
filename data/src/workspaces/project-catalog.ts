@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { resolveAutodevConfigDirectory } from "../config/consumer-paths.ts";
 import { atomicWriteSync } from "../files/atomic-write.ts";
+import { tryAcquireDirectoryLease } from "../files/directory-lease.ts";
 import { isPathWithin } from "../files/path-containment.ts";
 import {
     checkoutIdForIdentity,
@@ -22,6 +23,7 @@ const CATALOG_DIRECTORY_NAME = "observed-projects";
 const SNAPSHOT_FILE_PATTERN = /^checkout-[0-9a-f]{64}\.json$/u;
 const MAX_SNAPSHOT_BYTES = 32 * 1024;
 const MAX_CATALOG_FILES = 512;
+const MAX_CATALOG_ENTRIES = MAX_CATALOG_FILES * 2;
 export const MAX_PROJECT_RESOLUTION_PATHS = 32;
 const DECIMAL_IDENTITY_PATTERN = /^(?:0|[1-9][0-9]*)$/u;
 const SNAPSHOT_NAME_COLLATOR = new Intl.Collator("en");
@@ -50,6 +52,10 @@ export type ObservedProjectCatalogRead =
           readonly reason: string;
       };
 
+type ObservedProjectCatalogSnapshot =
+    | (Extract<ObservedProjectCatalogRead, { status: "valid" }> & { readonly entryCount: number })
+    | Exclude<ObservedProjectCatalogRead, { status: "valid" }>;
+
 export interface ProjectObservationWrite {
     readonly catalogPath: string;
     readonly project: ProjectIdentity;
@@ -69,6 +75,16 @@ export class ObservedProjectCatalogError extends Error {
     constructor(message: string) {
         super(message);
         this.name = "ObservedProjectCatalogError";
+    }
+}
+
+/**
+A cooperating writer owns the catalog; this observation has not published anything.
+*/
+export class ObservedProjectCatalogBusyError extends ObservedProjectCatalogError {
+    constructor() {
+        super("Observed project catalog is busy.");
+        this.name = "ObservedProjectCatalogBusyError";
     }
 }
 
@@ -352,7 +368,7 @@ refreshed from the checkout on disk. The refresh is a read either way: it
 never writes the catalogue, and it only changes what the caller is told
 about the branch a checkout is on now.
 */
-function readProjectCatalog(options: ObservedProjectCatalogOptions, shouldRefreshGitState: boolean): ObservedProjectCatalogRead {
+function readProjectCatalog(options: ObservedProjectCatalogOptions, shouldRefreshGitState: boolean): ObservedProjectCatalogSnapshot {
     const directory = configuredCatalogDirectory(options);
     try {
         const physicalDirectory = existingCatalogDirectory(options);
@@ -366,7 +382,7 @@ function readProjectCatalog(options: ObservedProjectCatalogOptions, shouldRefres
                 const entry = handle.readSync();
                 if (entry === null) break;
                 names.push(entry.name);
-                if (names.length > MAX_CATALOG_FILES * 2) {
+                if (names.length > MAX_CATALOG_ENTRIES) {
                     throw new ObservedProjectCatalogError("Observed project catalog exceeds its entry limit.");
                 }
             }
@@ -391,7 +407,7 @@ function readProjectCatalog(options: ObservedProjectCatalogOptions, shouldRefres
             const project = parseSnapshot(readSnapshot(file), name);
             projects.push(shouldRefreshGitState ? refreshCurrentGitState(project) : project);
         }
-        return { status: "valid", directory: physicalDirectory, projects };
+        return { status: "valid", directory: physicalDirectory, projects, entryCount: names.length };
     } catch (error) {
         return {
             status: "invalid",
@@ -412,7 +428,8 @@ on when it was recorded. The refresh stays read-only: it writes nothing,
 and the stored snapshots are exactly what they were.
 */
 export function readObservedProjectCatalog(options: ObservedProjectCatalogOptions = {}): ObservedProjectCatalogRead {
-    return readProjectCatalog(options, true);
+    const snapshot = readProjectCatalog(options, true);
+    return snapshot.status === "valid" ? { status: snapshot.status, directory: snapshot.directory, projects: snapshot.projects } : snapshot;
 }
 
 function physicalSelectionRoot(checkoutPath: string): string {
@@ -460,7 +477,7 @@ function refreshCurrentGitState(project: ProjectIdentity): ProjectIdentity {
         ) {
             return project;
         }
-        return { ...project, currentBranch: current.currentBranch, detached: current.detached };
+        return { ...project, currentBranch: current.currentBranch, detached: current.detached, remoteRepositoryId: current.remoteRepositoryId };
     } catch {
         return project;
     }
@@ -582,34 +599,15 @@ function assertExpectedObservation(
     }
 }
 
-/**
-Record one observed checkout atomically. A selection nested below an existing
-non-Git project reuses that project and checkout identity from the owned
-catalog unless an independent Git boundary at or within that project exists. Runtime admission
-can independently recheck the canonical project root before the write.
-*/
-export function recordProjectObservation(
+function resolveObservation(
     checkoutPath: string,
-    options: ObservedProjectCatalogOptions = {},
-    admission?: ProjectObservationAdmission
-): ProjectObservationWrite {
-    const catalog = readProjectCatalog(options, false);
+    catalog: ObservedProjectCatalogRead,
+    admission: ProjectObservationAdmission | undefined
+): { project: ProjectIdentity; containing: boolean } {
     if (catalog.status === "invalid") throw new ObservedProjectCatalogError(catalog.reason);
     const selection = physicalSelectionRoot(checkoutPath);
     const containing = catalog.status === "valid" ? containingObservedDirectory(selection, catalog.projects) : null;
-    if (containing !== null) {
-        if (admission && !admission.isCanonicalProjectRootAdmissible(containing.projectRoot)) {
-            throw new ObservedProjectCatalogError("Canonical project root is not admissible.");
-        }
-        assertExpectedObservation(checkoutPath, containing, catalog, admission);
-        return {
-            catalogPath: ensureSnapshotPath(catalog.directory, containing.checkoutId),
-            project: containing,
-            changed: false
-        };
-    }
-
-    const project = identifyProject(selection);
+    const project = containing ?? identifyProject(selection);
     if (!isUserControlledProjectDirectory(project.checkoutRoot) || !isUserControlledProjectDirectory(project.projectRoot)) {
         throw new ObservedProjectCatalogError("Project roots must be user-controlled directories.");
     }
@@ -617,22 +615,87 @@ export function recordProjectObservation(
         throw new ObservedProjectCatalogError("Canonical project root is not admissible.");
     }
     assertExpectedObservation(checkoutPath, project, catalog, admission);
-    const directory = ensureCatalogDirectory(options);
-    const file = ensureSnapshotPath(directory, project.checkoutId);
-    assertWritableSnapshotPath(file);
-    const current = catalog.status === "valid" ? catalog.projects.find((entry) => entry.checkoutId === project.checkoutId) : undefined;
-    if (current !== undefined && JSON.stringify(current) === JSON.stringify(project)) {
-        return { catalogPath: file, project: current, changed: false };
-    }
+    return { project, containing: containing !== null };
+}
 
-    const snapshot = `${JSON.stringify({ schema: OBSERVED_PROJECT_CATALOG_SCHEMA, project }, null, 2)}\n`;
-    assertExpectedObservation(checkoutPath, project, catalog, admission);
+function assertObservationLease(directory: string, identity: ProjectDirectoryIdentity): void {
+    const current = lstatSync(directory);
+    if (
+        !current.isDirectory() ||
+        current.isSymbolicLink() ||
+        !isPrivateMode(current.mode) ||
+        !isSameIdentity(physicalProjectDirectoryIdentity(directory), identity) ||
+        assertPrivateDirectory(directory) !== directory
+    ) {
+        throw new ObservedProjectCatalogError("Observed project catalog directory changed during its write.");
+    }
+}
+
+/**
+Record one observed checkout under the catalog directory's existing inode
+lease. A nested selection may reuse a previously recorded non-Git project,
+unless an independent Git boundary exists. Another writer must retry
+outside the lease; no observation is published on a busy refusal.
+*/
+export function recordProjectObservation(
+    checkoutPath: string,
+    options: ObservedProjectCatalogOptions = {},
+    admission?: ProjectObservationAdmission
+): ProjectObservationWrite {
+    let directory = existingCatalogDirectory(options);
+    if (directory === null) {
+        // Do not create storage for an inadmissible first selection. Existing
+        // catalogs need only one authoritative scan, inside their lease.
+        resolveObservation(
+            checkoutPath,
+            {
+                status: "unavailable",
+                directory: configuredCatalogDirectory(options),
+                projects: [],
+                reason: "Observed project catalog has not been created."
+            },
+            admission
+        );
+        directory = ensureCatalogDirectory(options);
+    }
+    const identity = physicalProjectDirectoryIdentity(directory);
+    const lease = tryAcquireDirectoryLease(directory, "exclusive");
+    if (lease === null) throw new ObservedProjectCatalogBusyError();
     try {
-        atomicWriteSync(file, snapshot, { mode: 0o600 });
-        const written = parseSnapshot(readSnapshot(file), path.basename(file));
-        return { catalogPath: file, project: written, changed: true };
-    } catch (error) {
-        if (error instanceof ObservedProjectCatalogError) throw error;
-        throw new ObservedProjectCatalogError("Observed project snapshot could not be recorded safely.");
+        assertObservationLease(directory, identity);
+        const catalog = readProjectCatalog(options, false);
+        if (catalog.status !== "valid" || catalog.directory !== directory) {
+            throw new ObservedProjectCatalogError(
+                catalog.status === "invalid" ? catalog.reason : "Observed project catalog directory changed during its write."
+            );
+        }
+        const { project, containing } = resolveObservation(checkoutPath, catalog, admission);
+        assertObservationLease(directory, identity);
+        const file = ensureSnapshotPath(directory, project.checkoutId);
+        if (containing) return { catalogPath: file, project, changed: false };
+        assertWritableSnapshotPath(file);
+        const current = catalog.projects.find((entry) => entry.checkoutId === project.checkoutId);
+        if (current !== undefined && JSON.stringify(current) === JSON.stringify(project)) {
+            return { catalogPath: file, project: current, changed: false };
+        }
+        if (current === undefined && (catalog.projects.length >= MAX_CATALOG_FILES || catalog.entryCount >= MAX_CATALOG_ENTRIES)) {
+            throw new ObservedProjectCatalogError("Observed project catalog has reached its capacity.");
+        }
+        const snapshot = `${JSON.stringify({ schema: OBSERVED_PROJECT_CATALOG_SCHEMA, project }, null, 2)}\n`;
+        if (Buffer.byteLength(snapshot, "utf8") > MAX_SNAPSHOT_BYTES) {
+            throw new ObservedProjectCatalogError("Observed project snapshot exceeds its size limit.");
+        }
+        assertExpectedObservation(checkoutPath, project, catalog, admission);
+        assertObservationLease(directory, identity);
+        try {
+            atomicWriteSync(file, snapshot, { mode: 0o600 });
+            const written = parseSnapshot(readSnapshot(file), path.basename(file));
+            return { catalogPath: file, project: written, changed: true };
+        } catch (error) {
+            if (error instanceof ObservedProjectCatalogError) throw error;
+            throw new ObservedProjectCatalogError("Observed project snapshot could not be recorded safely.");
+        }
+    } finally {
+        closeSync(lease);
     }
 }

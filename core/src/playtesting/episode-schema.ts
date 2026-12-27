@@ -32,7 +32,6 @@ import { playtestLaunchReceiptSchema } from "./launch-receipt-schema.ts";
 import { PLAYTEST_EXECUTION_MODES, PLAYTEST_PERSONAS } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import {
-    PLAYTEST_PLAYER_AGENT_ROLES,
     PLAYTEST_PLAYER_CHECKPOINT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_ABSENT_REASONS,
     PLAYTEST_PLAYER_DEBRIEF_PARTIAL_REASONS,
@@ -41,7 +40,8 @@ import {
     PLAYTEST_PLAYER_DEBRIEF_UNAVAILABLE_REASONS,
     PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA,
     PLAYTEST_PLAYER_FOCUS_OUTCOMES,
-    type PlaytestPlayerDebrief
+    type PlaytestPlayerDebrief,
+    playtestPlayerIdentitySchema
 } from "./player-debrief.ts";
 import { PLAYTESTS_EPISODE_SCHEMA, PLAYTESTS_EPISODE_STATES, PLAYTESTS_EPISODE_TERMINATION_REASONS, PLAYTESTS_MISSING_REASONS } from "./types.ts";
 
@@ -54,16 +54,6 @@ const playerEvidenceReferenceSchema = z
         id: nonEmptyStringSchema,
         step: nonNegativeIntegerSchema,
         frameIndex: nonNegativeIntegerSchema
-    })
-    .readonly();
-
-const sha256Schema = z.string().regex(/^[a-f\d]{64}$/u);
-
-export const playtestPlayerIdentitySchema = z
-    .strictObject({
-        agentRole: z.enum(PLAYTEST_PLAYER_AGENT_ROLES),
-        skillVersion: sha256Schema,
-        toolSurfaceVersion: sha256Schema
     })
     .readonly();
 

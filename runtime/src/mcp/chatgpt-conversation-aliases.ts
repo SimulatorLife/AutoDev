@@ -26,13 +26,13 @@ import {
     parseChatgptConversationReference,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
@@ -114,7 +114,7 @@ function withAliasStoreLock<T>(directory: string, mode: "shared" | "exclusive", 
     ensurePrivateDirectory(root);
     let lease: number | null = null;
     for (let attempt = 0; attempt < MAX_LEASE_ATTEMPTS; attempt += 1) {
-        lease = tryAcquireRuntimeDirectoryLease(root, mode);
+        lease = tryAcquireDirectoryLease(root, mode);
         if (lease !== null) break;
         if (attempt + 1 < MAX_LEASE_ATTEMPTS) {
             Atomics.wait(LEASE_WAIT_BUFFER, 0, 0, LEASE_BACKOFF_MS * (attempt + 1));

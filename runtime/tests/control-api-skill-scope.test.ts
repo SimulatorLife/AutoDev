@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_SKILLS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { executionContractRevision } from "@simulatorlife/autodev-data";
@@ -13,6 +12,7 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { getDefaultUsageTracker } from "../src/router/usage.ts";
 import { contractRoleSkills, type ExecutionContract, reloadExecutionContract, workspaceIdFromKey } from "../src/shared/execution-contract.ts";
 import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 /**
 A skill's reachability comes from where it is installed, and the assignment
@@ -52,7 +52,6 @@ interface SkillRow {
 
 interface Harness {
     readonly repositoryRoot: string;
-    readonly temporaryRoot: string;
     readonly contractPath: string;
     readonly revision: () => string;
     readonly contract: () => {
@@ -74,12 +73,10 @@ interface Harness {
 A repository with two catalogue skills -- one installed inside it, one
 installed nowhere -- and the execution contract the assignment writes.
 */
-function harness(): Harness {
-    // The temporary directory is resolved before use: the machine's own temporary
-    // directory is a symlink on macOS, and a path that resolves through one is
-    // not a real local directory to the stores that own these roots.
-    const temporaryBase = realpathSync(tmpdir());
-    const root = mkdtempSync(join(temporaryBase, "autodev-skill-scope-"));
+function harness(t: TestContext): Harness {
+    // The fixture root belongs to the test context: it is gone when the test
+    // finishes, whether the test passed, failed or returned early.
+    const root = realpathSync(temporaryDirectory(t, "autodev-skill-scope-"));
     const repositoryRoot = join(root, "repo");
     for (const name of ["release-checklist", "repo-only"]) {
         const skillDirectory = join(repositoryRoot, ".rulesync", "skills", name);
@@ -156,7 +153,6 @@ function harness(): Harness {
 
     return {
         repositoryRoot,
-        temporaryRoot: root,
         contractPath,
         revision: () => executionContractRevision(readFileSync(contractPath, "utf8")),
         contract: () =>
@@ -171,7 +167,6 @@ function harness(): Harness {
             restoreEnvironment("CODEX_HOME", previous.codexHome);
             reloadExecutionContract();
             getDefaultUsageTracker().resetUsageTelemetry();
-            rmSync(root, { recursive: true, force: true });
         },
         call: async (method, pathname, body) => {
             const response = responseRecorder();
@@ -198,8 +193,8 @@ function skillRow(body: unknown, name: string): SkillRow | undefined {
     return skillRows(body).find((row) => row.name === name);
 }
 
-test("the read says where a skill is installed and which workspace it belongs to", async () => {
-    const h = harness();
+test("the read says where a skill is installed and which workspace it belongs to", async (t) => {
+    const h = harness(t);
     try {
         const response = await h.call("GET", SKILLS_OPERATION_PATH);
         assert.equal(response.status, 200);
@@ -216,12 +211,11 @@ test("the read says where a skill is installed and which workspace it belongs to
         assert.equal(uninstalled?.workspace, null);
     } finally {
         h.restore();
-        assert.equal(existsSync(h.temporaryRoot), false);
     }
 });
 
-test("observed skill reads report uses and failed reads as separate counts", async () => {
-    const h = harness();
+test("observed skill reads report uses and failed reads as separate counts", async (t) => {
+    const h = harness(t);
     try {
         const tracker = getDefaultUsageTracker();
         tracker.recordSkillRead({
@@ -259,8 +253,8 @@ test("observed skill reads report uses and failed reads as separate counts", asy
     }
 });
 
-test("no skill telemetry at all is reported as not observed", async () => {
-    const h = harness();
+test("no skill telemetry at all is reported as not observed", async (t) => {
+    const h = harness(t);
     try {
         const response = await h.call("GET", SKILLS_OPERATION_PATH);
         assert.equal(response.body?.telemetryObserved, false);

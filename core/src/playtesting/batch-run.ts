@@ -12,9 +12,9 @@ import { workspacePlaytestingLimitsSchema } from "../workspaces/playtesting-gran
 import type { PlaytestBatchState } from "./artifacts.ts";
 import { PLAYTESTS_ASSIGNMENT_ID_PATTERN, PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES, PLAYTESTS_MAX_BATCH_ASSIGNMENTS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
-import { playtestPlayerIdentitySchema } from "./episode-schema.ts";
 import { PLAYTEST_PERSONAS } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
+import { playtestPlayerIdentitySchema } from "./player-debrief.ts";
 import {
     type PlaytestAssignmentManifest,
     type PlaytestAssignmentManifestDraft,
@@ -44,7 +44,11 @@ const safeIntegerSchema = (minimum: number) => z.number().refine((value) => Numb
 const validTimestampSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)));
 const sha256Schema = z.string().regex(SHA256_PATTERN);
 
-const assignmentManifestSchema = z.strictObject({
+/**
+The frozen assignment manifest a batch carries, stated as the schema that
+every reader of the manifest validates against.
+*/
+export const playtestAssignmentManifestSchema = z.strictObject({
     schema: z.literal(PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA),
     mode: z.literal("autonomous-visual"),
     batchId: manifestTextSchema(128),
@@ -64,7 +68,11 @@ const assignmentManifestSchema = z.strictObject({
     contentHash: sha256Schema
 });
 
-const batchAssignmentSchema = z.strictObject({
+/**
+One frozen visual assignment of a batch: who was assigned, in which order,
+and for how many steps.
+*/
+export const playtestVisualBatchAssignmentSchema = z.strictObject({
     assignmentId: z.string().regex(PLAYTESTS_ASSIGNMENT_ID_PATTERN),
     ordinal: safeIntegerSchema(0),
     maxSteps: safeIntegerSchema(1)
@@ -97,7 +105,7 @@ export function assertPlaytestAssignmentManifest(value: unknown): asserts value 
 }
 
 function assertManifestInventory(manifest: Record<string, unknown>): void {
-    const parsedManifest = assignmentManifestSchema.safeParse(manifest);
+    const parsedManifest = playtestAssignmentManifestSchema.safeParse(manifest);
     if (!parsedManifest.success) throw new TypeError("Assignment manifest is malformed.");
 
     const { limits } = parsedManifest.data;
@@ -108,7 +116,7 @@ function assertManifestInventory(manifest: Record<string, unknown>): void {
 
     const ids = new Set<string>();
     for (const [index, value] of assignments.entries()) {
-        const parsedAssignment = batchAssignmentSchema.safeParse(value);
+        const parsedAssignment = playtestVisualBatchAssignmentSchema.safeParse(value);
         if (!parsedAssignment.success) throw new TypeError("Batch assignment is malformed.");
         const { assignmentId, ordinal, maxSteps } = parsedAssignment.data;
         if (ordinal !== index || ids.has(assignmentId) || maxSteps > limits.inputsPerEpisode) {

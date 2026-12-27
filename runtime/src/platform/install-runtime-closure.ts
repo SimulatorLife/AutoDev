@@ -4,7 +4,8 @@ Exclusive-lease publication and dependency-closure pruning for installed Runtime
 import { closeSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
+
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import {
     collectRuntimeDependencyClosures,
@@ -39,7 +40,7 @@ export function publishRuntimeSourceTree(
 ): void {
     // Another installer must not collect the closure before this publication
     // creates its source generation and links the two together.
-    const installLease = tryAcquireRuntimeDirectoryLease(realpathSync(codexHome), "exclusive");
+    const installLease = tryAcquireDirectoryLease(realpathSync(codexHome), "exclusive");
     if (installLease === null) {
         throw new Error(`Another installer is publishing the Runtime tree at ${codexHome}`);
     }

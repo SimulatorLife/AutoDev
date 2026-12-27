@@ -8,6 +8,14 @@ against one contract without re-spelled local type guards.
 import { z } from "zod";
 
 import {
+    humanPlaytestStudySchema,
+    playtestBatchSchema,
+    playtestBenchmarkSchema,
+    playtestComparisonSchema,
+    playtestExperimentSchema,
+    playtestFindingSchema
+} from "../playtesting/artifact-schemas.ts";
+import {
     type HumanPlaytestStudy,
     type PlaytestBatch,
     type PlaytestDiscoverySessionReview,
@@ -15,14 +23,7 @@ import {
     PLAYTESTS_BATCH_CANCELLATION_REASONS
 } from "../playtesting/artifacts.ts";
 import { canonicalPlaytestJson } from "../playtesting/canonical-json.ts";
-import {
-    type PlaytestBenchmark,
-    type PlaytestComparison,
-    type PlaytestExperiment,
-    PLAYTESTS_BENCHMARK_SCHEMA,
-    PLAYTESTS_COMPARISON_SCHEMA,
-    PLAYTESTS_EXPERIMENT_SCHEMA
-} from "../playtesting/comparison.ts";
+import { type PlaytestBenchmark, type PlaytestComparison, type PlaytestExperiment } from "../playtesting/comparison.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
 import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
 import { playtestEvidenceLocatorSchema, playtestReviewEvidenceReferenceSchema } from "../playtesting/evidence-locator.ts";
@@ -35,18 +36,13 @@ import {
     PLAYTEST_MEASURE_NUMERATOR_UNITS,
     PLAYTEST_OBSERVATIONAL_MEASURES_VERSION
 } from "../playtesting/observational-measures.ts";
-import {
-    type PlaytestFinding,
-    PLAYTESTS_BATCH_SCHEMA,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
-    type PlaytestSessionReference
-} from "../playtesting/types.ts";
+import { type PlaytestFinding, PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA } from "../playtesting/types.ts";
 import { isRecord } from "../shared/object-guards.ts";
 import { workspacePlaytestingGrantSchema } from "../workspaces/playtesting-grant.ts";
 import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYST_RUN_STATUSES,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_EPISODE_FINDING_COUNTS_SCHEMA_ID,
@@ -65,8 +61,10 @@ import {
     CONTROL_API_PLAYTESTING_RUN_STATES,
     CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
+    PLAYTEST_ASSIGNMENT_ID_PATTERN,
     PLAYTEST_CAPABILITY_REVISION_PATTERN,
     PLAYTEST_ENTITY_ID_PATTERN,
+    PLAYTEST_EPISODE_ID_PATTERN,
     PLAYTEST_REQUEST_ID_PATTERN,
     PLAYTEST_RUN_ID_PATTERN,
     PLAYTEST_SHA_PATTERN,
@@ -74,9 +72,14 @@ import {
     REVIEW_CLAIM_STATUS_VALUES,
     REVIEW_EVIDENCE_STATUS_VALUES
 } from "./playtesting-constants.ts";
-
-const PLAYTEST_ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
-const PLAYTEST_EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
+import {
+    isActiveRunEntryConsistent,
+    isAnalysesResponseConsistent,
+    isAnalysisDispatchConsistent,
+    isAnalystRunConsistent,
+    isRunRequestLookupConsistent,
+    isRunStartedConsistent
+} from "./playtesting-guards.ts";
 
 const nonEmptyStringSchema = z.string().refine((value) => value.trim().length > 0);
 const nonNegativeIntSchema = z.number().int().nonnegative();
@@ -185,6 +188,22 @@ const launchSourceReadinessSchema = z
     } satisfies Record<PlaytestLaunchSourceKind, z.ZodType>)
     .readonly();
 
+/**
+A published grant must be in force and scoped to the workspace it answers.
+*/
+function hasInForceGrantForWorkspace(capabilities: {
+    readonly workspaceId: string;
+    readonly grantStore: string;
+    readonly grant: { readonly workspaceId: string; readonly revokedAt: string | null } | null;
+}): boolean {
+    return (
+        capabilities.grant === null ||
+        (capabilities.grantStore === "available" &&
+            capabilities.grant.workspaceId === capabilities.workspaceId &&
+            capabilities.grant.revokedAt === null)
+    );
+}
+
 export const controlApiPlaytestingCapabilitiesResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID),
@@ -204,8 +223,7 @@ export const controlApiPlaytestingCapabilitiesResponseSchema = z
     })
     .readonly()
     .refine(
-        ({ grant, grantStore, workspaceId }) =>
-            grant === null || (grantStore === "available" && grant.workspaceId === workspaceId && grant.revokedAt === null),
+        (capabilities) => hasInForceGrantForWorkspace(capabilities),
         "A published Playtesting grant must be in force and scoped to the response workspace."
     );
 
@@ -214,7 +232,11 @@ export type ControlApiPlaytestingCapabilitiesResponse = z.infer<typeof controlAp
 export const controlApiPlaytestingCapabilitiesOperationOutputSchema = controlApiPlaytestingCapabilitiesResponseSchema
     .unwrap()
     .omit({ schema: true })
-    .loose();
+    .loose()
+    .refine(
+        (capabilities) => hasInForceGrantForWorkspace(capabilities),
+        "A published Playtesting grant must be in force and scoped to the response workspace."
+    );
 
 export type ControlApiPlaytestingCapabilitiesOperationOutput = z.infer<typeof controlApiPlaytestingCapabilitiesOperationOutputSchema>;
 
@@ -228,32 +250,6 @@ export const controlApiPlaytestingSessionReferenceSchema = z
 const sessionReferenceListSchema = z.array(controlApiPlaytestingSessionReferenceSchema).readonly();
 const assignmentIdListSchema = z.array(z.string().regex(PLAYTEST_ASSIGNMENT_ID_PATTERN)).readonly();
 
-function hasUniqueSessionReferences(
-    sessions: readonly PlaytestSessionReference[],
-    expectedCount: number,
-    assignmentIds?: readonly string[]
-): boolean {
-    if (sessions.length !== expectedCount) return false;
-    const expectedAssignments = assignmentIds === undefined ? null : new Set(assignmentIds);
-    if (assignmentIds !== undefined && expectedAssignments?.size !== assignmentIds.length) {
-        return false;
-    }
-    const seenAssignments = new Set<string>();
-    const seenEpisodes = new Set<string>();
-    for (const entry of sessions) {
-        if (
-            seenAssignments.has(entry.assignmentId) ||
-            seenEpisodes.has(entry.episodeId) ||
-            (expectedAssignments !== null && !expectedAssignments.has(entry.assignmentId))
-        ) {
-            return false;
-        }
-        seenAssignments.add(entry.assignmentId);
-        seenEpisodes.add(entry.episodeId);
-    }
-    return expectedAssignments === null || seenAssignments.size === expectedAssignments.size;
-}
-
 const activeRunEntrySchema = z
     .object({
         batchId: z.string().regex(PLAYTEST_RUN_ID_PATTERN),
@@ -263,10 +259,9 @@ const activeRunEntrySchema = z
         status: controlApiPlaytestingRunRecordSchema
     })
     .readonly()
-    .refine(
-        (run) => hasUniqueSessionReferences(run.sessions, run.assignmentCount) && run.status.batchId === run.batchId,
-        "Active run sessions and status batchId must match its declared assignment count and batchId."
-    );
+    .refine((run) => isActiveRunEntryConsistent(run), "Active run sessions and status batchId must match its declared assignment count and batchId.");
+
+export type ControlApiPlaytestingActiveRunEntry = z.infer<typeof activeRunEntrySchema>;
 
 export const controlApiPlaytestingActiveRunsResponseSchema = z
     .object({
@@ -297,18 +292,15 @@ export const controlApiPlaytestingRunStartedResponseSchema = z
         status: controlApiPlaytestingRunStateSchema
     })
     .readonly()
-    .refine(
-        (data) =>
-            data.assignmentIds.length === data.assignmentCount && hasUniqueSessionReferences(data.sessions, data.assignmentCount, data.assignmentIds),
-        "Started run assignmentIds and session references must match its assignment count."
-    );
+    .refine((data) => isRunStartedConsistent(data), "Started run assignmentIds and session references must match its assignment count.");
 
 export type ControlApiPlaytestingRunStartedResponse = z.infer<typeof controlApiPlaytestingRunStartedResponseSchema>;
 
 export const controlApiPlaytestingRunStartedOperationOutputSchema = controlApiPlaytestingRunStartedResponseSchema
     .unwrap()
     .omit({ schema: true, workspaceId: true })
-    .loose();
+    .loose()
+    .refine((data) => isRunStartedConsistent(data), "Started run assignmentIds and session references must match its assignment count.");
 
 export type ControlApiPlaytestingRunStartedOperationOutput = z.infer<typeof controlApiPlaytestingRunStartedOperationOutputSchema>;
 
@@ -326,36 +318,15 @@ export const controlApiPlaytestingRunRequestLookupResponseSchema = z
         status: controlApiPlaytestingRunStateSchema.nullable()
     })
     .readonly()
-    .refine((data) => {
-        if (data.state === "not-found" || data.state === "expired") {
-            return (
-                data.batchId === null &&
-                data.assignmentCount === null &&
-                data.assignmentIds.length === 0 &&
-                hasUniqueSessionReferences(data.sessions, 0) &&
-                data.createdAt === null &&
-                data.status === null
-            );
-        }
-        if (data.batchId === null || data.assignmentCount === null || data.createdAt === null) {
-            return false;
-        }
-        if (data.state === "pending") {
-            return data.assignmentIds.length === 0 && hasUniqueSessionReferences(data.sessions, 0) && data.status === null;
-        }
-        return (
-            data.assignmentIds.length === data.assignmentCount &&
-            hasUniqueSessionReferences(data.sessions, data.assignmentCount, data.assignmentIds) &&
-            data.status !== null
-        );
-    }, "Run request lookup fields must agree with the request state.");
+    .refine((data) => isRunRequestLookupConsistent(data), "Run request lookup fields must agree with the request state.");
 
 export type ControlApiPlaytestingRunRequestLookupResponse = z.infer<typeof controlApiPlaytestingRunRequestLookupResponseSchema>;
 
 export const controlApiPlaytestingRunRequestLookupOperationOutputSchema = controlApiPlaytestingRunRequestLookupResponseSchema
     .unwrap()
     .omit({ schema: true, workspaceId: true })
-    .loose();
+    .loose()
+    .refine((data) => isRunRequestLookupConsistent(data), "Run request lookup fields must agree with the request state.");
 
 export type ControlApiPlaytestingRunRequestLookupOperationOutput = z.infer<typeof controlApiPlaytestingRunRequestLookupOperationOutputSchema>;
 
@@ -377,6 +348,14 @@ const analysisPacketReferenceSchema = z
     })
     .readonly();
 
+export type ControlApiPlaytestingAnalysisPacketReference = z.infer<typeof analysisPacketReferenceSchema>;
+
+/**
+One refused analyst dispatch. The reason names why this session started no
+review. It stays a named, non-empty string on the wire because the Console
+renders it as the operator reads it, while the reasons the Runtime itself
+emits are named by `CONTROL_API_PLAYTESTING_ANALYSIS_RECEIPT_REASONS`.
+*/
 const analysisReceiptSchema = z
     .object({
         episodeId: nonEmptyStringSchema,
@@ -385,6 +364,8 @@ const analysisReceiptSchema = z
         detail: nonEmptyStringSchema
     })
     .readonly();
+
+export type ControlApiPlaytestingAnalysisReceipt = z.infer<typeof analysisReceiptSchema>;
 
 const analysisBudgetEntrySchema = z
     .object({
@@ -397,6 +378,8 @@ const analysisBudgetEntrySchema = z
     })
     .readonly();
 
+export type ControlApiPlaytestingAnalysisBudgetEntry = z.infer<typeof analysisBudgetEntrySchema>;
+
 const analystReviewSummarySchema = z
     .object({
         episodeId: nonEmptyStringSchema,
@@ -405,12 +388,14 @@ const analystReviewSummarySchema = z
     })
     .readonly();
 
+export type ControlApiPlaytestingAnalystReviewSummary = z.infer<typeof analystReviewSummarySchema>;
+
 export const controlApiPlaytestingAnalystRunSchema = z
     .object({
         analysisId: nonEmptyStringSchema,
         workspaceId: nonEmptyStringSchema,
         analysisKind: z.literal("discovery"),
-        status: z.enum(["running", "completed", "partial", "failed"]),
+        status: z.enum(CONTROL_API_PLAYTESTING_ANALYST_RUN_STATUSES),
         createdAt: nonEmptyStringSchema,
         finishedAt: nonEmptyStringSchema.nullable(),
         requestedEpisodeIds: nonEmptyStringListSchema,
@@ -421,14 +406,7 @@ export const controlApiPlaytestingAnalystRunSchema = z
         error: z.string().nullable()
     })
     .readonly()
-    .refine((run) => {
-        const accountedEpisodeIds = [...run.packets.map((packet) => packet.episodeId), ...run.receipts.map((receipt) => receipt.episodeId)];
-        return (
-            run.packets.length + run.receipts.length === run.requestedEpisodeIds.length &&
-            new Set(accountedEpisodeIds).size === run.requestedEpisodeIds.length &&
-            accountedEpisodeIds.every((episodeId) => run.requestedEpisodeIds.includes(episodeId))
-        );
-    }, "Analyst run packets and receipts must account for every requested episode once.");
+    .refine((run) => isAnalystRunConsistent(run), "Analyst run packets and receipts must account for every requested episode once.");
 
 export type ControlApiPlaytestingAnalystRun = z.infer<typeof controlApiPlaytestingAnalystRunSchema>;
 
@@ -444,22 +422,10 @@ export const controlApiPlaytestingAnalysisDispatchResponseSchema = z
         analysis: controlApiPlaytestingAnalystRunSchema.nullable()
     })
     .readonly()
-    .refine((data) => {
-        const accounted = [...data.packets.map((packet) => packet.episodeId), ...data.receipts.map((receipt) => receipt.episodeId)];
-        if (
-            accounted.length !== data.requested ||
-            new Set(accounted).size !== data.requested ||
-            (data.packets.length > 0 && data.analysis === null)
-        ) {
-            return false;
-        }
-        if (data.analysis === null) return true;
-        return (
-            data.analysis.workspaceId === data.workspaceId &&
-            data.analysis.requestedEpisodeIds.length === data.requested &&
-            data.analysis.requestedEpisodeIds.every((id) => accounted.includes(id))
-        );
-    }, "Analysis dispatch must account for every requested session and bind its analysis record to the workspace.");
+    .refine(
+        (data) => isAnalysisDispatchConsistent(data),
+        "Analysis dispatch must account for every requested session and bind its analysis record to the workspace."
+    );
 
 export type ControlApiPlaytestingAnalysisDispatchResponse = z.infer<typeof controlApiPlaytestingAnalysisDispatchResponseSchema>;
 
@@ -470,9 +436,16 @@ export const controlApiPlaytestingAnalysesResponseSchema = z
         runs: z.array(controlApiPlaytestingAnalystRunSchema).readonly()
     })
     .readonly()
-    .refine((data) => data.runs.every((run) => run.workspaceId === data.workspaceId), "Every analyst run must belong to the requested workspace.");
+    .refine((data) => isAnalysesResponseConsistent(data), "Every analyst run must belong to the requested workspace.");
 
 export type ControlApiPlaytestingAnalysesResponse = z.infer<typeof controlApiPlaytestingAnalysesResponseSchema>;
+
+export const controlApiPlaytestingAnalysesOperationOutputSchema = controlApiPlaytestingAnalysesResponseSchema
+    .unwrap()
+    .omit({ schema: true, workspaceId: true })
+    .loose();
+
+export type ControlApiPlaytestingAnalysesOperationOutput = z.infer<typeof controlApiPlaytestingAnalysesOperationOutputSchema>;
 
 export const controlApiPlaytestingReviewClaimSchema = z
     .object({
@@ -587,6 +560,13 @@ export const controlApiPlaytestingRunCancellationResponseSchema = z
     .readonly();
 
 export type ControlApiPlaytestingRunCancellationResponse = z.infer<typeof controlApiPlaytestingRunCancellationResponseSchema>;
+
+export const controlApiPlaytestingRunCancellationOperationOutputSchema = controlApiPlaytestingRunCancellationResponseSchema
+    .unwrap()
+    .omit({ schema: true, workspaceId: true })
+    .loose();
+
+export type ControlApiPlaytestingRunCancellationOperationOutput = z.infer<typeof controlApiPlaytestingRunCancellationOperationOutputSchema>;
 
 const HUMAN_RESTRICTED_FIELDS = new Set(["participantId", "pseudonymousParticipantId", "responseId", "responses", "freeText", "text"]);
 
@@ -805,6 +785,9 @@ export const controlApiPlaytestingResourceSchema = z.enum(CONTROL_API_PLAYTESTIN
 
 export type ControlApiPlaytestingResource = z.infer<typeof controlApiPlaytestingResourceSchema>;
 
+/**
+The artifact each Playtesting page resource publishes.
+*/
 type ControlApiPlaytestingEntityMap = {
     readonly batches: PlaytestBatch;
     readonly episodes: PlaytestEpisode;
@@ -815,100 +798,55 @@ type ControlApiPlaytestingEntityMap = {
     readonly comparisons: PlaytestComparison;
 };
 
-const RESOURCE_SCHEMAS: Readonly<Record<ControlApiPlaytestingResource, string>> = {
-    batches: PLAYTESTS_BATCH_SCHEMA,
-    episodes: PLAYTESTS_EPISODE_SCHEMA,
-    findings: "",
-    "human-studies": "autodev-playtest-human-study-v1",
-    benchmarks: PLAYTESTS_BENCHMARK_SCHEMA,
-    experiments: PLAYTESTS_EXPERIMENT_SCHEMA,
-    comparisons: PLAYTESTS_COMPARISON_SCHEMA
+/**
+The schema a published page row must satisfy, and the field that names the
+workspace the row belongs to.
+
+A row is a workspace-owned artifact: the page that publishes it declares one
+workspace, and a row that belongs to another workspace is not that page's
+row. Every resource keeps its workspace in its own field, so the contract
+names where to read it instead of restating the check per resource.
+
+The schema states the fields the published row contract guarantees and passes
+the rest of the artifact through unchanged, so a row keeps every field it was
+written with and stays the domain artifact its type names.
+*/
+interface ControlApiPlaytestingRowContract<T> {
+    readonly schema: z.ZodType<T>;
+    readonly workspaceId: (row: T) => string;
+}
+
+/**
+The row contract of every published Playtesting resource.
+
+A published row is the resource's artifact, so the artifact's own schema is
+the row's schema: the domain states each shape once, and the page adds the
+workspace the row must belong to. An episode row is the canonical episode
+artifact, so the domain owns its schema too.
+*/
+const CONTROL_API_PLAYTESTING_ROW_CONTRACTS: {
+    readonly [K in ControlApiPlaytestingResource]: ControlApiPlaytestingRowContract<ControlApiPlaytestingEntityMap[K]>;
+} = {
+    batches: { schema: playtestBatchSchema, workspaceId: (row) => row.workspaceId },
+    episodes: { schema: playtestEpisodeSchema, workspaceId: (row) => row.identity.workspaceId },
+    findings: { schema: playtestFindingSchema, workspaceId: (row) => row.identity.workspaceId },
+    "human-studies": {
+        schema: humanPlaytestStudySchema.refine(
+            hasNoRestrictedHumanFields,
+            "A published human-study row carries no participant identity, response record or participant-authored text."
+        ),
+        workspaceId: (row) => row.workspaceId
+    },
+    benchmarks: { schema: playtestBenchmarkSchema, workspaceId: (row) => row.workspaceId },
+    experiments: { schema: playtestExperimentSchema, workspaceId: (row) => row.workspaceId },
+    comparisons: { schema: playtestComparisonSchema, workspaceId: (row) => row.workspaceId }
 };
 
-function isNonEmptyString(value: unknown): value is string {
-    return typeof value === "string" && value.trim().length > 0;
-}
-
-function isCount(value: unknown): value is number {
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function hasRecordSchema(value: unknown, resource: ControlApiPlaytestingResource): value is Record<string, unknown> {
-    if (!isRecord(value)) return false;
-    const expectedSchema = RESOURCE_SCHEMAS[resource];
-    return expectedSchema === "" || value.schema === expectedSchema;
-}
-
-function isValidBatchRecord(value: Record<string, unknown>, workspaceId: string): boolean {
-    const batch = value as unknown as PlaytestBatch;
-    return batch.workspaceId === workspaceId && isNonEmptyString(batch.batchId) && isCount(batch.revision) && isCount(batch.counts?.assigned);
-}
-
-function isValidEpisodeRecord(value: Record<string, unknown>, workspaceId: string): boolean {
-    const episode = playtestEpisodeSchema.safeParse(value);
-    return episode.success && episode.data.identity.workspaceId === workspaceId;
-}
-
-function isValidPlaytestRecord<R extends ControlApiPlaytestingResource>(
-    value: unknown,
-    resource: R,
-    workspaceId: string
-): value is ControlApiPlaytestingEntityMap[R] {
-    if (!hasRecordSchema(value, resource)) return false;
-    switch (resource) {
-        case "batches": {
-            return isValidBatchRecord(value, workspaceId);
-        }
-        case "episodes": {
-            return isValidEpisodeRecord(value, workspaceId);
-        }
-        case "findings": {
-            const finding = value as unknown as PlaytestFinding;
-            return (
-                isNonEmptyString(finding.findingId) &&
-                isNonEmptyString(finding.title) &&
-                isCount(finding.version) &&
-                (finding.affectedEpisodes === null || isCount(finding.affectedEpisodes)) &&
-                (finding.totalEligibleEpisodes === null || isCount(finding.totalEligibleEpisodes)) &&
-                (finding.affectedOpportunities === null || isCount(finding.affectedOpportunities)) &&
-                (finding.totalEligibleOpportunities === null || isCount(finding.totalEligibleOpportunities)) &&
-                Array.isArray(finding.evidenceRefs)
-            );
-        }
-        case "human-studies": {
-            const study = value as unknown as HumanPlaytestStudy;
-            return (
-                study.workspaceId === workspaceId &&
-                isNonEmptyString(study.studyId) &&
-                isCount(study.version) &&
-                isNonEmptyString(study.instrumentVersion) &&
-                !("participantId" in value) &&
-                !("responses" in value)
-            );
-        }
-        case "benchmarks": {
-            const benchmark = value as unknown as PlaytestBenchmark;
-            return benchmark.workspaceId === workspaceId && isNonEmptyString(benchmark.benchmarkId) && isCount(benchmark.version);
-        }
-        case "experiments": {
-            const experiment = value as unknown as PlaytestExperiment;
-            return experiment.workspaceId === workspaceId && isNonEmptyString(experiment.experimentId) && isNonEmptyString(experiment.candidateBuild);
-        }
-        case "comparisons": {
-            const comparison = value as unknown as PlaytestComparison;
-            return comparison.workspaceId === workspaceId && isNonEmptyString(comparison.comparisonId) && isCount(comparison.revision);
-        }
-        default: {
-            return false;
-        }
-    }
-}
-
 export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlaytestingResource>(resource: R) {
-    const rowSchema = z.custom<ControlApiPlaytestingEntityMap[R]>();
+    const contract = CONTROL_API_PLAYTESTING_ROW_CONTRACTS[resource];
     const pageSchema = z
         .object({
-            rows: z.array(rowSchema).readonly(),
+            rows: z.array(contract.schema).readonly(),
             total: nonNegativeIntSchema,
             nextCursor: nonEmptyStringSchema.nullable()
         })
@@ -923,8 +861,8 @@ export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlay
         })
         .readonly()
         .refine(
-            (data) => data.page.rows.every((row) => isValidPlaytestRecord(row, resource, data.workspaceId)),
-            "Every page row must satisfy the Playtesting resource contract for the declared workspace."
+            (data) => data.page.rows.every((row) => contract.workspaceId(row) === data.workspaceId),
+            "Every page row must belong to the workspace the page declares."
         );
 }
 
@@ -1068,10 +1006,10 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
     })
     .readonly()
     .refine((data) => {
-        if (!isValidPlaytestRecord(data.record, "episodes", data.workspaceId)) {
+        const episode = data.record;
+        if (episode.identity.workspaceId !== data.workspaceId) {
             return false;
         }
-        const episode = data.record;
         if (
             data.latestDiscoveryReview !== null &&
             (data.latestDiscoveryReview.workspaceId !== data.workspaceId ||

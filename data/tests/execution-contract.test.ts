@@ -1,22 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { contractSkillRoles, executionContractRevision } from "@simulatorlife/autodev-data";
 
-/**
-The temporary roots this file created, removed when the file's tests end.
-
-A fixture that makes a directory owns it: nothing outside this file reads it,
-and a test run leaves the temporary directory as it found it.
-*/
-const createdRoots: string[] = [];
-
-test.after(() => {
-    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
-});
+import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 
 /**
 The execution contract is read, never written.
@@ -27,9 +16,8 @@ workspace's section are separate assignments rather than two views of one,
 and a contract that cannot be read says so rather than reporting no roles.
 */
 
-function contractFile(contract: unknown): { path: string; revision: string } {
-    const directory = mkdtempSync(join(tmpdir(), "autodev-contract-"));
-    createdRoots.push(directory);
+function contractFile(t: TestContext, contract: unknown): { path: string; revision: string } {
+    const directory = temporaryDirectory(t, "autodev-contract-");
     const path = join(directory, "execution-contract.json");
     const content = `${JSON.stringify(contract, null, 2)}\n`;
     writeFileSync(path, content, "utf8");
@@ -63,16 +51,16 @@ function parsedContract(path: string): Record<string, unknown> {
     return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 }
 
-test("the revision is the contract's own digest", () => {
-    const file = contractFile(BASE);
+test("the revision is the contract's own digest", (t) => {
+    const file = contractFile(t, BASE);
     const content = readFileSync(file.path, "utf8");
     assert.equal(executionContractRevision(content), file.revision);
     // The digest is of the exact text, so a whitespace change is a change.
     assert.notEqual(executionContractRevision(`${content}\n`), file.revision);
 });
 
-test("the contract's role map is read per workspace", () => {
-    const file = contractFile(WITH_WORKSPACE);
+test("the contract's role map is read per workspace", (t) => {
+    const file = contractFile(t, WITH_WORKSPACE);
     const parsed = parsedContract(file.path);
 
     // The global scope is the contract's own roles section.
@@ -91,8 +79,8 @@ test("the contract's role map is read per workspace", () => {
     assert.deepEqual(contractSkillRoles(parsed).worker, []);
 });
 
-test("a role with no skills reads as no skills", () => {
-    const file = contractFile({
+test("a role with no skills reads as no skills", (t) => {
+    const file = contractFile(t, {
         roles: { worker: { kind: "subagent" } },
         providers: {}
     });

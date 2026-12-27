@@ -7,7 +7,6 @@ an up-to-date one.
 import {
     type ControlApiPlaytestingRunRecord,
     isRecord,
-    PLAYTEST_RUN_ID_PATTERN,
     type PlaytestCompletionCounts,
     type PlaytestJsonValue,
     type PlaytestRunAssignmentOutcome,
@@ -16,8 +15,7 @@ import {
     type PlaytestSessionReference,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
-
-import { isNonEmptyString, isPlaytestRunRecord } from "../playtesting-client-guards.ts";
+import { isControlApiPlaytestingActiveRunEntry, isControlApiPlaytestingRunRecord } from "@simulatorlife/autodev-core/control-api/playtesting-guards";
 
 /**
 Terminal states are read once, then that batch stops being polled.
@@ -50,32 +48,14 @@ export interface PlaytestingActiveRun {
     readonly record: ControlApiPlaytestingRunRecord;
 }
 
-function parseSessionReferences(value: unknown, batchId: string, assignmentCount: number): readonly PlaytestSessionReference[] | null {
-    if (!Array.isArray(value) || value.length !== assignmentCount) return null;
-    const assignments = new Set<string>();
-    const episodes = new Set<string>();
-    const sessions: PlaytestSessionReference[] = [];
-    for (const candidate of value) {
-        if (
-            !isRecord(candidate) ||
-            typeof candidate.assignmentId !== "string" ||
-            candidate.assignmentId.length === 0 ||
-            typeof candidate.episodeId !== "string" ||
-            candidate.episodeId.length === 0 ||
-            assignments.has(candidate.assignmentId) ||
-            episodes.has(candidate.episodeId) ||
-            candidate.episodeId !== playtestVisualEpisodeRecordId(batchId, candidate.assignmentId)
-        ) {
-            return null;
-        }
-        assignments.add(candidate.assignmentId);
-        episodes.add(candidate.episodeId);
-        sessions.push({
-            assignmentId: candidate.assignmentId,
-            episodeId: candidate.episodeId
-        });
-    }
-    return sessions;
+/**
+Both execution modes derive their episode IDs deterministically from the batch
+they belong to, so an active run may only link the episodes its own batch
+names. The shape of a run entry is Core's contract; this rule is the
+Console's own.
+*/
+function areSessionsMatchingVisualEpisodeIds(sessions: readonly PlaytestSessionReference[], batchId: string): boolean {
+    return sessions.every(({ assignmentId, episodeId }) => episodeId === playtestVisualEpisodeRecordId(batchId, assignmentId));
 }
 
 /**
@@ -87,27 +67,13 @@ export function readActiveRuns(value: unknown): readonly PlaytestingActiveRun[] 
     if (!isRecord(value) || value.kind !== "ok" || !isRecord(value.data) || !Array.isArray(value.data.runs)) return null;
     const parsed: PlaytestingActiveRun[] = [];
     for (const entry of value.data.runs) {
-        if (
-            !isRecord(entry) ||
-            typeof entry.batchId !== "string" ||
-            !PLAYTEST_RUN_ID_PATTERN.test(entry.batchId) ||
-            typeof entry.assignmentCount !== "number" ||
-            !Number.isSafeInteger(entry.assignmentCount) ||
-            entry.assignmentCount <= 0 ||
-            !isNonEmptyString(entry.createdAt) ||
-            !isPlaytestRunRecord(entry.status) ||
-            entry.status.batchId !== entry.batchId
-        ) {
-            return null;
-        }
-        const sessions = parseSessionReferences(entry.sessions, entry.batchId, entry.assignmentCount);
-        if (sessions === null) return null;
+        if (!isControlApiPlaytestingActiveRunEntry(entry) || !areSessionsMatchingVisualEpisodeIds(entry.sessions, entry.batchId)) return null;
         if (parsed.length < MAX_TRACKED_RUNS) {
             parsed.push({
                 batchId: entry.batchId,
                 assignmentCount: entry.assignmentCount,
                 createdAt: entry.createdAt,
-                sessions,
+                sessions: entry.sessions,
                 record: entry.status
             });
         }
@@ -154,7 +120,7 @@ to one authorized workspace; the active-runs read lists only nonterminal
 batches, so a batch that finished between polls is resolved here rather than dropped.
 */
 export function readRunStatus(value: unknown, batchId: string): ControlApiPlaytestingRunRecord | null {
-    if (!isRecord(value) || value.kind !== "ok" || !isPlaytestRunRecord(value.data)) return null;
+    if (!isRecord(value) || value.kind !== "ok" || !isControlApiPlaytestingRunRecord(value.data)) return null;
     return value.data.batchId === batchId ? value.data : null;
 }
 

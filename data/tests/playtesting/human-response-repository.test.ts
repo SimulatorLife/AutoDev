@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import test, { type TestContext } from "node:test";
@@ -18,6 +17,7 @@ import {
     PLAYTESTS_PXI_CONSTRUCTS
 } from "@simulatorlife/autodev-core";
 
+import { temporaryDirectory } from "../../../runtime/tests/support/temporary-directory.ts";
 import {
     hashHumanStudyPxiItemConstructMapping,
     RestrictedHumanResponseRepository,
@@ -238,8 +238,7 @@ function setup(t: TestContext): {
     readonly repository: RestrictedHumanResponseRepository;
     readonly study: HumanPlaytestStudy;
 } {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -258,8 +257,7 @@ function setup(t: TestContext): {
 }
 
 test("rejects an unregistered study and registration itself fails closed", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -302,8 +300,7 @@ test("rejects an unregistered study and registration itself fails closed", (t) =
 });
 
 test("instrument imports normalize numeric build versions like preference imports", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-numeric-build-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-numeric-build-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -382,8 +379,7 @@ test("current restricted response consent mismatch fails closed on read", (t) =>
 });
 
 test("current preference response consent mismatch fails closed on read", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-preference-consent-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-preference-consent-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -444,8 +440,7 @@ test("authorized fixture import persists privately and suppresses each under-fiv
 });
 
 test("paired preference imports remain separate, restricted, withdrawal-aware and small-cell suppressed", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-preference-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-preference-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -482,8 +477,7 @@ test("paired preference imports remain separate, restricted, withdrawal-aware an
 });
 
 test("preference summary derives unanswered eligible participants as missing rather than dropping them", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-preference-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-preference-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -509,8 +503,7 @@ test("preference summary derives unanswered eligible participants as missing rat
 });
 
 test("preference duplicate quarantine requires explicit resolution before its row is counted", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-preference-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-preference-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -548,8 +541,7 @@ test("preference duplicate quarantine requires explicit resolution before its ro
 });
 
 test("preference category cells below the privacy threshold suppress the entire roster", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-preference-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-preference-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -579,8 +571,7 @@ test("preference category cells below the privacy threshold suppress the entire 
 });
 
 test("restricted PXI summaries preserve a null construct and a complete construct", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-pxi-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-pxi-");
     const pxiItems = PLAYTESTS_PXI_CONSTRUCTS.flatMap((constructId) =>
         [1, 2, 3].map((ordinal) => ({
             itemId: constructId + "_" + String(ordinal),
@@ -761,8 +752,7 @@ test("stale writer-owner metadata fails closed rather than stealing or deleting 
 });
 
 test("writer lock symlinks fail closed without following or replacing the target", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-");
     const target = join(root, "target");
     const lock = join(root, ".human-study-writer.lock");
     writeFileSync(target, "unchanged target");
@@ -773,8 +763,7 @@ test("writer lock symlinks fail closed without following or replacing the target
 });
 
 test("stored consent is mandatory even when caller validator attempts to authorize without consent", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -863,8 +852,7 @@ test("CSV and JSON imports reject duplicate columns, ragged rows, nested coercio
 });
 
 test("duplicate submissions stay restricted until an operator selects one response", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-");
     const repository = new RestrictedHumanResponseRepository({
         rootDirectory: root
     });
@@ -934,8 +922,7 @@ test("one sub-five category suppresses the whole item cell even when retained st
 });
 
 test("symlink state files fail closed and owner-only files are written", (t) => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-human-study-"));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const root = temporaryDirectory(t, "autodev-human-study-");
     const study = makeStudy();
     const digest = createHash("sha256").update(study.studyId).digest("hex") + ".json";
     const outside = join(root, "target");

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { readRuleSyncSubagents, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
@@ -218,6 +219,10 @@ Check whether the generated contract matches its canonical inputs.
 */
 export function isExecutionContractCurrent(input: ExecutionContractWriteInput): boolean {
     if (!existsSync(input.outputPath)) return false;
-    const expected = JSON.stringify(renderExecutionContract(input.subagentsDirectory, input.rootConfigPath, input.contractPath), null, 2) + "\n";
-    return readFileSync(input.outputPath, "utf8") === expected;
+    const expected = renderExecutionContract(input.subagentsDirectory, input.rootConfigPath, input.contractPath);
+    try {
+        return isDeepStrictEqual(readJsonFile(input.outputPath, "generated execution contract"), expected);
+    } catch {
+        return false;
+    }
 }

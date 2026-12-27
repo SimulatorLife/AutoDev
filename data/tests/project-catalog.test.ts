@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
     chmodSync,
+    closeSync,
     mkdirSync,
     mkdtempSync,
     readdirSync,
@@ -16,17 +17,21 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
+import { tryAcquireDirectoryLease } from "../src/files/directory-lease.ts";
 import {
     MAX_PROJECT_RESOLUTION_PATHS,
     OBSERVED_PROJECT_CATALOG_SCHEMA,
+    ObservedProjectCatalogBusyError,
     readObservedProjectCatalog,
     recordProjectObservation,
     resolveProjectIdentities,
     resolveProjectIdentity
 } from "../src/workspaces/project-catalog.ts";
-import { physicalProjectDirectoryIdentity } from "../src/workspaces/project-identity.ts";
+import { identifyProject, physicalProjectDirectoryIdentity } from "../src/workspaces/project-identity.ts";
+import { projectIdFromRemoteUrl, readRepositoryRemoteIds, readRepositoryWorkspaceId } from "../src/workspaces/repository-identity.ts";
 
 function fixtureRoot(): string {
     return mkdtempSync(path.join(tmpdir(), "autodev-observed-projects-"));
@@ -198,6 +203,83 @@ test("linked worktrees share project identity and retain checkout branch and rem
         const catalog = readObservedProjectCatalog(options);
         assert.equal(catalog.status, "valid");
         if (catalog.status === "valid") assert.equal(catalog.projects.length, 3);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("multi-remote attribution follows actual local upstream evidence and preserves checkout identity", () => {
+    const root = fixtureRoot();
+    try {
+        const primary = path.join(root, "primary");
+        const linked = path.join(root, "linked");
+        const detached = path.join(root, "detached");
+        initializeRepository(root, primary);
+        gitFor(root, primary, "remote", "add", "origin", "https://github.com/upstream/parent.git");
+        gitFor(root, primary, "remote", "add", "canonical", "https://github.com/owner/project.git");
+        assert.equal(readRepositoryWorkspaceId(primary), null, "multiple untracked aliases do not imply origin");
+        gitFor(root, primary, "config", "branch.main.remote", "canonical");
+        gitFor(root, primary, "config", "branch.main.merge", "refs/heads/main");
+        gitFor(root, primary, "worktree", "add", "--quiet", "-b", "feature", linked);
+        gitFor(root, primary, "config", "branch.feature.remote", "origin");
+        gitFor(root, primary, "config", "branch.feature.merge", "refs/heads/feature");
+        gitFor(root, primary, "worktree", "add", "--quiet", "--detach", detached);
+        const options = catalogOptions(root);
+        const main = recordProjectObservation(primary, options);
+        const feature = recordProjectObservation(linked, options);
+        const headless = recordProjectObservation(detached, options);
+        assert.equal(main.project.remoteRepositoryId, "owner/project");
+        assert.equal(feature.project.remoteRepositoryId, "upstream/parent");
+        assert.equal(headless.project.remoteRepositoryId, "owner/project");
+        assert.equal(main.project.projectId, feature.project.projectId);
+        assert.equal(main.project.projectId, headless.project.projectId);
+        assert.equal(new Set([main.project.checkoutId, feature.project.checkoutId, headless.project.checkoutId]).size, 3);
+        assert.deepEqual(new Set(readRepositoryRemoteIds(primary)), new Set(["owner/project", "upstream/parent"]));
+        assert.equal(readRepositoryWorkspaceId(primary, ["upstream/parent"]), null, "tracking outside the allowed aliases is not relabeled");
+
+        // Simulate the previously misattributed durable snapshot. A UI read
+        // must correct the current label only after verifying the same
+        // physical checkout, and cannot rewrite the saved observation.
+        writeFileSync(
+            main.catalogPath,
+            JSON.stringify({
+                schema: OBSERVED_PROJECT_CATALOG_SCHEMA,
+                project: { ...main.project, remoteRepositoryId: "upstream/parent" }
+            })
+        );
+        const oldSnapshot = readFileSync(main.catalogPath);
+        const readback = readObservedProjectCatalog(options);
+        assert.equal(readback.status, "valid");
+        assert.equal(readback.projects.find((project) => project.checkoutId === main.project.checkoutId)?.remoteRepositoryId, "owner/project");
+        assert.deepEqual(readFileSync(main.catalogPath), oldSnapshot);
+
+        gitFor(root, primary, "config", "--add", "branch.main.remote", "origin");
+        assert.equal(readRepositoryWorkspaceId(primary), null, "contradictory upstream evidence does not pick a remote");
+        assert.equal(identifyProject(primary).projectId, main.project.projectId);
+        gitFor(root, primary, "config", "--unset-all", "branch.main.remote");
+        gitFor(root, primary, "config", "--unset", "branch.main.merge");
+        assert.equal(readRepositoryWorkspaceId(primary), null);
+        gitFor(root, primary, "remote", "remove", "origin");
+        assert.equal(readRepositoryWorkspaceId(primary), "owner/project");
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("remote aliases do not expose local path segments or mistake another host for GitHub", () => {
+    assert.equal(projectIdFromRemoteUrl("/private/fixture/local.git"), null);
+    assert.equal(projectIdFromRemoteUrl("file:///private/fixture/local.git"), null);
+    assert.equal(projectIdFromRemoteUrl("https://token@example.invalid/owner/repo.git?private=secret"), "owner/repo");
+    const root = fixtureRoot();
+    try {
+        const checkout = path.join(root, "repository");
+        initializeRepository(root, checkout);
+        gitFor(root, checkout, "remote", "add", "origin", "https://gitlab.example.invalid/owner/repo.git");
+        assert.deepEqual(readRepositoryRemoteIds(checkout), ["owner/repo"]);
+        assert.deepEqual(readRepositoryRemoteIds(checkout, "github.com"), []);
+        gitFor(root, checkout, "remote", "add", "fork", "https://github.com/owner/repo.git");
+        assert.equal(readRepositoryWorkspaceId(checkout), null, "same alias at two hosts is still ambiguous");
+        assert.deepEqual(readRepositoryRemoteIds(checkout, "github.com"), ["owner/repo"]);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -466,6 +548,21 @@ test("read-only resolution identifies unobserved physical directories and Git ch
     }
 });
 
+async function observeInProcess(
+    checkoutPath: string,
+    options: ReturnType<typeof catalogOptions>
+): Promise<{
+    projectId: string;
+    checkoutId: string;
+    catalogPath: string;
+}> {
+    const { stdout } = await promisify(execFile)(process.execPath, [
+        fileURLToPath(new URL("project-catalog-writer.ts", import.meta.url)),
+        JSON.stringify({ checkoutPath, options })
+    ]);
+    return JSON.parse(stdout) as { projectId: string; checkoutId: string; catalogPath: string };
+}
+
 test("concurrent observations of distinct checkouts persist one snapshot per checkout", async () => {
     const root = fixtureRoot();
     try {
@@ -473,22 +570,7 @@ test("concurrent observations of distinct checkouts persist one snapshot per che
         for (const checkout of checkouts) mkdirSync(checkout, { recursive: true });
         const options = catalogOptions(root);
 
-        const observations = await Promise.all(
-            checkouts.map(
-                (checkoutPath) =>
-                    new Promise<{ projectId: string; checkoutId: string; catalogPath: string }>((resolve, reject) => {
-                        const worker = new Worker(new URL("project-catalog-writer.ts", import.meta.url), {
-                            workerData: { checkoutPath, options },
-                            execArgv: []
-                        });
-                        worker.once("message", resolve);
-                        worker.once("error", reject);
-                        worker.once("exit", (code) => {
-                            if (code !== 0) reject(new Error(`Project catalog worker exited with code ${code}.`));
-                        });
-                    })
-            )
-        );
+        const observations = await Promise.all(checkouts.map((checkoutPath) => observeInProcess(checkoutPath, options)));
 
         assert.equal(new Set(observations.map(({ checkoutId }) => checkoutId)).size, checkouts.length);
         assert.equal(new Set(observations.map(({ projectId }) => projectId)).size, checkouts.length);
@@ -496,6 +578,93 @@ test("concurrent observations of distinct checkouts persist one snapshot per che
         assert.equal(catalog.status, "valid");
         if (catalog.status === "valid") assert.equal(catalog.projects.length, checkouts.length);
         assert.equal(new Set(observations.map(({ catalogPath }) => catalogPath)).size, checkouts.length);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("observed-project writer refuses busy ownership before publishing", () => {
+    const root = fixtureRoot();
+    try {
+        const first = path.join(root, "first");
+        const second = path.join(root, "second");
+        mkdirSync(first);
+        mkdirSync(second);
+        const options = catalogOptions(root);
+        const stored = recordProjectObservation(first, options);
+        const directory = path.dirname(stored.catalogPath);
+        const lease = tryAcquireDirectoryLease(directory, "exclusive");
+        assert.notEqual(lease, null);
+        try {
+            assert.throws(() => recordProjectObservation(second, options), ObservedProjectCatalogBusyError);
+            const catalog = readObservedProjectCatalog(options);
+            assert.equal(catalog.status, "valid");
+            assert.equal(catalog.projects.length, 1);
+        } finally {
+            closeSync(lease!);
+        }
+        assert.equal(recordProjectObservation(second, options).changed, true);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("concurrent observed-project writers cannot consume the same final capacity slot", async () => {
+    const root = fixtureRoot();
+    try {
+        const options = catalogOptions(root);
+        const checkouts = Array.from({ length: 513 }, (_, index) => path.join(root, `checkout-${index}`));
+        for (const checkout of checkouts) mkdirSync(checkout);
+        const first = recordProjectObservation(checkouts[0]!, options);
+        const directory = path.dirname(first.catalogPath);
+        // Seed the actual reader's final remaining slot with canonical snapshots
+        // of real local directories, avoiding an unrelated quadratic setup.
+        for (const checkout of checkouts.slice(1, 511)) {
+            const project = identifyProject(checkout);
+            writeFileSync(path.join(directory, `${project.checkoutId}.json`), JSON.stringify({ schema: OBSERVED_PROJECT_CATALOG_SCHEMA, project }), {
+                mode: 0o600
+            });
+        }
+        const before = readObservedProjectCatalog(options);
+        assert.equal(before.status, "valid");
+        assert.equal(before.projects.length, 511);
+        const results = await Promise.allSettled(checkouts.slice(511).map((checkout) => observeInProcess(checkout, options)));
+        assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+        const refused = results.find((result) => result.status === "rejected");
+        assert.match(String(refused?.reason), /capacity/u);
+        const after = readObservedProjectCatalog(options);
+        assert.equal(after.status, "valid");
+        assert.equal(after.projects.length, 512);
+        assert.equal(recordProjectObservation(checkouts[0]!, options).changed, false);
+        const moved = path.join(root, "moved-first");
+        renameSync(checkouts[0]!, moved);
+        const updated = recordProjectObservation(moved, options);
+        assert.equal(updated.changed, true);
+        assert.equal(updated.project.checkoutId, first.project.checkoutId);
+        assert.equal(readObservedProjectCatalog(options).projects.length, 512);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("observed-project writer preserves the reader's raw entry capacity", () => {
+    const root = fixtureRoot();
+    try {
+        const first = path.join(root, "first");
+        const second = path.join(root, "second");
+        mkdirSync(first);
+        mkdirSync(second);
+        const options = catalogOptions(root);
+        const stored = recordProjectObservation(first, options);
+        const directory = path.dirname(stored.catalogPath);
+        const existingCount = readdirSync(directory).length;
+        for (let index = existingCount; index < 1024; index += 1) {
+            writeFileSync(path.join(directory, `non-snapshot-${index}`), "");
+        }
+        assert.equal(readObservedProjectCatalog(options).status, "valid");
+        assert.throws(() => recordProjectObservation(second, options), /capacity/u);
+        assert.equal(readObservedProjectCatalog(options).status, "valid");
+        assert.equal(recordProjectObservation(first, options).changed, false);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

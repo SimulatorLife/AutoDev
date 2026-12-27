@@ -22,6 +22,14 @@ function recoveryStatus(report: RecoveryDiagnosticsReportContract | null): {
     if (report === null) return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
     const specializedBlockers = report.specializedTurns.reservations.filter((entry) => entry.state === "unverified").length;
     const blockers = report.summary.blockedCoordinators + report.summary.blockedCommandLeases + specializedBlockers;
+    if (
+        blockers === 0 &&
+        (report.commandLeaseRoots === null ||
+            report.commandLeaseRoots.some((root) => root.status === "unreadable") ||
+            report.commandLeaseRoots.every((root) => root.status !== "observed"))
+    ) {
+        return { status: NOT_OBSERVED_STATUS, label: "Command lease recovery not fully observed" };
+    }
     if (blockers === 0 && report.specializedTurns.status !== "observed") {
         return { status: NOT_OBSERVED_STATUS, label: "Turn recovery not observed" };
     }
@@ -91,8 +99,8 @@ function renderCoordinatorEntry(coordinator: RecoveryDiagnosticsReportContract["
 function renderLeaseEntry(lease: RecoveryDiagnosticsReportContract["commandLeases"][number]): React.ReactNode {
     return React.createElement(
         "li",
-        { key: lease.workspaceKey, className: MUTED_META_CLASS },
-        `${lease.workspaceKey} — state: ${lease.state}; settlement: ${lease.settlement}; holder: ${lease.isHolderAlive ? "alive" : "gone"}; ${lease.supervised ? "supervisor" : "command"}: ${lease.isCommandAlive ? "alive" : "gone"}`
+        { key: `${String(lease.rootIndex)}:${lease.workspaceKey}`, className: MUTED_META_CLASS },
+        `Root ${String(lease.rootIndex)}: ${lease.workspaceKey} — state: ${lease.state}; process evidence: ${lease.processEvidence}; settlement: ${lease.settlement}; holder: ${lease.holder === null ? "unknown" : lease.isHolderAlive ? "alive" : "gone"}; ${lease.supervised ? "supervisor" : "command"}: ${lease.command === null ? "not recorded" : lease.isCommandAlive ? "alive" : "gone"}`
     );
 }
 
@@ -130,15 +138,15 @@ function renderCoordinatorBlockers(report: RecoveryDiagnosticsReportContract): R
 }
 
 function renderLeaseBlockers(report: RecoveryDiagnosticsReportContract): React.JSX.Element | null {
-    const blocked = report.commandLeases.filter((lease) => lease.state === "unverifiable");
+    const blocked = report.commandLeases.filter((lease) => lease.processEvidence === "unresolved");
     if (blocked.length === 0 && report.summary.blockedCommandLeases === 0) return null;
     const retainedPreviewCount = Math.min(blocked.length, RETAINED_DETAIL_PREVIEW_LIMIT);
-    const retainedSummary = `Showing ${retainedPreviewCount} of ${blocked.length} retained unverifiable Command workspace lease details; ${report.summary.blockedCommandLeases} blocked command leases reported.`;
+    const retainedSummary = `Showing ${retainedPreviewCount} of ${blocked.length} retained unresolved Command workspace lease details; ${report.summary.blockedCommandLeases} blocked command leases reported.`;
     const retainedDetails = renderRetainedList(
         blocked,
         "leases",
         "Blocked Commands workspace leases",
-        "unverifiable Command workspace lease detail",
+        "unresolved Command workspace lease detail",
         renderLeaseEntry
     );
     return React.createElement(
@@ -147,6 +155,27 @@ function renderLeaseBlockers(report: RecoveryDiagnosticsReportContract): React.J
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Blocked Commands workspace leases"),
         React.createElement("p", { className: MUTED_BODY_CLASS, "data-retained-count": "leases" }, retainedSummary),
         retainedDetails
+    );
+}
+
+function renderCommandLeaseRoots(report: RecoveryDiagnosticsReportContract): React.JSX.Element {
+    const summaries = report.commandLeaseRoots?.map((root) => {
+        const detail =
+            root.status === "observed"
+                ? `${String(root.active)} active, ${String(root.unresolved)} unresolved, ${String(root.notLaunched)} proven not launched, ${String(root.settled)} verified process settled`
+                : root.status === "absent"
+                  ? "No retained run directory"
+                  : "Could not be read safely";
+        return React.createElement("li", { key: root.rootIndex, className: MUTED_META_CLASS }, `Run root ${String(root.rootIndex)}: ${detail}.`);
+    });
+    return React.createElement(
+        "div",
+        { className: FLEX_COLUMN_GAP_2_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Command lease coverage"),
+        summaries === undefined
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "Configured command state roots could not be verified.")
+            : React.createElement("ul", { "aria-label": "Observed command state roots" }, ...summaries),
+        React.createElement("p", { className: MUTED_BODY_CLASS }, "Process settlement is not a terminal MCP command-task receipt.")
     );
 }
 
@@ -182,6 +211,7 @@ function renderRecoveryDetails(report: RecoveryDiagnosticsReportContract): React
             React.createElement(DetailValue, { label: "Blocked command leases" }, leaseCounts)
         ),
         renderCoordinatorBlockers(report),
+        renderCommandLeaseRoots(report),
         renderLeaseBlockers(report),
         renderSpecializedTurns(report)
     );

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { QUALIFICATION_DIAGNOSTIC_MAX_LENGTH } from "@simulatorlife/autodev-core";
 import { TaskCancelledError } from "cockatiel";
 
+import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { browserChecks } from "../src/qualification/checks/browser.ts";
+import { goalChecks } from "../src/qualification/checks/goals.ts";
 import { runQualification } from "../src/qualification/runner.ts";
 import { readQualificationRun } from "../src/qualification/store.ts";
-import { passed, type QualificationCheck, type QualificationOutcome } from "../src/qualification/types.ts";
+import { blocked, passed, type QualificationCheck, type QualificationOutcome } from "../src/qualification/types.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 
 /**
 Run one check against a throwaway installation, so the journal a run records is
@@ -32,7 +36,7 @@ async function runOneCheck(check: QualificationCheck, timeoutMs = 30_000) {
     }
 }
 
-test("the ChatGPT web provider is qualified against the canonical registry and contract", async () => {
+test("a configured ChatGPT web provider is not proof of live MCP reachability", async () => {
     const check = browserChecks.find((entry) => entry.id === "browser.chatgpt_web_provider");
     assert.ok(check, "the ChatGPT web provider carries its own qualification check");
     const outcome = await check.run({
@@ -45,8 +49,9 @@ test("the ChatGPT web provider is qualified against the canonical registry and c
         generation: "test",
         now: () => new Date()
     });
-    assert.equal(outcome.status, "passed");
-    assert.match(outcome.detail ?? "", /opencli-chatgpt/u);
+    assert.equal(outcome.status, "untested");
+    assert.match(outcome.detail ?? "", /opencli-chatgpt.*registered with gateway ingress/u);
+    assert.match(outcome.detail ?? "", /Live MCP reachability, host acknowledgment and ordinary browser continuation are not observed/u);
 });
 
 test("a check that answers synchronously is recorded as the verdict it reached", async () => {
@@ -157,4 +162,102 @@ test("a generation change during a check aborts qualification without publishing
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
+});
+
+test("large normal check diagnostics remain readable in the durable qualification journal", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-qualification-bounds-"));
+    const stateHome = path.join(root.path, "state");
+    const detail = "Evidence. ".repeat(250);
+    const remediation = "Inspect. ".repeat(300);
+    const run = await runQualification({
+        codexHome: path.join(root.path, "codex"),
+        home: root.path,
+        stateHome,
+        repositoryRoot: root.path,
+        environment: {},
+        checks: [{ id: "test.long_diagnostics", area: "goals", title: "Long diagnostics", run: () => blocked(detail, remediation) }]
+    });
+    const evidence = run.checks[0]!;
+    assert.equal(evidence.status, "blocked");
+    for (const field of [evidence.detail, evidence.remediation]) {
+        assert.ok(field);
+        assert.equal(field.length, QUALIFICATION_DIAGNOSTIC_MAX_LENGTH);
+        assert.match(field, /\[truncated\]$/u);
+    }
+    const recorded = readQualificationRun(stateHome);
+    assert.equal(recorded.status, "recorded");
+    if (recorded.status !== "recorded") throw new Error("Missing readable journal");
+    assert.deepEqual(recorded.run, run);
+});
+
+function retainedGoalFixture(root: string) {
+    const codexHome = path.join(root, "codex");
+    const stateHome = path.join(root, "state");
+    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+    const binding = { conversationKey: "a".repeat(24), role: "orchestrator", workspace: root, session: "qualification-goal-fixture" };
+    const goal = store.set(
+        binding,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "qualification-observations",
+            title: "Observe retained checks",
+            rawCommand: "/goal Observe retained checks"
+        })
+    );
+    const goalId = goal.goalId;
+    assert.ok(goalId);
+    const observe = (name: string, outcome: "pending" | "failed") =>
+        store.recordObservedCheck(binding, {
+            source: "gateway_command",
+            name,
+            outcome,
+            expectedGoalId: goalId
+        });
+    const check = goalChecks.find((entry) => entry.id === "goals.lifecycle");
+    assert.ok(check);
+    const qualify = () =>
+        runQualification({
+            codexHome,
+            home: root,
+            stateHome,
+            repositoryRoot: root,
+            environment: {},
+            checks: [check],
+            resume: false
+        });
+    return { stateHome, observe, qualify, store };
+}
+
+test("retained pending goal observations block settled-evidence qualification", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-qualification-goal-pending-"));
+    const { observe, qualify, store } = retainedGoalFixture(root.path);
+    assert.equal(observe("pending-validation", "pending"), true);
+    const pending = await qualify();
+    assert.equal(pending.status, "blocked");
+    assert.match(pending.checks[0]?.detail ?? "", /0 outstanding observation\(s\), 1 pending/u);
+    const record = store.listOperatorGoals()[0]!;
+    store.applyOperatorAction({ recordKey: record.recordKey, expectedRevision: record.revision, action: "cancel" });
+    const historical = await qualify();
+    assert.equal(historical.status, "blocked");
+    assert.match(historical.checks[0]?.detail ?? "", /cancelled: 1 goal\(s\), 0 outstanding, 1 pending/u);
+    assert.match(historical.checks[0]?.detail ?? "", /not current continuation delivery/u);
+});
+
+test("retained large outstanding goal evidence remains complete and journal-readable", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-qualification-goal-evidence-"));
+    const { stateHome, observe, qualify } = retainedGoalFixture(root.path);
+    assert.equal(observe("pending-validation", "pending"), true);
+    for (let index = 0; index < 40; index += 1) {
+        const name = `validation-${String(index)}-${"a".repeat(60)}`;
+        assert.equal(observe(name, "failed"), true);
+    }
+    const outstanding = await qualify();
+    assert.equal(outstanding.status, "failed");
+    const recorded = readQualificationRun(stateHome);
+    assert.equal(recorded.status, "recorded");
+    if (recorded.status !== "recorded") throw new Error("Missing readable journal");
+    assert.deepEqual(recorded.run, outstanding);
+    assert.match(outstanding.checks[0]?.detail ?? "", /40 outstanding observation\(s\), 1 pending/u);
+    assert.match(outstanding.checks[0]?.detail ?? "", /open: 1 goal\(s\), 40 outstanding, 1 pending/u);
+    assert.match(outstanding.checks[0]?.detail ?? "", /not current continuation delivery/u);
 });

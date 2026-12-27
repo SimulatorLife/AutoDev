@@ -10,8 +10,10 @@ const PRELOAD = fileURLToPath(new URL("support/isolate-autodev-state.ts", import
 
 interface IsolatedState {
     readonly codexHome: string | undefined;
+    readonly autodevHome: string | undefined;
     readonly routerStateFile: string | undefined;
     readonly codexHomeExisted: boolean;
+    readonly autodevHomeExisted: boolean;
     readonly sessionId: string | undefined;
     readonly agentRole: string | undefined;
 }
@@ -22,6 +24,7 @@ Run a process with the isolation preload and report selected resulting state.
 function runIsolatedProcess(overrides: NodeJS.ProcessEnv = {}): Promise<IsolatedState> {
     const environment = { ...process.env, ...overrides };
     delete environment.CODEX_HOME;
+    delete environment.AUTODEV_HOME;
     delete environment.CODEX_ROUTER_STATE_FILE;
     delete environment.AUTODEV_TEST_PRESERVE_STATE;
     return new Promise((resolve, reject) => {
@@ -31,7 +34,7 @@ function runIsolatedProcess(overrides: NodeJS.ProcessEnv = {}): Promise<Isolated
                 "--import",
                 PRELOAD,
                 "--eval",
-                'const { existsSync } = require("node:fs");process.stdout.write(JSON.stringify({ codexHome: process.env.CODEX_HOME, routerStateFile: process.env.CODEX_ROUTER_STATE_FILE, codexHomeExisted: existsSync(process.env.CODEX_HOME), sessionId: process.env.AUTODEV_SESSION_ID, agentRole: process.env.AUTODEV_AGENT_ROLE }));'
+                'const { existsSync } = require("node:fs");process.stdout.write(JSON.stringify({ codexHome: process.env.CODEX_HOME, autodevHome: process.env.AUTODEV_HOME, routerStateFile: process.env.CODEX_ROUTER_STATE_FILE, codexHomeExisted: existsSync(process.env.CODEX_HOME), autodevHomeExisted: existsSync(process.env.AUTODEV_HOME), sessionId: process.env.AUTODEV_SESSION_ID, agentRole: process.env.AUTODEV_AGENT_ROLE }));'
             ],
             { env: environment, encoding: "utf8" },
             (error, stdout) => {
@@ -50,11 +53,14 @@ test("the isolation preload removes the state it created when the process ends",
 
     // The process was given its own state, and it existed while the process ran.
     assert.match(state.codexHome ?? "", /autodev-test-codex-home-/u);
+    assert.match(state.autodevHome ?? "", /autodev-test-autodev-home-/u);
     assert.match(state.routerStateFile ?? "", /autodev-test-router-state-/u);
     assert.equal(state.codexHomeExisted, true);
+    assert.equal(state.autodevHomeExisted, true);
 
     // The state belongs to the process that created it, so it is gone now.
     assert.equal(existsSync(state.codexHome ?? ""), false);
+    assert.equal(existsSync(state.autodevHome ?? ""), false);
     assert.equal(existsSync(path.dirname(state.routerStateFile ?? "")), false);
 });
 
@@ -74,6 +80,7 @@ test("the isolation preload removes read-only generation directories without mod
     chmodSync(externalDirectory, 0o555);
     const environment = { ...process.env };
     delete environment.CODEX_HOME;
+    delete environment.AUTODEV_HOME;
     delete environment.CODEX_ROUTER_STATE_FILE;
     delete environment.AUTODEV_TEST_PRESERVE_STATE;
     try {

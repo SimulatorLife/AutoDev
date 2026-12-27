@@ -2,58 +2,69 @@
 Read-only recovery diagnostics snapshot combining XACPX coordinator journals and
 Commands MCP workspace leases for the Control API and CLI.
 */
-import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
-import type { SpecializedTurnRecoveryReportContract } from "@simulatorlife/autodev-core";
+import type { RecoveryDiagnosticsReportContract } from "@simulatorlife/autodev-core";
 
-import { type CommandLeaseReport, inspectCommandLeases } from "../mcp/commands-main.ts";
+import { classifyRetainedCommandLease, inspectCommandLeaseRoots } from "../mcp/commands-main.ts";
 import { inspectSpecializedTurns, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
-import {
-    coordinatorJournalDirectory,
-    type CoordinatorJournalSummary,
-    isDirtyCoordinatorJournal,
-    listCoordinatorJournalSummaries
-} from "./xacpx-journal.ts";
+import { coordinatorJournalDirectory, isDirtyCoordinatorJournal, listCoordinatorJournalSummaries } from "./xacpx-journal.ts";
 
-export interface RecoveryDiagnosticsReport {
-    readonly summary: {
-        readonly totalCoordinators: number;
-        readonly blockedCoordinators: number;
-        readonly totalCommandLeases: number;
-        readonly blockedCommandLeases: number;
-    };
-    readonly xacpxCoordinators: readonly CoordinatorJournalSummary[];
-    readonly commandLeases: readonly CommandLeaseReport[];
-    readonly specializedTurns: SpecializedTurnRecoveryReportContract;
+interface RecoveryDiagnosticsOptions {
+    readonly dirtyOnly?: boolean;
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly home?: string;
 }
 
-export function collectRecoveryDiagnostics(codexHome: string, isDirtyOnly = false): RecoveryDiagnosticsReport {
-    const runDirectory = path.join(codexHome, "run");
+export function collectRecoveryDiagnostics(codexHome: string, options: RecoveryDiagnosticsOptions = {}): RecoveryDiagnosticsReportContract {
+    const { dirtyOnly = false, environment = process.env, home = environment.HOME?.trim() || homedir() } = options;
     const allCoordinators = listCoordinatorJournalSummaries(coordinatorJournalDirectory(codexHome));
-    const xacpxCoordinators = isDirtyOnly ? allCoordinators.filter(isDirtyCoordinatorJournal) : allCoordinators;
-    let commandLeases: CommandLeaseReport[] = [];
+    const xacpxCoordinators = dirtyOnly ? allCoordinators.filter(isDirtyCoordinatorJournal) : allCoordinators;
+    let roots: ReturnType<typeof inspectCommandLeaseRoots> | null;
     try {
-        if (lstatSync(runDirectory).isDirectory()) {
-            commandLeases = inspectCommandLeases(runDirectory);
-        }
+        roots = inspectCommandLeaseRoots(environment, home, codexHome);
     } catch {
-        // An absent run directory has no command leases.
+        // Unsafe configuration is not proof of absence, and does not erase
+        // the independently observed coordinator and turn evidence.
+        roots = null;
     }
-    const filteredLeases = isDirtyOnly ? commandLeases.filter((lease) => lease.state !== "held") : commandLeases;
+    const groups = roots?.map((root, index) => ({
+        rootIndex: index + 1,
+        status: root.status,
+        leases: root.leases.map((lease) => ({
+            ...lease,
+            rootIndex: index + 1,
+            processEvidence: classifyRetainedCommandLease(lease)
+        }))
+    }));
+    const commandLeases = groups?.flatMap((root) => root.leases) ?? [];
+    const commandLeaseRoots =
+        groups?.map(({ rootIndex, status, leases }) => ({
+            rootIndex,
+            status,
+            active: leases.filter((lease) => lease.processEvidence === "active").length,
+            unresolved: leases.filter((lease) => lease.processEvidence === "unresolved").length,
+            notLaunched: leases.filter((lease) => lease.processEvidence === "not_launched").length,
+            settled: leases.filter((lease) => lease.processEvidence === "settled").length
+        })) ?? null;
+    // A held lease with an interrupted reclamation guard is unresolved,
+    // whereas active ordinary work is not a recovery blocker.
+    const blockedLeases = commandLeases.filter((lease) => lease.processEvidence === "unresolved");
     const specializedTurns = inspectSpecializedTurns(
-        specializedTurnRecoveryDirectory(process.env.CODEX_ROUTER_STATE_FILE ?? path.join(codexHome, "codex-router-state.json"))
+        specializedTurnRecoveryDirectory(environment.CODEX_ROUTER_STATE_FILE ?? path.join(codexHome, "codex-router-state.json"))
     );
     return {
         summary: {
             totalCoordinators: allCoordinators.length,
             blockedCoordinators: allCoordinators.filter((entry) => entry.recoveryState !== "none").length,
             totalCommandLeases: commandLeases.length,
-            blockedCommandLeases: commandLeases.filter((lease) => lease.state === "unverifiable").length
+            blockedCommandLeases: blockedLeases.length
         },
         xacpxCoordinators,
-        commandLeases: filteredLeases,
-        specializedTurns: isDirtyOnly
+        commandLeaseRoots,
+        commandLeases: dirtyOnly ? commandLeases.filter((lease) => lease.state !== "held" || lease.processEvidence === "unresolved") : commandLeases,
+        specializedTurns: dirtyOnly
             ? { ...specializedTurns, reservations: specializedTurns.reservations.filter((entry) => entry.state === "unverified") }
             : specializedTurns
     };

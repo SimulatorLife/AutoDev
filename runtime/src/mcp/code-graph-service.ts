@@ -13,10 +13,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, physicalPath, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { autodevStateHome } from "../shared/autodev-home.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { CodeGraphRequest, CodeGraphResponse, CodeGraphStatus, CodeGraphTool } from "./code-graph-protocol.ts";
 
 /**
@@ -152,7 +151,7 @@ export class CodeGraphService {
     private acquireLease(root: string, cacheDirectory: string): void {
         if (this.leases.has(root)) return;
         mkdirSync(cacheDirectory, { recursive: true, mode: 0o700 });
-        const descriptor = tryAcquireRuntimeDirectoryLease(cacheDirectory, "exclusive");
+        const descriptor = tryAcquireDirectoryLease(cacheDirectory, "exclusive");
         if (descriptor === null)
             throw new CodeGraphCallError("Another AutoDev process owns this workspace's code graph; query it through the shared MCP gateway.");
         this.leases.set(root, descriptor);

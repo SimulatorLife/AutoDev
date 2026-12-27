@@ -34,6 +34,8 @@ import {
     controlApiProvidersResponseSchema,
     controlApiProviderVersionsResponseSchema,
     controlApiRoutingResponseSchema,
+    providerRolePrioritySchema,
+    providerRoleSchema,
     sessionDiagnosticsReportSchema
 } from "@simulatorlife/autodev-core";
 import { EvaluationRepository } from "@simulatorlife/autodev-data";
@@ -155,7 +157,7 @@ export interface AutoDevelopmentOperationsOptions {
 }
 
 const nullableString = z.string().nullable();
-const providerPrioritySchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("auto"), z.literal("disabled")]).nullable();
+const providerPrioritySchema = providerRolePrioritySchema.nullable();
 const providerSelectionSchema = z
     .object({
         provider: z.string(),
@@ -218,7 +220,7 @@ const providerInventorySchema = z
     .object({
         observedAt: z.string(),
         role: z.string(),
-        scope: z.enum(["orchestrator", "subagent"]),
+        scope: providerRoleSchema,
         roleEnabled: z.boolean(),
         selection: providerSelectionSchema,
         providers: z.array(providerInventoryItemSchema)

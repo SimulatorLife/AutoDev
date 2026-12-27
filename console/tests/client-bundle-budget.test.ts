@@ -25,7 +25,19 @@ boundaries and fail when either comes back.
 
 const consoleRoot = resolve(import.meta.dirname, "..");
 const coreSource = resolve(consoleRoot, "../core/src");
-const corePackage = JSON.parse(readFileSync(resolve(consoleRoot, "../core/package.json"), "utf8")) as { sideEffects?: unknown };
+const corePackage = JSON.parse(readFileSync(resolve(consoleRoot, "../core/package.json"), "utf8")) as {
+    sideEffects?: unknown;
+    exports?: Record<string, string>;
+};
+
+/**
+The core module a published subpath names, so a Console page that reads the
+core through a subpath is walked exactly like one that reads the root barrel.
+*/
+function coreSubpathModule(specifier: string): string | null {
+    const published = corePackage.exports?.["." + specifier.slice("@simulatorlife/autodev-core".length)];
+    return published === undefined ? null : resolve(consoleRoot, "../core", published.replace(/^\.\//u, ""));
+}
 
 interface ImportEdge {
     readonly specifier: string;
@@ -121,6 +133,12 @@ function clientGraph(entry: string): { readonly modules: Set<string>; readonly p
             if (edge.specifier === "@simulatorlife/autodev-core") {
                 assert.notEqual(edge.names, "all", `${relative(consoleRoot, file)} must import named values from the core`);
                 for (const name of edge.names as readonly string[]) visitClient(coreModuleDeclaring(name));
+                continue;
+            }
+            if (edge.specifier.startsWith("@simulatorlife/autodev-core/")) {
+                const published = coreSubpathModule(edge.specifier);
+                assert.ok(published !== null, `${relative(consoleRoot, file)} imports an unpublished core subpath`);
+                visitClient(published!);
                 continue;
             }
             if (!packages.has(edge.specifier)) packages.set(edge.specifier, relative(resolve(consoleRoot, ".."), file));

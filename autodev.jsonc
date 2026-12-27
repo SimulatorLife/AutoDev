@@ -16,6 +16,12 @@
                 "executionClass": "validation",
                 "timeoutMs": 120000
             },
+            "bench:observation": {
+                "description": "Profile cold, warm, and steady-state input revisions for the workspace and root test coverage.",
+                "args": ["--command=test", "--json"],
+                "executionClass": "validation",
+                "timeoutMs": 600000
+            },
             // Materialize this checkout as the live AutoDev installation. The
             // installer writes across the home directory (its runtime homes,
             // agent rules and skills, launch agents, Claude/Gemini/Copilot

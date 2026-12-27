@@ -26,9 +26,9 @@ import path from "node:path";
 
 import { type CreateTaskOptions, isTerminal, type TaskStore } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import { type Request, type RequestId, type Result, ResultSchema, type Task, TaskSchema } from "@modelcontextprotocol/sdk/types.js";
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 
 /**
@@ -463,7 +463,7 @@ export class DurableCommandTaskStore implements TaskStore {
     private reconcileRecord(record: TaskRecord): TaskRecord | null {
         if (isTerminal(record.task.status) || this.isOwnerAlive(record)) return record;
         const file = this.recordPath(record.task.taskId);
-        const lease = tryAcquireRuntimeDirectoryLease(this.directory, "exclusive");
+        const lease = tryAcquireDirectoryLease(this.directory, "exclusive");
         if (lease === null) return record; // Another observer is reconciling; retry on the next read.
         try {
             const current = this.read(file);

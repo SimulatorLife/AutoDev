@@ -66,6 +66,28 @@ function sectionOf(markup: string): string {
     return markup.slice(start);
 }
 
+test("configured project label is distinct from the observed aliases and individual checkout remotes", () => {
+    const first = OBSERVED_CATALOG.projects[0]!;
+    const markup = renderSection({
+        ...OBSERVED_CATALOG,
+        projects: [
+            {
+                ...first,
+                configuredRepositoryId: "SimulatorLife/AutoDev",
+                repositoryIds: ["fork/project", "SimulatorLife/AutoDev"],
+                checkouts: first.checkouts.map((checkout, index) => ({
+                    ...checkout,
+                    remoteRepositoryId: index === 0 ? "SimulatorLife/AutoDev" : "fork/project"
+                }))
+            }
+        ]
+    });
+    assert.match(markup, /data-configured-repository="SimulatorLife\/AutoDev"/u);
+    assert.match(markup, /data-observed-project-repositories="fork\/project, SimulatorLife\/AutoDev"/u);
+    assert.match(markup, /data-observed-checkout-remote="SimulatorLife\/AutoDev"/u);
+    assert.match(markup, /data-observed-checkout-remote="fork\/project"/u);
+});
+
 test("one logical project is shown with the exact checkout instances that belong to it", () => {
     const markup = renderSection(OBSERVED_CATALOG);
 

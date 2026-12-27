@@ -15,7 +15,8 @@ import { type CommandOutcome, runCommand } from "@simulatorlife/autodev-data/sub
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import type { CommandInputObservation } from "./command-scheduler.ts";
+import { commandAwareInputCoverage, type CommandAwareInputCoveragePlan } from "./command-input-coverage.ts";
+import { type CommandInputObservation } from "./command-scheduler.ts";
 import {
     canonicalCommandInputCoverage,
     type CommandDefinition,
@@ -264,7 +265,9 @@ import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
 
-const [maxEntriesText, maxBytesText, deadlineText, reportedBytesText, cacheFile, readBoundaryJson, excludedJson, workspaceRoot, ...roots] = process.argv.slice(1);
+const [maxEntriesText, maxBytesText, deadlineText, reportedBytesText, cacheFile, readBoundaryJson, excludedJson, workspaceRoot, ...rootArguments] = process.argv.slice(1);
+const dependencyRoots = new Set(rootArguments.filter((root) => root.startsWith("dependency:")).map((root) => root.slice("dependency:".length)));
+const roots = rootArguments.map((root) => (root.startsWith("dependency:") ? root.slice("dependency:".length) : root));
 const maxEntries = Number(maxEntriesText);
 const maxBytes = Number(maxBytesText);
 // The bound on what this pass may report. Every reported byte count is
@@ -547,7 +550,9 @@ function classify(reason) {
 function inputClassOf(file) {
   if (typeof file !== "string") return undefined;
   if (!roots.some((root) => within(root, file))) return undefined;
-  // A covered input outside the workspace is the command's own cache.
+  if ([...dependencyRoots].some((root) => within(root, file))) return "dependencies";
+  // A covered input outside the workspace and dependency closure is the
+  // command's own cache.
   if (!within(workspaceRoot, file)) return "cache";
   if (excluded.some((output) => within(output.file, file))) return "excluded_path";
   const segments = path.relative(workspaceRoot, file).split(path.sep);
@@ -882,7 +887,10 @@ try {
   for (const root of roots) {
     const hash = createHash("sha256");
     hashes.push(hash);
-    flatten(await walkRoot(root, hash, within(workspaceRoot, root) ? inputClassOf(root) ?? "source" : "cache"));
+    const inputClass = [...dependencyRoots].some((dependency) => within(dependency, root))
+      ? "dependencies"
+      : within(workspaceRoot, root) ? inputClassOf(root) ?? "source" : "cache";
+    flatten(await walkRoot(root, hash, inputClass));
   }
   stage = "hash";
   await forEachBounded(observed.filter((entry) => entry.regularFile), HASH_CONCURRENCY, hashFile);
@@ -1019,9 +1027,31 @@ interface RevisionObservationBatch {
     subscribers: number;
 }
 
-function absoluteCoverageRoots(workspace: string, coverage: CommandInputCoverage): string[] | undefined {
+function absoluteCoverageRoots(workspace: string, coverage: CommandInputCoverage): string[] | null {
     const roots = Array.from(new Set(coverage.roots), (relative) => (relative === "." ? workspace : path.resolve(workspace, relative)));
-    return roots.some((root) => root !== workspace && !root.startsWith(workspace + path.sep)) ? undefined : roots.sort(compareStrings);
+    if (roots.some((root) => root !== workspace && !root.startsWith(workspace + path.sep))) return null;
+    const externalRoots = coverage.commandAware?.externalRoots ?? [];
+    for (const root of externalRoots) {
+        if (!path.isAbsolute(root) || path.resolve(root) !== root || root.startsWith(workspace + path.sep)) return null;
+        try {
+            if (realpathSync(root) !== root || !statSync(root).isDirectory()) return null;
+        } catch {
+            return null;
+        }
+    }
+    return [...new Set([...roots, ...externalRoots])].sort(compareStrings);
+}
+
+function verifiedCommandAwareCoverage(workspace: string, coverage: CommandInputCoverage): CommandAwareInputCoveragePlan | null {
+    const commandAware = coverage.commandAware;
+    if (!commandAware) return null;
+    const plan = commandAwareInputCoverage(workspace, commandAware.workspaceSelection, coverage.excluded, commandAware.toolchainRoots);
+    if (!plan) return null;
+    const expected = canonicalCommandInputCoverage({
+        ...plan.coverage,
+        ...(coverage.toolchain && { toolchain: coverage.toolchain })
+    });
+    return JSON.stringify(expected) === JSON.stringify(canonicalCommandInputCoverage(coverage)) ? plan : null;
 }
 
 function observationFailure(
@@ -1131,19 +1161,28 @@ export function observeCommandWorkspaceRevision(
         });
     }
     const canonical = parsedCoverage?.success ? canonicalCommandInputCoverage(parsedCoverage.data) : undefined;
-    // Existing command confinement grants reads across the workspace.
-    // A historical partial descriptor does not establish that its original
-    // command was confined to those roots; do not re-certify it.
-    if (canonical && (canonical.roots.length !== 1 || canonical.roots[0] !== ".")) {
+    const isFullWorkspace = canonical?.roots.length === 1 && canonical.roots[0] === ".";
+    // Historical partial descriptors do not establish that their original
+    // command was confined to those roots. New partial descriptors must
+    // reproduce the selected package closure and the exact enforced boundary.
+    if (canonical && !isFullWorkspace && !canonical.commandAware) {
         return Promise.resolve({
             revision: null,
             failure: "unsupported_input",
             diagnostics: observationDiagnostics(purpose, "coverage", "unknown")
         });
     }
+    const commandAwarePlan = canonical?.commandAware ? (verifiedCommandAwareCoverage(workspace, canonical) ?? undefined) : undefined;
+    if (!commandAwarePlan && canonical?.commandAware) {
+        return Promise.resolve({
+            revision: null,
+            failure: "execution_identity_changed",
+            diagnostics: observationDiagnostics(purpose, "coverage", "filesystem_race")
+        });
+    }
     const key = JSON.stringify(["workspace", workspace, canonical]);
     return batchInputObservation(key, purpose, signal, (sharedSignal) =>
-        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, canonical)
+        observeWorkspaceRevision(workspace, sharedSignal, canUseGoalObservation, purpose, canonical, commandAwarePlan)
     );
 }
 
@@ -1192,7 +1231,8 @@ function observeWorkspaceRevision(
     signal: AbortSignal,
     canUseGoalObservation: boolean,
     purpose: CommandInputObservationDiagnostics["purpose"],
-    coverage: CommandInputCoverage | undefined
+    coverage: CommandInputCoverage | undefined,
+    commandAwarePlan?: CommandAwareInputCoveragePlan
 ): Promise<WorkspaceRevisionObservation> {
     return observeWithLimits(canUseGoalObservation, purpose, (allowance) =>
         observeWithRaceRecovery(allowance.timeoutMs, signal, async (timeoutMs) => {
@@ -1211,17 +1251,21 @@ function observeWorkspaceRevision(
                 const physicalWorkspace = realpathSync(workspace);
                 if (physicalWorkspace !== workspace) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
                 const node = realpathSync(process.execPath);
-                const toolchainRoots = [path.dirname(node)];
+                const toolchainRoots = coverage?.commandAware?.toolchainRoots ?? [path.dirname(node)];
                 const cache = revisionCache(physicalWorkspace);
                 const excludedInputs = coverage?.excluded ?? [];
                 const roots = coverage ? absoluteCoverageRoots(physicalWorkspace, coverage) : [physicalWorkspace];
                 if (!roots) return failed("unsupported_input", "coverage", "unknown");
+                const workspaceReadRoots = commandAwarePlan?.workspaceReadRoots ?? [physicalWorkspace];
                 const profile = commandSandboxProfile(workspace, "/dev/null", "/dev/null", toolchainRoots, {
                     readOnly: true,
+                    workspaceReadRoots,
                     isolatedPaths: excludedInputs.filter((entry) => entry.kind === "isolated").map((entry) => entry.path),
                     ...(cache && { observationCacheRoot: cache.directory })
                 });
-                const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots);
+                const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots, workspaceReadRoots);
+                const externalRoots = new Set(coverage?.commandAware?.externalRoots);
+                const probeRoots = roots.map((root) => (externalRoots.has(root) ? `dependency:${root}` : root));
                 const result = await runCommand(
                     "/usr/bin/sandbox-exec",
                     [
@@ -1239,7 +1283,7 @@ function observeWorkspaceRevision(
                         probeReadBoundary(readRoots, profile),
                         JSON.stringify(excludedInputs),
                         workspace,
-                        ...roots
+                        ...probeRoots
                     ],
                     {
                         cwd: workspace,
@@ -1409,6 +1453,99 @@ function combineCoverageRevision(workspaceDigest: string, toolchain: string | un
     return toolchain === undefined ? workspaceDigest : sha256Hex(`${workspaceDigest}:${toolchain}`);
 }
 
+function isCommandAwareArgumentTemplate(template: unknown): boolean {
+    if (Array.isArray(template)) return template.every(isCommandAwareArgumentTemplate);
+    if (typeof template === "string") return !template.includes("{");
+    if (template === null || typeof template !== "object") return false;
+    const record = template as Record<string, unknown>;
+    const hasOnlyWorkspaceFields = Object.keys(record).every((key) => ["each", "prefix", "suffix"].includes(key));
+    const hasLiteralAffixes = [record.prefix, record.suffix].every(
+        (value) => value === undefined || (typeof value === "string" && !value.includes("{"))
+    );
+    return record.each === "workspaces" && hasOnlyWorkspaceFields && hasLiteralAffixes;
+}
+
+function hasWorkspaceArgumentTemplate(template: unknown): boolean {
+    if (Array.isArray(template)) return template.some(hasWorkspaceArgumentTemplate);
+    if (template === null || typeof template !== "object") return false;
+    return (template as Record<string, unknown>).each === "workspaces";
+}
+
+interface CommandObservationCoveragePlan {
+    readonly coverage: CommandInputCoverage | undefined;
+    readonly workspaceReadRoots: readonly string[] | undefined;
+    readonly excludedInputs: ReturnType<typeof excludedInputsOf>;
+    isCurrent(): boolean;
+    didChange(): boolean;
+}
+
+function canUseCommandAwareCoverage(definition: CommandDefinition, selectedPaths: readonly string[], selectedWorkspaces: readonly string[]): boolean {
+    if (
+        definition.executionClass !== "validation" ||
+        definition.concurrency !== "read_only" ||
+        definition.cacheScope !== "execution" ||
+        definition.requiresPackageRegistry === true ||
+        definition.requiresGitHubPushTransport === true ||
+        Object.keys(definition.parameters).length > 0 ||
+        definition.selectors?.paths !== undefined ||
+        definition.exactlyOneOf !== undefined ||
+        (definition.generatedOutputs?.length ?? 0) > 0
+    ) {
+        return false;
+    }
+    return (
+        selectedWorkspaces.length > 0 &&
+        selectedPaths.length === 0 &&
+        definition.selectors?.workspaces !== undefined &&
+        isCommandAwareArgumentTemplate(definition.args) &&
+        hasWorkspaceArgumentTemplate(definition.args)
+    );
+}
+
+function commandObservationCoveragePlan(
+    definition: CommandDefinition,
+    selectedPaths: readonly string[],
+    selectedWorkspaces: readonly string[],
+    scope: CommandExecutionScope,
+    toolchain: readonly string[]
+): CommandObservationCoveragePlan {
+    const excludedInputs = excludedInputsOf(definition, selectedPaths);
+    let plan = canUseCommandAwareCoverage(definition, selectedPaths, selectedWorkspaces)
+        ? commandAwareInputCoverage(scope.workspace, selectedWorkspaces, excludedInputs, scope.toolchainRoots)
+        : null;
+    let candidate = plan ? { ...plan.coverage, ...(toolchain.length > 0 && { toolchain }) } : undefined;
+    let parsed = candidate ? commandInputCoverageSchema.safeParse(candidate) : undefined;
+    if (!parsed?.success) {
+        plan = null;
+        candidate = commandInputCoverage(definition, selectedPaths, toolchain);
+        parsed = candidate ? commandInputCoverageSchema.safeParse(candidate) : undefined;
+    }
+    const coverage = parsed?.success ? canonicalCommandInputCoverage(parsed.data) : undefined;
+    const workspaceReadRoots = plan?.workspaceReadRoots;
+    const plannedCoverageIdentity = plan && coverage ? JSON.stringify(canonicalCommandInputCoverage(coverage)) : undefined;
+    let didChange = false;
+    const isCurrent = (): boolean => {
+        if (!plan || !coverage || !plannedCoverageIdentity) return true;
+        const currentPlan = commandAwareInputCoverage(scope.workspace, selectedWorkspaces, excludedInputs, scope.toolchainRoots);
+        const currentCandidate = currentPlan ? { ...currentPlan.coverage, ...(toolchain.length > 0 && { toolchain }) } : undefined;
+        const currentCoverage = currentCandidate ? commandInputCoverageSchema.safeParse(currentCandidate) : undefined;
+        const isPlanMatch =
+            currentPlan !== null &&
+            currentCoverage?.success === true &&
+            JSON.stringify(canonicalCommandInputCoverage(currentCoverage.data)) === plannedCoverageIdentity &&
+            JSON.stringify(currentPlan.workspaceReadRoots) === JSON.stringify(workspaceReadRoots);
+        if (!isPlanMatch) didChange = true;
+        return isPlanMatch;
+    };
+    return {
+        coverage,
+        workspaceReadRoots,
+        excludedInputs,
+        isCurrent,
+        didChange: () => didChange
+    };
+}
+
 export function commandInputObservation(
     catalogueRevision: string,
     commandId: string,
@@ -1416,16 +1553,20 @@ export function commandInputObservation(
     argv: readonly string[],
     scope: CommandExecutionScope,
     canUseGoalObservation = false,
-    selectedPaths: readonly string[] = []
+    selectedPaths: readonly string[] = [],
+    selectedWorkspaces: readonly string[] = []
 ): CommandInputObservation | null {
     const canCoalesce = definition.coalescing === "verified_inputs";
     if (!canCoalesce && !canUseGoalObservation) return null;
-    const excludedInputs = excludedInputsOf(definition, selectedPaths);
-    const coverage = commandInputCoverage(definition, selectedPaths, toolchainPaths(scope));
+    const toolchain = toolchainPaths(scope);
+    const inputPlan = commandObservationCoveragePlan(definition, selectedPaths, selectedWorkspaces, scope, toolchain);
+    const { coverage, workspaceReadRoots, excludedInputs } = inputPlan;
+    const executionScope: CommandExecutionScope = workspaceReadRoots ? { ...scope, workspaceReadRoots } : scope;
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
     const effectiveKey = (): string => {
+        if (!inputPlan.isCurrent()) return "";
         if (commandId === "duplicates" && hasUncoveredGitExcludeConfig(scope.workspace)) return "";
-        const prepared = prepareCommand(scope, definition, argv, scope.scratch);
+        const prepared = prepareCommand(executionScope, definition, argv, scope.scratch);
         return createHash("sha256")
             .update(
                 JSON.stringify([
@@ -1454,8 +1595,8 @@ export function commandInputObservation(
             return key
                 ? { key, roots: commandInputRoots(scope, definition), node: realpathSync(process.execPath) }
                 : {
-                      failure: "unsupported_input" as const,
-                      diagnostics: observationDiagnostics(purpose, "coverage", "filesystem_race")
+                      failure: inputPlan.didChange() ? ("execution_identity_changed" as const) : ("unsupported_input" as const),
+                      diagnostics: observationDiagnostics(purpose, inputPlan.didChange() ? "execution_identity" : "coverage", "filesystem_race")
                   };
         } catch {
             return {
@@ -1476,7 +1617,7 @@ export function commandInputObservation(
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
     const probeScope: CommandExecutionScope = {
-        ...scope,
+        ...executionScope,
         ...(cache && { inputRevisionCacheRoot: cache.directory }),
         executables: {
             ...scope.executables,
@@ -1486,7 +1627,13 @@ export function commandInputObservation(
     // What any command of this scope can read: each execution's scratch is a
     // fresh private directory, so no part of the scratch root is readable.
     const executionRoots = commandInputRoots(scope, definition);
-    const readRoots = commandSandboxReadRoots(scope.workspace, "/dev/null", executionRoots[1] ?? "/dev/null", scope.toolchainRoots);
+    const readRoots = commandSandboxReadRoots(
+        scope.workspace,
+        "/dev/null",
+        executionRoots[1] ?? "/dev/null",
+        scope.toolchainRoots,
+        workspaceReadRoots ?? [realpathSync(scope.workspace)]
+    );
     const observe = async (
         { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
         signal: AbortSignal
@@ -1527,7 +1674,7 @@ export function commandInputObservation(
             probeReadBoundary(readRoots, profile),
             JSON.stringify(excludedInputs),
             realpathSync(scope.workspace),
-            ...scanRoots
+            ...scanRoots.map((root) => (coverage?.commandAware?.externalRoots.includes(root) ? `dependency:${root}` : root))
         ];
         const result = await runConfinedCommand("input_revision", { ...probeDefinition, args: probeArgv }, probeArgv, probeScope, signal);
         if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");
@@ -1535,8 +1682,8 @@ export function commandInputObservation(
         const currentKey = effectiveKey();
         if (currentKey !== key)
             return failed(
-                currentKey ? "execution_identity_changed" : "unsupported_input",
-                currentKey ? "execution_identity" : "coverage",
+                currentKey || inputPlan.didChange() ? "execution_identity_changed" : "unsupported_input",
+                currentKey || inputPlan.didChange() ? "execution_identity" : "coverage",
                 "filesystem_race"
             );
         const observed = parseProbeOutput(result.stdout, purpose);
@@ -1547,11 +1694,11 @@ export function commandInputObservation(
         // The toolchain is an input of the run: a replaced toolchain must not
         // keep an earlier pass valid.
         const paths = toolchainPaths(scope);
-        const toolchain = toolchainGeneration(paths);
-        if (toolchain === undefined && paths.length > 0) {
+        const currentToolchainGeneration = toolchainGeneration(paths);
+        if (currentToolchainGeneration === undefined && paths.length > 0) {
             return failed("execution_identity_changed", "execution_identity", "filesystem_race");
         }
-        return { ...observed, revision: combineCoverageRevision(observed.revision, toolchain) };
+        return { ...observed, revision: combineCoverageRevision(observed.revision, currentToolchainGeneration) };
     };
     return {
         ...(canCoalesce && { coalescingKey: key }),
@@ -1559,6 +1706,7 @@ export function commandInputObservation(
         // persistent cache. Never discard part of a verified execution
         // revision and present it as equivalent goal evidence.
         ...(coverage && { coverage }),
+        ...(workspaceReadRoots && { workspaceReadRoots }),
         failure: () => lastFailure,
         diagnostics: () => lastDiagnostics,
         async revision(signal) {
@@ -1571,8 +1719,9 @@ export function commandInputObservation(
                 }
                 const currentKey = effectiveKey();
                 if (currentKey !== key) {
-                    lastFailure = currentKey ? "execution_identity_changed" : "unsupported_input";
-                    lastDiagnostics = observationDiagnostics(purpose, currentKey ? "execution_identity" : "coverage", "filesystem_race");
+                    const identityChanged = currentKey || inputPlan.didChange();
+                    lastFailure = identityChanged ? "execution_identity_changed" : "unsupported_input";
+                    lastDiagnostics = observationDiagnostics(purpose, identityChanged ? "execution_identity" : "coverage", "filesystem_race");
                     return null;
                 }
                 const observation = await batchInputObservation(JSON.stringify(["command", key]), purpose, signal, (sharedSignal) =>
@@ -1582,8 +1731,9 @@ export function commandInputObservation(
                 );
                 const finalKey = effectiveKey();
                 if (finalKey !== key && observation.revision !== null) {
-                    lastFailure = finalKey ? "execution_identity_changed" : "unsupported_input";
-                    lastDiagnostics = observationDiagnostics(purpose, finalKey ? "execution_identity" : "coverage", "filesystem_race");
+                    const identityChanged = finalKey || inputPlan.didChange();
+                    lastFailure = identityChanged ? "execution_identity_changed" : "unsupported_input";
+                    lastDiagnostics = observationDiagnostics(purpose, identityChanged ? "execution_identity" : "coverage", "filesystem_race");
                     return null;
                 }
                 lastFailure = observation.failure;

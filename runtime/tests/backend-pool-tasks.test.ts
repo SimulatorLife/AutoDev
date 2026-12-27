@@ -22,12 +22,14 @@ async function fixture({
     observations,
     backendProtocol,
     taskListing,
+    taskPageSize,
     admitted
 }: {
     isConversationScoped?: boolean;
     observations?: GatewayCallObservations;
     backendProtocol?: string;
     taskListing?: "missing" | "not-advertised";
+    taskPageSize?: number;
     admitted?: boolean;
 } = {}) {
     const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-task-"));
@@ -162,7 +164,37 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id: request.id, error: { code: -32603, message: privateData,
         data: { tasks: [...tasks.values()] } } });
     } else {
-      reply({ tasks: [...tasks.values()], _meta: { privateData } });
+      const all = [...tasks.values()];
+      const pageSize = ${JSON.stringify(taskPageSize ?? null)};
+      const cursor = request.params?.cursor;
+      const offset = cursor === undefined ? 0 : all.findIndex(task => task.taskId === cursor) + 1;
+      if (mode !== "overflow" && cursor !== undefined && offset === 0) {
+        send({ id: request.id, error: { code: -32602, message: privateData } });
+        return;
+      }
+      if (mode === "malformed-later" && cursor !== undefined) {
+        reply({ tasks: [{ taskId: "bad", status: privateData }] });
+        return;
+      }
+      if (mode === "duplicate-later" && cursor !== undefined) {
+        reply({ tasks: [all[0]] });
+        return;
+      }
+      if (mode === "loop" && cursor !== undefined) {
+        reply({ tasks: [], nextCursor: cursor });
+        return;
+      }
+      if (mode === "overflow") {
+        const batch = Number(cursor ?? 0);
+        const now = new Date().toISOString();
+        reply({ tasks: Array.from({ length: 16 }, (_, index) => ({
+          taskId: "foreign-overflow-" + batch + "-" + index, status: "working", createdAt: now, lastUpdatedAt: now, ttl: 500
+        })), nextCursor: String(batch + 1) });
+        return;
+      }
+      const page = pageSize === null ? all : all.slice(offset, offset + pageSize);
+      const nextCursor = pageSize !== null && offset + pageSize < all.length ? page.at(-1).taskId : undefined;
+      reply({ tasks: page, ...(nextCursor !== undefined && { nextCursor }), _meta: { privateData } });
     }
   } else if (request.method === "tasks/cancel") {
     const task = tasks.get(request.params.taskId);
@@ -689,6 +721,74 @@ test(
         }
     }
 );
+
+test("native task pagination returns complete owner-scoped pages without exposing upstream handles", { timeout: 15_000 }, async () => {
+    const f = await fixture({ taskPageSize: 2 });
+    try {
+        const owner = await f.open();
+        const foreign = await f.open();
+        const create = async (session: string): Promise<string> => {
+            const reply = await f.request(session, "tools/call", { name: "echo", arguments: {}, task: { ttl: TTL_MS } });
+            return CreateTaskResultSchema.parse(reply.body.result).task.taskId;
+        };
+        const foreignIds: string[] = [];
+        const ownedIds: string[] = [];
+        // The raw backend's first page is all foreign to owner, followed by
+        // mixed pages. Neither the owner nor a fresh probe can see that cursor.
+        foreignIds.push(await create(foreign), await create(foreign));
+        for (let index = 0; index < 12; index += 1) {
+            ownedIds.push(await create(owner));
+            foreignIds.push(await create(foreign));
+        }
+        const probe = await probeNativeTaskListing(f.endpoint, f.pool.token);
+        assert.equal(probe.status, "ok", "fresh owner must observe a complete empty list, not a foreign cursor");
+
+        const first = (await f.request(owner, "tasks/list", {})).body.result;
+        assert.equal(first.tasks.length, 10);
+        const cursor: string = first.nextCursor;
+        assert.equal(typeof cursor, "string");
+        assert.ok(![...ownedIds, ...foreignIds].includes(cursor), "the public cursor must not be an upstream task id");
+        const second = (await f.request(owner, "tasks/list", { cursor })).body.result;
+        assert.equal(second.tasks.length, 2);
+        assert.equal(second.nextCursor, undefined);
+        const visible = [...first.tasks, ...second.tasks].map((task: { taskId: string }) => task.taskId);
+        assert.equal(new Set(visible).size, 12);
+        assert.deepEqual(new Set(visible), new Set(ownedIds));
+        assert.ok(foreignIds.every((taskId) => !visible.includes(taskId)));
+        for (const invalid of [
+            await f.request(foreign, "tasks/list", { cursor }),
+            await f.request(owner, "tasks/list", { cursor: foreignIds[0] }),
+            await f.request(owner, "tasks/list", { cursor: ownedIds[0] })
+        ]) {
+            assert.equal(invalid.body.error?.code, -32_602);
+            assert.equal(invalid.body.result, undefined);
+            assert.doesNotMatch(JSON.stringify(invalid.body), /foreign-task-fixture-private/u);
+        }
+    } finally {
+        await f.close();
+    }
+});
+
+test("native task listing fails closed on later malformed pages, cursor loops, duplicate source IDs and overflow", { timeout: 15_000 }, async () => {
+    const f = await fixture({ taskPageSize: 1 });
+    try {
+        const owner = await f.open();
+        const foreign = await f.open();
+        for (let index = 0; index < 3; index += 1) {
+            const reply = await f.request(foreign, "tools/call", { name: "echo", arguments: {}, task: { ttl: TTL_MS } });
+            assert.ok(CreateTaskResultSchema.safeParse(reply.body.result).success);
+        }
+        for (const fixtureList of ["malformed-later", "duplicate-later", "loop", "overflow"]) {
+            const reply = await f.request(owner, "tasks/list", { _meta: { fixtureList } });
+            assert.equal(reply.body.error?.message, "Backend task list unavailable", fixtureList);
+            assert.equal(reply.body.result, undefined);
+            assert.equal(reply.body.error?.data, undefined);
+            assert.doesNotMatch(JSON.stringify(reply.body), /foreign-task-fixture-private|foreign-overflow/u);
+        }
+    } finally {
+        await f.close();
+    }
+});
 
 test("native task receipts cannot disclose a foreign or malformed task", { timeout: 15_000 }, async () => {
     const observations = new GatewayCallObservations();

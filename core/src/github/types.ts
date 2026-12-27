@@ -12,13 +12,11 @@ and AutoDev-managed job policy enablement. Dispatch, cancel, rerun, arbitrary
 YAML edits, and schedule mutation controls remain explicitly unimplemented.
 */
 
+import { type GithubWorkflowState } from "./workflow-state.ts";
+
 export type GithubWorkflowCatalogStatus = "valid" | "invalid" | "unavailable";
 
 export type GithubActionsRuntimeStatus = "available" | "unavailable" | "invalid";
-
-export type GithubWorkflowState = "active" | "disabled_manually" | "disabled_inactivity" | "deleted" | "unknown";
-
-export type GithubWorkflowMutableState = "active" | "disabled_manually" | "disabled_inactivity";
 
 export type GithubSchedulerPolicyStatus = "valid" | "invalid" | "unavailable";
 
@@ -61,7 +59,7 @@ export interface GithubWorkflowDefinition {
     /**
   Observed GitHub Actions workflow state; "unavailable" when runtime facts could not be loaded.
   */
-    readonly actionsState?: GithubWorkflowState | "unavailable" | "unknown";
+    readonly actionsState?: GithubWorkflowState | "unavailable";
     /**
   Observed numeric GitHub Actions workflow id, or null if unobserved.
   */

@@ -46,7 +46,7 @@ export const COMPARISON_TERMS = {
     precision: { confidenceLevel: 0.95, resamples: 1000, seed: 42 }
 } as const;
 
-export function comparisonBatch(workspaceId: string, batchId: string, build: string, createdAt: string): PlaytestBatch {
+function comparisonBatch(workspaceId: string, batchId: string, build: string, createdAt: string): PlaytestBatch {
     return {
         batchId,
         workspaceId,
@@ -66,7 +66,7 @@ export function comparisonBatch(workspaceId: string, batchId: string, build: str
     } as unknown as PlaytestBatch;
 }
 
-export function comparisonEpisode(episodeId: string, batchId: string, startedAt: string, pageErrors: number): PlaytestEpisode {
+function comparisonEpisode(episodeId: string, batchId: string, startedAt: string, pageErrors: number): PlaytestEpisode {
     return {
         episodeId,
         batchId,

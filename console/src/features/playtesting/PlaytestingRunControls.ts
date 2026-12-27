@@ -12,13 +12,16 @@ import {
     type PlaytestLaunchSource,
     playtestLaunchUrlOrigin
 } from "@simulatorlife/autodev-core";
+import {
+    isControlApiPlaytestingRunRequestLookup,
+    isControlApiPlaytestingRunStarted
+} from "@simulatorlife/autodev-core/control-api/playtesting-guards";
 import { useRouter } from "next/navigation.js";
 import React, { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { isPlaytestingRunRequestLookup, isPlaytestingRunStarted } from "./playtesting-client-guards.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestLaunchRequestDraft } from "./PlaytestingLaunchForm.ts";
 
@@ -200,13 +203,16 @@ async function readRunRequest(
         if (!response.ok || !isRecord(payload) || payload.kind !== "ok") {
             return { kind: "error", message: responseMessage(payload) };
         }
-        if (!isPlaytestingRunRequestLookup(payload.data, requestId)) {
+        const data = payload.data;
+        // The shape is Core's contract; the request this read asked about is
+        // this caller's own correlation.
+        if (!isControlApiPlaytestingRunRequestLookup(data) || data.requestId !== requestId) {
             return {
                 kind: "error",
                 message: "Runtime returned an incompatible request-recovery receipt."
             };
         }
-        return { kind: "ok", data: payload.data };
+        return { kind: "ok", data };
     } catch {
         return {
             kind: "error",
@@ -246,7 +252,8 @@ async function postRunLaunch(launchRequest: PlaytestLaunchRequest): Promise<Laun
         if (!isRecord(payload) || payload.kind !== "ok") {
             return { kind: "invalid-receipt" };
         }
-        return isPlaytestingRunStarted(payload.data) ? { kind: "accepted", receipt: payload.data } : { kind: "invalid-receipt" };
+        const data = payload.data;
+        return isControlApiPlaytestingRunStarted(data) ? { kind: "accepted", receipt: data } : { kind: "invalid-receipt" };
     } catch {
         return { kind: "unreachable" };
     }

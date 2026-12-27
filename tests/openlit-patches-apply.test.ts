@@ -15,11 +15,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { OPENLIT_QUERY_TIMEOUT_MS } from "@simulatorlife/autodev-data/usage";
 
+import { temporaryDirectory } from "../runtime/tests/support/temporary-directory.ts";
 import { auditClientDependencies } from "./openlit-client-dependencies.ts";
 import { assertOpenlitPatchSeries } from "./openlit-patch-series.ts";
 import { clientSourceModules, deadPathLiterals, pagesOutsideMiddleware } from "./openlit-path-literal-scan.ts";
@@ -97,8 +98,8 @@ function assertPatchHunkCounts(patchPath: string): void {
     }
 }
 
-function freshClone(): string {
-    const cloneDirectory = mkdtempSync(join(tmpdir(), "autodev-openlit-patch-check-"));
+function freshClone(t: TestContext): string {
+    const cloneDirectory = temporaryDirectory(t, "autodev-openlit-patch-check-");
     const clone = run("git", ["clone", "--filter=blob:none", "--quiet", "https://github.com/openlit/openlit.git", cloneDirectory], process.cwd());
     if (clone.status !== 0) {
         throw new Error(`git clone failed: ${clone.stderr}`);
@@ -1339,8 +1340,8 @@ test("path literal matching preserves route and API suffix rules", () => {
     }
 });
 
-test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180_000 }, () => {
-    const directory = freshClone();
+test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180_000 }, (t) => {
+    const directory = freshClone(t);
 
     // Check and apply each patch against the tree produced by all predecessors.
     // Later patches intentionally modify files created by earlier patches.
@@ -2089,7 +2090,7 @@ test("OpenLIT patches do not add a producer-facing Collector sidecar", () => {
     }
 });
 
-test("[host] 27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboarding surfaces", () => {
+test("[host] 27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboarding surfaces", (t) => {
     // Resolve the patch out of the directory rather than hand-typing its path.
     // The name used to be written without the `.patch` suffix, so `existsSync`
     // probed a path that never existed and this test failed on its first
@@ -2124,7 +2125,7 @@ test("[host] 27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs
             "patch 27 must not reintroduce a chat import: " + banned.source
         );
     }
-    const directory = freshClone();
+    const directory = freshClone(t);
     try {
         // Patch 27 is an ordered migration step, not an upstream-only patch. Its
         // hunks intentionally build on the AutoDev/OpenLIT changes from 01-26.

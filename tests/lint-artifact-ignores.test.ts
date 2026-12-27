@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { ESLint } from "eslint";
+
+import { temporaryDirectory } from "../runtime/tests/support/temporary-directory.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -33,9 +34,8 @@ test("ESLint ignores generated artifacts without hiding browser source", async (
     assert.equal(await eslint.isPathIgnored(path.join(repositoryRoot, "runtime", "src", "playtesting", "visual-browser-page.ts")), false);
 });
 
-test("root clean removes browser declarations without removing source or unrelated dist files", (context) => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-clean-browser-"));
-    context.after(() => rmSync(root, { recursive: true, force: true }));
+test("root clean removes browser declarations without removing source or unrelated dist files", (t) => {
+    const root = temporaryDirectory(t, "autodev-clean-browser-");
     const generated = path.join(root, "runtime", "dist", "browser-types");
     const declaration = path.join(generated, "visual-browser-page.d.ts");
     const cache = path.join(generated, "tsconfig.browser.tsbuildinfo");

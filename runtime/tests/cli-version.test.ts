@@ -42,8 +42,7 @@ function agyDependencies(output: string | null): DependencyDependencies {
         download: () => assert.fail("a check never downloads"),
         platform: "darwin",
         arch: "arm64",
-        playwrightChromium: () => null,
-        playwrightCli: () => "/usr/bin/playwright"
+        playwrightBrowsers: []
     };
 }
 

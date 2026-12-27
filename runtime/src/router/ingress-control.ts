@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 
 import { hasModeBits, isRecord } from "@simulatorlife/autodev-core";
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 
 import { didStopChild } from "../shared/bounded-wait.ts";
@@ -22,7 +22,6 @@ import {
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,
     resolveRuntimeWorkerRelease,
@@ -300,7 +299,7 @@ export class RouterIngressSupervisor {
             if (release.name !== rollback.releaseName) {
                 throw new Error("Saved rollback release resolves to a different publication");
             }
-            const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
+            const lease = tryAcquireDirectoryLease(release.directory, "shared");
             if (lease === null) throw new Error("Saved rollback release is unavailable");
             this.releases.set(rollback.id, { ...release, lease });
             this.rollbackGenerationId = rollback.id;
@@ -519,7 +518,7 @@ export class RouterIngressSupervisor {
         if (expectedReleaseName && release.name !== expectedReleaseName) {
             throw new Error("Saved Router selection resolves to a different publication");
         }
-        const lease = tryAcquireRuntimeDirectoryLease(release.directory, "shared");
+        const lease = tryAcquireDirectoryLease(release.directory, "shared");
         if (lease === null) {
             throw new Error("Runtime release is unavailable for activation");
         }
@@ -1175,7 +1174,7 @@ export class RouterIngressSupervisor {
                 throw new Error("The installer-provisioned Router control secret is missing or invalid; run the AutoDev installer");
             }
             if (this.ingressReleaseName) {
-                this.ingressLease = tryAcquireRuntimeDirectoryLease(path.join(this.releasesDirectory, this.ingressReleaseName), "shared");
+                this.ingressLease = tryAcquireDirectoryLease(path.join(this.releasesDirectory, this.ingressReleaseName), "shared");
                 if (this.ingressLease === null) {
                     throw new Error("Unable to hold the installed ingress release");
                 }

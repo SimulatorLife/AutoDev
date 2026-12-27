@@ -46,7 +46,7 @@ export const browserChecks: readonly QualificationCheck[] = [
     {
         id: "browser.chatgpt_web_provider",
         area: "browser",
-        title: "The ChatGPT web provider is registered and reaches AutoDev's MCP surface",
+        title: "The ChatGPT web provider reaches AutoDev's MCP surface",
         run: (context) => {
             // The provider has to be registered and has to reach AutoDev's
             // tools through the gateway ingress: a ChatGPT conversation that
@@ -64,7 +64,12 @@ export const browserChecks: readonly QualificationCheck[] = [
                 );
             }
             const app = resolveChatgptMcpApp(context.environment);
-            return passed(`The ${CHATGPT_WEB_PROVIDER} provider is registered and reaches AutoDev's MCP surface through the "${app}" app.`);
+            // Registration and connector naming describe intended routing. Neither
+            // authorizes an actual browser invocation; retained widget/enrollment
+            // evidence does not by itself attest delivery in this generation.
+            return untested(
+                `The ${CHATGPT_WEB_PROVIDER} provider is registered with gateway ingress and configured app "${app}". Live MCP reachability, host acknowledgment and ordinary browser continuation are not observed by this check.`
+            );
         }
     }
 ];

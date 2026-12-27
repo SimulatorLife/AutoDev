@@ -788,6 +788,13 @@ export function generateRepositoryRulesync(
     } = {}
 ): void {
     const configPath = path.join(repositoryRoot, "rulesync.jsonc");
+    // Verification must neither materialize sources nor publish an install receipt.
+    if (options.check === true) {
+        runRulesyncGenerate(repositoryRoot, { configPath, check: true, silent: true });
+        return;
+    }
+    // Independently qualify the frozen inputs before trusting a prior generation.
+    runRulesyncInstallFrozen(repositoryRoot);
     const isForceRulesync = process.env.AUTODEV_FORCE_RULESYNC === "1";
     if (!isForceRulesync) {
         const cache = readRepositoryInstallCache(repositoryRoot);
@@ -796,17 +803,7 @@ export function generateRepositoryRulesync(
             return;
         }
     }
-    if (options.check !== true) {
-        // The frozen sources are the input of the skills the configuration
-        // declares, so they have to be materialized before the generation that
-        // projects them.
-        runRulesyncInstallFrozen(repositoryRoot);
-    }
-    runRulesyncGenerate(repositoryRoot, {
-        configPath,
-        check: options.check === true,
-        silent: true
-    });
+    runRulesyncGenerate(repositoryRoot, { configPath, silent: true });
     const postFingerprint = computeRepositoryRulesyncFingerprint(repositoryRoot);
     const latestCache = readRepositoryInstallCache(repositoryRoot);
     writeRepositoryInstallCache(repositoryRoot, {
@@ -990,8 +987,9 @@ function prepareRunLogs(codexHome: string): void {
 /**
 Re-render the execution contract from the role subagents
 (`.rulesync/subagents/*.md`) against the canonical MCP declaration. The result is written in place to
-the repo's `config/execution-contract.json` and to its installed copy under
-`$CODEX_HOME/config`. Idempotent: same inputs produce the same output.
+the selected installed configuration root. Both Runtime homes render from the
+same canonical role declarations rather than copying a possibly stale checkout
+projection. Idempotent: same inputs produce the same output.
 */
 function renderAndMaterializeContract(repositoryRoot: string, target: FileTarget): void {
     writeExecutionContractToFile({
@@ -1250,7 +1248,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
             options.codexHome
         );
         materializeScripts(autodevHooks, source);
-        materializeRuntimeFile(source("config/execution-contract.json"), path.join(autodevHome, "config", "execution-contract.json"), 0o644);
+        renderAndMaterializeContract(options.repositoryRoot, (filePath) => path.join(autodevHome, filePath));
         prepareRunLogs(autodevHome);
     }
     const consumerEnvironment: NodeJS.ProcessEnv = {

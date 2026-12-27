@@ -36,10 +36,14 @@ import {
     PLAYTEST_MEASURE_DIRECTIONS,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
+    playtestBenchmarkSchema,
+    playtestComparisonSchema,
     type PlaytestDiscoveryReviewDraft,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestEvidenceLocator,
+    playtestExperimentSchema,
+    playtestFindingSchema,
     type PlaytestGroundedDiscoveryReviewClaims,
     playtestLaunchRequestSchema,
     PLAYTESTS_BATCH_STATES,
@@ -79,6 +83,7 @@ import {
     runPlaytestComparison
 } from "./comparisons.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
+import { playtestEvidenceLocatorInputSchema } from "./evidence-locator-input-schema.ts";
 import {
     createPlaytestFindingFromReproduction,
     draftPlaytestIssue,
@@ -92,15 +97,11 @@ import {
 } from "./human-study-operations.ts";
 import {
     playtestActiveRunsOutputSchema,
-    playtestBenchmarkOutputSchema,
     playtestCapabilitiesOutputSchema,
-    playtestComparisonOutputSchema,
     playtestDiscoverySessionReviewOutputSchema,
     playtestEpisodePageOutputSchema,
     playtestEpisodeReadOutputSchema,
     playtestEvidencePacketPreparationOutputSchema,
-    playtestExperimentOutputSchema,
-    playtestFindingOutputSchema,
     playtestFindingTriageOutputSchema,
     playtestIssueDraftOutputSchema,
     playtestRunCancellationOutputSchema,
@@ -114,7 +115,6 @@ import {
     LAUNCH_INTENT_REQUEST_ID_PATTERN,
     PLAYTEST_LAUNCH_REFUSAL_STATUSES,
     PLAYTEST_OWNER_ROLES,
-    PLAYTEST_REPLAY_SEGMENT_KIND,
     type PlaytestAnalystPacketReference,
     type PlaytestAnalystReviewDispatch,
     type PlaytestAnalystReviewDispatchPacket,
@@ -372,18 +372,10 @@ function assertAnalystEpisodeSelected(session: PlaytestMcpSession, episodeId: st
     }
 }
 
-const evidenceLocatorSchema = z.strictObject({
-    kind: z.enum(["episode", "event", "frame", "review", "finding", PLAYTEST_REPLAY_SEGMENT_KIND]),
-    id: z.string().min(1).max(256),
-    step: z.number().int().min(0).optional(),
-    revision: z.number().int().min(0).optional(),
-    frameIndex: z.number().int().min(0).optional(),
-    phaseId: z.string().max(256).optional()
-});
 const requiredPlaytestText256Schema = z.string().min(1).max(256);
 const requiredPlaytestText1024Schema = z.string().min(1).max(1024);
 const requiredPlaytestText4096Schema = z.string().min(1).max(4096);
-const evidenceLocatorListSchema = z.array(evidenceLocatorSchema).min(1).max(64);
+const evidenceLocatorListSchema = z.array(playtestEvidenceLocatorInputSchema).min(1).max(64);
 const discoveryControlListSchema = z.array(requiredPlaytestText1024Schema).min(1).max(16);
 
 const discoveryExperimentSchema = z.strictObject({
@@ -442,7 +434,7 @@ function selectWindowRange(input: {
     return { bytes, lineCount: matchedLines.length };
 }
 
-function normalizeEvidenceReferences(locators: readonly z.infer<typeof evidenceLocatorSchema>[]): readonly PlaytestEvidenceLocator[] {
+function normalizeEvidenceReferences(locators: readonly z.infer<typeof playtestEvidenceLocatorInputSchema>[]): readonly PlaytestEvidenceLocator[] {
     // Strip zod-output `undefined`s from optional numeric fields so the
     // resulting objects satisfy PlaytestEvidenceLocator under
     // exactOptionalPropertyTypes. Anything not actually set is dropped.
@@ -1338,7 +1330,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         hypothesisId: z.string().min(1).max(256),
         status: z.enum(["hypothesis", "not-observed"]),
         text: z.string().min(1).max(4096),
-        evidenceRefs: z.array(evidenceLocatorSchema).min(1).max(64)
+        evidenceRefs: z.array(playtestEvidenceLocatorInputSchema).min(1).max(64)
     });
 
     cli.command("submitDiscoveryReview", {
@@ -1616,7 +1608,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             }
         }),
         mcp: { name: "playtest.createFinding", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestFindingOutputSchema,
+        output: playtestFindingSchema,
         run: ({ options: { workspaceId, episodeId }, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
@@ -1717,7 +1709,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             audit: comparisonAudit("create_playtest_benchmark", "/control/playtesting/benchmarks")
         }),
         mcp: { name: "playtest.createBenchmark", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestBenchmarkOutputSchema,
+        output: playtestBenchmarkSchema,
         run: ({ options: { workspaceId, benchmark }, error, request }) =>
             safely(error, async () => {
                 const owner = await authorizeComparisonOwner(request, workspaceId, "playtest.createBenchmark");
@@ -1741,7 +1733,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             audit: comparisonAudit("register_playtest_experiment", "/control/playtesting/experiments")
         }),
         mcp: { name: "playtest.registerExperiment", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestExperimentOutputSchema,
+        output: playtestExperimentSchema,
         run: ({ options: arguments_, error, request }) =>
             safely(error, async () => {
                 const owner = await authorizeComparisonOwner(request, arguments_.workspaceId, "playtest.registerExperiment");
@@ -1763,7 +1755,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             audit: comparisonAudit("run_playtest_comparison", "/control/playtesting/comparisons")
         }),
         mcp: { name: "playtest.runComparison", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestComparisonOutputSchema,
+        output: playtestComparisonSchema,
         run: ({ options: { workspaceId, experimentId, arms }, error, request }) =>
             safely(error, async () => {
                 const owner = await authorizeComparisonOwner(request, workspaceId, "playtest.runComparison");
@@ -1787,7 +1779,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             audit: comparisonAudit("decide_playtest_comparison", "/control/playtesting/comparisons")
         }),
         mcp: { name: "playtest.decideComparison", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: playtestComparisonOutputSchema,
+        output: playtestComparisonSchema,
         run: ({ options: arguments_, error, request }) =>
             safely(error, async () => {
                 const owner = await authorizeComparisonOwner(request, arguments_.workspaceId, "playtest.decideComparison");
@@ -1826,7 +1818,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             httpErrorStatuses: { ...PLAYTEST_PAGE_HTTP_ERROR_STATUSES, autodev_control_playtesting_comparison_not_found: 404 }
         }),
         mcp: { name: "playtest.readComparison", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestComparisonOutputSchema,
+        output: playtestComparisonSchema,
         run: ({ options: { workspaceId, comparisonId }, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);

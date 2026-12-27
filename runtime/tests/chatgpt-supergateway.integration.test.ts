@@ -86,6 +86,7 @@ import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
+import { resolveManagedToolchain } from "../src/shared/managed-toolchain.ts";
 import { MCP_SERVER_AUTODEV, WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
@@ -1769,11 +1770,19 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // The daemon runs the backend pool in-process and Supergateway with the
         // pool's address and token but no tunnel credential.
         const { seen, spawnProcess } = fakeSpawner("/fixture/supergateway");
+        const pnpmHome = path.join(paths.home, "toolchain-fixture");
+        const pnpmVersion = (
+            JSON.parse(readFileSync(path.join(repository, "package.json"), "utf8")) as { packageManager: string }
+        ).packageManager.replace(/^pnpm@/u, "");
+        mkdirSync(path.join(pnpmHome, "bin"), { recursive: true });
+        writeFileSync(path.join(pnpmHome, "bin", "pnpm"), `#!/bin/sh\n echo ${pnpmVersion}\n`, { mode: 0o755 });
+        const toolchainEnvironment = { HOME: paths.home, CODEX_HOME: codexHome, PNPM_HOME: pnpmHome };
+        assert.equal(resolveManagedToolchain(toolchainEnvironment, "observe").binDirectory, null);
         assert.equal(
             await runMcpGatewayDaemon(
                 paths,
                 {
-                    HOME: paths.home,
+                    ...toolchainEnvironment,
                     AUTODEV_CHATGPT_TUNNEL_API_KEY: "never-forwarded"
                 },
                 { spawnProcess, backend: gatewayDependencies.backend, discoveryProbe: withXacpxDiscoveryProbe }
@@ -1781,6 +1790,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
             1,
             "an unexpected Supergateway exit fails the job so launchd restarts it"
         );
+        assert.ok(resolveManagedToolchain(toolchainEnvironment, "observe").binDirectory, "actual daemon startup prepares its managed toolchain");
         assert.equal(seen[0]?.cmd, "/fixture/supergateway");
         assert.equal(seen[0]?.args[1], path.join(directory, smart.generation, "supergateway.json"));
         assert.equal(seen[0]?.cwd, workspace);

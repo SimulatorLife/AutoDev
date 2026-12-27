@@ -4,12 +4,7 @@ import path from "node:path";
 
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
-import {
-    composeUserConfigToFile,
-    isBridgeMcpCatalogueCurrent,
-    renderBridgeMcpCatalogue,
-    renderExecutionContract
-} from "@simulatorlife/autodev-runtime/config";
+import { composeUserConfigToFile, isBridgeMcpCatalogueCurrent, renderBridgeMcpCatalogue } from "@simulatorlife/autodev-runtime/config";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -32,6 +27,7 @@ import {
     checkCommandCatalogue,
     checkCopilotNativeSessionHooks,
     checkDependencies,
+    checkExecutionContracts,
     checkManagedToolchain,
     checkMcodeProfile,
     type RunInstallPaths
@@ -484,23 +480,12 @@ function checkUserConfigAndContract(
     );
     check("user config", userConfigResult.status === "matches" || userConfigResult.status === "would-create", failures);
     const canonicalMcpSource = path.join(paths.repositoryRoot, ".rulesync", "mcp.jsonc");
-    const expectedContract = `${JSON.stringify(renderExecutionContract(path.join(paths.repositoryRoot, SUBAGENTS_SOURCE), canonicalMcpSource, path.join(paths.repositoryRoot, "config/execution-contract.json")), null, 2)}\n`;
-    check(
-        "execution contract",
-        existsSync(path.join(paths.repositoryRoot, "config/execution-contract.json")) &&
-            readFileSync(path.join(paths.repositoryRoot, "config/execution-contract.json"), "utf8") === expectedContract,
-        failures
-    );
-    // The installed contract is the copy the running product reads, and the
-    // role sandbox hook enforces a role's tier from it. A contract left behind
-    // by an older install does not carry the declared sandbox at all, so the
-    // hook would have nothing to enforce and the tier would be quietly absent.
-    check(
-        "installed execution contract",
-        existsSync(path.join(paths.codexHome, "config", "execution-contract.json")) &&
-            readFileSync(path.join(paths.codexHome, "config", "execution-contract.json"), "utf8") === expectedContract,
-        failures
-    );
+    const contractInput = {
+        subagentsDirectory: path.join(paths.repositoryRoot, SUBAGENTS_SOURCE),
+        rootConfigPath: canonicalMcpSource,
+        contractPath: path.join(paths.repositoryRoot, "config/execution-contract.json")
+    };
+    checkExecutionContracts(paths, contractInput, failures);
     check(
         "bridge MCP catalogue",
         isBridgeMcpCatalogueCurrent(canonicalMcpSource, path.join(paths.codexHome, "provider-runtime", "mcp-servers.json")),

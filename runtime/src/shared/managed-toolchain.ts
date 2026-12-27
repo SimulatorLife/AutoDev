@@ -17,7 +17,7 @@ including unmanaged copies of agent CLIs the Runtime pins itself.
 */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -70,54 +70,64 @@ export function managedNode(): string {
     return realpathSync(process.execPath);
 }
 
-const materialized = new Map<string, string>();
+export type ManagedToolchainMode = "observe" | "prepare";
 
-function haveMatchingLinks(directory: string, targets: Readonly<Record<string, string>>): boolean {
+interface CuratedDirectory {
+    readonly root: string;
+    readonly published: string;
+    readonly bin: string;
+}
+
+function curatedDirectory(runDirectory: string, targets: Readonly<Record<string, string>>): CuratedDirectory {
+    const key = createHash("sha256")
+        .update(JSON.stringify(Object.entries(targets)))
+        .digest("hex")
+        .slice(0, 16);
+    const root = path.join(runDirectory, "toolchain");
+    const published = path.join(root, key);
+    return { root, published, bin: path.join(published, "bin") };
+}
+
+function haveMatchingLinks(directory: CuratedDirectory, targets: Readonly<Record<string, string>>): boolean {
     try {
-        return Object.entries(targets).every(([name, target]) => readlinkSync(path.join(directory, name)) === target);
+        if ([directory.root, directory.published, directory.bin].some((candidate) => !lstatSync(candidate).isDirectory())) return false;
+        const entries = readdirSync(directory.bin);
+        return (
+            entries.length === Object.keys(targets).length &&
+            Object.entries(targets).every(([name, target]) => readlinkSync(path.join(directory.bin, name)) === target)
+        );
     } catch {
         return false;
     }
 }
 
 /**
-Materialize the curated directory for exactly these targets.
-
-The directory is content-addressed by its targets and published by one
-rename, so concurrent services agree on it without a lock and a reader never
-sees a partial directory. A different Node or pnpm yields a different
-directory rather than rewriting one another process may be using.
+Publish a missing content-addressed directory by one rename. Never
+replace an existing malformed generation or remove unexpected entries.
+Observe mode never calls this owner; both modes use the same exact
+filesystem verification, with no stale positive in-memory cache.
 */
-function curatedDirectory(runDirectory: string, targets: Readonly<Record<string, string>>): string | null {
-    const key = createHash("sha256")
-        .update(JSON.stringify(Object.entries(targets)))
-        .digest("hex")
-        .slice(0, 16);
-    const cacheKey = `${runDirectory}\0${key}`;
-    const known = materialized.get(cacheKey);
-    if (known) return known;
-    const root = path.join(runDirectory, "toolchain");
-    const published = path.join(root, key);
-    const bin = path.join(published, "bin");
+function prepareCuratedDirectory(directory: CuratedDirectory, targets: Readonly<Record<string, string>>): string | null {
+    const { root, published } = directory;
     try {
-        if (!haveMatchingLinks(bin, targets)) {
-            mkdirSync(root, { recursive: true, mode: 0o700 });
-            const staging = mkdtempSync(path.join(root, ".staging-"));
-            try {
-                mkdirSync(path.join(staging, "bin"), { mode: 0o755 });
-                for (const [name, target] of Object.entries(targets)) symlinkSync(target, path.join(staging, "bin", name));
-                renameSync(staging, published);
-            } catch (error) {
-                rmSync(staging, { recursive: true, force: true });
-                // Another process published the same content first.
-                if (!haveMatchingLinks(bin, targets)) throw error;
-            }
+        if (lstatSync(published, { throwIfNoEntry: false })) return haveMatchingLinks(directory, targets) ? directory.bin : null;
+        const rootEntry = lstatSync(root, { throwIfNoEntry: false });
+        if (rootEntry && !rootEntry.isDirectory()) return null;
+        mkdirSync(root, { recursive: true, mode: 0o700 });
+        if (!lstatSync(root).isDirectory()) return null;
+        const staging = mkdtempSync(path.join(root, ".staging-"));
+        try {
+            mkdirSync(path.join(staging, "bin"), { mode: 0o755 });
+            for (const [name, target] of Object.entries(targets)) symlinkSync(target, path.join(staging, "bin", name));
+            // An independent process may have published the identical generation.
+            if (!lstatSync(published, { throwIfNoEntry: false })) renameSync(staging, published);
+        } finally {
+            rmSync(staging, { recursive: true, force: true });
         }
-        materialized.set(cacheKey, bin);
-        return bin;
     } catch {
-        return null;
+        // Concurrent publication of the same verified directory is sufficient.
     }
+    return haveMatchingLinks(directory, targets) ? directory.bin : null;
 }
 
 export interface ManagedToolchain {
@@ -128,15 +138,16 @@ export interface ManagedToolchain {
     readonly pnpm: string | null;
     /**
   The curated directory holding `node`, `pnpm` and `pnpx`; null when pnpm is
-  missing or the directory could not be published.
+  missing or the directory is absent, invalid, or could not be prepared.
   */
     readonly binDirectory: string | null;
 }
 
 /**
-Resolve the managed toolchain for an environment.
+Resolve the managed toolchain for an environment. Observe verifies the
+existing directory without changing it; prepare may publish a new one.
 */
-export function resolveManagedToolchain(environment: NodeJS.ProcessEnv = process.env): ManagedToolchain {
+export function resolveManagedToolchain(environment: NodeJS.ProcessEnv, mode: ManagedToolchainMode): ManagedToolchain {
     const home = environment.HOME?.trim() || homedir();
     const node = managedNode();
     const pnpm = findPnpmGlobalBinary("pnpm", home, environment);
@@ -146,7 +157,13 @@ export function resolveManagedToolchain(environment: NodeJS.ProcessEnv = process
         const binary = findPnpmGlobalBinary(tool, home, environment);
         if (binary) targets[tool] = binary;
     }
-    return { node, pnpm, binDirectory: curatedDirectory(autodevRunDirectory(environment, home), targets) };
+    const directory = curatedDirectory(autodevRunDirectory(environment, home), targets);
+    const binDirectory = haveMatchingLinks(directory, targets)
+        ? directory.bin
+        : mode === "prepare"
+          ? prepareCuratedDirectory(directory, targets)
+          : null;
+    return { node, pnpm, binDirectory };
 }
 
 /**
@@ -158,7 +175,7 @@ missing pnpm surfaces as a clear preflight problem rather than as a
 provider-specific workaround.
 */
 export function managedToolchainPath(environment: NodeJS.ProcessEnv): string {
-    const { node, binDirectory } = resolveManagedToolchain(environment);
+    const { node, binDirectory } = resolveManagedToolchain(environment, "prepare");
     const lead = binDirectory ?? path.dirname(node);
     return [...new Set([lead, ...(environment.PATH ?? "").split(path.delimiter).filter(Boolean)])].join(path.delimiter);
 }

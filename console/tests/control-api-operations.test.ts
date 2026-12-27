@@ -658,6 +658,7 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
     const recoveryReport = {
         summary: { totalCoordinators: 0, blockedCoordinators: 0, totalCommandLeases: 0, blockedCommandLeases: 0 },
         xacpxCoordinators: [],
+        commandLeaseRoots: [{ rootIndex: 1, status: "absent", active: 0, unresolved: 0, notLaunched: 0, settled: 0 }],
         commandLeases: [],
         specializedTurns: { status: "not_initialized", reservations: [] }
     };

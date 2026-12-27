@@ -12,7 +12,7 @@ adds a could-not-be-confirmed notice instead of a success claim, because the
 refreshed role value is authoritative.
 */
 
-import { PROVIDER_ROLES, type ProviderRole, type ProviderRolePriority } from "@simulatorlife/autodev-core";
+import { type ProviderRole, type ProviderRolePriority, providerRolePrioritySchema, providerRoleSchema } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { isProvidersReturnPath, providersPath } from "../../../../../../src/lib/routes.ts";
@@ -26,21 +26,24 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 function isProviderRole(value: string): value is ProviderRole {
-    return PROVIDER_ROLES.includes(value as ProviderRole);
+    return providerRoleSchema.safeParse(value).success;
 }
 
 /**
-Parse the submitted priority. The empty string means the model selector was
-submitted without a priority, which is not a decision the operator made, so it
-is rejected rather than defaulted.
+Parse the submitted priority.
+
+The Core schema decides what a priority is: the form carries the numeric
+bands as digits, so those are read as numbers before the schema sees them,
+and a value the schema accepts is forwarded unchanged. Anything else --
+including the empty string, which means the model selector was submitted
+without a priority, which is not a decision the operator made -- is rejected
+rather than defaulted.
 */
 function parsePriority(raw: string | null): ProviderRolePriority | null {
-    if (raw === "auto") return "auto";
-    if (raw === "1") return 1;
-    if (raw === "2") return 2;
-    if (raw === "3") return 3;
-    if (raw === "disabled") return "disabled";
-    return null;
+    if (raw === null) return null;
+    const candidate = /^[123]$/u.test(raw) ? Number(raw) : raw;
+    const parsed = providerRolePrioritySchema.safeParse(candidate);
+    return parsed.success ? parsed.data : null;
 }
 
 function parseModel(raw: string | null): string | null {

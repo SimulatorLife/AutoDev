@@ -11,6 +11,7 @@ the timeouts -- is the repository's, so a spec that passes here is a spec
 that passes there.
 */
 const consoleUrl = process.env.SANDBOX_CONSOLE_URL ?? "http://localhost:50100";
+const sandboxChromiumExecutable = process.env.SANDBOX_CHROMIUM_PATH?.trim() || undefined;
 
 /**
 A single-process browser, for a machine that cannot register the Mach port
@@ -101,9 +102,7 @@ export default defineConfig({
                 ...devices["Desktop Chrome"],
                 baseURL: consoleUrl,
                 launchOptions: {
-                    executablePath:
-                        process.env.SANDBOX_CHROMIUM_PATH ??
-                        "/Users/henrykirk/Library/Caches/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+                    ...(sandboxChromiumExecutable && { executablePath: sandboxChromiumExecutable }),
                     args: isSingleProcess ? ["--single-process", "--no-sandbox"] : ["--no-sandbox"]
                 }
             }

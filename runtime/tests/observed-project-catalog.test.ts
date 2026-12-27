@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import type { ControlApiWorkspacesResponse } from "@simulatorlife/autodev-core";
 import { recordProjectObservation } from "@simulatorlife/autodev-data/workspaces";
 
 import { readWorkspaceCatalog } from "../src/operations/workspace-catalog.ts";
@@ -78,6 +79,58 @@ test("the Workspaces read groups observed checkouts by physical project without 
         );
         assert.equal(Object.hasOwn(project, "agentRoles"), false);
         assert.equal(Object.hasOwn(project, "commandProfile"), false);
+
+        // Two real remote aliases in one physical project stay visible per
+        // checkout. A configured label is independently verified and does not
+        // rename a fork-tracking checkout or group another clone by its URL.
+        execFileSync("git", ["-C", primary, "remote", "add", "fork", "https://github.com/fork/project.git"]);
+        execFileSync("git", ["-C", primary, "config", "branch.main.remote", "origin"]);
+        execFileSync("git", ["-C", primary, "config", "branch.main.merge", "refs/heads/main"]);
+        execFileSync("git", ["-C", primary, "config", "branch.feature.remote", "fork"]);
+        execFileSync("git", ["-C", primary, "config", "branch.feature.merge", "refs/heads/feature"]);
+        const unrelated = path.join(root, "unrelated");
+        execFileSync("git", ["init", "--quiet", "--initial-branch=main", unrelated]);
+        execFileSync("git", ["-C", unrelated, "remote", "add", "origin", "https://github.com/fixture/project.git"]);
+        const unrelatedProject = recordProjectObservation(unrelated, { environment, home: root });
+        const entry = {
+            id: "fixture/project",
+            baseBranch: "main",
+            enabled: false,
+            agentRoles: null,
+            kind: "github",
+            localPath: primary
+        };
+        writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: [entry] }));
+        const configured = readWorkspaceCatalog(repositoryRoot).observedProjectCatalog;
+        assert.equal(configured.status, "available");
+        assert.equal(configured.projects.length, 2);
+        const same = configured.projects.find((candidate) => candidate.projectId === project.projectId);
+        assert.ok(same);
+        assert.equal(same.configuredRepositoryId, "fixture/project");
+        assert.deepEqual(same.repositoryIds, ["fixture/project", "fork/project"]);
+        assert.equal(same.checkouts.find((checkout) => checkout.checkoutRoot === realpathSync(primary))?.remoteRepositoryId, "fixture/project");
+        assert.equal(same.checkouts.find((checkout) => checkout.checkoutRoot === realpathSync(linked))?.remoteRepositoryId, "fork/project");
+        assert.equal(
+            configured.projects.find((candidate) => candidate.projectId === unrelatedProject.project.projectId)?.configuredRepositoryId,
+            undefined
+        );
+        // A configured label that is not an actual alias cannot be guessed,
+        // and two exact physical configured aliases are not a unique label.
+        for (const entries of [[{ ...entry, id: "unrelated/label" }], [entry, { ...entry, id: "fork/project", localPath: linked }]]) {
+            writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: entries }));
+            const ambiguous: ControlApiWorkspacesResponse["observedProjectCatalog"]["projects"][number] | undefined = readWorkspaceCatalog(
+                repositoryRoot
+            ).observedProjectCatalog.projects.find((candidate) => candidate.projectId === project.projectId);
+            assert.equal(ambiguous?.configuredRepositoryId, undefined);
+            assert.deepEqual(ambiguous?.repositoryIds, ["fixture/project", "fork/project"]);
+        }
+        execFileSync("git", ["-C", primary, "remote", "set-url", "origin", "https://gitlab.example.invalid/fixture/project.git"]);
+        writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: [entry] }));
+        const otherHost = readWorkspaceCatalog(repositoryRoot).observedProjectCatalog.projects.find(
+            (candidate) => candidate.projectId === project.projectId
+        );
+        assert.equal(otherHost?.configuredRepositoryId, undefined, "same owner/repository at another host is not GitHub evidence");
+        assert.deepEqual(otherHost?.repositoryIds, ["fixture/project", "fork/project"]);
     } finally {
         setEnvironmentValue("HOME", previous.HOME);
         setEnvironmentValue("AUTODEV_CONFIG_DIR", previous.AUTODEV_CONFIG_DIR);

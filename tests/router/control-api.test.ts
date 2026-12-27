@@ -34,6 +34,7 @@ import {
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_WORKSPACES_SCHEMA_ID,
     controlApiAllocationSchema,
     controlApiModelsResponseSchema,
     type ControlApiProviderHealth,
@@ -79,6 +80,7 @@ import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
+import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
 // Disabling a role is a priority, not a boolean: `disabled` is a member of
@@ -770,7 +772,7 @@ test("viewer reads control resources; MCP and Skills views contain configuration
         });
         assert.equal(workspaces.response.statusCode, 200);
         assert.equal(workspaces.body.ok, true);
-        assert.equal(workspaces.body.data.schema, "autodev-control-workspaces-v3");
+        assert.equal(workspaces.body.data.schema, CONTROL_API_WORKSPACES_SCHEMA_ID);
         assert.equal(workspaces.body.data.source, "config/workspaces.json");
         assert.equal(workspaces.body.data.catalogStatus, "valid");
         assert.ok(Array.isArray(workspaces.body.data.workspaces));
@@ -1008,10 +1010,11 @@ test("the canonical provider refresh operation runs the Router check for an oper
     }
 });
 
-test("a provider with no delegation path cannot be assigned the orchestrator role, and the view says why", async () => {
+test("a provider with no delegation path cannot be assigned the orchestrator role, and the view says why", async (t) => {
     const saved = saveEnvironment();
     // Every shipped provider can delegate; this contract says MiniMax cannot.
     const restoreContract = useNonDelegatingContract("minimax");
+    t.after(restoreContract);
     let persistCalls = 0;
     const previous = ROUTING_POLICY.assignmentFor("minimax", "orchestrator") ?? null;
     const originalPersistence = setDefaultPersistenceManager({
@@ -1062,7 +1065,6 @@ test("a provider with no delegation path cannot be assigned the orchestrator rol
         else ROUTING_POLICY.clearProviderAssignment("minimax", "orchestrator");
         setDefaultPersistenceManager(originalPersistence);
         restoreEnvironment(saved);
-        restoreContract();
     }
 });
 
@@ -2385,7 +2387,7 @@ test("Tools catalog reads the RuleSync MCP source from the request's repository 
     }
 });
 
-test("the tool catalogue's count is not observed when the execution contract was not read", async () => {
+test("the tool catalogue's count is not observed when the execution contract was not read", async (t) => {
     const saved = saveEnvironment();
     const priorContract = getDefaultExecutionContract();
     const priorContractFile = process.env.CODEX_EXECUTION_CONTRACT_FILE;
@@ -2395,7 +2397,7 @@ test("the tool catalogue's count is not observed when the execution contract was
         // fails to read it, and falls back to an empty contract. The roles it
         // would have contributed are then missing from the catalogue, so a count
         // over the catalogue is a count over a scope that was only partly read.
-        const unreadable = mkdtempSync(join(tmpdir(), "autodev-contract-"));
+        const unreadable = temporaryDirectory(t, "autodev-contract-");
         process.env.CODEX_EXECUTION_CONTRACT_FILE = unreadable;
         setExecutionContractForTests(null);
         const tools = await callToolsCatalog({
@@ -2423,7 +2425,6 @@ test("the tool catalogue's count is not observed when the execution contract was
         assert.equal(agents.response.statusCode, 200);
         assert.equal(agents.body.data.executionContractObserved, false);
         assert.equal(agents.body.data.totalAgents, null);
-        rmSync(unreadable, { recursive: true, force: true });
     } finally {
         if (priorContractFile === undefined) {
             delete process.env.CODEX_EXECUTION_CONTRACT_FILE;
@@ -2612,7 +2613,7 @@ test("an agent detail whose role prompt could not be read does not publish an em
     }
 });
 
-test("a permissions response says whether the execution contract was read", async () => {
+test("a permissions response says whether the execution contract was read", async (t) => {
     const saved = saveEnvironment();
     const priorContract = getDefaultExecutionContract();
     const priorContractFile = process.env.CODEX_EXECUTION_CONTRACT_FILE;
@@ -2622,7 +2623,7 @@ test("a permissions response says whether the execution contract was read", asyn
         // to an empty contract, so the role matrices are empty. The response used
         // to publish that empty set with nothing saying why, and the Console read
         // it as a contract that declares no role.
-        const unreadable = mkdtempSync(join(tmpdir(), "autodev-permissions-contract-"));
+        const unreadable = temporaryDirectory(t, "autodev-permissions-contract-");
         process.env.CODEX_EXECUTION_CONTRACT_FILE = unreadable;
         setExecutionContractForTests(null);
         const permissions = await callIncurReadOperation(
@@ -2638,7 +2639,6 @@ test("a permissions response says whether the execution contract was read", asyn
         // The policy's own read is a separate fact: a policy that was read says
         // nothing about the contract, and the response keeps the two apart.
         assert.equal(typeof permissions.body.policyStatus, "string");
-        rmSync(unreadable, { recursive: true, force: true });
     } finally {
         if (priorContractFile === undefined) {
             delete process.env.CODEX_EXECUTION_CONTRACT_FILE;
@@ -2650,7 +2650,7 @@ test("a permissions response says whether the execution contract was read", asyn
     }
 });
 
-test("an agent detail whose contract was not read is not an unknown role", async () => {
+test("an agent detail whose contract was not read is not an unknown role", async (t) => {
     const saved = saveEnvironment();
     const priorContract = getDefaultExecutionContract();
     const priorContractFile = process.env.CODEX_EXECUTION_CONTRACT_FILE;
@@ -2658,7 +2658,7 @@ test("an agent detail whose contract was not read is not an unknown role", async
         configure();
         // A contract path that exists but cannot be read: the accessor falls back
         // to an empty contract, so the roles are not known rather than absent.
-        const unreadable = mkdtempSync(join(tmpdir(), "autodev-contract-"));
+        const unreadable = temporaryDirectory(t, "autodev-contract-");
         process.env.CODEX_EXECUTION_CONTRACT_FILE = unreadable;
         setExecutionContractForTests(null);
         const detail = await callAgentDetail("orchestrator", { actor: "viewer-a" });
@@ -2668,7 +2668,6 @@ test("an agent detail whose contract was not read is not an unknown role", async
         assert.equal(detail.response.statusCode, 503);
         assert.equal(detail.body.error.code, "autodev_control_api_execution_contract_not_observed");
         assert.match(detail.body.error.message, /execution contract was not read/u);
-        rmSync(unreadable, { recursive: true, force: true });
     } finally {
         if (priorContractFile === undefined) {
             delete process.env.CODEX_EXECUTION_CONTRACT_FILE;
@@ -3197,7 +3196,7 @@ test("Control API surfaces all 13 typed resource families", async () => {
         });
         assert.equal(workspaces.response.statusCode, 200);
         assert.equal(workspaces.body.ok, true);
-        assert.equal(workspaces.body.data.schema, "autodev-control-workspaces-v3");
+        assert.equal(workspaces.body.data.schema, CONTROL_API_WORKSPACES_SCHEMA_ID);
 
         // 11. Routing
         const routing = await callIncurReadOperation(

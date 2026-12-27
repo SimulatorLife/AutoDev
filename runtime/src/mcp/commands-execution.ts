@@ -51,6 +51,12 @@ export interface CommandExecutionScope {
   */
     readonly workspace: string;
     /**
+    Optional command-specific workspace and installed-dependency read roots.
+    The broker derives these from normalized selection and complete installed
+    dependency resolution; commands do not receive a caller-selected boundary.
+    */
+    readonly workspaceReadRoots?: readonly string[];
+    /**
   Private scratch root provisioned by the trusted Runtime, not a caller.
   */
     readonly scratch: string;
@@ -333,8 +339,25 @@ function literal(value: string): string {
     return "(literal " + JSON.stringify(value) + ")";
 }
 
-export function commandSandboxReadRoots(workspace: string, scratch: string, cache: string, toolchainRoots: readonly string[]): readonly string[] {
-    return [workspace, scratch, cache, ...toolchainRoots, "/System", "/usr/lib", "/usr/share", "/usr/bin", "/bin", "/Library/Apple/System"];
+export function commandSandboxReadRoots(
+    workspace: string,
+    scratch: string,
+    cache: string,
+    toolchainRoots: readonly string[],
+    workspaceReadRoots: readonly string[] = [workspace]
+): readonly string[] {
+    return [
+        ...workspaceReadRoots,
+        scratch,
+        cache,
+        ...toolchainRoots,
+        "/System",
+        "/usr/lib",
+        "/usr/share",
+        "/usr/bin",
+        "/bin",
+        "/Library/Apple/System"
+    ];
 }
 
 /**
@@ -356,6 +379,11 @@ export function commandSandboxProfile(
         readonly registryPort?: number;
         readonly gitHubPushPort?: number;
         readonly readOnly?: boolean;
+        /**
+        Exact workspace and installed dependency roots from the admitted
+        command-aware input plan. Omission retains the whole workspace.
+        */
+        readonly workspaceReadRoots?: readonly string[];
         /**
         pnpm owns the generated virtual store during an explicit install.
         */
@@ -410,7 +438,7 @@ export function commandSandboxProfile(
     // generated virtual store of an explicit pnpm install may handle them;
     // project configuration, credential directories and Runtime state stay denied.
     const packageArtifacts = options.pnpmDependencyInstall ? [virtualStore] : [];
-    const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
+    const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots, options.workspaceReadRoots ?? [workspace]);
     const observationCacheRoot = options.observationCacheRoot ? directory(options.observationCacheRoot) : undefined;
     if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
     const rules = [
@@ -767,22 +795,41 @@ function assertIsolatedPathsDoNotRedirect(workspace: string, isolatedPaths: read
     }
 }
 
+function assertCommandSandboxAvailable(): void {
+    if (process.platform !== "darwin") {
+        throw new Error("Commands MCP requires qualified macOS process confinement.");
+    }
+    accessSync(SANDBOX, constants.X_OK);
+}
+
+function physicalWorkspaceReadRoots(roots: readonly string[] | undefined): readonly string[] | undefined {
+    return roots?.map((root) => {
+        if (!path.isAbsolute(root) || root === path.parse(root).root) {
+            throw new Error("Command input boundary contains an invalid read root.");
+        }
+        const physical = realpathSync(root);
+        const entry = statSync(physical);
+        if (physical !== root || (!entry.isFile() && !entry.isDirectory())) {
+            throw new Error("Command input boundary changed before execution.");
+        }
+        return physical;
+    });
+}
+
 export function prepareCommand(
     scope: CommandExecutionScope,
     definition: CommandDefinition,
     arguments_: readonly string[],
     executionScratch: string
 ): PreparedCommand {
-    if (process.platform !== "darwin") {
-        throw new Error("Commands MCP requires qualified macOS process confinement.");
-    }
-    accessSync(SANDBOX, constants.X_OK);
+    assertCommandSandboxAvailable();
     const workspace = directory(scope.workspace);
     assertIsolatedPathsDoNotRedirect(workspace, definition.isolatedPaths ?? []);
     const scratchRoot = directory(scope.scratch);
     const scratch = directory(executionScratch);
     const persistentCache = directory(scope.cache);
     const roots = scope.toolchainRoots.map(directory);
+    const workspaceReadRoots = physicalWorkspaceReadRoots(scope.workspaceReadRoots);
     for (const root of [scratchRoot, scratch, persistentCache]) {
         assertPrivateCommandRoot(root);
     }
@@ -888,6 +935,7 @@ export function prepareCommand(
                 ...(registryPort !== null && { registryPort }),
                 ...(gitHubPush && { gitHubPushPort: gitHubPush.gitHubPushPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
+                ...(workspaceReadRoots && { workspaceReadRoots }),
                 pnpmDependencyInstall: isPnpmDependencyInstall,
                 ...cacheBoundary,
                 ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),

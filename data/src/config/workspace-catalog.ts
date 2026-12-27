@@ -1,11 +1,24 @@
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+    closeSync,
+    constants,
+    existsSync,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    readSync,
+    realpathSync,
+    type Stats
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { hasControlCharacters, isRecord } from "@simulatorlife/autodev-core";
 
-import { atomicWriteSync } from "../files/atomic-write.ts";
+import { atomicCreateSync, atomicWriteSync } from "../files/atomic-write.ts";
+import { tryAcquireDirectoryLease } from "../files/directory-lease.ts";
 
 /**
 The canonical workspace catalog's schema, and the one place it is decided.
@@ -555,15 +568,172 @@ function readCatalogUpdate(update: WorkspaceCatalogUpdate): WorkspaceCatalogChan
     return change;
 }
 
-/**
-The catalog's bytes, or the reason they could not be read.
-*/
-function readCatalogBytes(catalogPath: string): Buffer {
+// Bound both the initial allocation and growth while a writer owns the
+// lease. This is far above normal operator catalogs (thousands of entries).
+const MAX_WRITABLE_CATALOG_BYTES = 16 * 1024 * 1024;
+const CATALOG_LEASE_ATTEMPTS = 8;
+const CATALOG_LEASE_BACKOFF_MS = 15;
+const CATALOG_LEASE_WAIT = new Int32Array(new SharedArrayBuffer(4));
+
+interface CatalogSnapshot {
+    readonly bytes: Buffer;
+    readonly mode: number;
+    readonly dev: number;
+    readonly ino: number;
+}
+
+function readCatalogSnapshot(file: string): CatalogSnapshot | null {
+    let descriptor: number | undefined;
     try {
-        return readFileSync(catalogPath);
+        const selected = lstatSync(file, { throwIfNoEntry: false });
+        if (!selected) return null;
+        if (selected.isSymbolicLink()) throw new WorkspaceCatalogValidationError("The workspace catalog must not be a symbolic link.");
+        if (!selected.isFile()) throw new WorkspaceCatalogValidationError("The workspace catalog must be a regular file.");
+        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const before = fstatSync(descriptor);
+        if (!before.isFile() || selected.dev !== before.dev || selected.ino !== before.ino) {
+            throw new WorkspaceCatalogConflictError("The workspace catalog changed before it was opened.");
+        }
+        if (before.nlink !== 1) {
+            throw new WorkspaceCatalogValidationError(
+                "The workspace catalog has multiple hard links. Verify and remove an interrupted exclusive-creation staging link, if present, before retrying."
+            );
+        }
+        if (before.size > MAX_WRITABLE_CATALOG_BYTES) {
+            throw new WorkspaceCatalogValidationError("The workspace catalog exceeds the 16 MiB write capacity.");
+        }
+        const buffer = Buffer.alloc(before.size + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+            const length = readSync(descriptor, buffer, offset, buffer.length - offset, null);
+            if (length === 0) break;
+            offset += length;
+        }
+        const bytes = buffer.subarray(0, offset);
+        const after = fstatSync(descriptor);
+        const current = lstatSync(file, { throwIfNoEntry: false });
+        if (
+            before.dev !== after.dev ||
+            before.ino !== after.ino ||
+            before.size !== after.size ||
+            before.mtimeMs !== after.mtimeMs ||
+            !current?.isFile() ||
+            current.dev !== after.dev ||
+            current.ino !== after.ino ||
+            current.nlink !== 1 ||
+            bytes.length !== after.size
+        ) {
+            throw new WorkspaceCatalogConflictError("The workspace catalog changed while it was read.");
+        }
+        return { bytes, mode: after.mode & 0o777, dev: after.dev, ino: after.ino };
+    } catch (error) {
+        if (error instanceof WorkspaceCatalogConflictError || error instanceof WorkspaceCatalogValidationError) throw error;
+        throw new WorkspaceCatalogValidationError(`Workspace catalog could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        if (descriptor !== undefined) closeSync(descriptor);
+    }
+}
+
+interface CatalogTransaction {
+    readonly file: string;
+    readonly current: CatalogSnapshot | null;
+    replace(document: Record<string, unknown>): string;
+}
+
+/**
+All canonical writers share one host filesystem lease across processes.
+The physical parent is stable across the catalog's atomic replacement, so
+aliases cannot obtain independent leases by spelling the same path differently.
+The revision check and replacement are in that same transaction.
+*/
+function withCatalogTransaction<Result>(catalogPath: string, canCreate: boolean, operation: (transaction: CatalogTransaction) => Result): Result {
+    const requested = path.resolve(catalogPath);
+    if (canCreate) mkdirSync(path.dirname(requested), { recursive: true });
+    let file: string;
+    let parent: string;
+    let directory: Stats;
+    try {
+        // Canonicalize only the directory, never the authority-bearing leaf.
+        // The snapshot rejects a final link rather than following it.
+        parent = realpathSync(path.dirname(requested));
+        file = path.join(parent, path.basename(requested));
+        directory = lstatSync(parent);
     } catch (error) {
         throw new WorkspaceCatalogValidationError(`Workspace catalog could not be read: ${error instanceof Error ? error.message : String(error)}`);
     }
+    let lease: number | null = null;
+    for (let attempt = 0; lease === null && attempt < CATALOG_LEASE_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) Atomics.wait(CATALOG_LEASE_WAIT, 0, 0, CATALOG_LEASE_BACKOFF_MS * attempt);
+        try {
+            lease = tryAcquireDirectoryLease(parent, "exclusive");
+        } catch (error) {
+            throw new WorkspaceCatalogValidationError(
+                `The workspace catalog lease could not be acquired: ${error instanceof Error ? error.message : String(error)}`
+            );
+        }
+    }
+    if (lease === null) throw new WorkspaceCatalogConflictError("The workspace catalog is busy; retry after its current write settles.");
+    try {
+        const assertCurrentPath = (): void => {
+            const currentDirectory = lstatSync(parent, { throwIfNoEntry: false });
+            let observedParent: string | null = null;
+            try {
+                observedParent = realpathSync(path.dirname(requested));
+            } catch {
+                // The originally resolved authority no longer exists.
+            }
+            if (observedParent !== parent || currentDirectory?.dev !== directory.dev || currentDirectory.ino !== directory.ino) {
+                throw new WorkspaceCatalogConflictError("The workspace catalog's physical path changed during the write.");
+            }
+        };
+        assertCurrentPath();
+        const current = readCatalogSnapshot(file);
+        return operation({
+            file: requested,
+            current,
+            replace(document) {
+                parseWorkspaceCatalog(document);
+                assertCurrentPath();
+                const observed = readCatalogSnapshot(file);
+                if (
+                    current === null
+                        ? observed !== null
+                        : observed === null ||
+                          current.dev !== observed.dev ||
+                          current.ino !== observed.ino ||
+                          current.mode !== observed.mode ||
+                          !current.bytes.equals(observed.bytes)
+                ) {
+                    throw new WorkspaceCatalogConflictError("The workspace catalog changed before replacement, so the write was not applied.");
+                }
+                const text = `${JSON.stringify(document, null, 2)}\n`;
+                if (Buffer.byteLength(text) > MAX_WRITABLE_CATALOG_BYTES) {
+                    throw new WorkspaceCatalogValidationError("The workspace catalog exceeds the 16 MiB write capacity.");
+                }
+                try {
+                    if (current === null) atomicCreateSync(file, text, { mode: 0o644 });
+                    else atomicWriteSync(file, text, { mode: current.mode });
+                } catch (error) {
+                    if (current === null && (error as NodeJS.ErrnoException).code === "EEXIST") {
+                        throw new WorkspaceCatalogConflictError("The workspace catalog was created after it was read, so the write was not applied.");
+                    }
+                    throw new WorkspaceCatalogValidationError(
+                        `Workspace catalog could not be written: ${error instanceof Error ? error.message : String(error)}`
+                    );
+                }
+                // The receipt belongs to the exact bytes committed while the
+                // lease is held, not a later writer's revision.
+                return workspaceCatalogRevision(Buffer.from(text));
+            }
+        });
+    } finally {
+        closeSync(lease);
+    }
+}
+
+function requireCatalogSnapshot(transaction: CatalogTransaction): CatalogSnapshot {
+    if (!transaction.current) throw new WorkspaceCatalogValidationError("Workspace catalog could not be read: file does not exist.");
+    return transaction.current;
 }
 
 /**
@@ -625,26 +795,6 @@ function findCatalogEntry(document: Record<string, unknown>, workspaceId: string
 }
 
 /**
-Replace the catalog with the document the write produced.
-
-The atomic replacement means a reader never sees a half-written catalog.
-The catalog keeps the permissions it had: a replacement is a new file, and a
-file that came back with different permissions would be a change the
-operator never asked for.
-*/
-function replaceCatalogFile(catalogPath: string, text: string): void {
-    try {
-        atomicWriteSync(catalogPath, text, {
-            mode: statSync(catalogPath).mode & 0o777
-        });
-    } catch (error) {
-        throw new WorkspaceCatalogValidationError(
-            `Workspace catalog could not be written: ${error instanceof Error ? error.message : String(error)}`
-        );
-    }
-}
-
-/**
 Write one workspace's configuration to the canonical catalog.
 
 The write is a compare-and-swap on the catalog's revision: the caller names
@@ -664,55 +814,44 @@ export function updateWorkspaceCatalogEntry(
     update: WorkspaceCatalogUpdate
 ): WorkspaceCatalogWrite {
     assertExpectedCatalogRevision(expectedRevision);
-    const absolute = path.resolve(catalogPath);
     const change = readCatalogUpdate(update);
-    const bytes = readCatalogBytes(absolute);
-    assertCatalogRevision(bytes, expectedRevision);
-    const document = readCatalogDocument(bytes);
-    const entry = findCatalogEntry(document, workspaceId);
-    // The fields the catalog already declares are written in place, so the
-    // document keeps the key order it was written in and the diff shows the
-    // value that changed rather than a rewritten file.
-    //
-    // A field is reported as changed only when its value actually moved: a write
-    // that sets a field to the value the catalog already holds changed nothing,
-    // and saying it changed would put a change in the diff that did not happen.
-    const changedFields: WorkspaceCatalogField[] = [];
-    if (change.enabled !== undefined) {
-        if (entry.enabled !== change.enabled) changedFields.push("enabled");
-        entry.enabled = change.enabled;
-    }
-    if (change.baseBranch !== undefined) {
-        if (entry.baseBranch !== change.baseBranch) changedFields.push("baseBranch");
-        entry.baseBranch = change.baseBranch;
-    }
-    if (change.agentRoles !== undefined) {
-        const next = change.agentRoles === null ? null : [...change.agentRoles];
-        if (!isSameRoleScope(entry.agentRoles, next)) {
-            changedFields.push("agentRoles");
+    return withCatalogTransaction(catalogPath, false, (transaction) => {
+        const { bytes } = requireCatalogSnapshot(transaction);
+        assertCatalogRevision(bytes, expectedRevision);
+        const document = readCatalogDocument(bytes);
+        const entry = findCatalogEntry(document, workspaceId);
+        // The fields the catalog already declares are written in place, so the
+        // document keeps the key order it was written in and the diff shows the
+        // value that changed rather than a rewritten file.
+        //
+        // A field is reported as changed only when its value actually moved: a write
+        // that sets a field to the value the catalog already holds changed nothing,
+        // and saying it changed would put a change in the diff that did not happen.
+        const changedFields: WorkspaceCatalogField[] = [];
+        if (change.enabled !== undefined) {
+            if (entry.enabled !== change.enabled) changedFields.push("enabled");
+            entry.enabled = change.enabled;
         }
-        entry.agentRoles = next;
-    }
-    let updated: WorkspaceCatalog;
-    try {
-        updated = parseWorkspaceCatalog(document);
-    } catch (error) {
-        throw new WorkspaceCatalogValidationError(
-            error instanceof WorkspaceCatalogError ? error.message : `Workspace catalog is invalid: ${String(error)}`
-        );
-    }
-    const workspace = updated.workspaces.get(workspaceId.trim());
-    if (workspace === undefined) {
-        throw new WorkspaceCatalogUnknownWorkspaceError(`Workspace ${workspaceId} is not in the canonical catalog.`);
-    }
-    replaceCatalogFile(absolute, `${JSON.stringify(document, null, 2)}\n`);
-    const written = workspaceCatalogRevision(readFileSync(absolute));
-    return {
-        revision: written,
-        workspace,
-        changed: written !== expectedRevision,
-        changedFields
-    };
+        if (change.baseBranch !== undefined) {
+            if (entry.baseBranch !== change.baseBranch) changedFields.push("baseBranch");
+            entry.baseBranch = change.baseBranch;
+        }
+        if (change.agentRoles !== undefined) {
+            const next = change.agentRoles === null ? null : [...change.agentRoles];
+            if (!isSameRoleScope(entry.agentRoles, next)) {
+                changedFields.push("agentRoles");
+            }
+            entry.agentRoles = next;
+        }
+        const workspace = readWorkspaceEntry(entry);
+        const written = transaction.replace(document);
+        return {
+            revision: written,
+            workspace,
+            changed: written !== expectedRevision,
+            changedFields
+        };
+    });
 }
 
 /**
@@ -859,25 +998,21 @@ export function ensureWorkspaceCatalogFile(catalogPath: string): {
     readonly created: boolean;
     readonly revision: string;
 } {
-    const absolute = path.resolve(catalogPath);
-    if (!existsSync(absolute)) {
-        const empty = `${JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [] }, null, 2)}\n`;
-        atomicWriteSync(absolute, empty, { mode: 0o644 });
+    return withCatalogTransaction(catalogPath, true, (transaction) => {
+        if (transaction.current === null) {
+            return {
+                path: transaction.file,
+                created: true,
+                revision: transaction.replace({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [] })
+            };
+        }
+        readCatalogDocument(transaction.current.bytes);
         return {
-            path: absolute,
-            created: true,
-            revision: workspaceCatalogRevision(readFileSync(absolute))
+            path: transaction.file,
+            created: false,
+            revision: workspaceCatalogRevision(transaction.current.bytes)
         };
-    }
-    const read = loadCatalogFile(absolute);
-    if (!read.ok) {
-        throw new WorkspaceCatalogValidationError(read.reason);
-    }
-    return {
-        path: absolute,
-        created: false,
-        revision: read.revision
-    };
+    });
 }
 
 /**
@@ -892,59 +1027,39 @@ export function upsertWorkspaceCatalogEntry(
     expectedRevision: string | null
 ): { readonly path: string; readonly workspace: WorkspaceCatalogEntry; readonly created: boolean; readonly revision: string } {
     const normalized = readWorkspaceEntry(entryInput);
-    const absolute = path.resolve(catalogPath);
-    if (expectedRevision === null) {
-        const document = { schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [normalized] };
-        parseWorkspaceCatalog(document);
-        mkdirSync(path.dirname(absolute), { recursive: true });
-        let descriptor: number;
-        try {
-            descriptor = openSync(absolute, "wx", 0o644);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+    return withCatalogTransaction(catalogPath, expectedRevision === null, (transaction) => {
+        if (expectedRevision === null) {
+            if (transaction.current !== null)
                 throw new WorkspaceCatalogConflictError("The workspace catalog was created after it was read, so the write was not applied.");
-            }
-            throw error;
+            return {
+                path: transaction.file,
+                workspace: normalized,
+                created: true,
+                revision: transaction.replace({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [normalized] })
+            };
         }
-        try {
-            writeFileSync(descriptor, `${JSON.stringify(document, null, 2)}\n`);
-            fsyncSync(descriptor);
-        } catch (error) {
-            closeSync(descriptor);
-            unlinkSync(absolute);
-            throw error;
+        assertExpectedCatalogRevision(expectedRevision);
+        const { bytes } = requireCatalogSnapshot(transaction);
+        assertCatalogRevision(bytes, expectedRevision);
+        const document = readCatalogDocument(bytes);
+        const rawEntries = [...(document.workspaces as unknown[])];
+        const index = rawEntries.findIndex(
+            (candidate) => isRecord(candidate) && typeof candidate.id === "string" && candidate.id.trim() === normalized.id
+        );
+        const isCreated = index === -1;
+        if (isCreated) {
+            rawEntries.push(normalized);
+        } else {
+            rawEntries[index] = normalized;
         }
-        closeSync(descriptor);
+        const nextDocument = { ...document, workspaces: rawEntries };
         return {
-            path: absolute,
+            path: transaction.file,
             workspace: normalized,
-            created: true,
-            revision: workspaceCatalogRevision(readFileSync(absolute))
+            created: isCreated,
+            revision: transaction.replace(nextDocument)
         };
-    }
-    assertExpectedCatalogRevision(expectedRevision);
-    const bytes = readCatalogBytes(absolute);
-    assertCatalogRevision(bytes, expectedRevision);
-    const document = readCatalogDocument(bytes);
-    const rawEntries = [...(document.workspaces as unknown[])];
-    const index = rawEntries.findIndex(
-        (candidate) => isRecord(candidate) && typeof candidate.id === "string" && candidate.id.trim() === normalized.id
-    );
-    const isCreated = index === -1;
-    if (isCreated) {
-        rawEntries.push(normalized);
-    } else {
-        rawEntries[index] = normalized;
-    }
-    const nextDocument = { ...document, workspaces: rawEntries };
-    parseWorkspaceCatalog(nextDocument);
-    replaceCatalogFile(absolute, `${JSON.stringify(nextDocument, null, 2)}\n`);
-    return {
-        path: absolute,
-        workspace: normalized,
-        created: isCreated,
-        revision: workspaceCatalogRevision(readFileSync(absolute))
-    };
+    });
 }
 
 /**
@@ -959,28 +1074,29 @@ export function removeWorkspaceCatalogEntry(
     expectedRevision: string
 ): { readonly path: string; readonly removed: boolean; readonly revision: string } {
     assertExpectedCatalogRevision(expectedRevision);
-    const absolute = path.resolve(catalogPath);
-    const bytes = readCatalogBytes(absolute);
-    assertCatalogRevision(bytes, expectedRevision);
-    const document = readCatalogDocument(bytes);
-    const targetId = workspaceId.trim();
-    const rawEntries = document.workspaces as unknown[];
-    const filtered = rawEntries.filter((candidate) => !isRecord(candidate) || typeof candidate.id !== "string" || candidate.id.trim() !== targetId);
-    if (filtered.length === rawEntries.length) {
+    return withCatalogTransaction(catalogPath, false, (transaction) => {
+        const { bytes } = requireCatalogSnapshot(transaction);
+        assertCatalogRevision(bytes, expectedRevision);
+        const document = readCatalogDocument(bytes);
+        const targetId = workspaceId.trim();
+        const rawEntries = document.workspaces as unknown[];
+        const filtered = rawEntries.filter(
+            (candidate) => !isRecord(candidate) || typeof candidate.id !== "string" || candidate.id.trim() !== targetId
+        );
+        if (filtered.length === rawEntries.length) {
+            return {
+                path: transaction.file,
+                removed: false,
+                revision: workspaceCatalogRevision(bytes)
+            };
+        }
+        const nextDocument = { ...document, workspaces: filtered };
         return {
-            path: absolute,
-            removed: false,
-            revision: workspaceCatalogRevision(bytes)
+            path: transaction.file,
+            removed: true,
+            revision: transaction.replace(nextDocument)
         };
-    }
-    const nextDocument = { ...document, workspaces: filtered };
-    parseWorkspaceCatalog(nextDocument);
-    replaceCatalogFile(absolute, `${JSON.stringify(nextDocument, null, 2)}\n`);
-    return {
-        path: absolute,
-        removed: true,
-        revision: workspaceCatalogRevision(readFileSync(absolute))
-    };
+    });
 }
 
 function parseCliOptions(tokens: readonly string[]): {

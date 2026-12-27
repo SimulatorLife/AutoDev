@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { recoveryDiagnosticsReportSchema } from "@simulatorlife/autodev-core";
+
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
+import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { setRouterStatusSource } from "../src/router/status-client.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
@@ -154,6 +157,104 @@ test("recovery diagnostics is available through the canonical operation with a d
         );
         assert.equal(unknownParameter.statusCode, 400);
     } finally {
+        cleanup();
+    }
+});
+
+test("recovery operation observes both configured roots and retains held recovery guards in dirty-only results", async () => {
+    const { codexHome, cleanup } = fixture();
+    const runtimeHome = path.join(codexHome, "runtime-home");
+    const runtimeRun = path.join(runtimeHome, "run");
+    const gatewayRun = path.join(codexHome, "run");
+    const previous = process.env.AUTODEV_HOME;
+    process.env.AUTODEV_HOME = runtimeHome;
+    const runtimeLease = createWorkspaceLease(runtimeRun, "same-key").tryAcquire();
+    const gatewayLease = createWorkspaceLease(gatewayRun, "same-key").tryAcquire();
+    const guard = path.join(runtimeRun, "command-same-key.lock.recovery");
+    try {
+        assert.ok(runtimeLease);
+        assert.ok(gatewayLease);
+        mkdirSync(guard, { mode: 0o700 });
+        const runtimeFile = path.join(runtimeRun, "command-same-key.lock");
+        const gatewayFile = path.join(gatewayRun, "command-same-key.lock");
+        const beforeRuntime = readFileSync(runtimeFile);
+        const beforeGateway = readFileSync(gatewayFile);
+        const read = async (isDirtyOnly: boolean) => {
+            const response = await withControlApiCredential(CREDENTIAL, () =>
+                call(`/control/operations/get-recovery-diagnostics?dirtyOnly=${String(isDirtyOnly)}`, codexHome)
+            );
+            assert.equal(response.statusCode, 200);
+            const body = responseBody(response);
+            assert.equal(
+                (body?.summary as { totalCommandLeases?: number } | undefined)?.totalCommandLeases,
+                2,
+                "both physical command roots must be included"
+            );
+            assert.equal(
+                (body?.summary as { blockedCommandLeases?: number } | undefined)?.blockedCommandLeases,
+                1,
+                "held recovery guard must remain a blocker"
+            );
+            assert.ok(body?.commandLeaseRoots, "the response must carry root coverage");
+            return recoveryDiagnosticsReportSchema.parse(body);
+        };
+        const all = await read(false);
+        assert.equal(all.summary.totalCommandLeases, 2);
+        assert.equal(all.summary.blockedCommandLeases, 1);
+        assert.deepEqual(all.commandLeaseRoots, [
+            { rootIndex: 1, status: "observed", active: 0, unresolved: 1, notLaunched: 0, settled: 0 },
+            { rootIndex: 2, status: "observed", active: 1, unresolved: 0, notLaunched: 0, settled: 0 }
+        ]);
+        assert.deepEqual(
+            all.commandLeases.map(({ rootIndex, state, processEvidence }) => ({ rootIndex, state, processEvidence })),
+            [
+                { rootIndex: 1, state: "held", processEvidence: "unresolved" },
+                { rootIndex: 2, state: "held", processEvidence: "active" }
+            ]
+        );
+        const dirty = await read(true);
+        assert.deepEqual(dirty.summary, all.summary);
+        assert.deepEqual(dirty.commandLeaseRoots, all.commandLeaseRoots);
+        assert.deepEqual(dirty.commandLeases, [all.commandLeases[0]]);
+        assert.doesNotMatch(JSON.stringify(dirty.commandLeaseRoots), /runtime-home/u);
+        assert.deepEqual(readFileSync(runtimeFile), beforeRuntime);
+        assert.deepEqual(readFileSync(gatewayFile), beforeGateway);
+    } finally {
+        if (existsSync(guard)) rmSync(guard, { recursive: true });
+        runtimeLease?.release();
+        gatewayLease?.release();
+        if (previous === undefined) delete process.env.AUTODEV_HOME;
+        else process.env.AUTODEV_HOME = previous;
+        cleanup();
+    }
+});
+
+test("recovery operation distinguishes absent and redirected command state roots without writes", async () => {
+    const { codexHome, cleanup } = fixture();
+    const runtimeHome = path.join(codexHome, "runtime-home");
+    const runtimeRun = path.join(runtimeHome, "run");
+    const gatewayRun = path.join(codexHome, "run");
+    const redirected = path.join(codexHome, "not-command-state");
+    const previous = process.env.AUTODEV_HOME;
+    process.env.AUTODEV_HOME = runtimeHome;
+    try {
+        mkdirSync(redirected);
+        writeFileSync(path.join(redirected, "marker"), "untouched");
+        symlinkSync(redirected, gatewayRun, "junction");
+        const response = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/get-recovery-diagnostics", codexHome));
+        assert.equal(response.statusCode, 200);
+        const body = responseBody(response);
+        assert.ok(body?.commandLeaseRoots, "the response must carry root coverage");
+        const report = recoveryDiagnosticsReportSchema.parse(body);
+        assert.deepEqual(report.commandLeaseRoots, [
+            { rootIndex: 1, status: "absent", active: 0, unresolved: 0, notLaunched: 0, settled: 0 },
+            { rootIndex: 2, status: "unreadable", active: 0, unresolved: 0, notLaunched: 0, settled: 0 }
+        ]);
+        assert.equal(existsSync(runtimeRun), false);
+        assert.equal(readFileSync(path.join(redirected, "marker"), "utf8"), "untouched");
+    } finally {
+        if (previous === undefined) delete process.env.AUTODEV_HOME;
+        else process.env.AUTODEV_HOME = previous;
         cleanup();
     }
 });

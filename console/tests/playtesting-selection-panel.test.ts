@@ -6,13 +6,16 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
+import {
+    isControlApiPlaytestingAnalysesResponse,
+    isControlApiPlaytestingAnalysisDispatchResponse
+} from "@simulatorlife/autodev-core/control-api/playtesting-guards";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { isPlaytestingAnalysesResponse, isPlaytestingAnalysisDispatchResponse } from "../src/features/playtesting/playtesting-client-guards.ts";
 import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-url.ts";
 import { PlaytestingAnalysisResults } from "../src/features/playtesting/PlaytestingAnalysisResults.ts";
-import { PlaytestingSelectionPanel } from "../src/features/playtesting/PlaytestingSelectionPanel.ts";
+import { dispatchAnalystReview, PlaytestingSelectionPanel } from "../src/features/playtesting/PlaytestingSelectionPanel.ts";
 
 const scope = parsePlaytestingScope({
     view: "sessions",
@@ -159,7 +162,7 @@ test("status failures are rendered as stale rather than current", () => {
     assert.match(markup, /Last known status/u);
 });
 
-test("Zod-free client payload guards accept valid analyst dispatch and list responses and reject mismatches", () => {
+test("the Core contract guards accept valid analyst dispatch and list responses and refuse mismatches", () => {
     const dispatch = {
         schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
         operation: "dispatch",
@@ -170,17 +173,33 @@ test("Zod-free client payload guards accept valid analyst dispatch and list resp
         budget: run.budget,
         analysis: run
     };
-    assert.equal(isPlaytestingAnalysisDispatchResponse(dispatch, "fixture/game", 2), true);
-    assert.equal(isPlaytestingAnalysisDispatchResponse(dispatch, "fixture/game", 1), false);
-    assert.equal(isPlaytestingAnalysisDispatchResponse({ ...dispatch, analysis: null }, "fixture/game", 2), false);
+    assert.equal(isControlApiPlaytestingAnalysisDispatchResponse(dispatch), true);
+    assert.equal(isControlApiPlaytestingAnalysisDispatchResponse({ ...dispatch, analysis: null }), false);
 
     const analyses = {
         schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
         workspaceId: "fixture/game",
         runs: [run]
     };
-    assert.equal(isPlaytestingAnalysesResponse(analyses, "fixture/game"), true);
-    assert.equal(isPlaytestingAnalysesResponse(analyses, "other/game"), false);
-    assert.equal(isPlaytestingAnalysesResponse({ ...analyses, runs: [{ ...run, analysisKind: "scored" }] }, "fixture/game"), false);
-    assert.equal(isPlaytestingAnalysesResponse({ ...analyses, runs: [{ ...run, workspaceId: "other/game" }] }, "fixture/game"), false);
+    assert.equal(isControlApiPlaytestingAnalysesResponse(analyses), true);
+    assert.equal(isControlApiPlaytestingAnalysesResponse({ ...analyses, runs: [{ ...run, analysisKind: "scored" }] }), false);
+    assert.equal(isControlApiPlaytestingAnalysesResponse({ ...analyses, runs: [{ ...run, workspaceId: "other/game" }] }), false);
+});
+
+test("the Console refuses an analyst dispatch for another workspace or another selection", async (t) => {
+    const dispatch = {
+        schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+        operation: "dispatch",
+        workspaceId: "fixture/game",
+        requested: 2,
+        packets: run.packets,
+        receipts: run.receipts,
+        budget: run.budget,
+        analysis: run
+    };
+    t.mock.method(globalThis, "fetch", (async () => Response.json({ kind: "ok", data: dispatch }, { status: 200 })) as typeof globalThis.fetch);
+
+    assert.equal((await dispatchAnalystReview("fixture/game", ["episode-1", "episode-2"])).ok, true);
+    assert.equal((await dispatchAnalystReview("other/game", ["episode-1", "episode-2"])).ok, false);
+    assert.equal((await dispatchAnalystReview("fixture/game", ["episode-1"])).ok, false);
 });

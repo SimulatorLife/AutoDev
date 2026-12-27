@@ -208,7 +208,7 @@ export async function registerPlaytestExperiment(
 /**
 The one comparison an experiment has.
 */
-export function playtestComparisonIdForExperiment(experimentId: string): string {
+function playtestComparisonIdForExperiment(experimentId: string): string {
     return `comparison-${experimentId}`;
 }
 

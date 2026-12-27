@@ -1231,6 +1231,16 @@ async function assertProviderRouting(client: McpTestClient): Promise<void> {
     assert.equal(updatedRole.priority, 1);
     assert.equal(updatedRole.model, "gpt-6-luna");
     assert.equal(updatedRole.reasoningEffort, "high");
+
+    const inventoryResult = await mcpToolCall(client, "update-provider-routing", {
+        provider: "codex",
+        scope: "subagent",
+        model: "gpt-6-luna"
+    });
+    assert.notEqual(inventoryResult?.isError, true, JSON.stringify(inventoryResult));
+    const updatedInventory = objectResult(inventoryResult);
+    assert.equal(typeof updatedInventory.observedAt, "string");
+    assert.ok(Array.isArray(updatedInventory.providers), "general routing updates return the Runtime provider inventory");
 }
 
 test("Incur derives AutoDev MCP tools and validated results from the operation definitions", async (t) => {
@@ -1324,7 +1334,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     await assertRecentSessionParity(cli, client, diagnosticQueries);
     await assertSessionDiagnostics(cli, client, diagnosticQueries);
     await assertProviderRouting(client);
-    assert.equal(persistCalls, 1, "the Router persists the mutation exactly once");
+    assert.equal(persistCalls, 2, "the Router persists each provider mutation exactly once");
     const agentCli = createAutoDevelopmentCli({
         environment: {
             ...process.env,
@@ -1347,7 +1357,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.ok(codex);
     assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.priority, 2);
     assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.model, "gpt-6-luna");
-    assert.equal(persistCalls, 2, "an admitted MCP frontend uses the same owner without a separate local write");
+    assert.equal(persistCalls, 3, "an admitted MCP frontend uses the same owner for its provider mutation");
 
     // A separate frontend process has no Router persistence owner. This is the
     // installed MCP failure mode, which same-process fixtures used to mask.
@@ -1377,7 +1387,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.ok(frontend.stdout.includes("codex"), frontend.stdout);
     assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.priority, 3);
     assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.model, "gpt-6-luna");
-    assert.equal(persistCalls, 3, "a real separate frontend persists only through the Router IPC owner");
+    assert.equal(persistCalls, 4, "a real separate frontend persists only through the Router IPC owner");
     const savedState = JSON.parse(readFileSync(stateFile, "utf8")) as Record<string, unknown>;
     assert.deepEqual(savedState.roleAssignments, ROUTING_POLICY.runtimeState().roleAssignments);
 
@@ -1395,7 +1405,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         }),
         /require the AutoDev repository coordinator/u
     );
-    assert.equal(persistCalls, 3, "a foreign workspace cannot persist Router configuration");
+    assert.equal(persistCalls, 4, "a foreign workspace cannot persist Router configuration");
 });
 
 test("canonical read operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {

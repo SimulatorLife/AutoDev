@@ -596,15 +596,14 @@ async function didObserveFilesystemChange(
     const before = attempt.mutation?.before;
     const after = before && attempt.mutation ? await observeGoalFilesystemPaths(workspace, attempt.mutation.paths, signal) : null;
     if (after !== null && before === after) return false;
-    goals.recordSharedWorkspaceMutation(workspace);
+    // Only the identical workspace root can interpret these relative paths.
+    // Overlapping parent/child bindings stay broad until their paths are translated.
+    const affectedPath =
+        before !== null && after !== null && attempt.mutation?.affectedTarget
+            ? workspaceRelativeMutationPath(workspace, attempt.mutation.affectedTarget)
+            : undefined;
+    goals.recordSharedWorkspaceMutation(workspace, affectedPath ? [affectedPath] : undefined);
     if (goalScope && attempt.expectedGoalId) {
-        // The mutation's effect is scoped only when the path was observed
-        // before and after and its confinement was proven. An unobservable
-        // mutation stays broad.
-        const affectedPath =
-            before !== null && after !== null && attempt.mutation?.affectedTarget
-                ? workspaceRelativeMutationPath(workspace, attempt.mutation.affectedTarget)
-                : undefined;
         goals.recordWorkspaceMutation(goalScope, {
             expectedGoalId: attempt.expectedGoalId,
             ...(affectedPath && { affectedPaths: [affectedPath] })

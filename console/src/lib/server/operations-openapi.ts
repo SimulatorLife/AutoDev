@@ -8373,8 +8373,27 @@ export interface operations {
                                 settledTickets: number | null;
                                 checkpointDigest: string;
                             }[];
+                            commandLeaseRoots:
+                                | {
+                                      rootIndex: number;
+                                      /**
+                                @enum {string}
+                                */
+                                      status: "observed" | "absent" | "unreadable";
+                                      active: number;
+                                      unresolved: number;
+                                      notLaunched: number;
+                                      settled: number;
+                                  }[]
+                                | null;
                             readonly commandLeases: {
+                                rootIndex: number;
                                 workspaceKey: string;
+                                /**
+                                @enum {string}
+                                */
+                                processEvidence: "active" | "unresolved" | "not_launched" | "settled";
+                                launchProvenNotStarted: boolean;
                                 recoveryGuardPresent: boolean;
                                 /**
                                 @enum {string}
@@ -11724,11 +11743,13 @@ export interface operations {
                                 status: "available" | "invalid" | "unavailable";
                                 readonly projects: {
                                     projectId: string;
+                                    configuredRepositoryId?: string;
                                     readonly repositoryIds: string[];
                                     readonly checkouts: {
                                         checkoutId: string;
                                         checkoutRoot: string;
                                         branch: string | null;
+                                        remoteRepositoryId?: string;
                                         /**
                                         @enum {string}
                                         */

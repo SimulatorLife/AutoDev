@@ -434,6 +434,22 @@ export function resolvePlaywrightChromium(): string | null {
 }
 
 /**
+The Chromium build the pinned Playwright MCP package launches, or null when
+that exact revision is not installed. Resolve Playwright from the MCP CLI's
+package tree so the installer and launcher use the same package version.
+*/
+export function resolvePlaywrightMcpChromium(): string | null {
+    try {
+        const cli = resolveRuntimePackageBin("@playwright/mcp", "playwright-mcp");
+        const { chromium } = createRequire(cli)("playwright-core") as typeof PlaywrightCoreModule;
+        const executable = chromium.executablePath();
+        return existsSync(executable) ? executable : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
 The uv settings every AutoDev Python environment runs with: CPython comes only
 from uv's managed builds, installed under `$AUTODEV_HOME/tools/python`, and
 user and project uv configuration files are ignored, so no host interpreter or

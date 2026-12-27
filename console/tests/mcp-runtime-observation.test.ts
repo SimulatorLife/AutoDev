@@ -502,6 +502,7 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
             blockedCommandLeases: 0
         },
         xacpxCoordinators: [],
+        commandLeaseRoots: [{ rootIndex: 1, status: "observed", active: 1, unresolved: 0, notLaunched: 0, settled: 0 }],
         commandLeases: [],
         specializedTurns: { status: "observed", reservations: [] }
     };
@@ -529,8 +530,12 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
                 checkpointDigest: "deadbeef"
             }
         ],
+        commandLeaseRoots: [{ rootIndex: 1, status: "observed", active: 0, unresolved: 1, notLaunched: 0, settled: 0 }],
         commandLeases: [
             {
+                rootIndex: 1,
+                processEvidence: "unresolved",
+                launchProvenNotStarted: false,
                 workspaceKey: "ws-key-1",
                 recoveryGuardPresent: true,
                 state: "unverifiable",
@@ -577,6 +582,16 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
     assert.match(blockedHtml, /3 recovery blockers/u);
     assert.match(blockedHtml, /Inspect supervisor settlement evidence/u);
     assert.match(blockedHtml, /f705ad25-3a1c-4cde-99be-4ee415d217ad/u);
+    for (const commandLeaseRoots of [
+        null,
+        [{ rootIndex: 1, status: "absent", active: 0, unresolved: 0, notLaunched: 0, settled: 0 }] as const,
+        [...cleanReport.commandLeaseRoots!, { rootIndex: 2, status: "unreadable", active: 0, unresolved: 0, notLaunched: 0, settled: 0 }] as const
+    ]) {
+        const incompleteHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: { ...cleanReport, commandLeaseRoots } }));
+        assert.match(incompleteHtml, /Command lease recovery not fully observed/u);
+        assert.doesNotMatch(incompleteHtml, /No recovery blockers/u);
+        assert.match(incompleteHtml, /not a terminal MCP command-task receipt/u);
+    }
     const unreadableHtml = renderToStaticMarkup(
         React.createElement(RecoveryBlockersPanel, {
             report: { ...cleanReport, specializedTurns: { status: "unreadable", reservations: [] } }
@@ -612,7 +627,11 @@ function recoveryReportWithRetainedCount(count: number): RecoveryDiagnosticsRepo
             settledTickets: 0,
             checkpointDigest: `digest-${index}`
         })),
+        commandLeaseRoots: [{ rootIndex: 1, status: "observed", active: 0, unresolved: count, notLaunched: 0, settled: 0 }],
         commandLeases: Array.from({ length: count }, (_, index) => ({
+            rootIndex: 1,
+            processEvidence: "unresolved",
+            launchProvenNotStarted: false,
             workspaceKey: `workspace-${index + 1}`,
             recoveryGuardPresent: true,
             state: "unverifiable",
@@ -666,7 +685,7 @@ test("recovery detail previews expand retained records without changing aggregat
         assert.match(
             markup,
             new RegExp(
-                String.raw`Showing ${Math.min(count, 12)} of ${count} retained unverifiable Command workspace lease details; ${count} blocked command leases reported\.`,
+                String.raw`Showing ${Math.min(count, 12)} of ${count} retained unresolved Command workspace lease details; ${count} blocked command leases reported\.`,
                 "u"
             )
         );
@@ -676,7 +695,7 @@ test("recovery detail previews expand retained records without changing aggregat
 
         if (count > 12) {
             assert.match(markup, /Show 1 more retained blocked XACPX coordinator detail/u);
-            assert.match(markup, /Show 1 more retained unverifiable Command workspace lease detail/u);
+            assert.match(markup, /Show 1 more retained unresolved Command workspace lease detail/u);
             assert.match(markup, /Show 1 more retained execution turn reservation/u);
             assert.equal(retainedListItemCount(markup, "coordinators-additional"), 1);
             assert.equal(retainedListItemCount(markup, "leases-additional"), 1);
@@ -704,7 +723,7 @@ test("recovery summaries expose reported blockers when no detail records were re
 
     assert.match(markup, /3 recovery blockers/u);
     assert.match(markup, /Showing 0 of 0 retained blocked XACPX coordinator details; 2 blocked coordinators reported\./u);
-    assert.match(markup, /Showing 0 of 0 retained unverifiable Command workspace lease details; 1 blocked command leases reported\./u);
+    assert.match(markup, /Showing 0 of 0 retained unresolved Command workspace lease details; 1 blocked command leases reported\./u);
     assert.doesNotMatch(markup, /data-retained-list=/u);
     assert.doesNotMatch(markup, /coordinator-1|workspace-1/u);
 });

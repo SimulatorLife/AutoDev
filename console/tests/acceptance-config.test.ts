@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import sandboxConfig, { expectTimeoutMs } from "../playwright.sandbox.config.ts";
@@ -24,6 +25,7 @@ the function is pinned here.
 */
 
 const ORIGINAL = process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
+const standardConfig = readFileSync(new URL("../playwright.config.ts", import.meta.url), "utf8");
 
 function withEnvironment(value: string | undefined): number {
     if (value === undefined) {
@@ -54,6 +56,16 @@ test("an unreadable timeout falls back to the default rather than to no timeout"
     assert.equal(withEnvironment(""), 15_000);
     assert.equal(withEnvironment("0"), 15_000);
     assert.equal(withEnvironment("-1"), 15_000);
+});
+
+test("the default acceptance leaves browser-cache resolution to pinned Playwright", () => {
+    assert.equal(standardConfig.includes("PLAYWRIGHT_BROWSERS_PATH"), false);
+});
+
+test("the sandbox uses the pinned browser unless an executable is explicitly configured", () => {
+    const chromium = sandboxConfig.projects?.find((project) => project.name === "chromium");
+    const expectedExecutable = process.env.SANDBOX_CHROMIUM_PATH?.trim() || undefined;
+    assert.equal(chromium?.use?.launchOptions?.executablePath, expectedExecutable);
 });
 
 test("the configuration's own expect timeout is finite and positive", () => {

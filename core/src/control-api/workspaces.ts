@@ -71,6 +71,7 @@ export const controlApiObservedProjectCheckoutSchema = z
         checkoutId: z.string().min(1).max(128),
         checkoutRoot: z.string().min(1).max(4096),
         branch: z.string().min(1).max(256).nullable(),
+        remoteRepositoryId: z.string().min(1).max(256).exactOptional(),
         identityKind: z.enum(["git", "directory"])
     })
     .readonly();
@@ -78,6 +79,7 @@ export const controlApiObservedProjectCheckoutSchema = z
 export const controlApiObservedProjectSchema = z
     .strictObject({
         projectId: z.string().min(1).max(128),
+        configuredRepositoryId: z.string().min(1).max(256).exactOptional(),
         repositoryIds: z.array(z.string().min(1).max(256)).readonly(),
         checkouts: z.array(controlApiObservedProjectCheckoutSchema).readonly()
     })

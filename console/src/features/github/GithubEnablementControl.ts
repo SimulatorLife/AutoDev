@@ -1,8 +1,8 @@
-import type {
-    ControlApiGithubManagedJob,
-    ControlApiGithubWriteCapability,
-    GithubWorkflowDefinition,
-    GithubWorkflowMutableState
+import {
+    type ControlApiGithubManagedJob,
+    type ControlApiGithubWriteCapability,
+    type GithubWorkflowDefinition,
+    isGithubWorkflowMutableState
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -10,12 +10,6 @@ import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../comp
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
 import { StatePillButton, type StatePillState } from "../../components/ui/state-pill.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-
-const MUTABLE_WORKFLOW_STATES = new Set(["active", "disabled_manually", "disabled_inactivity"]);
-
-function isMutableState(state: GithubWorkflowDefinition["actionsState"]): state is GithubWorkflowMutableState {
-    return state !== undefined && MUTABLE_WORKFLOW_STATES.has(state);
-}
 
 function workflowStatePresentation(state: GithubWorkflowDefinition["actionsState"]): {
     readonly pillState: StatePillState;
@@ -102,7 +96,7 @@ export function GithubWorkflowEnablementControl({
 }): React.JSX.Element {
     const observedState = runtimeFactsAvailable ? workflow.actionsState : "unavailable";
     const presentation = workflowStatePresentation(observedState);
-    const mutableState = runtimeFactsAvailable && isMutableState(observedState) ? observedState : null;
+    const mutableState = runtimeFactsAvailable && isGithubWorkflowMutableState(observedState) ? observedState : null;
     const canMutate = Boolean(mutableState !== null && capability?.available);
 
     if (!canMutate) {

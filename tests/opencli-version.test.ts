@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, test, type TestContext } from "node:test";
 
@@ -17,6 +16,8 @@ import {
     pinnedOpencliVersion,
     withOpencliPatchEntry
 } from "@simulatorlife/autodev-runtime/cli/opencli-version";
+
+import { temporaryDirectory } from "../runtime/tests/support/temporary-directory.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 
@@ -53,8 +54,7 @@ A repository whose every statement about opencli says the pinned version:
 manifest, workspace patch key, patch file, lockfile and installed package.
 */
 function consistentRepository(t: TestContext): string {
-    const directory = mkdtempSync(path.join(tmpdir(), "autodev-opencli-version-"));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const directory = temporaryDirectory(t, "autodev-opencli-version-");
     mkdirSync(path.join(directory, "runtime"));
     writeFileSync(path.join(directory, "runtime", "package.json"), JSON.stringify({ dependencies: { [OPENCLI_PACKAGE]: OPENCLI_VERSION } }));
     writeFileSync(

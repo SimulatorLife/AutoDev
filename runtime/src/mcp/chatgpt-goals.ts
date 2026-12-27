@@ -16,11 +16,10 @@ import {
     isChatgptConversationDigest,
     isRecord
 } from "@simulatorlife/autodev-core";
-import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
@@ -1384,7 +1383,7 @@ export interface ChatgptGoalStore {
             readonly now?: number;
         }
     ): boolean;
-    recordSharedWorkspaceMutation(workspace: string): void;
+    recordSharedWorkspaceMutation(workspace: string, affectedPaths?: readonly string[]): void;
     hasActiveGoalForWorkspace(workspace: string): boolean;
     beginWorkspaceCommand(workspace: string): SettleWorkspaceCommand;
     pendingWorkspaceCommands(workspace: string): readonly PendingCommandMutation[];
@@ -2857,7 +2856,7 @@ exits, including on a crash.
 export function withGoalStoreWriteLock<T>(directory: string, operation: () => T): T {
     const root = path.resolve(directory);
     ensurePrivateDirectory(root);
-    const lease = tryAcquireRuntimeDirectoryLease(root, "exclusive");
+    const lease = tryAcquireDirectoryLease(root, "exclusive");
     if (lease === null) {
         throw new Error("The goal store is busy; refresh the revision and retry.");
     }
@@ -3255,7 +3254,12 @@ export function createChatgptGoalStore(
 
     // Callers hold the goal-store lock. Save invalidation before dropping any
     // command intent so a restart can replay an interrupted settlement.
-    function invalidateWorkspaces(workspaces: readonly string[], unchangedInputProofKey?: string, settledAt = new Date().toISOString()): void {
+    function invalidateWorkspaces(
+        workspaces: readonly string[],
+        unchangedInputProofKey?: string,
+        settledAt = new Date().toISOString(),
+        affectedPaths?: readonly string[]
+    ): void {
         const affectedBindings = (storeOptions.listBindings?.() ?? []).filter((binding) =>
             workspaces.some((workspace) => arePathsOverlapping(binding.workspace, workspace))
         );
@@ -3278,7 +3282,12 @@ export function createChatgptGoalStore(
             if (!goal || goal.status === "completed" || goal.status === "cancelled") continue;
             const scope = record.version === 2 ? record.ownerScopeDigest : record.scopeDigest;
             if (!scope || !affectedScopes.has(scope)) continue;
-            const mutation = workspaceMutationFence(settledAt, exactScopes.has(scope) ? unchangedInputProofKey : undefined);
+            const isExactRoot = exactScopes.has(scope);
+            const mutation = workspaceMutationFence(
+                settledAt,
+                isExactRoot ? unchangedInputProofKey : undefined,
+                isExactRoot ? mutationAffectedPaths(affectedPaths) : undefined
+            );
             next[goal.id] = mergeMutationFences(invalidations[goal.id], mutation);
         }
 
@@ -3972,9 +3981,9 @@ export function createChatgptGoalStore(
             });
         },
 
-        recordSharedWorkspaceMutation(workspace) {
+        recordSharedWorkspaceMutation(workspace, affectedPaths) {
             if (!storeOptions.listBindings) return;
-            withWriteLock(() => invalidateWorkspaces([workspace]));
+            withWriteLock(() => invalidateWorkspaces([workspace], undefined, undefined, affectedPaths));
         },
 
         beginWorkspaceCommand(workspace) {

@@ -26,7 +26,7 @@ import type { PlaytestPlayerLauncher, PlaytestPlayerProcessResult } from "./play
 /**
 Names the replay procedure; its digest is the replay player's skill version.
 */
-export const PLAYTEST_REPLAY_PROCEDURE = "autodev-playtest-replay-v1: replay completed launch and browser calls in order" as const;
+const PLAYTEST_REPLAY_PROCEDURE = "autodev-playtest-replay-v1: replay completed launch and browser calls in order" as const;
 
 const REPLAYED_CATEGORIES = new Set(["launch", "browser"]);
 const COMPLETED: PlaytestPlayerProcessResult = { exitCode: 0, signal: null, timedOut: false, launchFailed: false, diagnostic: null };

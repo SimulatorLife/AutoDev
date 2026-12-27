@@ -27,6 +27,7 @@
     "@simulatorlife/autodev-core": "workspace:*",
     "cockatiel": "catalog:",
     "execa": "10.2.1",
+    "fs-ext": "2.1.1",
     "jsonc-parser": "3.3.1",
     "smol-toml": "catalog:",
     "write-file-atomic": "^8.0.0",
@@ -39,6 +40,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@types/fs-ext": "2.0.3",
     "@types/node": "catalog:",
     "@types/write-file-atomic": "^4.0.3",
     "typescript": "catalog:"

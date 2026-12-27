@@ -27,6 +27,7 @@ import {
 import { RouterPersistence } from "../src/router/persistence/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 const AGY_MODELS = ["gemini-3.8-flash-low\tGemini 3.8 Flash (Low)", "gpt-oss-120b-medium\tGPT OSS 120B (Medium)"].join("\n");
 
@@ -48,11 +49,11 @@ function fakeAgy(body: string): {
     readonly env: NodeJS.ProcessEnv;
     readonly dir: string;
 } {
-    const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-agy-"));
-    const executable = join(temporaryDirectory, "agy");
+    const directory = mkdtempSync(join(tmpdir(), "autodev-agy-"));
+    const executable = join(directory, "agy");
     writeFileSync(executable, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
     return {
-        dir: temporaryDirectory,
+        dir: directory,
         env: { AGY_CLI_PATH: executable, PATH: process.env.PATH ?? "" }
     };
 }
@@ -1135,9 +1136,11 @@ test("provider discovery retries exponentially up to the refresh interval and re
     }
 });
 
-test("last-known provider models survive restart as stale until a fresh listing succeeds", async () => {
+test("last-known provider models survive restart as stale until a fresh listing succeeds", async (t) => {
     const provider = "antigravity-gemini";
-    const directory = mkdtempSync(join(tmpdir(), "autodev-provider-model-state-"));
+    // The state file lives in a directory the test context owns, so a failed
+    // assertion leaves nothing behind.
+    const directory = temporaryDirectory(t, "autodev-provider-model-state-");
     const stateFile = join(directory, "router-state.json");
     const previousPersistence = providerModelDiscoveryPersistenceSnapshot();
     const previousDiscovered = ROUTING_POLICY.discoveredModels()
@@ -1228,7 +1231,6 @@ test("last-known provider models survive restart as stale until a fresh listing 
     restartedRuntime.stop();
     didRestoreProviderModelDiscoveryPersistence(previousPersistence);
     ROUTING_POLICY.setDiscoveredProviderModels(provider, previousDiscovered);
-    rmSync(directory, { recursive: true, force: true });
 });
 
 test("an invalid persisted model snapshot is discarded and remains unavailable", () => {

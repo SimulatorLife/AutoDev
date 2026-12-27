@@ -352,7 +352,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
                     return recoveryDiagnosticsReportSchema.parse(
-                        collectRecoveryDiagnostics(resolveAutoDevelopmentCodexHome(environment), options.dirtyOnly)
+                        collectRecoveryDiagnostics(resolveAutoDevelopmentCodexHome(environment), { dirtyOnly: options.dirtyOnly, environment })
                     );
                 })
         })

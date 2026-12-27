@@ -9,7 +9,19 @@ import {
     assertPlaytestAssignmentManifest,
     assertPlaytestEpisodeToolEvent,
     canonicalPlaytestJson,
+    type ControlApiPlaytestingActiveRunEntry,
+    type ControlApiPlaytestingAnalysesOperationOutput,
+    type ControlApiPlaytestingAnalysisBudgetEntry,
+    type ControlApiPlaytestingAnalysisPacketReference,
+    type ControlApiPlaytestingAnalysisReceipt,
+    type ControlApiPlaytestingAnalysisReceiptReason,
+    type ControlApiPlaytestingAnalystReviewSummary,
+    type ControlApiPlaytestingAnalystRun,
     type ControlApiPlaytestingCapabilitiesResponse,
+    type ControlApiPlaytestingRunCancellationOperationOutput,
+    type ControlApiPlaytestingRunRecord,
+    type ControlApiPlaytestingRunRequestLookupOperationOutput,
+    type ControlApiPlaytestingRunStartedOperationOutput,
     isPlaytestSymptomObserved,
     PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
@@ -75,6 +87,7 @@ import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-regist
 import { type GameSession, GameSessionSandbox, type OpenGameSessionResult } from "./game-session/index.ts";
 import type { PlaytestPlayerLauncher } from "./player-process.ts";
 import { createPlaytestReplayLauncher, playtestReplayPlayerIdentity, type PlaytestReplayProgress, replayedPlaytestCalls } from "./replay-player.ts";
+import type { PlaytestingSessionRole } from "./session-roles.ts";
 import {
     isPlaytestVisualBrowserDriverAvailable,
     PlaytestVisualBrowserDriver,
@@ -197,7 +210,7 @@ Trusted Runtime identity accepted by the reusable playtesting run owner.
 */
 export interface PlaytestRunControlActor {
     readonly workspaceId: string;
-    readonly role: string;
+    readonly role: PlaytestingSessionRole;
     readonly actor: string;
     readonly taskId?: string;
     readonly runId?: string;
@@ -221,114 +234,73 @@ export interface PlaytestMcpSession extends PlaytestRunControlActor {
     readonly selectedEpisodeIds?: readonly string[];
 }
 
-export interface PlaytestActiveRunSummary {
-    readonly batchId: string;
-    readonly assignmentCount: number;
-    readonly createdAt: string;
-    readonly sessions: readonly PlaytestSessionReference[];
-    /**
-  The same owner-read status the single-batch status route returns, so one
-  workspace-scoped list renders every nonterminal batch without a second
-  status authority or one request per batch.
-  */
+/**
+The published run record. Core owns its shape; the Runtime keeps the result
+payload open because the Runtime builds that payload from run progress it
+does not type as a JSON value.
+*/
+export type PlaytestRunStatus = Omit<ControlApiPlaytestingRunRecord, "result"> & { readonly result: unknown | null };
+
+/**
+One active run as the workspace-scoped list publishes it: the same owner-read
+status the single-batch status route returns, so one workspace-scoped list
+renders every nonterminal batch without a second status authority.
+*/
+export type PlaytestActiveRunSummary = Omit<ControlApiPlaytestingActiveRunEntry, "status"> & {
     readonly status: PlaytestRunStatus;
-}
+};
 
-export interface PlaytestRunCancellationResult {
-    readonly batchId: string;
-    readonly cancellationRequested: boolean;
-}
-
-export interface PlaytestRunStatus {
-    readonly batchId: string;
-    readonly status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
-    readonly cancellationReason: RunCancellationReason | null;
-    readonly result: unknown | null;
-    readonly error: {
-        readonly code: string;
-        readonly category: string;
-        readonly retryable: boolean;
-        readonly message: string;
-    } | null;
-}
+/**
+The outcome one cancellation request publishes.
+*/
+export type PlaytestRunCancellationResult = ControlApiPlaytestingRunCancellationOperationOutput;
 
 export interface PlaytestLaunchIntentRepository {
     getLaunchIntent(workspaceId: string, actorId: string, requestId: string): Promise<PlaytestLaunchIntent | null>;
     insertLaunchIntent(intent: PlaytestLaunchIntent): Promise<void>;
 }
 
-export interface PlaytestRunStartReceipt {
-    readonly batchId: string;
-    readonly assignmentCount: number;
-    readonly assignmentIds: readonly string[];
-    readonly sessions: readonly PlaytestSessionReference[];
-    readonly createdAt: string;
-    readonly status: PlaytestRunStatus["status"];
-}
+/**
+The receipt one started run publishes.
+*/
+export type PlaytestRunStartReceipt = ControlApiPlaytestingRunStartedOperationOutput;
 
-export interface PlaytestRunRequestLookup {
-    readonly requestId: string;
-    readonly state: "not-found" | "expired" | "pending" | "accepted";
-    readonly batchId: string | null;
-    readonly assignmentCount: number | null;
-    readonly assignmentIds: readonly string[];
-    readonly sessions: readonly PlaytestSessionReference[];
-    readonly createdAt: string | null;
-    readonly status: PlaytestRunStatus["status"] | null;
-}
+/**
+The lookup one launch request publishes.
+*/
+export type PlaytestRunRequestLookup = ControlApiPlaytestingRunRequestLookupOperationOutput;
 
-export interface PlaytestAnalystReviewReceipt {
-    readonly episodeId: string;
-    readonly reviewId: string;
+/**
+One persisted analyst review as the analyst run record publishes it.
+*/
+export type PlaytestAnalystReviewRun = ControlApiPlaytestingAnalystRun;
+
+/**
+One reviewed episode inside an analyst run. The Runtime persists reviews in
+the two states a discovery review has, so its status stays the review's own.
+*/
+export type PlaytestAnalystReviewReceipt = Omit<ControlApiPlaytestingAnalystReviewSummary, "status"> & {
     readonly status: PlaytestDiscoverySessionReview["status"];
-}
+};
 
-export interface PlaytestAnalystReviewRun {
-    readonly analysisId: string;
-    readonly workspaceId: string;
-    readonly analysisKind: "discovery";
-    readonly status: "running" | "completed" | "partial" | "failed";
-    readonly createdAt: string;
-    readonly finishedAt: string | null;
-    readonly requestedEpisodeIds: readonly string[];
-    readonly packets: readonly {
-        readonly episodeId: string;
-        readonly batchId: string;
-        readonly packetId: string;
-    }[];
-    readonly receipts: readonly PlaytestAnalystDispatchReceipt[];
-    readonly budget: readonly PlaytestAnalystReviewBudget[];
-    readonly reviews: readonly PlaytestAnalystReviewReceipt[];
-    readonly error: string | null;
-}
+/**
+The analyst runs one workspace owns.
+*/
+export type PlaytestAnalystReviewStatus = ControlApiPlaytestingAnalysesOperationOutput;
 
-export interface PlaytestAnalystReviewStatus {
-    readonly runs: readonly PlaytestAnalystReviewRun[];
-}
+/**
+One prepared analysis packet as the dispatch response names it.
+*/
+export type PlaytestAnalystPacketReference = ControlApiPlaytestingAnalysisPacketReference;
 
-export interface PlaytestAnalystPacketReference {
-    readonly episodeId: string;
-    readonly batchId: string;
-    readonly packetId: string;
-}
-
-type AnalystDispatchReceiptReason =
-    | "critique-budget-exhausted"
-    | "measurement-version-differs"
-    | "packet-unavailable"
-    | "review-already-running"
-    | "review-already-submitted"
-    | "run-not-terminal";
-
-export interface PlaytestAnalystDispatchReceipt {
-    readonly episodeId: string;
-    readonly batchId: string | null;
-    readonly reason: AnalystDispatchReceiptReason;
-    /**
-  Named, not a fabricated packet: why this session started no review.
-  */
-    readonly detail: string;
-}
+/**
+Why one requested episode started no review. The published receipt carries a
+named reason, and the reasons the Runtime may emit are Core's canonical
+vocabulary: the Runtime decides to refuse a session, Core names the refusal.
+*/
+export type PlaytestAnalystDispatchReceipt = Omit<ControlApiPlaytestingAnalysisReceipt, "reason"> & {
+    readonly reason: ControlApiPlaytestingAnalysisReceiptReason;
+};
 
 export interface PlaytestAnalystDispatchPacket {
     readonly episodeId: string;
@@ -340,14 +312,7 @@ export interface PlaytestAnalystDispatchPacket {
 /**
 Per-batch critique headroom, so a dispatch cannot quietly overspend.
 */
-export interface PlaytestAnalystReviewBudget {
-    readonly batchId: string;
-    readonly reviewCap: number;
-    readonly actualCritiques: number;
-    readonly reserved: number;
-    readonly requested: number;
-    readonly remaining: number;
-}
+export type PlaytestAnalystReviewBudget = ControlApiPlaytestingAnalysisBudgetEntry;
 
 export interface PlaytestAnalystReviewDispatch<TPacket = PlaytestAnalystDispatchPacket> {
     dispatchAnalystReview(
@@ -357,7 +322,7 @@ export interface PlaytestAnalystReviewDispatch<TPacket = PlaytestAnalystDispatch
     ): Promise<{
         readonly run: PlaytestAnalystReviewRun | null;
         readonly packets: readonly TPacket[];
-        readonly receipts: readonly PlaytestAnalystDispatchReceipt[];
+        readonly receipts: readonly ControlApiPlaytestingAnalysisReceipt[];
         readonly budget: readonly PlaytestAnalystReviewBudget[];
     }>;
     listAnalystReviewRuns(session: PlaytestMcpSession, workspaceId: string): Promise<PlaytestAnalystReviewStatus>;

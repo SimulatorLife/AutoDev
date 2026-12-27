@@ -41,7 +41,7 @@ import {
     SUPERGATEWAY_CONFIG_FILE
 } from "./mcp-gateway-service.ts";
 import { sleep } from "./sleep.ts";
-import { inspectManagedToolchain } from "./toolchain-preflight.ts";
+import { preflightManagedToolchain } from "./toolchain-preflight.ts";
 
 const GATEWAY_RUNTIME_SOURCE = realpathSync(path.resolve(import.meta.dirname, ".."));
 
@@ -83,7 +83,11 @@ export async function runMcpGatewayDaemon(
     // Commands and every agent executor this gateway serves use the managed
     // toolchain; report a missing or incompatible executable once, here.
     try {
-        const { problems } = inspectManagedToolchain(paths.repositoryRoot, { ...daemonEnvironment, HOME: paths.home, CODEX_HOME: paths.codexHome });
+        const { problems } = preflightManagedToolchain(
+            paths.repositoryRoot,
+            { ...daemonEnvironment, HOME: paths.home, CODEX_HOME: paths.codexHome },
+            "prepare"
+        );
         for (const problem of problems) process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain: ${problem}\n`);
     } catch (error) {
         process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain could not be inspected: ${errorMessage(error)}\n`);

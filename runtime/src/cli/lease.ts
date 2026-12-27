@@ -6,14 +6,9 @@ server that dies in between leaves the lease behind, and the workspace it
 protects stays closed until somebody proves the command is gone. The Incur
 lease operations below this module use this backend to inspect or release it.
 */
-import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
-import path from "node:path";
 
-import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
-
-import { type CommandLeaseReport, inspectCommandLeases, releaseCommandLease } from "../mcp/commands-main.ts";
+import { type CommandLeaseReport, inspectCommandLeaseRoots, leaseRunDirectories, releaseCommandLease } from "../mcp/commands-main.ts";
 
 /**
 The run directory and lease effects the canonical Incur commands use.
@@ -22,25 +17,6 @@ export interface LeaseCommandBackend {
     readonly location: string;
     list(): readonly string[];
     release(workspaceKey: string, isForced: boolean): { readonly released: boolean; readonly reason: string };
-}
-
-/**
-The run directory the leases live in, resolved the way the Runtime resolves
-it: from the Runtime's own state home, never from the caller's workspace.
-*/
-export function leaseRunDirectories(environment: NodeJS.ProcessEnv = process.env, home = environment.HOME?.trim() || homedir()): string[] {
-    // The installed gateway projects CODEX_HOME explicitly. The operator's
-    // CLI may instead default to AUTODEV_HOME. Until state ownership is
-    // migrated, inspect both without moving or deleting recovery evidence.
-    const gatewayHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
-    return [
-        ...new Set(
-            [autodevRunDirectory(environment, home), autodevRunDirectory({ CODEX_HOME: gatewayHome }, home)].map((directory) => {
-                if (!path.isAbsolute(directory)) throw new ConfigError("Command state directory must be absolute.");
-                return path.normalize(directory);
-            })
-        )
-    ];
 }
 
 /**
@@ -56,7 +32,8 @@ function describeLease(report: CommandLeaseReport): string {
     const command = report.command === null ? "not recorded" : `${report.command}${report.isCommandAlive ? " (running)" : " (gone)"}`;
     const recovery = report.recoveryGuardPresent ? "  recovery guard present" : "";
     const processLabel = report.supervised ? "supervisor" : "command";
-    return `${report.workspaceKey}  ${report.state}  holder ${holder}  ${processLabel} ${command}  settlement ${report.settlement}${recovery}`;
+    const nonlaunch = report.launchProvenNotStarted ? "  no launch proven" : "";
+    return `${report.workspaceKey}  ${report.state}  holder ${holder}  ${processLabel} ${command}  settlement ${report.settlement}${nonlaunch}${recovery}`;
 }
 
 /**
@@ -69,19 +46,9 @@ export function createLeaseCommandBackend(
 ): LeaseCommandBackend {
     const directories = leaseRunDirectories(environment, home);
     const inspect = () =>
-        directories.flatMap((directory) => {
-            // An absent state root is normal; an unreadable or redirected one
-            // must not be presented as evidence that no command is active.
-            try {
-                lstatSync(directory);
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-                throw error;
-            }
-            return inspectCommandLeases(directory).map((report) => ({
-                directory,
-                report
-            }));
+        inspectCommandLeaseRoots(environment, home).flatMap((root) => {
+            if (root.status === "unreadable") throw new Error("Command state directory could not be inspected safely.");
+            return root.leases.map((report) => ({ directory: root.directory, report }));
         });
     return {
         location: directories.join(", "),

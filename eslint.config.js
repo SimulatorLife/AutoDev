@@ -298,7 +298,10 @@ const architecturePolicies = [
     ]),
     allowOnlyElementPaths("core", "core/src"),
     allowOnlyElementPaths("data", ["data/src", "core/src"]),
-    allowOnly("runtime-router-concurrency", ["runtime-agents", "runtime-shared"]),
+    // The concurrency status the Runtime publishes is the Control API's
+    // contract: the words it names are Core's vocabulary, so the layer reads
+    // them from Core rather than keeping a second, drifting copy of them.
+    allowOnly("runtime-router-concurrency", ["core", "runtime-agents", "runtime-shared"]),
     allowOnly("runtime-router-cooldown", ["core", "runtime-shared"]),
     allowOnly("runtime-router-lifecycle", ["runtime-shared"]),
     // The persistence layer restores the records the router wrote, and a record

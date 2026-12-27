@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     QUALIFICATION_AREAS,
+    QUALIFICATION_DIAGNOSTIC_MAX_LENGTH,
     type QualificationArea,
     qualificationCounts,
     type QualificationEvidence,
@@ -229,7 +230,7 @@ async function observeCheck(
         } else {
             outcome = {
                 status: "failed",
-                detail: bounded(errorMessage(error))
+                detail: errorMessage(error)
             };
         }
     }
@@ -240,8 +241,8 @@ async function observeCheck(
         status: outcome.status,
         generation: context.generation,
         observedAt,
-        ...(outcome.detail !== undefined && { detail: outcome.detail }),
-        ...(outcome.remediation !== undefined && { remediation: outcome.remediation })
+        ...(outcome.detail !== undefined && { detail: bounded(outcome.detail) }),
+        ...(outcome.remediation !== undefined && { remediation: bounded(outcome.remediation) })
     };
 }
 
@@ -249,5 +250,7 @@ async function observeCheck(
 Bound a diagnostic to what the contract accepts.
 */
 function bounded(message: string): string {
-    return message.length > 2000 ? `${message.slice(0, 2000)}` : message;
+    if (message.length <= QUALIFICATION_DIAGNOSTIC_MAX_LENGTH) return message;
+    const marker = "… [truncated]";
+    return message.slice(0, QUALIFICATION_DIAGNOSTIC_MAX_LENGTH - marker.length) + marker;
 }

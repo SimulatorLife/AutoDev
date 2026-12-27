@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -21,6 +22,7 @@ import {
     installPinnedRelease,
     installPlaywrightChromium,
     pinnedReleaseAsset,
+    type PlaywrightBrowserDependency,
     resolveDependencyOptions
 } from "@simulatorlife/autodev-runtime/platform/dependencies";
 import {
@@ -31,8 +33,50 @@ import {
     pinnedCocoIndexVersion,
     type PinnedRelease,
     pinnedReleaseInstallPath,
+    resolvePlaywrightMcpChromium,
+    resolveRuntimePackageBin,
     UV_RELEASE
 } from "@simulatorlife/autodev-runtime/shared/executables";
+import type * as PlaywrightCoreModule from "playwright-core";
+
+const PLAYWRIGHT_CORE_CLI = "/runtime/node_modules/playwright-core/cli.js";
+const PLAYWRIGHT_MCP_CLI = "/runtime/node_modules/@playwright/mcp/cli.js";
+const PLAYWRIGHT_CORE_CHROMIUM = "/cache/ms-playwright/chromium-1260/chrome";
+const PLAYWRIGHT_MCP_CHROMIUM = "/cache/ms-playwright/chromium-1259/chrome";
+
+test("Playwright MCP browser resolution follows the package's exact Playwright dependency", () => {
+    const cli = resolveRuntimePackageBin("@playwright/mcp", "playwright-mcp");
+    const mcpRequire = createRequire(cli);
+    const mcpManifestPath = join(dirname(cli), "package.json");
+    const mcpManifestText = readFileSync(mcpManifestPath, "utf8");
+    const mcpManifest = JSON.parse(mcpManifestText) as { dependencies: { "playwright-core": string } };
+    const resolvedPlaywright = mcpRequire("playwright-core/package.json") as { version: string };
+    const { chromium } = mcpRequire("playwright-core") as typeof PlaywrightCoreModule;
+    const expectedExecutable = chromium.executablePath();
+
+    assert.equal(resolvedPlaywright.version, mcpManifest.dependencies["playwright-core"]);
+    assert.equal(resolvePlaywrightMcpChromium(), existsSync(expectedExecutable) ? expectedExecutable : null);
+});
+
+function playwrightBrowserSet(
+    playwrightCoreExecutable: () => string | null = () => null,
+    playwrightMcpExecutable: () => string | null = () => null
+): PlaywrightBrowserDependency[] {
+    return [
+        {
+            name: "Playwright Chromium",
+            executable: playwrightCoreExecutable,
+            cli: () => PLAYWRIGHT_CORE_CLI,
+            installArguments: ["install", "chromium"]
+        },
+        {
+            name: "Playwright MCP Chromium",
+            executable: playwrightMcpExecutable,
+            cli: () => PLAYWRIGHT_MCP_CLI,
+            installArguments: ["install-browser", "chromium"]
+        }
+    ];
+}
 
 function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions {
     return {
@@ -53,8 +97,7 @@ function dependencies(overrides: Partial<DependencyDependencies> = {}): Dependen
         download: () => Promise.reject(new Error("no network in tests")),
         platform: "linux",
         arch: "x64",
-        playwrightChromium: () => null,
-        playwrightCli: () => "/runtime/node_modules/playwright-core/cli.js",
+        playwrightBrowsers: playwrightBrowserSet(),
         ...overrides
     };
 }
@@ -535,15 +578,16 @@ test("the GitHub MCP server check reports the pinned release, absence, a broken 
     });
 });
 
-const CHROMIUM = "/cache/ms-playwright/chromium-1259/chrome";
-
-test("an installed Playwright Chromium revision is adopted without a download", (t) => {
+test("installed Playwright package Chromium builds are adopted without a download", (t) => {
     const runs: string[][] = [];
     const lines = captureOutput(t);
     const result = installPlaywrightChromium(
         options(),
         dependencies({
-            playwrightChromium: () => CHROMIUM,
+            playwrightBrowsers: playwrightBrowserSet(
+                () => PLAYWRIGHT_CORE_CHROMIUM,
+                () => PLAYWRIGHT_MCP_CHROMIUM
+            ),
             run: (command, arguments_) => {
                 runs.push([command, ...arguments_]);
                 return 0;
@@ -553,33 +597,45 @@ test("an installed Playwright Chromium revision is adopted without a download", 
     t.mock.restoreAll();
     assert.equal(result, 0);
     assert.deepEqual(runs, []);
-    assert.deepEqual(lines, [`ok Playwright Chromium (${CHROMIUM})\n`]);
+    assert.deepEqual(lines, [`ok Playwright Chromium (${PLAYWRIGHT_CORE_CHROMIUM})\n`, `ok Playwright MCP Chromium (${PLAYWRIGHT_MCP_CHROMIUM})\n`]);
 });
 
-test("a missing Playwright Chromium is installed by the pinned playwright-core and verified", (t) => {
+test("missing Playwright package Chromium builds use their own pinned CLIs and are verified", (t) => {
     const runs: string[][] = [];
-    let installed: string | null = null;
+    let playwrightCoreInstalled: string | null = null;
+    let playwrightMcpInstalled: string | null = null;
     captureOutput(t);
     const result = installPlaywrightChromium(
         options(),
         dependencies({
-            playwrightChromium: () => installed,
+            playwrightBrowsers: playwrightBrowserSet(
+                () => playwrightCoreInstalled,
+                () => playwrightMcpInstalled
+            ),
             run: (command, arguments_) => {
                 runs.push([command, ...arguments_]);
-                installed = CHROMIUM;
+                if (arguments_[0] === PLAYWRIGHT_CORE_CLI) playwrightCoreInstalled = PLAYWRIGHT_CORE_CHROMIUM;
+                if (arguments_[0] === PLAYWRIGHT_MCP_CLI) playwrightMcpInstalled = PLAYWRIGHT_MCP_CHROMIUM;
                 return 0;
             }
         })
     );
     t.mock.restoreAll();
     assert.equal(result, 0);
-    assert.deepEqual(runs, [[process.execPath, "/runtime/node_modules/playwright-core/cli.js", "install", "chromium"]]);
+    assert.deepEqual(runs, [
+        [process.execPath, PLAYWRIGHT_CORE_CLI, "install", "chromium"],
+        [process.execPath, PLAYWRIGHT_MCP_CLI, "install-browser", "chromium"]
+    ]);
+    assert.deepEqual([playwrightCoreInstalled, playwrightMcpInstalled], [PLAYWRIGHT_CORE_CHROMIUM, PLAYWRIGHT_MCP_CHROMIUM]);
 });
 
-test("Playwright Chromium installation fails closed on a failed download or a missing revision, and a skip never installs", (t) => {
+test("Playwright Chromium installation fails closed on a failed install or missing revision, and a skip never installs", (t) => {
     captureOutput(t);
     assert.throws(() => installPlaywrightChromium(options(), dependencies({ run: () => 1 })), /Playwright Chromium installation failed/u);
-    assert.throws(() => installPlaywrightChromium(options(), dependencies()), /did not produce the revision playwright-core launches/u);
+    assert.throws(
+        () => installPlaywrightChromium(options(), dependencies({ playwrightBrowsers: playwrightBrowserSet(), run: () => 0 })),
+        /Playwright Chromium installation did not produce the revision its package launches/u
+    );
     assert.equal(
         installPlaywrightChromium(
             options({ skipPlaywrightChromium: true }),
@@ -594,15 +650,23 @@ test("Playwright Chromium installation fails closed on a failed download or a mi
     t.mock.restoreAll();
 });
 
-test("the Playwright Chromium check reports presence, absence and a skip", (t) => {
+test("the Playwright Chromium check reports each package build and a skip", (t) => {
     const lines = captureOutput(t);
     assert.equal(checkPlaywrightChromium(options(), dependencies()), 1);
-    assert.equal(checkPlaywrightChromium(options(), dependencies({ playwrightChromium: () => CHROMIUM })), 0);
+    const bothInstalled = dependencies({
+        playwrightBrowsers: playwrightBrowserSet(
+            () => PLAYWRIGHT_CORE_CHROMIUM,
+            () => PLAYWRIGHT_MCP_CHROMIUM
+        )
+    });
+    assert.equal(checkPlaywrightChromium(options(), bothInstalled), 0);
     assert.equal(checkPlaywrightChromium(options({ skipPlaywrightChromium: true }), dependencies()), 0);
     t.mock.restoreAll();
     assert.deepEqual(lines, [
-        "missing Playwright Chromium for the pinned playwright-core; run the AutoDev installer\n",
-        `ok Playwright Chromium (${CHROMIUM})\n`,
+        "missing Playwright Chromium; run the AutoDev installer\n",
+        "missing Playwright MCP Chromium; run the AutoDev installer\n",
+        `ok Playwright Chromium (${PLAYWRIGHT_CORE_CHROMIUM})\n`,
+        `ok Playwright MCP Chromium (${PLAYWRIGHT_MCP_CHROMIUM})\n`,
         "skipping Playwright Chromium check (AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1)\n"
     ]);
 });

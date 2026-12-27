@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -40,6 +39,7 @@ import { NextRequest } from "next/server.js";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 import * as chatgptTunnelRoute from "../app/api/chatgpt-tunnel/route.ts";
 import * as mcpServerRoute from "../app/api/mcps/[name]/route.ts";
 import * as modelRoute from "../app/api/models/[provider]/[model]/route.ts";
@@ -3896,19 +3896,15 @@ test("fetchControlApiBinary transparently retries transient connection errors li
     assert.equal(result.data.bytes.byteLength, 4);
 });
 
-test("readControlApiConfig falls back to the canonical secret file when its token is unset", () => {
-    const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-console-test-secrets-"));
-    const secretFile = join(temporaryDirectory, "openlit-secrets.env");
+test("readControlApiConfig falls back to the canonical secret file when its token is unset", (t) => {
+    const secretsHome = temporaryDirectory(t, "autodev-console-test-secrets-");
+    const secretFile = join(secretsHome, "openlit-secrets.env");
     writeFileSync(secretFile, "AUTODEV_CONTROL_API_TOKEN=file-control-token\n");
-    try {
-        const controlConfig = readControlApiConfig({
-            CODEX_HOME: temporaryDirectory
-        } as unknown as NodeJS.ProcessEnv);
-        assert.ok(controlConfig);
-        assert.equal(controlConfig.serviceToken, "file-control-token");
-    } finally {
-        rmSync(temporaryDirectory, { recursive: true, force: true });
-    }
+    const controlConfig = readControlApiConfig({
+        CODEX_HOME: secretsHome
+    } as unknown as NodeJS.ProcessEnv);
+    assert.ok(controlConfig);
+    assert.equal(controlConfig.serviceToken, "file-control-token");
 });
 
 /**
@@ -6561,7 +6557,7 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
     }
 });
 
-test("an unconfigured Control API says which results it would have read", async () => {
+test("an unconfigured Control API says which results it would have read", async (t) => {
     // Every sibling page names what its own page reads when the credential is
     // missing. This one said "evaluation definitions" -- a surface the Runtime does
     // not have, behind the same token: `/control/operations/get-evaluations` is a single GET
@@ -6573,7 +6569,7 @@ test("an unconfigured Control API says which results it would have read", async 
     // This branch had no test at all on any page, so the message was free to name
     // the wrong resource for as long as it existed.
     const previousEnvironment = saveConsolePageEnvironment();
-    const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-unset-"));
+    const isolatedHome = temporaryDirectory(t, "autodev-evaluations-unset-");
     process.env.HOME = isolatedHome;
     process.env.CODEX_HOME = isolatedHome;
     delete process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -6597,11 +6593,10 @@ test("an unconfigured Control API says which results it would have read", async 
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
-        rmSync(isolatedHome, { recursive: true, force: true });
     }
 });
 
-test("a trace lookup that failed says what failed and offers the way back", async () => {
+test("a trace lookup that failed says what failed and offers the way back", async (t) => {
     // Two defects in one place, and both are visible only when a lookup fails.
     //
     // The page validates `?spanId=` before calling the canonical trace-detail
@@ -6616,7 +6611,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
     // where an operator most needs to try a different span was a dead end.
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
-    const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-trace-"));
+    const isolatedHome = temporaryDirectory(t, "autodev-evaluations-trace-");
     const requested: string[] = [];
     const spanId = "0123456789abcdef";
     try {
@@ -6706,14 +6701,13 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
-        rmSync(isolatedHome, { recursive: true, force: true });
     }
 });
 
-test("EvaluationsPage loads the linked trace through the authenticated Usage operation and keeps prompt scope", async () => {
+test("EvaluationsPage loads the linked trace through the authenticated Usage operation and keeps prompt scope", async (t) => {
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
-    const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-page-"));
+    const isolatedHome = temporaryDirectory(t, "autodev-evaluations-page-");
     const requests: Array<{
         url: string;
         headers: Headers;
@@ -6806,11 +6800,10 @@ test("EvaluationsPage loads the linked trace through the authenticated Usage ope
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
-        rmSync(isolatedHome, { recursive: true, force: true });
     }
 });
 
-test("the trace table marks the span the trace was opened for, and only that one", async () => {
+test("the trace table marks the span the trace was opened for, and only that one", async (t) => {
     // The panel is opened *for* one span: `?spanId=` names it, the reader carries
     // it back as `selectedSpanId`, and the table then rendered every span of the
     // trace with nothing saying which one was asked about. Harmless over three
@@ -6824,7 +6817,7 @@ test("the trace table marks the span the trace was opened for, and only that one
     // parent link would satisfy "marked once" while pointing at the wrong cell.
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
-    const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-selection-"));
+    const isolatedHome = temporaryDirectory(t, "autodev-evaluations-selection-");
     const root = "4444444444444444";
     const spans = [
         { spanId: "1111111111111111", parentSpanId: root },
@@ -6927,14 +6920,13 @@ test("the trace table marks the span the trace was opened for, and only that one
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
-        rmSync(isolatedHome, { recursive: true, force: true });
     }
 });
 
-test("EvaluationsPage rejects malformed trace query IDs without calling the trace detail operation", async () => {
+test("EvaluationsPage rejects malformed trace query IDs without calling the trace detail operation", async (t) => {
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
-    const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-page-"));
+    const isolatedHome = temporaryDirectory(t, "autodev-evaluations-page-");
     let usageRequests = 0;
     try {
         process.env.HOME = isolatedHome;
@@ -6970,7 +6962,6 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the trac
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
-        rmSync(isolatedHome, { recursive: true, force: true });
     }
 });
 
@@ -7394,7 +7385,7 @@ test("applying a filter keeps the tab the operator was reading", () => {
     );
 });
 
-test("a repeated selection parameter is not a choice, and opens nothing", async () => {
+test("a repeated selection parameter is not a choice, and opens nothing", async (t) => {
     // `?result=a&result=b` and `?spanId=x&spanId=y` each name two things, and
     // taking the first answers a question the URL did not ask. The filter bar
     // already refused to do this to a filter -- a duplicated key resolved to "not
@@ -7404,7 +7395,7 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
     // the URL contract, for every parameter that selects something.
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
-    const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-page-"));
+    const isolatedHome = temporaryDirectory(t, "autodev-evaluations-page-");
     let usageRequests = 0;
     try {
         process.env.HOME = isolatedHome;
@@ -7456,7 +7447,6 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
-        rmSync(isolatedHome, { recursive: true, force: true });
     }
 });
 

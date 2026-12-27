@@ -16,11 +16,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, lstatSync } from "node:fs";
 import path from "node:path";
 
+import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { mcpGatewayDirectory } from "./local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "./private-service-files.ts";
-import { tryAcquireRuntimeDirectoryLease } from "./runtime-directory-lease.ts";
 import { isSha256DigestMatch, sha256Hex } from "./secure-digest.ts";
 
 const CONVERSATION_ROLES_FILE = "conversation-roles.json";
@@ -153,7 +153,7 @@ function withLock<T>(root: string, mode: "shared" | "exclusive", operation: () =
     let lease: number | null = null;
     for (let attempt = 0; lease === null && attempt < MAX_LEASE_ATTEMPTS; attempt += 1) {
         if (attempt > 0) Atomics.wait(LEASE_WAIT_BUFFER, 0, 0, LEASE_BACKOFF_MS * attempt);
-        lease = tryAcquireRuntimeDirectoryLease(root, mode);
+        lease = tryAcquireDirectoryLease(root, mode);
     }
     if (lease === null) throw new Error("The ChatGPT conversation role store is busy; retry.");
     try {
