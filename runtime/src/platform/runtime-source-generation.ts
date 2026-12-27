@@ -47,6 +47,7 @@ import path from "node:path";
 
 import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
+import { isPathEntryPresent } from "../shared/path-entry.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,
@@ -193,11 +194,11 @@ function generationForTree(codexHome: string, contentName: string, tree: Runtime
     for (const incarnation of incarnations) {
         if (isRuntimeGenerationMatchingTree(path.join(codexHome, incarnation), tree)) return incarnation;
     }
-    if (!doesFileExist(target) || !isProtectedGeneration(codexHome, contentName, protectedGenerations)) return contentName;
+    if (!isPathEntryPresent(target) || !isProtectedGeneration(codexHome, contentName, protectedGenerations)) return contentName;
 
     for (let attempt = 0; attempt < 8; attempt++) {
         const generation = contentName + "-" + randomBytes(8).toString("hex");
-        if (!doesFileExist(path.join(codexHome, generation))) return generation;
+        if (!isPathEntryPresent(path.join(codexHome, generation))) return generation;
     }
     throw new Error("Could not allocate a protected Runtime source generation incarnation for " + contentName);
 }
@@ -209,7 +210,7 @@ function didPrepareExistingGeneration(
     protectedGenerations: ReadonlySet<string>
 ): boolean {
     const target = path.join(codexHome, generation);
-    if (!doesFileExist(target)) return false;
+    if (!isPathEntryPresent(target)) return false;
     if (isRuntimeGenerationMatchingTree(target, tree)) {
         protectRuntimeGeneration(target);
         return true;
@@ -336,7 +337,7 @@ function readGenerationFile(filePath: string): Buffer | null {
 
 function publishGeneration(codexHome: string, generation: string, tree: RuntimeSourceTree): void {
     const target = path.join(codexHome, generation);
-    if (doesFileExist(target)) {
+    if (isPathEntryPresent(target)) {
         if (isRuntimeGenerationMatchingTree(target, tree)) {
             protectRuntimeGeneration(target);
             return;
@@ -376,7 +377,7 @@ generation first; it ages out like any other.
 function swapCurrentGeneration(codexHome: string, generation: string, now: number): void {
     const link = path.join(codexHome, RUNTIME_SOURCE_LINK);
     const previous = currentRuntimeSourceGeneration(codexHome);
-    if (previous === null && doesFileExist(link)) {
+    if (previous === null && isPathEntryPresent(link)) {
         const retired = `${RUNTIME_SOURCE_GENERATION_PREFIX}directory-${now}`;
         renameSync(link, path.join(codexHome, retired));
         markReplaced(path.join(codexHome, retired), now);
@@ -436,14 +437,5 @@ function didCollectExpiredGeneration(codexHome: string, name: string, now: numbe
         return true;
     } finally {
         closeSync(lease);
-    }
-}
-
-function doesFileExist(filePath: string): boolean {
-    try {
-        lstatSync(filePath);
-        return true;
-    } catch {
-        return false;
     }
 }

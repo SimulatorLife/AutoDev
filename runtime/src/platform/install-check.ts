@@ -15,12 +15,12 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isKeychainAvailable, readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
-import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { requiredRemoteSecretNames } from "../config/render-chatgpt-supergateway.ts";
+import { isPathEntryPresent } from "../shared/path-entry.ts";
 import { isRuntimeSourceGenerationNameMatchingTree, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
-import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import { createCodexPermissionsSource } from "./codex-permissions-source.ts";
@@ -118,14 +118,6 @@ function arePrivateOpenlitSecretsReady(codexHome: string): boolean {
 
 function sourceRoot(options: InstallCheckOptions): string {
     return path.resolve(options.repositoryRoot ?? process.env.AUTODEV_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname));
-}
-function isLstatSafe(filePath: string): boolean {
-    try {
-        lstatSync(filePath);
-        return true;
-    } catch {
-        return false;
-    }
 }
 
 const trackedFilesCache = new Map<string, ReadonlySet<string>>();
@@ -332,7 +324,7 @@ function checkRouterGenerations(paths: RunInstallPaths, failures: { value: numbe
     let retiring = "none";
     let rollback = "none";
     const stateFile = ingressGenerationsStateFile(paths.codexHome);
-    if (isLstatSafe(stateFile)) {
+    if (isPathEntryPresent(stateFile)) {
         try {
             const state = JSON.parse(readFileSync(stateFile, "utf8")) as {
                 activeGenerationId?: unknown;
@@ -589,7 +581,7 @@ function checkObsoleteSkillPaths(paths: RunInstallPaths, failures: { value: numb
     for (const skill of skills) {
         for (const legacy of ["skills", "agents/skills"]) {
             const filePath = path.join(paths.codexHome, legacy, skill);
-            check(`obsolete skill path ${filePath}`, !isLstatSafe(filePath), failures);
+            check(`obsolete skill path ${filePath}`, !isPathEntryPresent(filePath), failures);
         }
     }
 }
@@ -628,7 +620,7 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
         } else if (globalExcludes.startsWith("~")) {
             globalExcludes = path.join(paths.home, globalExcludes.slice(1));
         }
-        if (isLstatSafe(globalExcludes)) {
+        if (isPathEntryPresent(globalExcludes)) {
             const content = readFileSync(globalExcludes, "utf8");
             const lines = new Set(content.split(LINE_SPLIT_PATTERN));
             check(
@@ -646,7 +638,7 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
     try {
         const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(paths.home, ".config");
         const repomixConfig = path.join(xdgConfig, "repomix", "repomix.config.json");
-        if (isLstatSafe(repomixConfig)) {
+        if (isPathEntryPresent(repomixConfig)) {
             const parsed = JSON.parse(readFileSync(repomixConfig, "utf8"));
             const ok =
                 parsed?.ignore?.useGitignore === true &&
@@ -662,7 +654,7 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
 
     try {
         const bootstrapBin = path.join(paths.home, ".local", "bin", "autodev-bootstrap");
-        check("autodev-bootstrap executable", isLstatSafe(bootstrapBin), failures);
+        check("autodev-bootstrap executable", isPathEntryPresent(bootstrapBin), failures);
     } catch {
         check("autodev-bootstrap executable", false, failures);
     }

@@ -7,6 +7,7 @@ import { parseRuleSyncSubagent, type RuleSyncSubagent } from "@simulatorlife/aut
 import { BUNDLED_PLUGIN_KEY_SUFFIX } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { z } from "zod";
 
+import { isPathEntryPresent } from "../shared/path-entry.ts";
 import { ConfigError, parseTomlFile, serializeToml, type TomlTable, type TomlValue } from "./config-files.ts";
 
 function table(value: TomlValue | undefined): TomlTable {
@@ -60,7 +61,7 @@ export function loadPortable(portablePath: string, mcpPath: string, rootRolePath
 }
 
 export function loadExisting(configPath: string): TomlTable {
-    if (isLstatSafe(configPath) && lstatSync(configPath).isSymbolicLink() && !existsSync(configPath))
+    if (isPathEntryPresent(configPath) && lstatSync(configPath).isSymbolicLink() && !existsSync(configPath))
         throw new ConfigError(`existing config symlink target is missing: ${configPath}; restore the legacy config target before retrying migration`);
     return parseTomlFile(configPath, "existing config", false);
 }
@@ -281,7 +282,7 @@ export function composeUserConfigToFile(
     const bytes = rendered.length;
     if (isCheckOnly) {
         if (!existsSync(output)) {
-            return isLstatSafe(output)
+            return isPathEntryPresent(output)
                 ? { status: "drift", outputPath: output, reason: "symlink", bytes }
                 : { status: "would-create", outputPath: output, bytes };
         }
@@ -292,13 +293,4 @@ export function composeUserConfigToFile(
 
     atomicWriteSync(output, rendered, { mode: 0o644, skipUnchanged: true });
     return { status: "written", outputPath: output, bytes };
-}
-
-function isLstatSafe(filePath: string): boolean {
-    try {
-        lstatSync(filePath);
-        return true;
-    } catch {
-        return false;
-    }
 }

@@ -33,6 +33,8 @@ import path from "node:path";
 
 import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
+import { isPathEntryPresent } from "../shared/path-entry.ts";
+
 /**
 A fixed order for the hashed inputs; a different order (a new ICU) only names
 a new closure, which the next install deploys.
@@ -152,7 +154,7 @@ const DARWIN_CLONEFILE_PYTHON = [
 ].join("; ");
 
 function didCloneSeededClosure(seedTarget: string, build: string): boolean {
-    if (process.platform !== "darwin" || !doesExist(path.join(seedTarget, "node_modules"))) return false;
+    if (process.platform !== "darwin" || !isPathEntryPresent(path.join(seedTarget, "node_modules"))) return false;
     // APFS copy-on-write clone preserves relative symlinks and allocates
     // distinct inodes (never hard links), so the cloned closure keeps full
     // filesystem isolation while skipping a second `pnpm deploy`.
@@ -161,7 +163,7 @@ function didCloneSeededClosure(seedTarget: string, build: string): boolean {
     const fastClone = runCommandSync("python3", ["-c", DARWIN_CLONEFILE_PYTHON, seedTarget, build], {
         stdio: "ignore"
     });
-    if (fastClone.status === 0 && doesExist(path.join(build, "node_modules"))) return true;
+    if (fastClone.status === 0 && isPathEntryPresent(path.join(build, "node_modules"))) return true;
     rmSync(build, { recursive: true, force: true });
     const clone = runCommandSync("/bin/cp", ["-cRp", seedTarget, build], {
         stdio: "ignore"
@@ -170,7 +172,7 @@ function didCloneSeededClosure(seedTarget: string, build: string): boolean {
         rmSync(build, { recursive: true, force: true });
         return false;
     }
-    return doesExist(path.join(build, "node_modules"));
+    return isPathEntryPresent(path.join(build, "node_modules"));
 }
 
 /**
@@ -189,7 +191,7 @@ export function materializeRuntimeDependencyClosure(
     const name = runtimeDependencyClosureName(repositoryRoot);
     const target = path.join(codexHome, name);
     const nodeModules = path.join(target, "node_modules");
-    if (doesExist(nodeModules)) return { nodeModules, deployed: false };
+    if (isPathEntryPresent(nodeModules)) return { nodeModules, deployed: false };
     const build = `${target}${BUILD_MARKER}${process.pid}`;
     rmSync(build, { recursive: true, force: true });
     try {
@@ -201,7 +203,7 @@ export function materializeRuntimeDependencyClosure(
         if (!canSeed) {
             deploy(repositoryRoot, build);
             for (const entry of readdirSync(build)) if (entry !== "node_modules") rmSync(path.join(build, entry), { recursive: true, force: true });
-            if (!doesExist(path.join(build, "node_modules"))) throw new Error(`pnpm deploy produced no node_modules in ${build}`);
+            if (!isPathEntryPresent(path.join(build, "node_modules"))) throw new Error(`pnpm deploy produced no node_modules in ${build}`);
             relocateWorkspacePackages(build);
         }
         try {
@@ -264,7 +266,7 @@ function relocatePackageDirectory(
     modules: string
 ): void {
     const relocated = path.join(closureRoot, WORKSPACE_DIRECTORY, packageName.replace("/", "+"));
-    if (doesExist(relocated)) return;
+    if (isPathEntryPresent(relocated)) return;
     mkdirSync(path.dirname(relocated), { recursive: true });
     renameSync(placed, relocated);
     symlinkSync(path.relative(path.dirname(placed), relocated), placed, DIRECTORY_SYMLINK_TYPE);
@@ -279,11 +281,11 @@ documentation) and link it back where pnpm placed it.
 */
 function relocateWorkspacePackages(closureRoot: string): void {
     const store = path.join(closureRoot, "node_modules", ".pnpm");
-    if (doesExist(store)) {
+    if (isPathEntryPresent(store)) {
         for (const entry of readdirSync(store)) {
             if (!isWorkspaceStoreEntry(entry)) continue;
             const modules = path.join(store, entry, "node_modules");
-            if (!doesExist(modules)) continue;
+            if (!isPathEntryPresent(modules)) continue;
             const { packages, links } = entryContents(modules);
             for (const packageName of packages) {
                 relocatePackageDirectory(closureRoot, path.join(modules, packageName), packageName, links, modules);
@@ -291,7 +293,7 @@ function relocateWorkspacePackages(closureRoot: string): void {
         }
     }
     const scopedRoot = path.join(closureRoot, "node_modules", "@simulatorlife");
-    if (doesExist(scopedRoot)) {
+    if (isPathEntryPresent(scopedRoot)) {
         for (const name of readdirSync(scopedRoot)) {
             const placed = path.join(scopedRoot, name);
             if (lstatSync(placed).isSymbolicLink()) continue;
@@ -337,13 +339,4 @@ export function referencedRuntimeDependencyClosure(codexHome: string, link: stri
     const isClosureModules =
         extra.length === 0 && rest === "node_modules" && name?.startsWith(CLOSURE_PREFIX) === true && !name.includes(BUILD_MARKER);
     return isClosureModules ? name! : null;
-}
-
-function doesExist(filePath: string): boolean {
-    try {
-        lstatSync(filePath);
-        return true;
-    } catch {
-        return false;
-    }
 }
