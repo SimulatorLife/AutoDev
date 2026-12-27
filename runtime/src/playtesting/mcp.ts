@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 
 import {
     assertPlaytestDiscoveryReviewDraft,
-    assertPlaytestDiscoveryReviewGroundedInPacket,
     assertPlaytestDiscoverySessionReview,
     canonicalPlaytestJson,
     computePlaytestObservationalMeasures,
@@ -24,6 +23,7 @@ import {
     controlApiPlaytestingReviewsResponseSchema,
     controlApiPlaytestingSessionReferenceSchema,
     controlApiPlaytestingWindowReadOutputSchema,
+    groundPlaytestDiscoveryReviewInPacket,
     hasControlCharacters,
     isPlaytestFindingId,
     jsonDocumentInput,
@@ -37,6 +37,7 @@ import {
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestEvidenceLocator,
+    type PlaytestGroundedDiscoveryReviewClaims,
     playtestLaunchRequestSchema,
     PLAYTESTS_BATCH_STATES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -1413,9 +1414,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     experiments,
                     authorRole: "playtest-analyst"
                 };
+                let grounded: PlaytestGroundedDiscoveryReviewClaims;
                 try {
                     assertPlaytestDiscoveryReviewDraft(draftCore);
-                    assertPlaytestDiscoveryReviewGroundedInPacket(draftCore, prepared.packet);
+                    grounded = groundPlaytestDiscoveryReviewInPacket(draftCore, prepared.packet);
                 } catch (validationError) {
                     throw new PlaytestMcpValidationError(
                         validationError instanceof Error
@@ -1493,11 +1495,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     authorId: session.actor,
                     measurementVersion: prepared.packet.measurementVersion,
                     chronologicalSummary: arguments_.chronologicalSummary,
-                    observations,
-                    interpretations,
-                    alternativeExplanations,
-                    crossSessionContext,
-                    experiments,
+                    ...grounded,
                     measures: computePlaytestObservationalMeasures(episodes),
                     evidenceRefs: evidenceReferences,
                     createdAt: new Date().toISOString(),

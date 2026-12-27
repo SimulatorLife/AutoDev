@@ -5,13 +5,13 @@ import test from "node:test";
 import {
     assertPlaytestDiscoveryEvidencePacket,
     assertPlaytestDiscoveryReviewDraft,
-    assertPlaytestDiscoveryReviewGroundedInPacket,
     assertPlaytestDiscoverySessionReview,
     assertPlaytestEvidenceLocatorsWithinPacket,
     assertPlaytestObservationalMeasureValues,
     buildPlaytestDiscoveryEvidencePacket,
     canonicalPlaytestJson,
     computePlaytestObservationalMeasures,
+    groundPlaytestDiscoveryReviewInPacket,
     type PlaytestAssignmentManifest,
     playtestAssignmentManifestHashInput,
     type PlaytestDiscoveryEpisodeEvidence,
@@ -671,10 +671,13 @@ test("discovery packet rejects mismatched frame hash and invalid packet citation
         authorRole: "playtest-analyst" as const
     };
     assertPlaytestDiscoveryReviewDraft(draft);
-    assert.doesNotThrow(() => assertPlaytestDiscoveryReviewGroundedInPacket(draft, packet));
+    const grounded = groundPlaytestDiscoveryReviewInPacket(draft, packet);
+    // Every citation names the packet episode that holds it.
+    assert.deepEqual(grounded.interpretations[0]?.evidenceRefs, [{ kind: "replay-segment", id: "trace-visual-1", episodeId: EPISODE_ID }]);
+    assert.deepEqual(grounded.experiments[0]?.evidenceRefs, [{ kind: "replay-segment", id: "trace-visual-1", episodeId: EPISODE_ID }]);
     assert.throws(
         () =>
-            assertPlaytestDiscoveryReviewGroundedInPacket(
+            groundPlaytestDiscoveryReviewInPacket(
                 {
                     ...draft,
                     observations: [
@@ -690,7 +693,7 @@ test("discovery packet rejects mismatched frame hash and invalid packet citation
     );
     assert.throws(
         () =>
-            assertPlaytestDiscoveryReviewGroundedInPacket(
+            groundPlaytestDiscoveryReviewInPacket(
                 {
                     ...draft,
                     alternativeExplanations: [
@@ -741,7 +744,7 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
                 hypothesisId: "obs-1",
                 status: "hypothesis",
                 text: "The stage options were visible.",
-                evidenceRefs: [{ kind: "frame", id: "frame-visual-0", step: 0 }]
+                evidenceRefs: [{ kind: "frame", id: "frame-visual-0", step: 0, episodeId: EPISODE_ID }]
             }
         ],
         interpretations: [],
@@ -761,6 +764,44 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
                 score: 3
             }),
         /unknown or missing fields/u
+    );
+    // Each stored citation names one of the review's own episodes.
+    const citing = (evidenceReferences: readonly Record<string, unknown>[]) => ({
+        ...review,
+        observations: [{ ...review.observations[0]!, evidenceRefs: evidenceReferences }]
+    });
+    assert.throws(() => assertPlaytestDiscoverySessionReview(citing([{ kind: "frame", id: "frame-visual-0", step: 0 }])), /episodeId/u);
+    assert.throws(
+        () => assertPlaytestDiscoverySessionReview(citing([{ kind: "frame", id: "frame-visual-0", step: 0, episodeId: "ep-not-reviewed" }])),
+        /an episode it does not cover/u
+    );
+    assert.throws(
+        () => assertPlaytestDiscoverySessionReview(citing([{ kind: "episode", id: "ep-not-reviewed", episodeId: EPISODE_ID }])),
+        /an episode it does not cover/u
+    );
+    // A stored cross-session claim reaches two of the review's episodes.
+    const siblings = { ...review, episodes: [...review.episodes, { batchId: BATCH_ID, episodeId: "ep-visual-discovery-2" }] };
+    const crossSession = (evidenceReferences: readonly Record<string, unknown>[]) => ({
+        ...siblings,
+        crossSessionContext: [
+            { hypothesisId: "cross-1", status: "hypothesis", text: "Both sessions stopped at the stage choice.", evidenceRefs: evidenceReferences }
+        ]
+    });
+    assertPlaytestDiscoverySessionReview(
+        crossSession([
+            { kind: "frame", id: "frame-visual-0", step: 0, episodeId: EPISODE_ID },
+            { kind: "episode", id: "ep-visual-discovery-2", episodeId: "ep-visual-discovery-2" }
+        ])
+    );
+    assert.throws(
+        () =>
+            assertPlaytestDiscoverySessionReview(
+                crossSession([
+                    { kind: "frame", id: "frame-visual-0", step: 0, episodeId: EPISODE_ID },
+                    { kind: "episode", id: EPISODE_ID, episodeId: EPISODE_ID }
+                ])
+            ),
+        /at least two of the packet's episodes/u
     );
 });
 
@@ -992,10 +1033,17 @@ test("a cross-session claim must cite evidence from two of the packet's episodes
         experiments: [],
         authorRole: "playtest-analyst" as const
     };
-    assert.doesNotThrow(() => assertPlaytestDiscoveryReviewGroundedInPacket(draft, packet));
+    // A sibling's frame is cited as that sibling's, and a cross-session
+    // claim's citations name each session they come from.
+    const grounded = groundPlaytestDiscoveryReviewInPacket(draft, packet);
+    assert.deepEqual(grounded.observations[0]?.evidenceRefs, [{ kind: "frame", id: "frame-sibling-0", step: 0, episodeId: "ep-visual-discovery-2" }]);
+    assert.deepEqual(grounded.crossSessionContext[0]?.evidenceRefs, [
+        { kind: "frame", id: "frame-visual-0", step: 0, episodeId: EPISODE_ID },
+        { kind: "episode", id: "ep-visual-discovery-2", episodeId: "ep-visual-discovery-2" }
+    ]);
     assert.throws(
         () =>
-            assertPlaytestDiscoveryReviewGroundedInPacket(
+            groundPlaytestDiscoveryReviewInPacket(
                 {
                     ...draft,
                     crossSessionContext: [
@@ -1011,7 +1059,7 @@ test("a cross-session claim must cite evidence from two of the packet's episodes
     );
     assert.throws(
         () =>
-            assertPlaytestDiscoveryReviewGroundedInPacket(
+            groundPlaytestDiscoveryReviewInPacket(
                 {
                     ...draft,
                     crossSessionContext: [
@@ -1029,7 +1077,7 @@ test("a cross-session claim must cite evidence from two of the packet's episodes
     const single = buildPacket();
     assert.throws(
         () =>
-            assertPlaytestDiscoveryReviewGroundedInPacket(
+            groundPlaytestDiscoveryReviewInPacket(
                 {
                     ...draft,
                     packetId: single.packetId,

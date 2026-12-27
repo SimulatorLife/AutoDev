@@ -531,7 +531,7 @@ test("a persisted discovery review is listed from its canonical payload", async 
                 hypothesisId: "observation-1",
                 status: "hypothesis",
                 text: "Two stage choices were visible.",
-                evidenceRefs: [episodeEvidence]
+                evidenceRefs: [{ ...episodeEvidence, episodeId: episodeEvidence.id }]
             }
         ],
         interpretations: [
@@ -539,7 +539,7 @@ test("a persisted discovery review is listed from its canonical payload", async 
                 hypothesisId: "interpretation-1",
                 status: "not-observed",
                 text: "The selected stage's effect was not observed.",
-                evidenceRefs: [episodeEvidence]
+                evidenceRefs: [{ ...episodeEvidence, episodeId: episodeEvidence.id }]
             }
         ],
         alternativeExplanations: [],

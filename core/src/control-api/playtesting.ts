@@ -25,7 +25,7 @@ import {
 } from "../playtesting/comparison.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
 import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
-import { playtestEvidenceLocatorSchema } from "../playtesting/evidence-locator.ts";
+import { playtestEvidenceLocatorSchema, playtestReviewEvidenceReferenceSchema } from "../playtesting/evidence-locator.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import { PLAYTEST_PERSONAS, type PlaytestLaunchSourceKind } from "../playtesting/launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "../playtesting/launch-request-schema.ts";
@@ -910,7 +910,7 @@ const discoverySessionReviewHypothesisSchema = z
         hypothesisId: nonEmptyStringSchema,
         status: z.enum(["hypothesis", "not-observed"]),
         text: z.string(),
-        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
+        evidenceRefs: z.array(playtestReviewEvidenceReferenceSchema).readonly()
     })
     .readonly();
 
@@ -920,7 +920,7 @@ const discoverySessionReviewExperimentSchema = z
         falsifier: z.string(),
         controls: z.array(z.string()).readonly(),
         budget: z.string(),
-        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
+        evidenceRefs: z.array(playtestReviewEvidenceReferenceSchema).readonly()
     })
     .readonly();
 

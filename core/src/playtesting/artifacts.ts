@@ -1,7 +1,7 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import type { PlaytestEpisodeToolCounts, PlaytestPageSignals, PlaytestReproduction } from "./episode-observations.ts";
-import type { PlaytestArtifactReference, PlaytestEvidenceLocator } from "./evidence-locator.ts";
+import type { PlaytestArtifactReference, PlaytestEvidenceLocator, PlaytestReviewEvidenceReference } from "./evidence-locator.ts";
 import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
 import type { PlaytestLaunchReceipt } from "./launch-receipt.ts";
@@ -279,7 +279,8 @@ export interface PlaytestDiscoveryEvidencePacketReference {
 
 /**
 Persisted hypothesis-only analyst output over the one or more visual
-discovery episodes of its packet.
+discovery episodes of its packet. Each claim's and experiment's citations
+name the packet episode that holds the evidence they cite.
 */
 export interface PlaytestDiscoverySessionReview {
     readonly schema: typeof PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA;
@@ -301,19 +302,19 @@ export interface PlaytestDiscoverySessionReview {
         readonly hypothesisId: string;
         readonly status: "hypothesis" | "not-observed";
         readonly text: string;
-        readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
+        readonly evidenceRefs: readonly PlaytestReviewEvidenceReference[];
     }[];
     readonly interpretations: readonly {
         readonly hypothesisId: string;
         readonly status: "hypothesis" | "not-observed";
         readonly text: string;
-        readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
+        readonly evidenceRefs: readonly PlaytestReviewEvidenceReference[];
     }[];
     readonly alternativeExplanations: readonly {
         readonly hypothesisId: string;
         readonly status: "hypothesis" | "not-observed";
         readonly text: string;
-        readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
+        readonly evidenceRefs: readonly PlaytestReviewEvidenceReference[];
     }[];
     /**
   Claims about the packet's episodes together, each citing evidence from at
@@ -323,20 +324,24 @@ export interface PlaytestDiscoverySessionReview {
         readonly hypothesisId: string;
         readonly status: "hypothesis" | "not-observed";
         readonly text: string;
-        readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
+        readonly evidenceRefs: readonly PlaytestReviewEvidenceReference[];
     }[];
     readonly experiments: readonly {
         readonly hypothesis: string;
         readonly falsifier: string;
         readonly controls: readonly string[];
         readonly budget: string;
-        readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
+        readonly evidenceRefs: readonly PlaytestReviewEvidenceReference[];
     }[];
     /**
   The packet's observational measures, computed by Core over its episodes;
   null for a review whose packet carried none.
   */
     readonly measures: PlaytestObservationalMeasures | null;
+    /**
+  Every locator the claims and experiments cite, once each, without the
+  episode each citation belongs to.
+  */
     readonly evidenceRefs: readonly PlaytestEvidenceLocator[];
     readonly createdAt: string;
     readonly status: "hypothesis" | "not observed";

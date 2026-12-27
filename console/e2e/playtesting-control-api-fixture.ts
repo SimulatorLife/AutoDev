@@ -315,6 +315,10 @@ const loopGuardEpisode: PlaytestEpisode = {
 };
 
 const WARNING_EVENT = { kind: "event" as const, id: "event-1", step: 1 };
+/**
+The warning event cited in the review of the session that recorded it.
+*/
+const WARNING_EVENT_CITATION = { ...WARNING_EVENT, episodeId: episode.episodeId };
 const latestReview: PlaytestDiscoverySessionReview = {
     schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     analysisKind: "discovery",
@@ -341,7 +345,7 @@ const latestReview: PlaytestDiscoverySessionReview = {
             hypothesisId: "observation-1",
             status: "hypothesis",
             text: "A warning event was recorded at the cited step.",
-            evidenceRefs: [WARNING_EVENT]
+            evidenceRefs: [WARNING_EVENT_CITATION]
         }
     ],
     interpretations: [
@@ -349,7 +353,7 @@ const latestReview: PlaytestDiscoverySessionReview = {
             hypothesisId: "interpretation-1",
             status: "hypothesis",
             text: "The player may not have connected the warning to the blocked action.",
-            evidenceRefs: [WARNING_EVENT]
+            evidenceRefs: [WARNING_EVENT_CITATION]
         }
     ],
     alternativeExplanations: [
@@ -357,7 +361,7 @@ const latestReview: PlaytestDiscoverySessionReview = {
             hypothesisId: "alternative-1",
             status: "hypothesis",
             text: "The warning may have appeared only after the input it was meant to stop.",
-            evidenceRefs: [WARNING_EVENT]
+            evidenceRefs: [WARNING_EVENT_CITATION]
         }
     ],
     crossSessionContext: [],
@@ -422,6 +426,14 @@ function syntheticPlaytestingReviews() {
 }
 
 /**
+The warning event the stand-in analyst cites in one session, naming the
+session that holds it, as Runtime records a citation.
+*/
+function warningIn(episodeId: string) {
+    return { kind: "event" as const, id: `warning-${episodeId}`, step: 1, episodeId };
+}
+
+/**
 The one review a synthetic analyst records over its run's packet, which
 covers every session the run accepted, as Runtime's analyst does.
 */
@@ -430,10 +442,27 @@ function syntheticReviewForRun(
     analysisId: string
 ): PlaytestDiscoverySessionReview {
     const reviewId = `review-${analysisId}`;
+    const [first, ...siblings] = packets;
+    const citingFirst = <T extends { readonly evidenceRefs: readonly unknown[] }>(claims: readonly T[]) =>
+        claims.map((claim) => ({ ...claim, evidenceRefs: [warningIn(first!.episodeId)] }));
     return {
         ...latestReview,
         reviewId,
         episodes: packets.map(({ batchId, episodeId }) => ({ batchId, episodeId })),
+        observations: citingFirst(latestReview.observations),
+        interpretations: citingFirst(latestReview.interpretations),
+        alternativeExplanations: citingFirst(latestReview.alternativeExplanations),
+        crossSessionContext:
+            siblings.length === 0
+                ? []
+                : [
+                      {
+                          hypothesisId: "cross-session-1",
+                          status: "hypothesis",
+                          text: "Every session reviewed together recorded a warning event at step 1.",
+                          evidenceRefs: packets.map(({ episodeId }) => warningIn(episodeId))
+                      }
+                  ],
         evidencePacket: {
             ...latestReview.evidencePacket,
             packetId: packets[0]!.packetId,
@@ -442,7 +471,13 @@ function syntheticReviewForRun(
                 artifactId: `packet-artifact-${reviewId}`
             }
         },
-        evidenceRefs: [...packets.map(({ episodeId }) => ({ kind: "episode" as const, id: episodeId })), WARNING_EVENT]
+        evidenceRefs: [
+            ...packets.map(({ episodeId }) => ({ kind: "episode" as const, id: episodeId })),
+            ...packets.map(({ episodeId }) => {
+                const { episodeId: _episodeId, ...locator } = warningIn(episodeId);
+                return locator;
+            })
+        ]
     };
 }
 

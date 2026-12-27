@@ -21074,6 +21074,7 @@ export interface operations {
                                         revision?: number;
                                         frameIndex?: number;
                                         phaseId?: string;
+                                        episodeId: string;
                                     }[];
                                 } & {
                                     [key: string]: unknown;
@@ -21095,6 +21096,7 @@ export interface operations {
                                         revision?: number;
                                         frameIndex?: number;
                                         phaseId?: string;
+                                        episodeId: string;
                                     }[];
                                 } & {
                                     [key: string]: unknown;
@@ -21116,6 +21118,7 @@ export interface operations {
                                         revision?: number;
                                         frameIndex?: number;
                                         phaseId?: string;
+                                        episodeId: string;
                                     }[];
                                 } & {
                                     [key: string]: unknown;
@@ -21137,6 +21140,7 @@ export interface operations {
                                         revision?: number;
                                         frameIndex?: number;
                                         phaseId?: string;
+                                        episodeId: string;
                                     }[];
                                 } & {
                                     [key: string]: unknown;
@@ -21156,6 +21160,7 @@ export interface operations {
                                         revision?: number;
                                         frameIndex?: number;
                                         phaseId?: string;
+                                        episodeId: string;
                                     }[];
                                 } & {
                                     [key: string]: unknown;

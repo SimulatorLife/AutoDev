@@ -507,7 +507,7 @@ test("Playtesting episode detail uses the generated operation and preserves the 
                 hypothesisId: "obs-1",
                 status: "hypothesis",
                 text: "A visible control was available.",
-                evidenceRefs: [{ kind: "episode", id: "episode-1" }]
+                evidenceRefs: [{ kind: "episode", id: "episode-1", episodeId: "episode-1" }]
             }
         ],
         interpretations: [],

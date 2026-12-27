@@ -1131,7 +1131,7 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
                 hypothesisId: "observation-1",
                 status: "hypothesis",
                 text: "The race setup menu showed a selectable stage.",
-                evidenceRefs: [{ kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0 }]
+                evidenceRefs: [{ kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0, episodeId: visual.episodeId }]
             }
         ],
         interpretations: [
@@ -1139,7 +1139,7 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
                 hypothesisId: "interpretation-1",
                 status: "not-observed",
                 text: "The packet does not show whether selecting the stage starts a race.",
-                evidenceRefs: [{ kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0 }]
+                evidenceRefs: [{ kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0, episodeId: visual.episodeId }]
             }
         ],
         alternativeExplanations: [],
@@ -1149,8 +1149,9 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
                 status: "hypothesis",
                 text: "Both sessions stopped at the same stage choice.",
                 evidenceRefs: [
-                    { kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0 },
-                    { kind: "episode", id: "ep-sibling" }
+                    { kind: "frame", id: "discovery-frame-0", step: 0, frameIndex: 0, episodeId: visual.episodeId },
+                    { kind: "event", id: "sibling-event-3", step: 3, episodeId: "ep-sibling" },
+                    { kind: "episode", id: "ep-sibling", episodeId: "ep-sibling" }
                 ]
             }
         ],
@@ -1193,7 +1194,23 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
     assert.match(html, /data-discovery-review-sibling="ep-sibling"/u);
     assert.match(html, /Cross-session context · hypothesis/u);
     assert.match(html, /Both sessions stopped at the same stage choice/u);
-    assert.match(html, /data-discovery-evidence="episode" data-discovery-evidence-id="ep-sibling" href="\/playtesting\/sessions\/ep-sibling\?/u);
+    assert.match(
+        html,
+        /data-discovery-evidence="episode" data-discovery-evidence-id="ep-sibling" data-discovery-evidence-session="ep-sibling" href="\/playtesting\/sessions\/ep-sibling\?/u
+    );
+    // A sibling's event links to the sibling at its step and says so; this
+    // session's frame links here.
+    assert.match(
+        html,
+        /data-discovery-evidence="event" data-discovery-evidence-id="sibling-event-3" data-discovery-evidence-session="ep-sibling" href="\/playtesting\/sessions\/ep-sibling\?[^"]*step=3[^"]*">event · step 3 · ep-sibling</u
+    );
+    assert.match(
+        html,
+        new RegExp(
+            String.raw`data-discovery-evidence="frame" data-discovery-evidence-id="discovery-frame-0" data-discovery-evidence-session="${visual.episodeId}" href="/playtesting/sessions/${visual.episodeId}\?[^"]*step=0[^"]*">frame · step 0<`,
+            "u"
+        )
+    );
     assert.match(html, /Measures across these 2 sessions/u);
     assert.doesNotMatch(html, /Verified bug/u);
     assert.doesNotMatch(html, /fun score/u);

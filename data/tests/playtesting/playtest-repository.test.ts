@@ -296,7 +296,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
                 hypothesisId: "observation-1",
                 status: "hypothesis",
                 text: "Two stage choices were visible.",
-                evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }]
+                evidenceRefs: [{ kind: "episode", id: "ep-visual-1", episodeId: "ep-visual-1" }]
             }
         ],
         interpretations: [
@@ -304,7 +304,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
                 hypothesisId: "interpretation-1",
                 status: "not-observed",
                 text: "The selected stage's effect was not observed.",
-                evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }]
+                evidenceRefs: [{ kind: "episode", id: "ep-visual-1", episodeId: "ep-visual-1" }]
             }
         ],
         alternativeExplanations: [
@@ -312,7 +312,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
                 hypothesisId: "alternative-1",
                 status: "hypothesis",
                 text: "The stage label may refer to preview selection only.",
-                evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }]
+                evidenceRefs: [{ kind: "episode", id: "ep-visual-1", episodeId: "ep-visual-1" }]
             }
         ],
         crossSessionContext: [],
@@ -322,7 +322,7 @@ function discoveryReview(): PlaytestDiscoverySessionReview {
                 falsifier: "The same control leaves the setup screen unchanged.",
                 controls: ["Stage 1"],
                 budget: "One visual decision.",
-                evidenceRefs: [{ kind: "episode", id: "ep-visual-1" }]
+                evidenceRefs: [{ kind: "episode", id: "ep-visual-1", episodeId: "ep-visual-1" }]
             }
         ],
         measures: null,
@@ -1719,16 +1719,25 @@ test("schema warmup promotes a review of one episode to a review of a one-episod
     const current = discoveryReview();
     const { episodes: _episodes, crossSessionContext: _crossSessionContext, measures: _measures, ...rest } = current;
     const stored = encodeDiscoveryReview("workspace-a/game", current);
+    // A one-episode review cited its evidence without naming the episode
+    // that holds it; promotion names its only episode on every citation.
+    const uncited = <T extends { readonly evidenceRefs: readonly { readonly episodeId: string }[] }>(entries: readonly T[]) =>
+        entries.map((entry) => ({ ...entry, evidenceRefs: entry.evidenceRefs.map(({ episodeId: _episodeId, ...locator }) => locator) }));
     const oneEpisodeReview = {
         ...stored,
         episode_ids: [],
         payload_json: JSON.stringify({
             ...rest,
+            observations: uncited(rest.observations),
+            interpretations: uncited(rest.interpretations),
+            alternativeExplanations: uncited(rest.alternativeExplanations),
+            experiments: uncited(rest.experiments),
             schema: "autodev-playtest-discovery-session-review-v1",
             batchId: "batch-visual-1",
             episodeId: "ep-visual-1"
         })
     };
+    assert.deepEqual(JSON.parse(oneEpisodeReview.payload_json).observations[0].evidenceRefs, [{ kind: "episode", id: "ep-visual-1" }]);
     const rows = await warmedTables({ playtest_reviews: [oneEpisodeReview] });
     assert.deepEqual(rows("playtest_reviews").map(decodeDiscoveryReview), [current]);
 });

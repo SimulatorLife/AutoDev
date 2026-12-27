@@ -456,6 +456,14 @@ test("one analyst reviews sibling sessions as one packet and cites them together
         ]);
         assert.deepEqual(review.measures, computePlaytestObservationalMeasures([first.episode, second.episode]));
         assert.equal(review.crossSessionContext.length, 1);
+        // Each stored citation names the session that holds its evidence, so a
+        // reader of either session links a sibling's frame to the sibling.
+        assert.deepEqual(review.interpretations[0]?.evidenceRefs, [{ ...frameReference(second.frame), episodeId: second.episode.episodeId }]);
+        assert.deepEqual(review.crossSessionContext[0]?.evidenceRefs, [
+            { ...frameReference(first.frame), episodeId: first.episode.episodeId },
+            { ...frameReference(second.frame), episodeId: second.episode.episodeId }
+        ]);
+        assert.deepEqual(inserted[0]?.crossSessionContext, review.crossSessionContext);
         assert.equal(inserted.length, 1, "one review covers the packet");
         assert.equal(reviews.get(second.episode.episodeId)?.reviewId, review.reviewId);
     } finally {

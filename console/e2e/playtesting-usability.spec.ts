@@ -837,7 +837,27 @@ test("sessions selected together are reviewed as one packet, and each links its 
     const review = page.getByTestId("discovery-analyst-review");
     const together = review.getByTestId("discovery-review-sessions");
     await expect(together).toContainText("episode-loop-guard (this session)");
-    await together.getByRole("link", { name: "episode-visual-debrief" }).click();
+    // A cross-session claim's citation opens the session that holds its
+    // evidence: the sibling's warning event links to the sibling at its step,
+    // and this session's own event links here.
+    const siblingEvent = review.locator('[data-discovery-evidence="event"][data-discovery-evidence-session="episode-visual-debrief"]').first();
+    await expect(siblingEvent).toHaveAttribute("href", /\/playtesting\/sessions\/episode-visual-debrief\?[^#]*\bstep=1\b/u);
+    await expect(siblingEvent).toContainText("episode-visual-debrief");
+    await expect(review.locator('[data-discovery-evidence="event"][data-discovery-evidence-session="episode-loop-guard"]').first()).toHaveAttribute(
+        "href",
+        /\/playtesting\/sessions\/episode-loop-guard\?/u
+    );
+    await siblingEvent.click();
+    await expect(page).toHaveURL(/\/playtesting\/sessions\/episode-visual-debrief\?[^#]*\bstep=1\b/u);
+    await expect(page.getByTestId("discovery-analyst-review").getByTestId("discovery-review-sessions")).toContainText(
+        "episode-visual-debrief (this session)"
+    );
+    await page.goBack();
+    await page
+        .getByTestId("discovery-analyst-review")
+        .getByTestId("discovery-review-sessions")
+        .getByRole("link", { name: "episode-visual-debrief" })
+        .click();
     await expect(page.getByTestId("discovery-analyst-review").getByTestId("discovery-review-sessions")).toContainText(
         "episode-visual-debrief (this session)"
     );

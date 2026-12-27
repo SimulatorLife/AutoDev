@@ -1181,20 +1181,39 @@ export function promoteStoredHumanStudy(row: Record<string, unknown>): PlaytestI
 
 /**
 A review of one episode as a review of a one-episode packet: the episode it
-named is its packet's only episode, it has no sibling to make a cross-session
-claim about, and its packet carried no measures.
+named is its packet's only episode, so it holds every piece of evidence the
+review cites; it has no sibling to make a cross-session claim about, and its
+packet carried no measures.
 */
 export function promoteStoredDiscoveryReview(row: Record<string, unknown>): PlaytestIndexedReviewRow | null {
     const payload = storedPayload(row);
     if (payload === null || typeof payload.batchId !== "string" || typeof payload.episodeId !== "string") return null;
     const review = withoutKeys(payload, ["batchId", "episodeId"]);
     if (review === null) return null;
+    const { episodeId } = payload;
+    const citedInEpisode = (entries: unknown): unknown =>
+        Array.isArray(entries)
+            ? entries.map((entry: unknown) =>
+                  isRecord(entry) && Array.isArray(entry.evidenceRefs)
+                      ? {
+                            ...entry,
+                            evidenceRefs: entry.evidenceRefs.map((reference: unknown) =>
+                                isRecord(reference) ? { ...reference, episodeId } : reference
+                            )
+                        }
+                      : entry
+              )
+            : entries;
     return encodedOrNull(() =>
         encodeDiscoveryReview(String(payload.workspaceId), {
             ...review,
             schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-            episodes: [{ batchId: payload.batchId, episodeId: payload.episodeId }],
+            episodes: [{ batchId: payload.batchId, episodeId }],
+            observations: citedInEpisode(review.observations),
+            interpretations: citedInEpisode(review.interpretations),
+            alternativeExplanations: citedInEpisode(review.alternativeExplanations),
             crossSessionContext: [],
+            experiments: citedInEpisode(review.experiments),
             measures: null
         } as unknown as PlaytestDiscoverySessionReview)
     );

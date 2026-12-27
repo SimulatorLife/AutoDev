@@ -33,7 +33,12 @@ import {
 } from "./artifacts.ts";
 import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
-import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./evidence-locator.ts";
+import {
+    assertPlaytestEvidenceLocator,
+    assertPlaytestReviewEvidenceReference,
+    type PlaytestEvidenceLocator,
+    type PlaytestReviewEvidenceReference
+} from "./evidence-locator.ts";
 import {
     assertOmittedPacketArtifacts,
     assertPacketArtifactProvenance,
@@ -1438,7 +1443,28 @@ function isExperiment(value: unknown): value is PlaytestDiscoveryReviewExperimen
     );
 }
 
-export function assertPlaytestDiscoveryReviewGroundedInPacket(draft: PlaytestDiscoveryReviewDraft, packet: PlaytestDiscoveryEvidencePacket): void {
+/**
+A draft's claims and experiments as a stored review holds them: each
+citation carries the packet episode that holds its evidence.
+*/
+export interface PlaytestGroundedDiscoveryReviewClaims {
+    readonly observations: PlaytestDiscoverySessionReview["observations"];
+    readonly interpretations: PlaytestDiscoverySessionReview["interpretations"];
+    readonly alternativeExplanations: PlaytestDiscoverySessionReview["alternativeExplanations"];
+    readonly crossSessionContext: PlaytestDiscoverySessionReview["crossSessionContext"];
+    readonly experiments: PlaytestDiscoverySessionReview["experiments"];
+}
+
+/**
+Check that a draft cites only its packet, and resolve each citation to the
+packet episode that holds it. Evidence outside the packet is refused, and
+so is a cross-session claim whose citations reach fewer than two of the
+packet's episodes.
+*/
+export function groundPlaytestDiscoveryReviewInPacket(
+    draft: PlaytestDiscoveryReviewDraft,
+    packet: PlaytestDiscoveryEvidencePacket
+): PlaytestGroundedDiscoveryReviewClaims {
     assertPlaytestDiscoveryEvidencePacket(packet);
     if (
         !isText(draft.reviewId) ||
@@ -1458,20 +1484,43 @@ export function assertPlaytestDiscoveryReviewGroundedInPacket(draft: PlaytestDis
             throw new TypeError("Discovery review experiment is malformed.");
         }
     }
-    for (const reference of [
-        ...draft.observations.flatMap((hypothesis) => hypothesis.evidenceRefs),
-        ...draft.interpretations.flatMap((hypothesis) => hypothesis.evidenceRefs),
-        ...draft.alternativeExplanations.flatMap((hypothesis) => hypothesis.evidenceRefs),
-        ...draft.experiments.flatMap((experiment) => experiment.evidenceRefs)
-    ]) {
-        citedPacketEpisodeId(reference, packet);
+    const cite = (references: readonly PlaytestEvidenceLocator[]): readonly PlaytestReviewEvidenceReference[] =>
+        references.map((reference) => ({ ...reference, episodeId: citedPacketEpisodeId(reference, packet) }));
+    const groundClaims = (claims: readonly PlaytestDiscoveryHypothesis[]) =>
+        claims.map((claim) => ({ ...claim, evidenceRefs: cite(claim.evidenceRefs) }));
+    const grounded: PlaytestGroundedDiscoveryReviewClaims = {
+        observations: groundClaims(draft.observations),
+        interpretations: groundClaims(draft.interpretations),
+        alternativeExplanations: groundClaims(draft.alternativeExplanations),
+        crossSessionContext: groundClaims(draft.crossSessionContext),
+        experiments: draft.experiments.map((experiment) => ({ ...experiment, evidenceRefs: cite(experiment.evidenceRefs) }))
+    };
+    for (const claim of grounded.crossSessionContext) assertCrossSessionClaimSpansEpisodes(claim);
+    return grounded;
+}
+
+function assertCrossSessionClaimSpansEpisodes(claim: PlaytestDiscoverySessionReview["crossSessionContext"][number]): void {
+    if (new Set(claim.evidenceRefs.map((reference) => reference.episodeId)).size < 2) {
+        throw new TypeError(`Cross-session claim ${claim.hypothesisId} must cite evidence from at least two of the packet's episodes.`);
     }
-    for (const claim of draft.crossSessionContext) {
-        const episodes = new Set(claim.evidenceRefs.map((reference) => citedPacketEpisodeId(reference, packet)));
-        if (episodes.size < 2) {
-            throw new TypeError(`Cross-session claim ${claim.hypothesisId} must cite evidence from at least two of the packet's episodes.`);
+}
+
+/**
+A stored review's citations each name one of the episodes it covers; an
+episode locator names the episode it is, and a cross-session claim reaches
+at least two of them.
+*/
+function assertStoredReviewCitations(review: PlaytestDiscoverySessionReview): void {
+    const episodeIds = new Set(review.episodes.map((episode) => episode.episodeId));
+    const claims = [...review.observations, ...review.interpretations, ...review.alternativeExplanations, ...review.crossSessionContext];
+    const references = [...claims, ...review.experiments].flatMap((entry) => entry.evidenceRefs);
+    for (const reference of references) {
+        assertPlaytestReviewEvidenceReference(reference);
+        if (!episodeIds.has(reference.episodeId) || (reference.kind === "episode" && reference.id !== reference.episodeId)) {
+            throw new TypeError("Discovery session review cites evidence of an episode it does not cover.");
         }
     }
+    for (const claim of review.crossSessionContext) assertCrossSessionClaimSpansEpisodes(claim);
 }
 
 /**
@@ -1614,6 +1663,7 @@ export function assertPlaytestDiscoverySessionReview(value: unknown): asserts va
         authorRole: value.authorRole
     };
     assertPlaytestDiscoveryReviewDraft(draft);
+    assertStoredReviewCitations(value as unknown as PlaytestDiscoverySessionReview);
     if (value.measures !== null) {
         assertPlaytestObservationalMeasures(value.measures);
         if (value.measures.episodes !== (value.episodes as readonly unknown[]).length) {

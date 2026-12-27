@@ -4,7 +4,8 @@ import type {
     PlaytestEpisode,
     PlaytestingReadWindowOutput,
     PlaytestJsonValue,
-    PlaytestPlayerEvidenceReference
+    PlaytestPlayerEvidenceReference,
+    PlaytestReviewEvidenceReference
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -1433,29 +1434,29 @@ function visualGameSpectatorStage(
     );
 }
 
-type ReviewEvidenceReference = Readonly<{
-    kind: string;
-    id: string;
-    step?: number | null;
-}>;
-
+/**
+A review citation links to the session that holds its evidence, which in a
+review of several sessions may be a sibling of the one being read; a
+sibling's citation says which session it opens.
+*/
 function reviewEvidenceLinks(
-    references: readonly ReviewEvidenceReference[],
+    references: readonly PlaytestReviewEvidenceReference[],
     scope: PlaytestingScope,
     episodeId: string,
     isClaimEvidence: boolean
 ): React.JSX.Element | null {
     if (references.length === 0) return null;
     const links = references.map((reference, index) => {
-        const step = typeof reference.step === "number" ? reference.step : null;
-        // An episode locator names the session it cites, which in a review of
-        // several sessions may be a sibling of this one.
-        const href = reference.kind === "episode" ? playtestingEpisodeHref(scope, reference.id) : playtestingEpisodeHref(scope, episodeId, step);
-        const label = reference.kind + (step === null ? " · " + reference.id : " · step " + String(step));
+        const step = reference.step ?? null;
+        const href = playtestingEpisodeHref(scope, reference.episodeId, step);
+        const target = step === null ? " · " + reference.id : " · step " + String(step);
+        const isSessionNamed = reference.episodeId === episodeId || (reference.kind === "episode" && step === null);
+        const label = reference.kind + target + (isSessionNamed ? "" : " · " + reference.episodeId);
         const dataAttributes = isClaimEvidence
             ? {
                   "data-discovery-evidence": reference.kind,
-                  "data-discovery-evidence-id": reference.id
+                  "data-discovery-evidence-id": reference.id,
+                  "data-discovery-evidence-session": reference.episodeId
               }
             : undefined;
         return React.createElement(
