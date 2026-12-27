@@ -170,6 +170,16 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_HUMAN_SUMMARIES_TABLE} (
 ORDER BY (workspace_id, study_id, revision)
 `;
 
+/**
+How many recent inserts each revisioned comparison table remembers by
+deduplication token. Data writes a benchmark version, an experiment or a
+comparison revision with a token naming its workspace, id and revision, so of
+racing writers for one revision ClickHouse stores the first and drops the
+rest; the window only has to outlast a race, not the table's history,
+because a writer first reads whether the revision exists.
+*/
+export const PLAYTEST_REVISION_DEDUPLICATION_WINDOW = 1000;
+
 const CREATE_PLAYTEST_FROZEN_BENCHMARKS = `
 CREATE TABLE IF NOT EXISTS ${PLAYTEST_FROZEN_BENCHMARKS_TABLE} (
   workspace_id String,
@@ -181,6 +191,7 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_FROZEN_BENCHMARKS_TABLE} (
   payload_json String
 ) ENGINE = MergeTree
 ORDER BY (workspace_id, benchmark_id, version)
+SETTINGS non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}
 `;
 
 const CREATE_PLAYTEST_REGISTERED_EXPERIMENTS = `
@@ -195,6 +206,7 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_REGISTERED_EXPERIMENTS_TABLE} (
   payload_json String
 ) ENGINE = MergeTree
 ORDER BY (workspace_id, experiment_id, version)
+SETTINGS non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}
 `;
 
 const CREATE_PLAYTEST_BUILD_COMPARISONS = `
@@ -210,6 +222,7 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_BUILD_COMPARISONS_TABLE} (
   payload_json String
 ) ENGINE = MergeTree
 ORDER BY (workspace_id, comparison_id, version)
+SETTINGS non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}
 `;
 
 /**

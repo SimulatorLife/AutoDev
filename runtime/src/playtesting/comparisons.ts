@@ -37,7 +37,7 @@ import {
     PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_EXPERIMENT_SCHEMA
 } from "@simulatorlife/autodev-core";
-import type { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
+import { type PlaytestRepository, PlaytestRevisionConflictError } from "@simulatorlife/autodev-data/playtesting";
 import type { RuntimePlaytestStatAnalysis } from "@simulatorlife/autodev-runtime/playtesting/statistics";
 
 import { PlaytestSessionContextError } from "./run-control.ts";
@@ -71,6 +71,20 @@ export type PlaytestComparisonRepository = Pick<
 export type PlaytestComparisonStatistics = Pick<RuntimePlaytestStatAnalysis, "pairedBootstrapPercentileInterval">;
 
 const EPISODE_PAGE_SIZE = 500;
+
+/**
+Store a record, refusing with 409 when another request stored the same
+revision first. Data keeps one row per revision, so of concurrent requests for
+it exactly one succeeds.
+*/
+async function storeRevision(insert: Promise<void>, code: keyof typeof PLAYTEST_COMPARISON_HTTP_ERROR_STATUSES, message: string): Promise<void> {
+    try {
+        await insert;
+    } catch (error) {
+        if (error instanceof PlaytestRevisionConflictError) refuse(409, code, message);
+        throw error;
+    }
+}
 
 function refuse(status: number, code: keyof typeof PLAYTEST_COMPARISON_HTTP_ERROR_STATUSES, message: string): never {
     throw new PlaytestSessionContextError(status, code, message);
@@ -139,7 +153,11 @@ export async function createPlaytestBenchmark(
         ...frozen,
         contentHash: createHash("sha256").update(playtestBenchmarkContentHashInput(frozen)).digest("hex")
     };
-    await repository.insertBenchmark(benchmark);
+    await storeRevision(
+        repository.insertBenchmark(benchmark),
+        "autodev_control_playtesting_benchmark_refused",
+        `Another request froze version ${benchmark.version} of this benchmark first.`
+    );
     return benchmark;
 }
 
@@ -179,7 +197,11 @@ export async function registerPlaytestExperiment(
         registeredAt: input.now,
         registeredBy: input.actor
     };
-    await repository.insertExperiment(experiment);
+    await storeRevision(
+        repository.insertExperiment(experiment),
+        "autodev_control_playtesting_experiment_refused",
+        "An experiment with this id is already registered."
+    );
     return experiment;
 }
 
@@ -297,7 +319,11 @@ export async function runPlaytestComparison(
         computedBy: input.actor,
         disposition: null
     };
-    await repository.insertComparison(comparison);
+    await storeRevision(
+        repository.insertComparison(comparison),
+        "autodev_control_playtesting_comparison_refused",
+        "This experiment already has its one comparison; a second run is not allowed."
+    );
     return comparison;
 }
 
@@ -327,6 +353,10 @@ export async function decidePlaytestComparison(
         revision: comparison.revision + 1,
         disposition: { disposition: input.disposition, reason: input.reason, decidedAt: input.now, decidedBy: input.actor }
     };
-    await repository.insertComparison(decided);
+    await storeRevision(
+        repository.insertComparison(decided),
+        "autodev_control_playtesting_comparison_refused",
+        `The comparison is no longer at revision ${input.expectedRevision}; another disposition was recorded first.`
+    );
     return decided;
 }

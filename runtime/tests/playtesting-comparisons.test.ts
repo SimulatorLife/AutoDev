@@ -162,6 +162,30 @@ test("an experiment's one comparison pairs its cells and takes intervals from th
     assert.equal(second.status, 409, "a second comparison for one experiment is refused, not shopped for");
 });
 
+test("concurrent runs of one experiment store one comparison and refuse the rest", async () => {
+    const { repository } = seeded();
+    const statistics = fixedComparisonStatistics(0.25, 1);
+    const run = (actor: string) =>
+        runPlaytestComparison(repository, statistics, {
+            workspaceId: WORKSPACE_ID,
+            experimentId: "experiment-1",
+            candidateBatchIds: ["batch-cand"],
+            actor,
+            now: NOW
+        });
+    const outcomes = await Promise.allSettled([run("operator-1"), run("operator-2"), run("operator-3")]);
+    const stored = outcomes.filter((outcome) => outcome.status === "fulfilled");
+    const refused = outcomes.filter((outcome) => outcome.status === "rejected");
+    assert.equal(stored.length, 1, "exactly one run stores revision 1");
+    assert.equal(repository.written.length, 1);
+    assert.deepEqual(repository.written[0], stored[0]!.value);
+    for (const outcome of refused) {
+        const { status, code } = outcome.reason as { status: number; code: string };
+        assert.deepEqual([status, code], [409, "autodev_control_playtesting_comparison_refused"]);
+    }
+    assert.deepEqual(await repository.getComparison(WORKSPACE_ID, "comparison-experiment-1"), stored[0]!.value);
+});
+
 test("a candidate batch made before the experiment is spent, so no interval is computed", async () => {
     const early = comparisonArm(WORKSPACE_ID, "batch-early", COMPARISON_CANDIDATE_BUILD, "2026-12-27T01:30:00.000Z", [0, 0, 0, 0]);
     const benchmark = frozenComparisonBenchmark(WORKSPACE_ID, reference);
@@ -241,6 +265,33 @@ test("an owner's disposition checks the revision, promotes only an eligible comp
         ).status,
         404
     );
+});
+
+test("concurrent dispositions on one revision record one and refuse the rest", async () => {
+    const { repository } = seeded();
+    const comparison = await runPlaytestComparison(repository, fixedComparisonStatistics(-0.05, 0.3), {
+        workspaceId: WORKSPACE_ID,
+        experimentId: "experiment-1",
+        candidateBatchIds: ["batch-cand"],
+        actor: "operator-1",
+        now: NOW
+    });
+    const decide = (reason: string) =>
+        decidePlaytestComparison(repository, {
+            workspaceId: WORKSPACE_ID,
+            comparisonId: comparison.comparisonId,
+            expectedRevision: 1,
+            disposition: "hold",
+            reason,
+            actor: "operator-1",
+            now: NOW
+        });
+    const outcomes = await Promise.allSettled([decide("First owner."), decide("Second owner.")]);
+    const recorded = outcomes.filter((outcome) => outcome.status === "fulfilled");
+    assert.equal(recorded.length, 1);
+    const rejected = outcomes.find((outcome) => outcome.status === "rejected");
+    assert.deepEqual((rejected!.reason as { status: number }).status, 409);
+    assert.deepEqual(await repository.getComparison(WORKSPACE_ID, comparison.comparisonId), recorded[0]!.value);
 });
 
 test("only root and the operator record a disposition", async () => {

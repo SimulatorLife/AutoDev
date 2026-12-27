@@ -149,6 +149,7 @@ type ClickHouseStatementArguments = [
         readonly body?: string;
         readonly contentType?: string;
         readonly timeoutMs?: number;
+        readonly settings?: Readonly<Record<string, string>>;
     }
 ];
 
@@ -172,6 +173,10 @@ request to be wrong.
 `timeoutMs` is the ceiling for the request in milliseconds. It defaults to
 `DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS`; a non-positive value disables the
 ceiling.
+
+`settings` are ClickHouse query settings sent with the request (for example
+an insert's `insert_deduplication_token`); like parameters, they never enter
+the query text.
 */
 export function runParameterizedClickHouseStatement(
     endpoint: string,
@@ -183,6 +188,10 @@ export function runParameterizedClickHouseStatement(
     url.searchParams.set("query", query);
     for (const [name, value] of Object.entries(parameters)) {
         url.searchParams.set(`param_${name}`, clickHouseParameterLiteral(value));
+    }
+    const settings = Object.entries(options.settings ?? {});
+    for (const [name, value] of settings) {
+        url.searchParams.set(name, value);
     }
     const maxRetries = 2;
     return withClickHouseConnectionRetry(

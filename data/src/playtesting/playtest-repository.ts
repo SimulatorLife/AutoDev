@@ -47,7 +47,7 @@ import {
     storedSchemaIn
 } from "./clickhouse-schema.ts";
 import { decodePlaytestCursor, encodePlaytestCursor } from "./cursor.ts";
-import { PlaytestSourceUnavailableError } from "./errors.ts";
+import { PlaytestRevisionConflictError, PlaytestSourceUnavailableError } from "./errors.ts";
 import {
     appendCursorClause,
     type BoundWhereClause,
@@ -366,11 +366,17 @@ export class PlaytestRepository {
         return resolveOpenLitClickHouseConnection(this.options).endpoint;
     }
 
-    private async execute(query: string, parameters: Readonly<Record<string, ClickHouseParameterValue>>, body?: string): Promise<string> {
+    private async execute(
+        query: string,
+        parameters: Readonly<Record<string, ClickHouseParameterValue>>,
+        body?: string,
+        settings?: Readonly<Record<string, string>>
+    ): Promise<string> {
         try {
             return await runParameterizedClickHouseStatement(this.resolveEndpoint(), query, parameters, {
                 fetchImpl: this.fetchImpl,
-                ...(body !== undefined && { body })
+                ...(body !== undefined && { body }),
+                ...(settings !== undefined && { settings })
             });
         } catch (error) {
             if (error instanceof PlaytestSourceUnavailableError) throw error;
@@ -418,6 +424,26 @@ export class PlaytestRepository {
                   })
                 : null;
         return { rows, total, nextCursor };
+    }
+
+    /**
+  Store one revision of a record in a revisioned comparison table, so that of
+  writers racing for the same workspace, id and revision exactly one row is
+  kept. The insert carries a deduplication token naming that revision and the
+  table keeps a deduplication window, so ClickHouse drops every later insert
+  of it (a retried insert of the same row included). The stored revision is
+  then read back: if it is not the row this writer sent, another request
+  stored it first and this write is refused.
+  */
+    private async insertRevision(table: string, idColumn: string, row: Record<string, unknown>): Promise<void> {
+        const workspaceId = row.workspace_id as string;
+        const id = row[idColumn] as string;
+        const version = row.version as number;
+        await this.execute(`INSERT INTO ${table} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n", {
+            insert_deduplication_token: JSON.stringify([table, workspaceId, id, version])
+        });
+        const stored = await this.latestRow(table, idColumn, workspaceId, id, version);
+        if (stored?.payload_json !== row.payload_json) throw new PlaytestRevisionConflictError(table, id, version);
     }
 
     /**
@@ -802,14 +828,11 @@ export class PlaytestRepository {
 
     /**
   Store a benchmark version. Its content hash is recomputed here and on every
-  read; a benchmark whose hash disagrees with its content is refused.
+  read; a benchmark whose hash disagrees with its content is refused, and a
+  version another request stored first throws `PlaytestRevisionConflictError`.
   */
     async insertBenchmark(benchmark: PlaytestBenchmark): Promise<void> {
-        await this.execute(
-            `INSERT INTO ${PLAYTEST_FROZEN_BENCHMARKS_TABLE} FORMAT JSONEachRow`,
-            {},
-            JSON.stringify(encodeBenchmark(benchmark)) + "\n"
-        );
+        await this.insertRevision(PLAYTEST_FROZEN_BENCHMARKS_TABLE, "benchmark_id", encodeBenchmark(benchmark));
     }
 
     /**
@@ -831,12 +854,12 @@ export class PlaytestRepository {
         );
     }
 
+    /**
+  Register an experiment; one already registered under its id throws
+  `PlaytestRevisionConflictError`.
+  */
     async insertExperiment(experiment: PlaytestExperiment): Promise<void> {
-        await this.execute(
-            `INSERT INTO ${PLAYTEST_REGISTERED_EXPERIMENTS_TABLE} FORMAT JSONEachRow`,
-            {},
-            JSON.stringify(encodeExperiment(experiment)) + "\n"
-        );
+        await this.insertRevision(PLAYTEST_REGISTERED_EXPERIMENTS_TABLE, "experiment_id", encodeExperiment(experiment));
     }
 
     async getExperiment(workspaceId: string, experimentId: string): Promise<PlaytestExperiment | null> {
@@ -856,14 +879,11 @@ export class PlaytestRepository {
     }
 
     /**
-  Append a comparison revision; a disposition is a later revision of it.
+  Append a comparison revision; a disposition is a later revision of it. A
+  revision another request stored first throws `PlaytestRevisionConflictError`.
   */
     async insertComparison(comparison: PlaytestComparison): Promise<void> {
-        await this.execute(
-            `INSERT INTO ${PLAYTEST_BUILD_COMPARISONS_TABLE} FORMAT JSONEachRow`,
-            {},
-            JSON.stringify(encodeComparison(comparison)) + "\n"
-        );
+        await this.insertRevision(PLAYTEST_BUILD_COMPARISONS_TABLE, "comparison_id", encodeComparison(comparison));
     }
 
     async getComparison(workspaceId: string, comparisonId: string): Promise<PlaytestComparison | null> {

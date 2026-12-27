@@ -17,6 +17,7 @@ import {
     type PlaytestExperiment,
     PLAYTESTS_EXPERIMENT_SCHEMA
 } from "@simulatorlife/autodev-core";
+import { PlaytestRevisionConflictError } from "@simulatorlife/autodev-data/playtesting";
 
 import type { PlaytestComparisonRepository, PlaytestComparisonStatistics } from "../../src/playtesting/comparisons.ts";
 
@@ -152,10 +153,15 @@ export function inMemoryComparisonRepository(
     const comparisons = [...(seed.comparisons ?? [])];
     const written: unknown[] = [];
     const page = <T>(rows: readonly T[]) => Promise.resolve({ rows: rows.toReversed(), total: rows.length, nextCursor: null });
-    const store = <T>(list: T[], record: T) => {
+    // Like Data, keep one row per workspace, id and revision: a later write of
+    // a stored revision is refused, after a turn so racing writers interleave.
+    const store = async <T extends { readonly workspaceId: string }>(list: T[], record: T, id: (row: T) => string, revision: (row: T) => number) => {
+        await Promise.resolve();
+        if (list.some((row) => row.workspaceId === record.workspaceId && id(row) === id(record) && revision(row) === revision(record))) {
+            throw new PlaytestRevisionConflictError("in-memory", id(record), revision(record));
+        }
         written.push(record);
         if (persist) list.push(record);
-        return Promise.resolve();
     };
     return {
         written,
@@ -165,7 +171,13 @@ export function inMemoryComparisonRepository(
             const rows = (seed.episodes ?? []).filter((episode) => episode.batchId === filter.batchId);
             return Promise.resolve({ rows, total: rows.length, nextCursor: null });
         },
-        insertBenchmark: (benchmark) => store(benchmarks, benchmark),
+        insertBenchmark: (benchmark) =>
+            store(
+                benchmarks,
+                benchmark,
+                (row) => row.benchmarkId,
+                (row) => row.version
+            ),
         getBenchmark: (workspaceId, benchmarkId, version) =>
             Promise.resolve(
                 benchmarks.findLast(
@@ -176,13 +188,25 @@ export function inMemoryComparisonRepository(
                 ) ?? null
             ),
         listBenchmarks: (workspaceId) => page(benchmarks.filter((benchmark) => benchmark.workspaceId === workspaceId)),
-        insertExperiment: (experiment) => store(experiments, experiment),
+        insertExperiment: (experiment) =>
+            store(
+                experiments,
+                experiment,
+                (row) => row.experimentId,
+                () => 1
+            ),
         getExperiment: (workspaceId, experimentId) =>
             Promise.resolve(
                 experiments.find((experiment) => experiment.workspaceId === workspaceId && experiment.experimentId === experimentId) ?? null
             ),
         listExperiments: (workspaceId) => page(experiments.filter((experiment) => experiment.workspaceId === workspaceId)),
-        insertComparison: (comparison) => store(comparisons, comparison),
+        insertComparison: (comparison) =>
+            store(
+                comparisons,
+                comparison,
+                (row) => row.comparisonId,
+                (row) => row.revision
+            ),
         getComparison: (workspaceId, comparisonId) =>
             Promise.resolve(
                 comparisons.findLast((comparison) => comparison.workspaceId === workspaceId && comparison.comparisonId === comparisonId) ?? null

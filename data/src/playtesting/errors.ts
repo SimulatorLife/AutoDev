@@ -30,3 +30,23 @@ export class PlaytestInvalidCursorError extends Error {
         this.name = "PlaytestInvalidCursorError";
     }
 }
+
+/**
+Another writer stored this revision of a record first. A revisioned
+comparison table keeps exactly one row per workspace, id and revision; a
+writer that loses the race for one is refused rather than shadowed or
+silently replaced.
+*/
+export class PlaytestRevisionConflictError extends Error {
+    readonly table: string;
+    readonly id: string;
+    readonly revision: number;
+
+    constructor(table: string, id: string, revision: number) {
+        super(`Playtesting ${table} already holds revision ${revision} of ${id}, written by another request.`);
+        this.name = "PlaytestRevisionConflictError";
+        this.table = table;
+        this.id = id;
+        this.revision = revision;
+    }
+}
