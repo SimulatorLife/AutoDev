@@ -31,11 +31,11 @@
     },
     "pbakaus/impeccable": {
       "requestedRef": "main",
-      "resolvedRef": "9196bd73e0dd7c6b949ace432922ed1fbc1236e8",
-      "resolvedAt": "2026-12-08T13:40:14.246Z",
+      "resolvedRef": "6e7765487e0753ba4ac7fd9cd8af6b6086e7d78a",
+      "resolvedAt": "2026-12-27T13:11:04.484Z",
       "skills": {
         "impeccable": {
-          "integrity": "sha256-c490bbdd19929290c7d7b2037152c1155904d4f84d71501e4fe12bdace50748e"
+          "integrity": "sha256-d160666b541d470fdc6191ec1f4889ff7430d3317ff5a66db5bca6ae652b77d0"
         }
       },
       "skillSelection": [
