@@ -1,4 +1,5 @@
 import type { WorkspacePlaytestingLimits } from "../workspaces/playtesting-grant-contract.ts";
+import type { PlaytestEpisode } from "./artifacts.ts";
 import type { PlaytestReproductionSymptom } from "./episode-observations.ts";
 
 /**
@@ -139,4 +140,71 @@ export function recordedPlaytestLaunchSource(source: PlaytestLaunchSource): Play
 
 export function isPlaytestPersona(value: unknown): value is PlaytestPersona {
     return (PLAYTEST_PERSONAS as readonly unknown[]).includes(value);
+}
+
+// ---- The symptoms a reproduction can be asked to look for -------------------
+//
+// A reproduction request names a symptom its source episode's own record
+// shows. These read that record. They stay in this schema-free module because
+// the Console's client components read them -- to offer a reproduction and to
+// say whether a verified finding can come from a session -- and a module that
+// builds schemas at load time would carry its schema library into every page
+// bundle that imports it.
+
+/**
+One symptom as a comparable value: two symptoms are the same exactly when
+their keys are equal.
+*/
+function symptomKey(symptom: PlaytestReproductionSymptom): string {
+    switch (symptom.kind) {
+        case "launch-failure": {
+            return JSON.stringify([symptom.kind, symptom.result]);
+        }
+        case "failed-request": {
+            return JSON.stringify([symptom.kind, symptom.method, symptom.url, symptom.status]);
+        }
+        default: {
+            return JSON.stringify([symptom.kind, symptom.text]);
+        }
+    }
+}
+
+function isSameSymptom(left: PlaytestReproductionSymptom, right: PlaytestReproductionSymptom): boolean {
+    return symptomKey(left) === symptomKey(right);
+}
+
+/**
+Every symptom an episode's Runtime record shows, in a stable order: the
+failed launch, then the sampled page errors, console errors and failed
+requests. These are the symptoms a reproduction can be asked to look for.
+*/
+export function playtestEpisodeSymptoms(episode: Pick<PlaytestEpisode, "launchReceipt" | "pageSignals">): readonly PlaytestReproductionSymptom[] {
+    const symptoms: PlaytestReproductionSymptom[] = [];
+    const result = episode.launchReceipt?.result;
+    if (result !== undefined && result !== "ready") symptoms.push({ kind: "launch-failure", result });
+    const signals = episode.pageSignals;
+    if (signals !== null) {
+        for (const entry of signals.pageErrors.samples) symptoms.push({ kind: "page-error", text: entry.text });
+        for (const entry of signals.consoleErrors.samples) symptoms.push({ kind: "console-error", text: entry.text });
+        for (const entry of signals.failedRequests.samples) {
+            symptoms.push({ kind: "failed-request", method: entry.method, url: entry.url, status: entry.status });
+        }
+    }
+    const seen = new Set<string>();
+    return symptoms.filter((symptom) => {
+        const key = symptomKey(symptom);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}
+
+/**
+Whether an episode's record shows a symptom.
+*/
+export function isPlaytestSymptomObserved(
+    symptom: PlaytestReproductionSymptom,
+    episode: Pick<PlaytestEpisode, "launchReceipt" | "pageSignals">
+): boolean {
+    return playtestEpisodeSymptoms(episode).some((observed) => isSameSymptom(observed, symptom));
 }

@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { PlaytestEpisode } from "./artifacts.ts";
 import type { PlaytestEpisodeToolRefusal } from "./episode-schema.ts";
 import { PLAYTEST_LAUNCH_RESULTS, type PlaytestLaunchResult } from "./launch-receipt.ts";
+import { isPlaytestSymptomObserved } from "./launch-request.ts";
 
 export const PLAYTEST_PAGE_SIGNALS_SCHEMA = "autodev-playtest-page-signals-v1" as const;
 
@@ -270,64 +271,6 @@ export const playtestReproductionSchema = z
     .refine((record) => record.conditions === "matched" || record.outcome === "not-comparable", {
         error: "A reproduction under changed conditions is not comparable."
     }) as unknown as z.ZodType<PlaytestReproduction>;
-
-/**
-One symptom as a comparable value: two symptoms are the same exactly when
-their keys are equal.
-*/
-function symptomKey(symptom: PlaytestReproductionSymptom): string {
-    switch (symptom.kind) {
-        case "launch-failure": {
-            return JSON.stringify([symptom.kind, symptom.result]);
-        }
-        case "failed-request": {
-            return JSON.stringify([symptom.kind, symptom.method, symptom.url, symptom.status]);
-        }
-        default: {
-            return JSON.stringify([symptom.kind, symptom.text]);
-        }
-    }
-}
-
-function isSameSymptom(left: PlaytestReproductionSymptom, right: PlaytestReproductionSymptom): boolean {
-    return symptomKey(left) === symptomKey(right);
-}
-
-/**
-Every symptom an episode's Runtime record shows, in a stable order: the
-failed launch, then the sampled page errors, console errors and failed
-requests. These are the symptoms a reproduction can be asked to look for.
-*/
-export function playtestEpisodeSymptoms(episode: Pick<PlaytestEpisode, "launchReceipt" | "pageSignals">): readonly PlaytestReproductionSymptom[] {
-    const symptoms: PlaytestReproductionSymptom[] = [];
-    const result = episode.launchReceipt?.result;
-    if (result !== undefined && result !== "ready") symptoms.push({ kind: "launch-failure", result });
-    const signals = episode.pageSignals;
-    if (signals !== null) {
-        for (const entry of signals.pageErrors.samples) symptoms.push({ kind: "page-error", text: entry.text });
-        for (const entry of signals.consoleErrors.samples) symptoms.push({ kind: "console-error", text: entry.text });
-        for (const entry of signals.failedRequests.samples) {
-            symptoms.push({ kind: "failed-request", method: entry.method, url: entry.url, status: entry.status });
-        }
-    }
-    const seen = new Set<string>();
-    return symptoms.filter((symptom) => {
-        const key = symptomKey(symptom);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
-}
-
-/**
-Whether an episode's record shows a symptom.
-*/
-export function isPlaytestSymptomObserved(
-    symptom: PlaytestReproductionSymptom,
-    episode: Pick<PlaytestEpisode, "launchReceipt" | "pageSignals">
-): boolean {
-    return playtestEpisodeSymptoms(episode).some((observed) => isSameSymptom(observed, symptom));
-}
 
 /**
 Whether a reproduction ran on the source's launch conditions: the same
