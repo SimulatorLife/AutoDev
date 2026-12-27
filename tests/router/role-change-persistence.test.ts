@@ -126,7 +126,7 @@ async function startRoutingIpcForTest(context: test.TestContext): Promise<void> 
     });
 }
 
-test("a Console role change reaches routing, is persisted, and survives restarts", async (t) => {
+test("[serial] a Console role change reaches routing, is persisted, and survives restarts", async (t) => {
     const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
     const directory = mkdtempSync(join(tmpdir(), "autodev-role-persistence-"));
     const stateFile = join(directory, "codex-router-state.json");

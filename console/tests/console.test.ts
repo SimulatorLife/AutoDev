@@ -14505,7 +14505,9 @@ test("the resource failure shell breaks an error code only at its own separators
     assert.match(markup, new RegExp(`data-error-code="${code}"`));
     assert.match(markup, /aria-label="Copy exact error code"/u);
     assert.match(markup, /bg-error\/10/);
-    assert.doesNotMatch(markup, /bg-surface/, "the default panel surface must not win over the error tint");
+    const panelClasses = /^<div class="([^"]+)" role="alert"/u.exec(markup)?.[1];
+    assert.ok(panelClasses, "the failure shell renders its outer panel");
+    assert.doesNotMatch(panelClasses, /\bbg-surface\b/u, "the default panel surface must not win over the error tint");
     assert.match(markup, /rounded-lg border shadow p-6/);
     assert.doesNotMatch(markup, /whitespace-nowrap/, "an error code must be able to wrap on a narrow card");
 
@@ -15600,6 +15602,16 @@ test("CodeBlock and CodeEditor share one chrome instead of seven spellings", () 
     // `[32rem]`-style arbitrary values, which a RegExp would read as a character
     // class instead of a literal.
     assert.ok(block.includes(CODE_BLOCK_CLASS));
+    // The client enhancement adds a tab stop only after measuring real overflow.
+    assert.doesNotMatch(block, /tabindex/);
+    assert.doesNotMatch(block, /Copy exact/);
+    const copyableBlock = renderToStaticMarkup(
+        React.createElement(CodeBlock, {
+            content: "{\n  \"approvalPolicy\": \"on-request\"\n}",
+            copyLabel: "permission source"
+        })
+    );
+    assert.match(copyableBlock, /aria-label="Copy exact permission source"/);
     // The default cap is a named value from the closed set, not a literal the
     // caller appended -- Tailwind resolves same-property utilities by
     // stylesheet order, so a composed max-h would silently lose.
@@ -16518,6 +16530,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "components", "ui", "InstantDisplay.ts"),
             "Renders every Console timestamp as relative and local time from the operator's own clock and zone, which only the browser has; the server render keeps the storage form until hydration."
+        ],
+        [
+            join("src", "components", "ui", "CopyTextButton.ts"),
+            "Copies exact caller-authorized text, confirms success briefly, and exposes a selectable fallback when clipboard access is unavailable."
         ],
         [
             join("src", "features", "usage", "use-usage-telemetry.ts"),

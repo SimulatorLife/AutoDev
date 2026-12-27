@@ -14,7 +14,6 @@ import {
     type UsageCustomRange
 } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
-import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
@@ -28,6 +27,7 @@ import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures } from "../../components/tables/DataTable.ts";
+import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { DiffCounts } from "../../components/ui/DiffCounts.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";

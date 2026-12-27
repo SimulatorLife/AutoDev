@@ -201,7 +201,8 @@ export function PermissionsView({
             React.createElement(SourceView, {
                 source: sourceText,
                 format: "JSONC",
-                rendered: policyValues
+                rendered: policyValues,
+                copyLabel: "permission source"
             }),
             React.createElement(StatGrid, { columns: 2 }, appliedStateCard, canonicalSourceCard)
         ),

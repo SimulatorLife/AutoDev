@@ -1,6 +1,7 @@
 import React from "react";
 
 import { VERBATIM_DATA_ATTRIBUTE, VERBATIM_DATA_VALUE } from "../ui/text-classes.ts";
+import { CodeBlockScrollRegion } from "./CodeBlockScrollRegion.ts";
 
 /**
 The Console's code and config surfaces.
@@ -32,7 +33,7 @@ through `CODE_BLOCK_HEIGHT_CLASS` instead, which is a closed set.
 const CODE_BLOCK_BASE_CLASS =
     "overflow-auto whitespace-pre-wrap rounded border border-border bg-background font-mono text-xs leading-relaxed text-fg-secondary";
 
-export const CODE_BLOCK_CLASS = `${CODE_BLOCK_BASE_CLASS} p-4`;
+export const CODE_BLOCK_CLASS = `${CODE_BLOCK_BASE_CLASS} w-full p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current`;
 
 /**
 A fenced code block inside rendered prose. Tighter padding and no height cap,
@@ -87,6 +88,11 @@ export interface CodeBlockProperties {
   */
     readonly ariaLabel?: string | undefined;
     /**
+  Add a copy action for this exact displayed text. Callers should opt in only
+  when the source is safe to copy and contains no credentials or redacted data.
+  */
+    readonly copyLabel?: string | undefined;
+    /**
   Extra attributes, for the state flags the Console asserts on.
   */
     readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
@@ -96,19 +102,23 @@ export interface CodeBlockProperties {
     readonly className?: string | undefined;
 }
 
-export function CodeBlock({ content, height = "secondary", ariaLabel, dataAttributes, className }: CodeBlockProperties): React.JSX.Element {
+export function CodeBlock({ content, height = "secondary", ariaLabel, copyLabel, dataAttributes, className }: CodeBlockProperties): React.JSX.Element {
     return React.createElement(
-        "pre",
-        {
-            className: `${CODE_BLOCK_CLASS} ${CODE_BLOCK_HEIGHT_CLASS[height]}${className === undefined ? "" : ` ${className}`}`,
-            ...(ariaLabel !== undefined && { "aria-label": ariaLabel }),
-            // The block is quoted, not rendered: it carries the author's or the
-            // service's own words, and it says so, so a check that reads the page's
-            // text knows to leave it alone.
-            [VERBATIM_DATA_ATTRIBUTE]: VERBATIM_DATA_VALUE,
-            ...dataAttributes
-        },
-        content
+        CodeBlockScrollRegion,
+        { copy: copyLabel === undefined ? undefined : { label: copyLabel, value: content } },
+        React.createElement(
+            "pre",
+            {
+                className: `${CODE_BLOCK_CLASS} ${CODE_BLOCK_HEIGHT_CLASS[height]}${className === undefined ? "" : ` ${className}`}`,
+                ...(ariaLabel !== undefined && { "aria-label": ariaLabel }),
+                // The block is quoted, not rendered: it carries the author's or the
+                // service's own words, and it says so, so a check that reads the page's
+                // text knows to leave it alone.
+                [VERBATIM_DATA_ATTRIBUTE]: VERBATIM_DATA_VALUE,
+                ...dataAttributes
+            },
+            content
+        )
     );
 }
 

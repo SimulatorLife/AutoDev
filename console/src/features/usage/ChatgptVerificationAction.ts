@@ -3,10 +3,10 @@
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
-import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
+import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**

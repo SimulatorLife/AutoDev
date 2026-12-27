@@ -147,7 +147,7 @@ test("shutdown force-closes lingering connections once the drain window ends", a
     assert.equal(kill.mock.callCount(), 0, "re-raising SIGTERM would only re-enter the router's own handler");
 });
 
-test("the router process exits on SIGTERM with a request still in flight, and persists its state", async () => {
+test("[serial] the router process exits on SIGTERM with a request still in flight, and persists its state", async () => {
     const codexHome = createRouterIngressTemporaryDirectory("rx-");
     const port = await freePort();
     const environment: NodeJS.ProcessEnv = {

@@ -76,7 +76,7 @@ async function readProvidersReport(response: Response): Promise<ControlApiProvid
     return payload.ok === true && payload.data ? payload.data : null;
 }
 
-test("the router publishes the quota-axi CLI output with the audit tier removed on the providers API", async () => {
+test("[serial] the router publishes the quota-axi CLI output with the audit tier removed on the providers API", async () => {
     const temporaryDirectory = createRouterIngressTemporaryDirectory("qa-");
     const temporaryHome = realpathSync(temporaryDirectory);
     // The expected reading is the one the Runtime asks for: the same command
@@ -254,7 +254,7 @@ test("the router publishes the quota-axi CLI output with the audit tier removed 
     }
 });
 
-test("the router includes the resolved agy CLI directory on quota-axi PATH", async () => {
+test("[serial] the router includes the resolved agy CLI directory on quota-axi PATH", async () => {
     const temporaryHomeDirectory = createRouterIngressTemporaryDirectory("qagy-");
     const temporaryHome = realpathSync(temporaryHomeDirectory);
     const fakeBinDirectory = join(temporaryHome, ".local", "bin");
@@ -402,7 +402,7 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
     }
 });
 
-test("a quota read that fails publishes no report and leaves the router serving", async () => {
+test("[serial] a quota read that fails publishes no report and leaves the router serving", async () => {
     // quota-axi refuses a snapshot it cannot read with a validation status of
     // its own -- a status that is neither the clean exit nor the "every vendor
     // failed" exit that still carries an authoritative report. The router must

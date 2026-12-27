@@ -60,8 +60,8 @@ import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
-import { formatDurationMs } from "../../components/ui/duration.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
+import { formatDurationMs } from "../../components/ui/duration.ts";
 import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";

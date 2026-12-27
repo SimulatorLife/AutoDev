@@ -10,8 +10,8 @@ imports nothing server-only.
 
 import React from "react";
 
-import { CopyTextButton } from "../ui/CopyTextButton.ts";
 import { DETAIL_PANEL_SHAPE } from "../layout/Panel.ts";
+import { CopyTextButton } from "../ui/CopyTextButton.ts";
 import { MUTED_META_CLASS } from "../ui/text-classes.ts";
 import { ERROR_TONE_CLASS } from "../ui/tones.ts";
 

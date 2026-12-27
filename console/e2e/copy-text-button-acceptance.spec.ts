@@ -5,18 +5,29 @@ import { COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID, COPY_TEXT_BUTTON_VERIFICATION
 
 const VERIFICATION_PROMPT = COPY_TEXT_BUTTON_VERIFICATION_CHALLENGE.prompt;
 
-async function installClipboard(page: Page, mode: "success" | "denied" | "unavailable"): Promise<void> {
-    await page.addInitScript((clipboardMode) => {
-        type CopyWindow = Window & { __copyValues?: string[] };
-        const testWindow = window as CopyWindow;
+type ClipboardTestWindow = Window & {
+    __copyValues?: string[];
+    __resolveCopyWrites?: Array<() => void>;
+};
 
-        if (clipboardMode === "success") {
+async function installClipboard(page: Page, mode: "success" | "deferred" | "denied" | "unavailable"): Promise<void> {
+    await page.addInitScript((clipboardMode) => {
+        const testWindow = globalThis as ClipboardTestWindow;
+
+        if (clipboardMode === "success" || clipboardMode === "deferred") {
             testWindow.__copyValues = [];
+            if (clipboardMode === "deferred") testWindow.__resolveCopyWrites = [];
             Object.defineProperty(navigator, "clipboard", {
                 configurable: true,
                 value: {
-                    writeText: async (value: string) => {
+                    writeText: (value: string): Promise<void> => {
                         testWindow.__copyValues?.push(value);
+                        if (clipboardMode === "deferred") {
+                            return new Promise<void>((resolve) => {
+                                testWindow.__resolveCopyWrites?.push(resolve);
+                            });
+                        }
+                        return Promise.resolve();
                     }
                 }
             });
@@ -36,7 +47,6 @@ async function installClipboard(page: Page, mode: "success" | "denied" | "unavai
         });
     }, mode);
 }
-
 async function openVerificationPrompt(page: Page) {
     await page.route("**/api/mcp-gateway/conversation-verification", async (route) => {
         await route.fulfill({
@@ -67,27 +77,47 @@ test("clipboard success copies exact text from keyboard and confirms briefly wit
     await copy.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByText("Copied exact verification prompt.", { exact: true })).toBeVisible();
-    await expect
-        .poll(async () => page.evaluate(() => (window as Window & { __copyValues?: string[] }).__copyValues ?? []))
-        .toEqual([VERIFICATION_PROMPT]);
+    await expect.poll(async () => page.evaluate(() => (globalThis as ClipboardTestWindow).__copyValues ?? [])).toEqual([VERIFICATION_PROMPT]);
     expect(page.url()).toBe(pageUrl);
 
     await copy.focus();
     await page.keyboard.press("Space");
     await expect
-        .poll(async () => page.evaluate(() => (window as Window & { __copyValues?: string[] }).__copyValues ?? []))
+        .poll(async () => page.evaluate(() => (globalThis as ClipboardTestWindow).__copyValues ?? []))
         .toEqual([VERIFICATION_PROMPT, VERIFICATION_PROMPT]);
 
     await copyLink.focus();
     await page.keyboard.press("Enter");
-    const conversationLink = new URL("/usage?sessionId=" + COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID, page.url()).toString();
+    const conversationLink = new URL("/usage?sessionId=" + COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID, page.url()).href;
     await expect
-        .poll(async () => page.evaluate(() => (window as Window & { __copyValues?: string[] }).__copyValues ?? []))
+        .poll(async () => page.evaluate(() => (globalThis as ClipboardTestWindow).__copyValues ?? []))
         .toEqual([VERIFICATION_PROMPT, VERIFICATION_PROMPT, conversationLink]);
     await expect(page.getByText("Copied exact conversation link.", { exact: true })).toBeVisible();
-    await page.waitForTimeout(1_900);
+    await page.waitForTimeout(1900);
     await expect(page.getByText("Copied exact conversation link.", { exact: true })).toHaveCount(0);
     expect(page.url()).toBe(pageUrl);
+});
+
+test("out-of-order clipboard writes keep the latest feedback", async ({ page }) => {
+    await installClipboard(page, "deferred");
+    const { copy, copyLink } = await openVerificationPrompt(page);
+
+    await copy.click();
+    await expect.poll(async () => page.evaluate(() => (globalThis as ClipboardTestWindow).__copyValues?.length ?? 0)).toBe(1);
+
+    const conversationLink = new URL("/usage?sessionId=" + COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID, page.url()).href;
+    await copyLink.click();
+    await expect.poll(async () => page.evaluate(() => (globalThis as ClipboardTestWindow).__copyValues?.length ?? 0)).toBe(2);
+    await expect
+        .poll(async () => page.evaluate(() => (globalThis as ClipboardTestWindow).__copyValues ?? []))
+        .toEqual([VERIFICATION_PROMPT, conversationLink]);
+
+    await page.evaluate(() => (globalThis as ClipboardTestWindow).__resolveCopyWrites?.[1]?.());
+    await expect(page.getByText("Copied exact conversation link.", { exact: true })).toBeVisible();
+
+    await page.evaluate(() => (globalThis as ClipboardTestWindow).__resolveCopyWrites?.[0]?.());
+    await expect(page.getByText("Copied exact conversation link.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Copied exact verification prompt.", { exact: true })).toHaveCount(0);
 });
 
 test("clipboard denial gives a selectable exact-value fallback without navigating", async ({ page }) => {

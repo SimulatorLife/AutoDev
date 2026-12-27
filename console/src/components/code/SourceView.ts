@@ -17,11 +17,13 @@ empty document, so "not observed" is never rendered as "empty".
 export function SourceView({
     source,
     format,
-    rendered
+    rendered,
+    copyLabel
 }: {
     readonly source: string | null;
     readonly format: "JSONC" | "Source" | "TOML";
     readonly rendered: React.ReactNode;
+    readonly copyLabel?: string | undefined;
 }): React.JSX.Element {
     const [raw, setRaw] = useState(false);
     return React.createElement(
@@ -69,7 +71,8 @@ export function SourceView({
                 : React.createElement(CodeBlock, {
                       content: source,
                       height: "primary",
-                      ariaLabel: "Canonical source"
+                      ariaLabel: "Canonical source",
+                      copyLabel
                   })
             : React.createElement("div", { "data-source-rendered": "true" }, rendered)
     );

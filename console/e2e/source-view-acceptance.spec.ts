@@ -88,3 +88,93 @@ for (const item of cases) {
         expect(mutations).toEqual([]);
     });
 }
+
+
+test("canonical permission source copies its exact whitespace and scrolls by keyboard only when needed", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.addInitScript(() => {
+        type CopyWindow = Window & { __copiedCode?: string[] };
+        const testWindow = window as CopyWindow;
+        testWindow.__copiedCode = [];
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: async (value: string) => {
+                    testWindow.__copiedCode?.push(value);
+                }
+            }
+        });
+    });
+
+    await page.goto("/permissions");
+    await waitForPageContent(page);
+
+    const view = page.locator("[data-source-view]");
+    await view.getByRole("button", { name: "JSONC", exact: true }).click();
+    const source = view.locator('pre[aria-label="Canonical source"]');
+    await expect(source).toBeVisible();
+    await expect
+        .poll(() => source.evaluate((element) => element.hasAttribute("tabindex")))
+        .toBe(false);
+
+    const displayedText = await source.textContent();
+    expect(displayedText).toMatch(/\n[ \t]+/u);
+    const copy = view.getByRole("button", { name: "Copy exact permission source", exact: true });
+    await expect(copy).toBeVisible();
+    await copy.focus();
+    await page.keyboard.press("Enter");
+    await expect
+        .poll(async () => page.evaluate(() => (window as Window & { __copiedCode?: string[] }).__copiedCode ?? []))
+        .toEqual([displayedText]);
+    await expect(page.getByText("Copied exact permission source.", { exact: true })).toBeVisible();
+
+    const tallSource = Array.from({ length: 300 }, (_, index) =>
+        index === 299 ? `final-line-${index + 1} ${"x".repeat(240)}` : `line-${index + 1}\t  value`
+    ).join("\n");
+    await source.evaluate((element, value) => {
+        element.textContent = value;
+    }, tallSource);
+    await expect
+        .poll(() => source.getAttribute("tabindex"))
+        .toBe("0");
+    await expect
+        .poll(() => source.getAttribute("role"))
+        .toBe("region");
+
+    await page.keyboard.press("Tab");
+    await expect
+        .poll(() => source.evaluate((element) => document.activeElement === element))
+        .toBe(true);
+    const focusRing = await source.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+            color: style.outlineColor,
+            offset: style.outlineOffset,
+            style: style.outlineStyle,
+            width: style.outlineWidth
+        };
+    });
+    expect(focusRing.style).toBe("solid");
+    expect(focusRing.width).toBe("2px");
+    expect(focusRing.offset).toBe("2px");
+    expect(focusRing.color).not.toBe("rgba(0, 0, 0, 0)");
+
+    await page.keyboard.press("End");
+    await expect
+        .poll(() =>
+            source.evaluate((element) => element.scrollTop >= element.scrollHeight - element.clientHeight - 1)
+        )
+        .toBe(true);
+    await expect(source).toContainText("final-line-300");
+
+    const dimensions = await page.evaluate(() => ({
+        pageWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth
+    }));
+    expect(dimensions.pageWidth).toBeLessThanOrEqual(dimensions.viewportWidth);
+    const sourceWidth = await source.evaluate((element) => ({
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth
+    }));
+    expect(sourceWidth.scrollWidth).toBeGreaterThan(sourceWidth.clientWidth);
+});

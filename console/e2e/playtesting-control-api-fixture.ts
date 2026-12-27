@@ -78,8 +78,8 @@ import { playtestingGrant, playtestingLimits, readyPlaytestingCapabilities } fro
 import { visualBatchRecord, visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
-import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
 import { COPY_TEXT_BUTTON_UNRESOLVED_CHATGPT_UUID } from "./copy-text-button-fixture.ts";
+import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
 import {
     DIAGNOSTICS_SESSION_ID,
     fleetScanResponse,

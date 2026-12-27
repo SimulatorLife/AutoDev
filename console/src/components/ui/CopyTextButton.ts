@@ -5,9 +5,7 @@ import React from "react";
 import { Button } from "../forms/Button.ts";
 import { MUTED_META_CLASS } from "./text-classes.ts";
 
-const COPY_CONFIRMATION_MS = 1_800;
-
-type CopyStatus = "idle" | "copied" | "unavailable";
+const COPY_CONFIRMATION_MS = 1800;
 
 export interface CopyTextButtonProperties {
     /**
@@ -33,35 +31,54 @@ clipboard permission or API, the control exposes a selectable read-only value
 so the operator can copy it manually.
 */
 export function CopyTextButton({ value, label, absoluteUrl = false }: CopyTextButtonProperties): React.JSX.Element {
+    type CopyStatus = "idle" | "copied" | "unavailable";
     const [status, setStatus] = React.useState<CopyStatus>("idle");
     const [manualCopyValue, setManualCopyValue] = React.useState(value);
     const resetTimer = React.useRef<number | null>(null);
+    const copyOperation = React.useRef(0);
 
     React.useEffect(
         () => () => {
-            if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
+            copyOperation.current += 1;
+            const timer = resetTimer.current;
+            if (timer !== null) clearTimeout(timer);
         },
         []
     );
 
-    async function handleCopy(): Promise<void> {
-        if (resetTimer.current !== null) {
-            window.clearTimeout(resetTimer.current);
+    function clearResetTimer(): void {
+        const timer = resetTimer.current;
+        if (timer === null) return;
+        clearTimeout(timer);
+        resetTimer.current = null;
+    }
+
+    function showCopied(operation: number): void {
+        if (copyOperation.current !== operation) return;
+        setStatus("copied");
+        resetTimer.current = setTimeout(() => {
+            if (copyOperation.current !== operation) return;
+            setStatus("idle");
             resetTimer.current = null;
-        }
+        }, COPY_CONFIRMATION_MS);
+    }
+
+    async function handleCopy(): Promise<void> {
+        // Older clipboard writes must not replace feedback from a newer click.
+        const operation = copyOperation.current + 1;
+        copyOperation.current = operation;
+        clearResetTimer();
         setStatus("idle");
         let exactValue = value;
         try {
-            if (absoluteUrl) exactValue = new URL(value, window.location.origin).toString();
+            if (absoluteUrl) exactValue = new URL(value, globalThis.location.origin).href;
             const clipboard = navigator.clipboard;
-            if (typeof clipboard?.writeText !== "function") throw new Error("Clipboard API is unavailable.");
+            if (typeof clipboard?.writeText !== "function") throw new TypeError("Clipboard API is unavailable.");
             await clipboard.writeText(exactValue);
-            setStatus("copied");
-            resetTimer.current = window.setTimeout(() => {
-                setStatus("idle");
-                resetTimer.current = null;
-            }, COPY_CONFIRMATION_MS);
+            if (copyOperation.current !== operation) return;
+            showCopied(operation);
         } catch {
+            if (copyOperation.current !== operation) return;
             setManualCopyValue(exactValue);
             setStatus("unavailable");
         }
