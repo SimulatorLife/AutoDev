@@ -22,6 +22,7 @@ import {
     type PlaytestReproduction,
     type WorkspacePlaytestingGrant
 } from "@simulatorlife/autodev-core";
+import { PlaytestRevisionConflictError } from "@simulatorlife/autodev-data/playtesting";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
@@ -59,7 +60,25 @@ const EPISODES = new Map<string, PlaytestEpisode>([
     ["episode-play", reproductionEpisode("episode-play", null)]
 ]);
 
-async function harness(role: PlaytestMcpSession["role"] = "operator", readGrant: () => WorkspacePlaytestingGrant | null = () => null) {
+/**
+Hold every fingerprint read until `readers` of them have arrived, so that many
+concurrent requests all read the finding before any of them writes.
+*/
+function readBarrier(readers: number): () => Promise<void> {
+    let arrived = 0;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    return () => {
+        arrived += 1;
+        if (arrived >= readers) resolve();
+        return promise;
+    };
+}
+
+async function harness(
+    role: PlaytestMcpSession["role"] = "operator",
+    readGrant: () => WorkspacePlaytestingGrant | null = () => null,
+    beforeFingerprintRead: () => Promise<void> = () => Promise.resolve()
+) {
     const temporaryPrefix = path.join(tmpdir(), "playtest-findings-");
     const temporaryRoot = realpathSync(mkdtempSync(temporaryPrefix));
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
@@ -74,10 +93,16 @@ async function harness(role: PlaytestMcpSession["role"] = "operator", readGrant:
             return workspaceId === WORKSPACE_ID ? (stored.findLast((finding) => finding.findingId === findingId) ?? null) : null;
         },
         async getLatestFindingByFingerprint(_workspaceId: string, fingerprint: string) {
+            await beforeFingerprintRead();
             return stored.findLast((finding) => finding.fingerprint === fingerprint) ?? null;
         },
+        // As Data stores a finding: one row per finding revision, the first writer's.
         async insertFinding(_workspaceId: string, finding: PlaytestFinding) {
-            stored.push(finding);
+            const existing = stored.find((row) => row.findingId === finding.findingId && row.version === finding.version);
+            if (existing === undefined) stored.push(finding);
+            else if (JSON.stringify(existing) !== JSON.stringify(finding)) {
+                throw new PlaytestRevisionConflictError("playtest_findings", finding.findingId, finding.version);
+            }
         }
     } as unknown as PlaytestingRepositoryOps;
     const readWorkspaceCatalog = () => ({
@@ -126,6 +151,11 @@ async function harness(role: PlaytestMcpSession["role"] = "operator", readGrant:
             assert.equal(result.isError, undefined, result.content[0]?.text);
             return JSON.parse(result.content.find((part) => part.text)?.text ?? "{}") as PlaytestFinding;
         },
+        createOrRefuse: async (episodeId: string): Promise<{ readonly finding?: PlaytestFinding; readonly refusal?: string }> => {
+            const result = await call(episodeId);
+            const text = result.content.find((part) => part.text)?.text ?? "";
+            return result.isError === true ? { refusal: text } : { finding: JSON.parse(text) as PlaytestFinding };
+        },
         refuse: async (episodeId: string): Promise<string> => {
             const result = await call(episodeId);
             assert.equal(result.isError, true);
@@ -163,6 +193,34 @@ test("a reproduced episode becomes a reproducible finding whose identity Runtime
             ["episode-source", "episode-replay", "episode-replay-2"]
         );
         assert.equal(api.stored.length, 2);
+    } finally {
+        api.cleanup();
+    }
+});
+
+test("of concurrent requests that would write one finding revision, one is stored and the rest are refused", async () => {
+    const api = await harness("operator", () => null, readBarrier(2));
+    try {
+        const outcomes = await Promise.allSettled([api.createOrRefuse("episode-replay"), api.createOrRefuse("episode-replay-2")]);
+        const results = outcomes.map((outcome) => (outcome.status === "fulfilled" ? outcome.value : null));
+        const created = results.filter((result) => result?.finding !== undefined);
+        const refused = results.filter((result) => result?.refusal !== undefined);
+        assert.equal(created.length, 1, "exactly one request stores revision 1");
+        assert.equal(refused.length, 1);
+        assert.match(refused[0]!.refusal!, /autodev_control_playtesting_finding_refused.*revision 1 of this finding first/su);
+        assert.equal(api.stored.length, 1);
+        assert.deepEqual(api.stored[0], created[0]!.finding);
+    } finally {
+        api.cleanup();
+    }
+});
+
+test("requests racing with the same reproduction store it once and all succeed", async () => {
+    const api = await harness("operator", () => null, readBarrier(3));
+    try {
+        const findings = await Promise.all([api.create("episode-replay"), api.create("episode-replay"), api.create("episode-replay")]);
+        assert.equal(api.stored.length, 1);
+        for (const finding of findings) assert.deepEqual(finding, api.stored[0]);
     } finally {
         api.cleanup();
     }

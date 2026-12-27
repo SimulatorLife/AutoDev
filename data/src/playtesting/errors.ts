@@ -32,10 +32,10 @@ export class PlaytestInvalidCursorError extends Error {
 }
 
 /**
-Another writer stored this revision of a record first. A revisioned
-comparison table keeps exactly one row per workspace, id and revision; a
-writer that loses the race for one is refused rather than shadowed or
-silently replaced.
+Another writer stored this revision of a record first. A revisioned table
+(findings, benchmarks, experiments and comparisons) keeps exactly one row per
+workspace, id and revision; a writer that loses the race for one is refused
+rather than shadowed or silently replaced.
 */
 export class PlaytestRevisionConflictError extends Error {
     readonly table: string;

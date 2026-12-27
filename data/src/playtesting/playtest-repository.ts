@@ -427,7 +427,7 @@ export class PlaytestRepository {
     }
 
     /**
-  Store one revision of a record in a revisioned comparison table, so that of
+  Store one revision of a record in a revisioned table, so that of
   writers racing for the same workspace, id and revision exactly one row is
   kept. The insert carries a deduplication token naming that revision and the
   table keeps a deduplication window, so ClickHouse drops every later insert
@@ -767,9 +767,13 @@ export class PlaytestRepository {
 
     // ---- Findings ------------------------------------------------------------
 
+    /**
+  Store a finding revision. Of requests racing for one revision of a finding,
+  exactly one is stored; the same revision again is idempotent, and any other
+  throws `PlaytestRevisionConflictError`.
+  */
     async insertFinding(workspaceId: string, record: PlaytestFinding): Promise<void> {
-        const row = encodeFinding(workspaceId, record);
-        await this.execute(`INSERT INTO ${PLAYTEST_FINDINGS_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
+        await this.insertRevision(PLAYTEST_FINDINGS_TABLE, "finding_id", encodeFinding(workspaceId, record));
     }
 
     async getFinding(workspaceId: string, findingId: string): Promise<PlaytestFinding | null> {
@@ -817,7 +821,7 @@ export class PlaytestRepository {
             listOptions,
             table: PLAYTEST_FINDINGS_TABLE,
             selectColumns:
-                "workspace_id, finding_id, version, fingerprint, severity, status, verification_stage, evidence_status, created_at, payload_json",
+                "workspace_id, finding_id, version, fingerprint, severity, investigation_status, verification_stage, evidence_status, created_at, payload_json",
             partitionBy: "workspace_id, finding_id",
             idColumn: "finding_id",
             cursorId: (finding) => finding.findingId,

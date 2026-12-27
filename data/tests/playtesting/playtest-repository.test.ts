@@ -28,7 +28,11 @@ import {
     PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS,
     PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID,
     PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID,
-    PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS
+    PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS,
+    PLAYTEST_REVISION_DEDUPLICATION_MIGRATION_ID,
+    PLAYTEST_REVISION_DEDUPLICATION_STATEMENTS,
+    PLAYTEST_REVISION_DEDUPLICATION_WINDOW,
+    PLAYTEST_SCHEMA_STATEMENTS
 } from "../../src/playtesting/clickhouse-schema.ts";
 import { encodePlaytestCursor } from "../../src/playtesting/cursor.ts";
 import {
@@ -36,6 +40,7 @@ import {
     PlaytestInvalidCursorError,
     type PlaytestLaunchIntent,
     PlaytestRepository,
+    PlaytestRevisionConflictError,
     PlaytestSourceUnavailableError
 } from "../../src/playtesting/index.ts";
 import {
@@ -50,6 +55,7 @@ import {
     encodeHumanStudy,
     encodeHumanSummary
 } from "../../src/playtesting/row-codec.ts";
+import { deduplicatingClickHouse } from "./deduplicating-clickhouse.ts";
 
 const OBSERVATION_SCHEMA_HASH = "d".repeat(64);
 const ACTION_SCHEMA_HASH = "e".repeat(64);
@@ -478,6 +484,16 @@ function filterSyntheticRows(url: URL, rows: Record<string, unknown>[]): Record<
     return filtered;
 }
 
+/**
+The rows a read of one stored revision selects: the record named by `id` in
+the table's key column and, when given, its `version`.
+*/
+function revisionSyntheticRows(url: URL, table: string, rows: Record<string, unknown>[]): Record<string, unknown>[] {
+    const id = url.searchParams.get("param_id");
+    const version = url.searchParams.get("param_version");
+    return rows.filter((row) => (id === null || row[tableKeyColumn(table)] === id) && (version === null || Number(row.version) === Number(version)));
+}
+
 function latestSyntheticRows(table: string, rows: Record<string, unknown>[]): Record<string, unknown>[] {
     if (table === "playtest_launch_intents") return rows;
     const keyColumn = tableKeyColumn(table);
@@ -538,7 +554,8 @@ function makeClickHouseFetch() {
         }
         if (query.includes("CREATE TABLE IF NOT EXISTS")) return new Response("", { status: 200 });
 
-        let rows = latestSyntheticRows(table, filterSyntheticRows(url, [...(tables.get(table) ?? [])]));
+        const selected = revisionSyntheticRows(url, table, filterSyntheticRows(url, tables.get(table) ?? []));
+        let rows = latestSyntheticRows(table, selected);
         if (query.includes("JSONExtractString(payload_json, 'schema') != {currentSchema:String}")) {
             const currentSchema = url.searchParams.get("param_currentSchema");
             rows = rows.filter((row) => {
@@ -848,6 +865,64 @@ test("filtered episode counts reflect the full 10k population and SQL binds valu
     assert.doesNotMatch(sql, /\bpolicy\b/u);
     assert.equal(select.searchParams.get("param_workspaceId"), "workspace-a/game");
     assert.equal(select.searchParams.get("param_batchId"), "batch-3");
+});
+
+test("of requests racing for one finding revision, one row is stored and the rest are refused", async () => {
+    const clickhouse = deduplicatingClickHouse();
+    const repository = new PlaytestRepository({ fetchImpl: clickhouse.fetchImpl });
+    const first = finding({ version: 1 });
+    const second = finding({ version: 1, evidenceRefs: [{ kind: "episode", id: "episode-2", step: 3 }] });
+    const outcomes = await Promise.allSettled([
+        repository.insertFinding("workspace-a/game", first),
+        repository.insertFinding("workspace-a/game", second)
+    ]);
+    assert.equal(clickhouse.rows.size, 1, "one row per workspace, finding and revision");
+    assert.deepEqual(new Set(clickhouse.tokens), new Set([JSON.stringify(["playtest_findings", "workspace-a/game", first.findingId, 1])]));
+    assert.deepEqual(
+        outcomes.map((outcome) => outcome.status),
+        ["fulfilled", "rejected"]
+    );
+    const refusal = (outcomes[1] as PromiseRejectedResult).reason as PlaytestRevisionConflictError;
+    assert.ok(refusal instanceof PlaytestRevisionConflictError);
+    assert.deepEqual([refusal.table, refusal.id, refusal.revision], ["playtest_findings", first.findingId, 1]);
+
+    await repository.insertFinding("workspace-a/game", first);
+    assert.equal(clickhouse.rows.size, 1, "a retried insert of the stored revision is idempotent");
+    await repository.insertFinding("workspace-a/game", { ...first, version: 2 });
+    assert.equal(clickhouse.rows.size, 2, "the next revision has its own token");
+});
+
+test("the findings page selects only columns the findings table declares", async () => {
+    const fake = makeClickHouseFetch();
+    await new PlaytestRepository({ fetchImpl: fake.fetchImpl }).listFindings({ workspaceId: "workspace-a/game" });
+    const create = PLAYTEST_SCHEMA_STATEMENTS.find((statement) => statement.includes("CREATE TABLE IF NOT EXISTS playtest_findings ("))!;
+    const declared = new Set(create.matchAll(/^ {2}([a-z_]+) /gmu).map((match) => match[1]));
+    const page = fake.calls
+        .map((url) => url.searchParams.get("query") ?? "")
+        .find((query) => query.includes("FROM playtest_findings") && !query.includes("count()"))!;
+    const selected = /^SELECT (.+?) FROM \(/su
+        .exec(page)![1]!
+        .split(",")
+        .map((column) => column.trim());
+    assert.deepEqual(
+        selected.filter((column) => !declared.has(column)),
+        [],
+        "a column the table lacks fails the read on a real server"
+    );
+});
+
+test("revisioned tables keep a deduplication window, set once on a database that created them without it", () => {
+    for (const table of ["playtest_findings", "playtest_frozen_benchmarks", "playtest_registered_experiments", "playtest_build_comparisons"]) {
+        const setting = `SETTINGS non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}`;
+        const create = PLAYTEST_SCHEMA_STATEMENTS.find((statement) => statement.includes(`CREATE TABLE IF NOT EXISTS ${table} (`));
+        assert.ok(create?.trimEnd().endsWith(setting), `${table} is created with the window`);
+        assert.ok(
+            PLAYTEST_REVISION_DEDUPLICATION_STATEMENTS.includes(
+                `ALTER TABLE ${table} MODIFY SETTING non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}`
+            ),
+            `an existing ${table} gets the window once`
+        );
+    }
 });
 
 test("a finding can be read by its own id, so a link that names it resolves", async () => {
@@ -1503,14 +1578,20 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
     const oneTimeStatements = [
         ...PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS,
         ...PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS,
-        ...PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS
+        ...PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS,
+        ...PLAYTEST_REVISION_DEDUPLICATION_STATEMENTS
     ];
     for (const statement of oneTimeStatements) {
         assert.ok(fake.statements.includes(statement), `missing cleanup statement: ${statement}`);
     }
     assert.deepEqual(
         (fake.tables.get("playtest_schema_migrations") ?? []).map((row) => row.migration_id),
-        [PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID, PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID]
+        [
+            PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID,
+            PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID,
+            PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID,
+            PLAYTEST_REVISION_DEDUPLICATION_MIGRATION_ID
+        ]
     );
     const afterFirstWarmup = new Map(Array.from(fake.tables, ([table, rows]) => [table, [...rows]]));
     const statementsBeforeRerun = fake.statements.length;

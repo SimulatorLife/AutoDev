@@ -26,6 +26,16 @@ export const PLAYTEST_FROZEN_BENCHMARKS_TABLE = "playtest_frozen_benchmarks";
 export const PLAYTEST_REGISTERED_EXPERIMENTS_TABLE = "playtest_registered_experiments";
 export const PLAYTEST_BUILD_COMPARISONS_TABLE = "playtest_build_comparisons";
 
+/**
+How many recent inserts each revisioned table remembers by deduplication
+token. Data writes a finding revision, a benchmark version, an experiment or a
+comparison revision with a token naming its table, workspace, id and
+revision, so of racing writers for one revision ClickHouse stores the first
+and drops the rest; the window only has to outlast a race, not the table's
+history, because a writer first reads whether the revision exists.
+*/
+export const PLAYTEST_REVISION_DEDUPLICATION_WINDOW = 1000;
+
 /* payload_json is the complete versioned Core artifact. The other columns are
  * bounded indexes only; traces and frames remain Runtime-owned artifacts. */
 const CREATE_PLAYTEST_BATCHES = `
@@ -107,6 +117,7 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_FINDINGS_TABLE} (
   payload_json String
 ) ENGINE = MergeTree
 ORDER BY (workspace_id, fingerprint, finding_id, version)
+SETTINGS non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}
 `;
 
 /**
@@ -169,16 +180,6 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_HUMAN_SUMMARIES_TABLE} (
 ) ENGINE = MergeTree
 ORDER BY (workspace_id, study_id, revision)
 `;
-
-/**
-How many recent inserts each revisioned comparison table remembers by
-deduplication token. Data writes a benchmark version, an experiment or a
-comparison revision with a token naming its workspace, id and revision, so of
-racing writers for one revision ClickHouse stores the first and drops the
-rest; the window only has to outlast a race, not the table's history,
-because a writer first reads whether the revision exists.
-*/
-export const PLAYTEST_REVISION_DEDUPLICATION_WINDOW = 1000;
 
 const CREATE_PLAYTEST_FROZEN_BENCHMARKS = `
 CREATE TABLE IF NOT EXISTS ${PLAYTEST_FROZEN_BENCHMARKS_TABLE} (
@@ -394,6 +395,24 @@ export const PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS: readonly string[] = [
 ];
 
 /**
+The ledger id of {@link PLAYTEST_REVISION_DEDUPLICATION_STATEMENTS}.
+*/
+export const PLAYTEST_REVISION_DEDUPLICATION_MIGRATION_ID = "revision-deduplication-window-v1" as const;
+
+/**
+One-time setting of the deduplication window on revisioned tables a database
+created before their `CREATE TABLE` declared it: `CREATE TABLE IF NOT EXISTS`
+leaves an existing table's settings as they were, so without this an older
+database would keep every racing insert of one revision.
+*/
+export const PLAYTEST_REVISION_DEDUPLICATION_STATEMENTS: readonly string[] = [
+    PLAYTEST_FINDINGS_TABLE,
+    PLAYTEST_FROZEN_BENCHMARKS_TABLE,
+    PLAYTEST_REGISTERED_EXPERIMENTS_TABLE,
+    PLAYTEST_BUILD_COMPARISONS_TABLE
+].map((table) => `ALTER TABLE ${table} MODIFY SETTING non_replicated_deduplication_window = ${PLAYTEST_REVISION_DEDUPLICATION_WINDOW}`);
+
+/**
 Idempotent DDL initialization; errors fail closed as typed unavailability.
 */
 export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof fetch): Promise<void> {
@@ -464,6 +483,7 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
     await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, fetchImpl);
     await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS, fetchImpl);
     await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_FINDING_IDENTITY_MIGRATION_ID, PLAYTEST_RETIRED_FINDING_IDENTITY_STATEMENTS, fetchImpl);
+    await applyOneTimeMigration(endpoint, PLAYTEST_REVISION_DEDUPLICATION_MIGRATION_ID, PLAYTEST_REVISION_DEDUPLICATION_STATEMENTS, fetchImpl);
 }
 
 /**

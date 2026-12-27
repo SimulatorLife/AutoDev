@@ -26,6 +26,7 @@ import {
     playtestReproducedFindingIdentity,
     PLAYTESTS_ISSUE_DRAFT_MAX_LISTED_EPISODES
 } from "@simulatorlife/autodev-core";
+import { PlaytestRevisionConflictError } from "@simulatorlife/autodev-data/playtesting";
 import type { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { type PlaytestingRepositoryOps, PlaytestSessionContextError } from "./run-control.ts";
@@ -45,6 +46,9 @@ export const PLAYTEST_ISSUE_DRAFT_HTTP_ERROR_STATUSES = {
 Create the finding a reproduced episode supports, or append this episode's
 evidence to the finding that already has its identity. Asking again for an
 episode the finding already cites returns it unchanged and writes nothing.
+Data keeps one row per finding revision, so of concurrent requests that would
+write different revisions of one finding exactly one is stored and the rest
+are refused with 409; a refused request finds the stored revision on retry.
 */
 export async function createPlaytestFindingFromReproduction(
     repository: Pick<PlaytestingRepositoryOps, "getEpisode" | "getLatestFindingByFingerprint" | "insertFinding">,
@@ -62,7 +66,19 @@ export async function createPlaytestFindingFromReproduction(
         .digest("hex");
     const previous = await repository.getLatestFindingByFingerprint(workspaceId, fingerprint);
     const finding = playtestFindingFromReproduction({ episode, fingerprint, previous });
-    if (finding !== previous) await repository.insertFinding(workspaceId, finding);
+    if (finding === previous) return finding;
+    try {
+        await repository.insertFinding(workspaceId, finding);
+    } catch (error) {
+        if (error instanceof PlaytestRevisionConflictError) {
+            throw new PlaytestSessionContextError(
+                409,
+                "autodev_control_playtesting_finding_refused",
+                `Another request recorded revision ${String(finding.version)} of this finding first; read the finding and try again.`
+            );
+        }
+        throw error;
+    }
     return finding;
 }
 
