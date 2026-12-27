@@ -312,7 +312,6 @@ export class GameSession {
         for (const listener of this.receiptListeners) listener();
     }
 
-
     private async start(attempt: AttemptRecord, candidate: PlaytestLaunchCandidate): Promise<PlaytestLaunchAttemptResult> {
         if (candidate.kind === "static" && candidate.build === null) {
             return this.serveFiles(path.join(this.parts.snapshot.tree, candidate.directory), candidate.entry);

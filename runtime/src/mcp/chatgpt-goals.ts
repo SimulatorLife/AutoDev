@@ -636,7 +636,9 @@ export const chatgptGoalUpdateInputSchema = z
             .max(80)
             .nullable()
             .optional()
-            .describe("Required delegated role temporarily unavailable, including unavailable Router generation. Keep goal open; server checks fresh readiness. Null releases the wait.")
+            .describe(
+                "Required delegated role temporarily unavailable, including unavailable Router generation. Keep goal open; server checks fresh readiness. Null releases the wait."
+            )
     })
     .refine(
         (input) => Object.keys(input).some((key) => key !== "expectedRevision" && key !== "idempotencyKey"),
