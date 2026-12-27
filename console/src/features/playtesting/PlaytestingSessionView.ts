@@ -43,8 +43,7 @@ import {
     personaLabel,
     playerDebriefStatusLabel,
     playerLabel,
-    RUNTIME_FAILURE_TERMINATION_REASON,
-    runtimeFailureExplanation as runtimeFailureSentence
+    RUNTIME_FAILURE_TERMINATION_REASON
 } from "./playtesting-labels.ts";
 import { playtestingAnalyzeEpisodeHref, playtestingEpisodeHref, playtestingInspectorBackHref, type PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingLaunchReceipt } from "./PlaytestingLaunchReceipt.ts";
@@ -214,37 +213,6 @@ interface TraceStepFacts {
     readonly visiblePhase: string | null;
     readonly visibleProgress: string | null;
     readonly frameId: string | null;
-    /**
-  The failure the runtime recorded against this step, if it recorded one.
-  
-  A step the runtime ended on carries the code it ended with, and that code
-  is the only place the run's own cause is written down. The episode's own
-  state says only that the run failed; the cause is here.
-  */
-    readonly runtimeFailureCode: string | null;
-    /**
-  How much of the screen the decision backend was asked about.
-  
-  The offer is the choice the backend made from, and its bound is the
-  choice contract's: a screen with more actionable controls than the
-  contract carries leaves some of them out of the question. A reader needs
-  that number to tell "it did not choose that button" from "it was never
-  asked about that button". Null when the step records no offer.
-  */
-    readonly offeredCandidates: number | null;
-    readonly actionableControls: number | null;
-    readonly controlsNotOffered: number | null;
-}
-
-/**
-A recorded count, or null when the line does not record it.
-
-A count is a count: a line that records one records a whole number, and a
-value that is not one is left unread rather than rounded into a number the
-trace never wrote.
-*/
-function recordedCount(value: unknown): number | null {
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 function recordedValues(records: readonly (TraceRecord | null)[], keys: readonly string[]): string | null {
@@ -266,8 +234,6 @@ function traceStepFacts(entry: PlaytestJsonValue): TraceStepFacts {
     const phase = asTraceRecord(top?.phase);
     const visibleObservation = asTraceRecord(top?.visibleObservation);
     const preActionPrediction = asTraceRecord(top?.preActionPrediction);
-    const authoritativeOutcome = asTraceRecord(top?.authoritativeOutcome);
-    const offer = asTraceRecord(authoritativeOutcome?.offer);
     const visibleControls: string[] = [];
     if (Array.isArray(visibleObservation?.controls)) {
         for (const control of visibleObservation.controls as readonly unknown[]) {
@@ -310,11 +276,7 @@ function traceStepFacts(entry: PlaytestJsonValue): TraceStepFacts {
         visibleWarnings,
         visiblePhase: readRecordField(visibleObservation, ["phase", "phaseId"]),
         visibleProgress: readRecordField(visibleObservation, ["progress"]),
-        frameId,
-        runtimeFailureCode: readRecordField(authoritativeOutcome, ["runtimeFailureCode", "failureCode"]),
-        offeredCandidates: recordedCount(offer?.candidatesOffered),
-        actionableControls: recordedCount(offer?.actionableControls),
-        controlsNotOffered: recordedCount(offer?.controlsNotOffered)
+        frameId
     };
 }
 
@@ -342,7 +304,6 @@ interface DecodedTraceWindow {
     readonly facts: readonly TraceStepFacts[];
     readonly steps: readonly number[];
     readonly factsByStep: ReadonlyMap<number, TraceStepFacts>;
-    readonly firstRuntimeFailure: TraceStepFacts | null;
 }
 
 function parseNdjsonEntries(bytesBase64: string): PlaytestJsonValue[] {
@@ -372,29 +333,24 @@ function decodeTraceWindow(window: PlaytestingReadWindowOutput | null): DecodedT
     const steps: number[] = [];
     let isSorted = true;
     let previousStep = -1;
-    let firstRuntimeFailure: TraceStepFacts | null = null;
 
     for (const entry of entries) {
         const stepFacts = traceStepFacts(entry);
         facts.push(stepFacts);
 
         const step = stepFacts.step;
-        if (step !== null && !factsByStep.has(step)) {
-            factsByStep.set(step, stepFacts);
-            steps.push(step);
-            if (step < previousStep) isSorted = false;
-            previousStep = step;
-        }
-        if (firstRuntimeFailure === null && stepFacts.runtimeFailureCode !== null) {
-            firstRuntimeFailure = stepFacts;
-        }
+        if (step === null || factsByStep.has(step)) continue;
+        factsByStep.set(step, stepFacts);
+        steps.push(step);
+        if (step < previousStep) isSorted = false;
+        previousStep = step;
     }
 
     if (!isSorted) {
         steps.sort((left, right) => left - right);
     }
 
-    return { window, entries, facts, steps, factsByStep, firstRuntimeFailure };
+    return { window, entries, facts, steps, factsByStep };
 }
 
 /**
@@ -734,30 +690,16 @@ function refusalExplanation(episode: ControlApiPlaytestingEpisodeDetailResponse[
 The notice for an episode the runtime itself ended.
 
 "Failed (infrastructure)" is the state machine's word, and it says that
-something below the product broke without saying what. The cause the
-Runtime recorded against the failing step does say what: the screen could
-not be captured, the decision backend's answer could not be read, the
-approved budget ran out. Those are different facts with different
-consequences, and an operator whose run dies needs the one they can act on.
-
-The cause is read from the trace, because that is where the Runtime writes
-it down. When the read window does not carry it, the notice says so rather
-than guessing at a cause.
+something below the product broke. The episode records no cause beyond its
+termination reason and the step it ended on, so the notice says exactly
+that much, points at the step when there is one, and infers no game outcome.
 */
-function runtimeFailureExplanation(
-    episode: ControlApiPlaytestingEpisodeDetailResponse["record"],
-    scope: PlaytestingScope,
-    decoded: DecodedTraceWindow | null
-): React.ReactNode {
+function runtimeFailureExplanation(episode: ControlApiPlaytestingEpisodeDetailResponse["record"], scope: PlaytestingScope): React.ReactNode {
     if (episode.termination.reason !== RUNTIME_FAILURE_TERMINATION_REASON) {
         return null;
     }
-    const failure = decoded?.firstRuntimeFailure ?? null;
-    const explanation = failure === null ? null : runtimeFailureSentence(failure.runtimeFailureCode);
-    const step = failure?.step ?? episode.termination.step;
-    const body =
-        explanation ??
-        "The runtime ended this run and did not record which failure it was. No terminal game outcome was observed; no win or loss is inferred.";
+    const step = episode.termination.step;
+    const body = "The runtime ended this run and recorded no cause beyond that. No terminal game outcome was observed; no win or loss is inferred.";
     return React.createElement(
         "p",
         {
@@ -1005,8 +947,7 @@ function spectatorCockpitPanels(facts: TraceStepFacts | null, executedAction: st
         React.Fragment,
         null,
         React.createElement("p", { className: "mt-1 text-xs text-fg" }, "Phase: " + (phaseText ?? NOT_RECORDED_LABEL)),
-        visibleControlsSummary(facts?.visibleControls ?? []),
-        spectatorOfferSummary(facts)
+        visibleControlsSummary(facts?.visibleControls ?? [])
     );
 
     return React.createElement(
@@ -1026,32 +967,6 @@ function spectatorCockpitPanels(facts: TraceStepFacts | null, executedAction: st
             content: controls,
             labelClassName: "flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider"
         })
-    );
-}
-
-/**
-The offer, as the cockpit states it.
-
-The visible controls are everything the screen showed; the offer is what
-the decision was made from. When the choice contract's bound left some of
-the screen out of the question, the cockpit says so: without it, "it did
-not choose that button" and "it was never asked about that button" look
-the same to a reader. A step that records no offer says nothing.
-*/
-function spectatorOfferSummary(facts: TraceStepFacts | null): React.JSX.Element | null {
-    const offered = facts?.offeredCandidates ?? null;
-    const actionable = facts?.actionableControls ?? null;
-    const notOffered = facts?.controlsNotOffered ?? null;
-    if (offered === null || actionable === null || notOffered === null || notOffered === 0) {
-        return null;
-    }
-    return React.createElement(
-        "p",
-        {
-            className: `mt-1 ${MUTED_META_CLASS}`,
-            "data-testid": "playtesting-offer-summary"
-        },
-        `Asked about ${String(offered)} of ${String(actionable)} actionable controls; ${String(notOffered)} were not offered.`
     );
 }
 
@@ -1834,7 +1749,7 @@ function playtestingSessionNavigation(episode: PlaytestEpisode, scope: Playtesti
     return React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-3" }, backLink, analyzeLink);
 }
 
-function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope, decoded: DecodedTraceWindow | null): React.JSX.Element {
+function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope): React.JSX.Element {
     const title = React.createElement("h2", { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId }, episode.episodeId);
     const executionSummary = `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode)}`;
     const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, executionSummary);
@@ -1862,7 +1777,7 @@ function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingSc
     const statuses = recordedStatusValues(episode);
     const truncation = truncationExplanation(episode, scope);
     const refusal = refusalExplanation(episode, scope);
-    const runtimeFailure = runtimeFailureExplanation(episode, scope, decoded);
+    const runtimeFailure = runtimeFailureExplanation(episode, scope);
     const missingReasons =
         episode.missingReasons.length === 0
             ? null
@@ -2046,7 +1961,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
         }
     };
     const navigation = playtestingSessionNavigation(episode, scope);
-    const header = playtestingSessionHeader(episode, scope, decodedWindow);
+    const header = playtestingSessionHeader(episode, scope);
     const measurements = playtestingSessionMeasurements(episode);
     const debrief = playerDebriefPanel(episode, detail.launch, detail.workspaceId, traceScope);
     const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);

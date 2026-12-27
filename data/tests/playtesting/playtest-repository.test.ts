@@ -1437,8 +1437,8 @@ function perTargetManifest(overrides: Readonly<Record<string, unknown>> = {}) {
         targetApprovalId: "approval-visual-1",
         targetRevision: 2,
         targetOrigin: "http://localhost:5173",
-        policyId: "smart-direct",
-        policyVersion: "smart-direct-v1",
+        policyId: "retired-policy",
+        policyVersion: "retired-policy-v1",
         cohortId: null,
         areasOfFocus: "Explore the tutorial without submitting purchases.",
         limits: {
@@ -1464,8 +1464,8 @@ function decisionPolicyManifest(overrides: Readonly<Record<string, unknown>> = {
     return hashedManifest({
         ...launch,
         schema: "autodev-playtest-visual-assignment-manifest-v2",
-        policyId: "smart-direct",
-        policyVersion: "smart-direct-v1",
+        policyId: "retired-policy",
+        policyVersion: "retired-policy-v1",
         decisionBudget: { requestsPerEpisode: 20, tokensPerEpisode: 10_000, screenshotsPerEpisode: 40 },
         ...overrides
     });
@@ -1479,7 +1479,7 @@ function storedVisualBatch(version: number, manifest: object = perTargetManifest
     return storedRow(encodeBatch(batch), {
         ...batch,
         schema: `autodev-playtest-batch-v${String(version)}`,
-        policyIds: ["smart-direct"],
+        policyIds: ["retired-policy"],
         ...(version < 6 && { cohortIds: [] }),
         assignmentInventory: { status: "frozen-visual", manifest },
         ...(version === 4 && {
@@ -1529,8 +1529,8 @@ function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: un
         ...recorded
     } = current;
     const decisionPolicyFacts = {
-        identity: { ...identity, policyId: "smart-direct", policyVersion: "smart-direct-v1" },
-        strategy: "smart-direct-visual",
+        identity: { ...identity, policyId: "retired-policy", policyVersion: "retired-policy-v1" },
+        strategy: "retired-visual-strategy",
         policyInferenceMs: 1
     };
     if (version === 10) {

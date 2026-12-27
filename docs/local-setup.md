@@ -1624,18 +1624,9 @@ integrity and the evidence completeness — because a run that produced no
 outcome is not a run that failed. It also names what was launched, the player
 and the grant it ran under.
 
-An episode ends when it has sent its inputs, used its time, or spent the
-decision tokens Runtime allows it; the last ends it `budget-truncated` with
+An episode ends when the player finishes, or when it has used the tool calls
+or the time the run allows it; either limit ends it `budget-truncated` with
 the reason `usage-budget`.
-
-An episode also ends, with the reason `no-progress`, when the game stops
-advancing. The Runtime compares what the player sees now with what they saw
-before — the screen, the progress the page reports, and the controls it
-offers. A page that is still loading does not count. The thresholds are one
-versioned Runtime policy, 100 decisions or 30 minutes without a change, and
-each episode records the version that applied. The decision backend is told
-what the Runtime measured, so it can choose differently instead of proposing
-the same action again.
 
 The session page's spectator shows what each step did: the frame the decision
 was taken from, the action that was selected, and whether the action reached

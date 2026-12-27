@@ -834,94 +834,7 @@ test("a step that recorded no intention, prediction or action says so instead of
     assert.match(html, /RacingGame Prototype/u);
 });
 
-test("the cockpit says how much of the screen the decision was made from", () => {
-    const visualEpisode: PlaytestEpisode = {
-        ...episode(),
-        frames: [{ id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 }],
-        stepCount: 1
-    };
-
-    const window = traceWindow(
-        [
-            {
-                step: 0,
-                visibleObservation: {
-                    controls: [{ controlId: "pedal", name: "Throttle" }],
-                    warnings: [],
-                    phase: "GreenFlag",
-                    progress: "Lap 1"
-                },
-                // The choice contract carries sixteen options, so a screen with
-                // nineteen actionable controls left three of them out of the question.
-                authoritativeOutcome: {
-                    offer: {
-                        candidatesOffered: 16,
-                        actionableControls: 19,
-                        controlsNotOffered: 3
-                    }
-                },
-                frameRefs: [{ id: "frame-step-0", kind: "frame" }]
-            }
-        ],
-        { artifactId: "trace-window-visual", fromStep: 0, toStep: 0, sourceSha256: "e".repeat(64) }
-    );
-
-    const html = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionView, {
-            setup: NO_RUN_SETUP,
-            detail: { ...detail(), record: visualEpisode },
-            scope: scope({ view: "sessions", step: "0" }),
-            window
-        })
-    );
-
-    assert.match(html, /data-testid="playtesting-offer-summary"/u);
-    assert.match(html, /Asked about 16 of 19 actionable controls; 3 were not offered\./u);
-});
-
-test("the cockpit says nothing about the offer when the whole screen was offered", () => {
-    const visualEpisode: PlaytestEpisode = {
-        ...episode(),
-        frames: [{ id: "frame-step-0", kind: "frame", step: 0, frameIndex: 0 }],
-        stepCount: 1
-    };
-
-    const window = traceWindow(
-        [
-            {
-                step: 0,
-                visibleObservation: {
-                    controls: [{ controlId: "pedal", name: "Throttle" }],
-                    warnings: [],
-                    phase: "GreenFlag",
-                    progress: "Lap 1"
-                },
-                authoritativeOutcome: {
-                    offer: {
-                        candidatesOffered: 2,
-                        actionableControls: 2,
-                        controlsNotOffered: 0
-                    }
-                },
-                frameRefs: [{ id: "frame-step-0", kind: "frame" }]
-            }
-        ],
-        { artifactId: "trace-window-visual", fromStep: 0, toStep: 0, sourceSha256: "e".repeat(64) }
-    );
-
-    const html = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionView, {
-            setup: NO_RUN_SETUP,
-            detail: { ...detail(), record: visualEpisode },
-            scope: scope({ view: "sessions", step: "0" }),
-            window
-        })
-    );
-
-    assert.doesNotMatch(html, /data-testid="playtesting-offer-summary"/u);
-});
-
-test("a run the runtime ended says which failure it recorded, not only that it failed", () => {
+test("a run the runtime ended says so, points at its step and infers no game outcome", () => {
     const failedEpisode: PlaytestEpisode = {
         ...episode(),
         status: "infrastructure-failed",
@@ -940,11 +853,6 @@ test("a run the runtime ended says which failure it recorded, not only that it f
                     phase: "RacingGame Prototype",
                     progress: null
                 },
-                // The Runtime writes the cause it ended the run with onto the step it
-                // ended on. That code is the only record of what went wrong.
-                authoritativeOutcome: {
-                    runtimeFailureCode: "smart-direct:response-invalid"
-                },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
             }
         ],
@@ -960,49 +868,17 @@ test("a run the runtime ended says which failure it recorded, not only that it f
         })
     );
 
-    // The page names the failure the Runtime recorded, so an operator whose run
-    // dies knows whether the game, the decision backend or the budget was at
-    // fault.
-    assert.match(html, /could not be read as a decision, so no action was taken/u);
-    // And it points at the step the cause was recorded on.
+    // The episode records no cause beyond its termination, so the notice
+    // claims none.
+    assert.match(html, /data-testid="playtesting-runtime-failure-explanation"/u);
+    assert.match(
+        html,
+        /The runtime ended this run and recorded no cause beyond that\. No terminal game outcome was observed; no win or loss is inferred\./u
+    );
+    // It points at the step the run ended on.
     assert.match(html, /Inspect the failed step 0/u);
-    // The episode's own state is still what it is: the cause does not replace it.
+    // The episode's own state is still what it is.
     assert.match(html, /Failed \(infrastructure\)/u);
-});
-
-test("a recorded failure the Console does not recognise is shown as it was recorded", () => {
-    const failedEpisode: PlaytestEpisode = {
-        ...episode(),
-        status: "infrastructure-failed",
-        termination: { reason: "runtime-failure", step: 0 },
-        stepCount: 1,
-        missingReasons: ["infrastructure-failed"],
-        outcome: "unknown"
-    };
-    const window = traceWindow(
-        [
-            {
-                step: 0,
-                authoritativeOutcome: {
-                    runtimeFailureCode: "smart-direct:a-failure-nobody-has-named"
-                }
-            }
-        ],
-        { artifactId: "trace-window-failed-unknown", fromStep: 0, toStep: 0, sourceSha256: "c".repeat(64) }
-    );
-
-    const html = renderToStaticMarkup(
-        React.createElement(PlaytestingSessionView, {
-            setup: NO_RUN_SETUP,
-            detail: { ...detail(), record: failedEpisode },
-            scope: scope({ view: "sessions", step: "0" }),
-            window
-        })
-    );
-
-    // A cause that is not guessed at: the recorded code is shown as it is.
-    assert.match(html, /smart-direct:a-failure-nobody-has-named/u);
-    assert.match(html, /No terminal game outcome was observed/u);
 });
 
 test("the visible controls are listed one name per line and the overflow is counted", () => {
@@ -1584,8 +1460,7 @@ test("single-pass trace window decoding handles out-of-order duplicate steps, fa
             {
                 type: "event",
                 event: { step: 2, eventId: "e-2a", type: "start" },
-                action: { actionId: "dash" },
-                authoritativeOutcome: { runtimeFailureCode: "browser_timeout" }
+                action: { actionId: "dash" }
             },
             { type: "event", event: { step: 2, eventId: "e-2b", type: "dup" }, action: { actionId: "other" } }
         ],
