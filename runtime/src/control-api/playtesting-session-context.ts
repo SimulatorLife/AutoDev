@@ -14,7 +14,7 @@ const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
 const BASE64URL_HEADER_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const processSessionSchema = z.strictObject({
     workspaceId: z.string().regex(WORKSPACE_ID_PATTERN),
-    role: z.enum(["playtester", "validator", "root", "orchestrator", "operator", "control-viewer"]),
+    role: z.enum(["validator", "root", "orchestrator", "operator", "control-viewer"]),
     actor: z.string().regex(/^[A-Za-z0-9@._:-]{1,256}$/u),
     taskId: z
         .string()

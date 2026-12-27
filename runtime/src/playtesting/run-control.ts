@@ -425,11 +425,12 @@ export interface PlaytestRunControlOptions {
 }
 
 /**
-Roles that may start and cancel a run.
+Roles that may start and cancel a run. The player is not one: Runtime
+dispatches it, and it reaches nothing but its own episode's tools.
 */
-const RUNNER_ROLES = new Set(["playtester", "root", "orchestrator"]);
+const RUNNER_ROLES = new Set(["root", "orchestrator", "operator"]);
 export const REVIEWER_ROLE = "playtest-analyst" as const;
-export const RUN_STATUS_READER_ROLES = new Set([...RUNNER_ROLES, REVIEWER_ROLE, "validator", "operator", "control-viewer"]);
+export const RUN_STATUS_READER_ROLES = new Set([...RUNNER_ROLES, REVIEWER_ROLE, "validator", "control-viewer"]);
 const ANALYSIS_READER_ROLES = new Set([REVIEWER_ROLE, "root", "orchestrator", "validator", "operator"]);
 export const PLAYTEST_OWNER_ROLES = new Set(["root", "operator"]);
 const ANALYST_STATUS_READER_ROLES = new Set([...ANALYSIS_READER_ROLES, "control-viewer"]);
@@ -526,9 +527,6 @@ interface ActivePlaytestRun {
     readonly batchId: string;
     readonly workspaceId: string;
     readonly buildSha: string;
-    readonly ownerActor: string;
-    readonly ownerTaskId: string | undefined;
-    readonly ownerRunId: string | undefined;
     readonly assignmentCount: number;
     readonly assignmentIds: readonly string[];
     readonly sessions: readonly PlaytestSessionReference[];
@@ -1479,9 +1477,6 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
         batchId,
         workspaceId: input.workspaceId,
         buildSha: "",
-        ownerActor: input.session.actor,
-        ownerTaskId: input.session.taskId,
-        ownerRunId: input.session.runId,
         assignmentCount: assignments.length,
         assignmentIds: assignments.map((a) => a.assignmentId),
         sessions: sessionReferencesForAssignments(
@@ -1747,7 +1742,7 @@ function parsePlaytestLaunchRequest(request: unknown): PlaytestLaunchRequest {
 }
 
 function canStartRuns(session: PlaytestRunControlActor): boolean {
-    return RUNNER_ROLES.has(session.role) || session.role === "operator";
+    return RUNNER_ROLES.has(session.role);
 }
 
 function authorizeRunnerWorkspace(
@@ -2260,21 +2255,13 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 .toArray();
         },
         cancelRun(session, workspaceId, batchId) {
-            if (!RUNNER_ROLES.has(session.role) && session.role !== "operator") {
+            if (!RUNNER_ROLES.has(session.role)) {
                 throw new PlaytestMcpAuthorizationError("Run cancellation requires an authorized runner role.");
             }
             const authorizedWorkspaceId = authorizeExistingRunWorkspace(session, workspaceId, readWorkspaceCatalog);
             const run = activeRuns.get(batchId);
             if (!run || run.workspaceId !== authorizedWorkspaceId || run.phase !== "running") {
                 throw new PlaytestMcpValidationError("No active run with that identifier exists in the authorized workspace.");
-            }
-            if (
-                session.role !== "root" &&
-                session.role !== "orchestrator" &&
-                session.role !== "operator" &&
-                (run.ownerActor !== session.actor || run.ownerTaskId !== session.taskId || run.ownerRunId !== session.runId)
-            ) {
-                throw new PlaytestMcpAuthorizationError("Only the run owner or an authorized operator may cancel this run.");
             }
             return {
                 batchId,

@@ -43,7 +43,7 @@ const PLAYTESTING_OPERATIONS_PATH = CONTROL_API_OPERATIONS_PATH + "/playtesting"
 const ACTOR_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
 const ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
-const PLAYTEST_CONTROL_ROLES = new Set(["playtester", "playtest-analyst", "validator", "root", "operator"]);
+const PLAYTEST_CONTROL_ROLES = new Set(["playtest-analyst", "validator", "root", "operator"]);
 const MAX_RESPONSE_BYTES = 1_000_000;
 const MAX_ACTIVE_RUNS = 64;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -52,7 +52,7 @@ export interface PlaytestControlApiRunClientOptions {
     readonly baseUrl: string;
     readonly serviceToken: string;
     readonly actor: string;
-    readonly sessionRole: "playtester" | "playtest-analyst" | "validator" | "root" | "operator";
+    readonly sessionRole: "playtest-analyst" | "validator" | "root" | "operator";
     readonly fetcher?: typeof fetch;
 }
 

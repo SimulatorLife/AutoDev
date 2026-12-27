@@ -458,11 +458,11 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
         process.env.AUTODEV_OPENLIT_SECRET_FILE = runnerSecretFile;
         delete process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
         delete process.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR;
-        delete process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE;
+        process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE = "root";
         process.env.AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN = "analyst-scoped-secret";
         const session = {
             workspaceId: WORKSPACE,
-            role: "playtester",
+            role: "root",
             actor: "agent-1",
             taskId: "task-1",
             runId: "run-1"
@@ -602,7 +602,7 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
             host: "127.0.0.1",
             authorization: "Bearer scoped-playtest-secret",
             "content-type": "application/json",
-            "x-autodev-playtest-session": Buffer.from(JSON.stringify({ ...session, role: "root" })).toString("base64url")
+            "x-autodev-playtest-session": Buffer.from(JSON.stringify({ ...session, role: "operator" })).toString("base64url")
         };
         const escalated = responseRecorder();
         await didHandleControlApiRequest(escalatedSessionRequest, escalated as unknown as ServerResponse, "/control/operations/playtesting/run", {

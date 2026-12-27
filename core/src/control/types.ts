@@ -8,7 +8,7 @@ serves.
 */
 export type ControlApiRole = "viewer" | "operator";
 
-export const CONTROL_API_PLAYTESTING_SERVICE_ROLES = ["playtester", "validator", "root", "operator"] as const;
+export const CONTROL_API_PLAYTESTING_SERVICE_ROLES = ["validator", "root", "operator"] as const;
 export type ControlApiPlaytestingServiceRole = (typeof CONTROL_API_PLAYTESTING_SERVICE_ROLES)[number];
 
 /**

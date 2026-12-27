@@ -31,7 +31,7 @@ import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 const WORKSPACE = "fixture/game";
 const SESSION: PlaytestMcpSession = {
     workspaceId: WORKSPACE,
-    role: "playtester",
+    role: "root",
     actor: "agent-1",
     taskId: "task-1",
     runId: "run-1"
@@ -124,7 +124,7 @@ test("Playtest Control API client forwards typed run operations and host-bound s
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "private-service-token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher
     });
 
@@ -195,7 +195,7 @@ test("Playtest Control API client delegates requestId validation to the canonica
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "private-service-token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher: async (input, init) => {
             calls.push({
                 url: String(input),
@@ -222,7 +222,7 @@ test("Playtest Control API rejects incomplete or duplicated session references",
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "private-service-token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher: async () =>
             jsonResponse({
                 ok: true,
@@ -255,7 +255,7 @@ test("Playtest Control API requires the canonical visual episode ID", async () =
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "private-service-token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher: async () =>
             jsonResponse({
                 ok: true,
@@ -285,7 +285,7 @@ test("Playtest Control API rejects malformed active-session rows without throwin
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "private-service-token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher: async () =>
             jsonResponse({
                 ok: true,
@@ -384,7 +384,7 @@ test("Playtest Control API client fails closed for non-loopback URLs and incompl
                 baseUrl: "https://api.example.com",
                 serviceToken: "token",
                 actor: "playtest-runtime",
-                sessionRole: "playtester"
+                sessionRole: "root"
             }),
         /loopback/u
     );
@@ -392,8 +392,8 @@ test("Playtest Control API client fails closed for non-loopback URLs and incompl
         AUTODEV_CONTROL_API_BASE_URL: "http://127.0.0.1:4101",
         AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "token",
         AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
-        AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtester",
-        AUTODEV_PLAYTEST_ROLE: "playtester"
+        AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root",
+        AUTODEV_PLAYTEST_ROLE: "root"
     });
     assert.ok(configured);
     assert.equal(typeof configured.startRun, "function");
@@ -403,7 +403,7 @@ test("Playtest Control API client fails closed for non-loopback URLs and incompl
                 AUTODEV_CONTROL_API_BASE_URL: "http://127.0.0.1:4101",
                 AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "token",
                 AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
-                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtester"
+                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root"
             }),
         PlaytestMcpUnavailableError
     );
@@ -420,7 +420,7 @@ test("analyst MCP setup does not require a Control API run-control credential", 
         () =>
             playtestControlApiRunClientFromEnvironment({
                 AUTODEV_PLAYTEST_ROLE: "playtest-analyst",
-                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtester"
+                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root"
             }),
         /does not match/u
     );
@@ -441,7 +441,7 @@ test("Playtest Control API client converts typed authorization errors without le
         baseUrl: "http://localhost:4101",
         serviceToken: "token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher
     });
     await assert.rejects(client.waitForRun(SESSION, WORKSPACE, "batch-1", 0), PlaytestMcpAuthorizationError);
@@ -452,7 +452,7 @@ test("Playtest Control API client preserves requestId conflicts as non-retryable
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "token",
         actor: "playtest-runtime",
-        sessionRole: "playtester",
+        sessionRole: "root",
         fetcher: async () =>
             jsonResponse(
                 {
@@ -495,10 +495,10 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
     const actor = "playtester-agent";
     process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN = token;
     process.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR = actor;
-    process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE = "playtester";
+    process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE = "root";
     const session: PlaytestMcpSession = {
         workspaceId: WORKSPACE,
-        role: "playtester",
+        role: "root",
         actor,
         taskId: "task-remote-1",
         runId: "run-remote-1"
@@ -604,7 +604,7 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
             baseUrl: "http://127.0.0.1:4101",
             serviceToken: token,
             actor,
-            sessionRole: "playtester",
+            sessionRole: "root",
             fetcher
         });
         await assert.rejects(async () => runControl.getCapabilities({ ...session, role: "operator" }, WORKSPACE), PlaytestMcpAuthorizationError);

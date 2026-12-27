@@ -70,7 +70,8 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
                 CODEX_HOME: codexHome,
                 AUTODEV_REPO_ROOT: repositoryRoot,
                 AUTODEV_NODE_BIN: fakeNode,
-                AUTODEV_SKIP_LAUNCHCTL: "1"
+                AUTODEV_SKIP_LAUNCHCTL: "1",
+                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "validator"
             }
         });
         assert.equal(result.status, 0, result.stderr);
@@ -81,9 +82,50 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
             "4101",
             controlToken,
             "d".repeat(64),
-            "autodev-playtester-runtime",
-            "playtester"
+            "autodev-playtesting-runtime",
+            "validator"
         ]);
+    } finally {
+        removeLauncherFixture(directory);
+    }
+});
+
+test("OpenLIT ingress launcher withholds the Playtesting service credential until a run-control role is configured", async () => {
+    const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
+    try {
+        const codexHome = join(directory, "codex-home");
+        const fakeNode = join(directory, "node");
+        await installRelease(codexHome);
+        writeFileSync(
+            join(codexHome, "openlit-secrets.env"),
+            [`OPENLIT_OTLP_API_KEY=${"a".repeat(64)}`, `AUTODEV_PLAYTEST_CONTROL_API_TOKEN=${"d".repeat(64)}`].join("\n") + "\n",
+            { mode: 0o600 }
+        );
+        writeFileSync(
+            fakeNode,
+            [
+                "#!/usr/bin/env bash",
+                `printf "[%s][%s][%s]" "$AUTODEV_PLAYTEST_CONTROL_API_TOKEN" "$AUTODEV_PLAYTEST_CONTROL_API_ACTOR" "$AUTODEV_PLAYTEST_CONTROL_API_ROLE"`,
+                ""
+            ].join("\n"),
+            { mode: 0o700 }
+        );
+        chmodSync(fakeNode, 0o700);
+        for (const role of [undefined, "playtester"]) {
+            const environment: NodeJS.ProcessEnv = {
+                ...process.env,
+                HOME: directory,
+                CODEX_HOME: codexHome,
+                AUTODEV_REPO_ROOT: repositoryRoot,
+                AUTODEV_NODE_BIN: fakeNode,
+                AUTODEV_SKIP_LAUNCHCTL: "1"
+            };
+            delete environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE;
+            if (role !== undefined) environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE = role;
+            const result = spawnSync("bash", [launcher], { encoding: "utf8", env: environment });
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(result.stdout, "[][][]", String(role));
+        }
     } finally {
         removeLauncherFixture(directory);
     }

@@ -82,7 +82,7 @@ const REFUSALS: readonly {
     {
         name: "a URL from an agent",
         code: "autodev_control_playtesting_url_operator_required",
-        session: { workspaceId: WORKSPACE_ID, role: "playtester", actor: "agent-1" }
+        session: { workspaceId: WORKSPACE_ID, role: "root", actor: "agent-1" }
     },
     {
         name: "a URL from a caller that only names the operator role",
@@ -168,7 +168,7 @@ test("capabilities say what each caller may launch and why not", async (t) => {
         assert.deepEqual(codes(operator.launchSources[kind]), ["launch-sandbox-unavailable", "workspace-checkout-unavailable"]);
     }
 
-    const agent = await control.getCapabilities({ workspaceId: WORKSPACE_ID, role: "playtester", actor: "agent-1" }, WORKSPACE_ID);
+    const agent = await control.getCapabilities({ workspaceId: WORKSPACE_ID, role: "root", actor: "agent-1" }, WORKSPACE_ID);
     assert.deepEqual(codes(agent.launchSources.url), ["url-operator-required"]);
     assert.notEqual(agent.capabilityRevision, operator.capabilityRevision);
 

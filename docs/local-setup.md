@@ -1522,11 +1522,13 @@ fallback. `pnpm run dev` validates the configured endpoint’s compatibility
 revision, Providers, provider-model discovery, and Playtesting contracts before
 starting Next.js. The production launcher runs the same Control API check and
 verifies the OpenLIT Usage v7 contract before `next start`; neither startup
-path starts with known-stale backend responses. The runner Playtesting MCP uses a **separate, Playtesting-only**
+path starts with known-stale backend responses. A run-control Playtesting MCP uses a **separate, Playtesting-only**
 `AUTODEV_PLAYTEST_CONTROL_API_TOKEN` provisioned in the Runtime and MCP process,
-plus the trusted `AUTODEV_PLAYTEST_CONTROL_API_ACTOR` and exact
-`AUTODEV_PLAYTEST_CONTROL_API_ROLE` (`playtester`, `validator`, or another
-configured run-control role); the configured role must match the MCP role. The
+plus the trusted `AUTODEV_PLAYTEST_CONTROL_API_ACTOR` and the exact
+`AUTODEV_PLAYTEST_CONTROL_API_ROLE` the operator configures (`validator`, `root`
+or `operator`); the configured role must match the MCP role, and without one the
+router does not export the credential. The `playtester` is never bound to it:
+Runtime dispatches the player, which reaches only its own episode's tools. The
 Runtime accepts that role-bound credential only on typed Playtesting
 capability/run routes and rejects missing or role-escalated session context.
 Playtest and Playwright exposure must follow the child's effective role and trusted Runtime-provided session context, not the root's inherited tool set. The XACPX/ACP delegation target resolves separate child grants through Supergateway. Do not enable either server at the root as a workaround for missing child tools; report a role-projection or gateway authorization defect.

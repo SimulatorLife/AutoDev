@@ -82,15 +82,16 @@ if [[ -f "$openlit_secret_file" ]]; then
   export AUTODEV_CONTROL_API_TOKEN
 fi
 
-# The Playtest runner credential is deliberately separate from the Console's
-# general Control API credential. Keep it in the router process only; role
-# bridges pass it solely to the workspace-bound Playtest MCP process after
-# validating the trusted Playtester role and session context. Never publish it
-# to the launchd user environment or the Console.
-if [[ "${AUTODEV_PLAYTEST_CONTROL_API_TOKEN:-}" =~ ^[0-9a-f]{64}$ ]]; then
+# The Playtesting service credential is deliberately separate from the
+# Console's general Control API credential. Keep it in the router process only,
+# bound to the run-control role the operator configured in
+# AUTODEV_PLAYTEST_CONTROL_API_ROLE (validator, root or operator); without one
+# it is not exported at all. The player never holds it. Never publish it to the
+# launchd user environment or the Console.
+if [[ "${AUTODEV_PLAYTEST_CONTROL_API_TOKEN:-}" =~ ^[0-9a-f]{64}$ && "${AUTODEV_PLAYTEST_CONTROL_API_ROLE:-}" =~ ^(validator|root|operator)$ ]]; then
   export AUTODEV_PLAYTEST_CONTROL_API_TOKEN
-  export AUTODEV_PLAYTEST_CONTROL_API_ACTOR="autodev-playtester-runtime"
-  export AUTODEV_PLAYTEST_CONTROL_API_ROLE="playtester"
+  export AUTODEV_PLAYTEST_CONTROL_API_ROLE
+  export AUTODEV_PLAYTEST_CONTROL_API_ACTOR="autodev-playtesting-runtime"
   export AUTODEV_CONTROL_API_BASE_URL="${AUTODEV_CONTROL_API_BASE_URL:-http://127.0.0.1:${AUTODEV_CONTROL_API_LISTEN_PORT:-4101}}"
 else
   unset AUTODEV_PLAYTEST_CONTROL_API_TOKEN

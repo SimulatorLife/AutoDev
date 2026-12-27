@@ -100,7 +100,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
         () =>
             playtestStdioConfig({
                 AUTODEV_PLAYTEST_WORKSPACE_ID: WORKSPACE_ID,
-                AUTODEV_PLAYTEST_ROLE: "playtester",
+                AUTODEV_PLAYTEST_ROLE: "validator",
                 AUTODEV_PLAYTEST_ACTOR_ID: "actor-1",
                 AUTODEV_PLAYTEST_TASK_ID: "task-1"
             }),
@@ -108,7 +108,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
     );
     const validEnvironment = {
         AUTODEV_PLAYTEST_WORKSPACE_ID: WORKSPACE_ID,
-        AUTODEV_PLAYTEST_ROLE: "playtester",
+        AUTODEV_PLAYTEST_ROLE: "validator",
         AUTODEV_PLAYTEST_ACTOR_ID: "actor-1",
         AUTODEV_PLAYTEST_TASK_ID: "task-1",
         AUTODEV_PLAYTEST_RUN_ID: "run-1"
@@ -191,7 +191,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
     const config = playtestStdioConfig(validEnvironment);
     assert.deepEqual(config, {
         workspaceId: WORKSPACE_ID,
-        role: "playtester",
+        role: "validator",
         actor: "actor-1",
         taskId: "task-1",
         runId: "run-1",
@@ -199,7 +199,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
     });
     assert.deepEqual(playtestMcpSessionProvider(config).current(), {
         workspaceId: WORKSPACE_ID,
-        role: "playtester",
+        role: "validator",
         actor: "actor-1",
         taskId: "task-1",
         runId: "run-1",
@@ -233,11 +233,8 @@ test("playtest stdio requires explicit trusted session context", async () => {
         status: "valid" as const,
         workspaces: [{ id: WORKSPACE_ID, baseBranch: "main", enabled: true, agentRoles: null }]
     };
-    assert.throws(
-        () => assertPlaytestStdioSessionBinding({ ...config, role: "unknown-role" }, canonical, new Set(["playtester"])),
-        /role is invalid/
-    );
-    assert.throws(() => assertPlaytestStdioSessionBinding(config, { status: "valid", workspaces: [] }, new Set(["playtester"])), /canonical catalog/);
+    assert.throws(() => assertPlaytestStdioSessionBinding({ ...config, role: "unknown-role" }, canonical, new Set(["validator"])), /role is invalid/);
+    assert.throws(() => assertPlaytestStdioSessionBinding(config, { status: "valid", workspaces: [] }, new Set(["validator"])), /canonical catalog/);
     assert.throws(
         () =>
             assertPlaytestStdioSessionBinding(
@@ -253,11 +250,11 @@ test("playtest stdio requires explicit trusted session context", async () => {
                         }
                     ]
                 },
-                new Set(["playtester", "playtest-analyst"])
+                new Set(["validator", "playtest-analyst"])
             ),
         /role is invalid/
     );
-    assert.doesNotThrow(() => assertPlaytestStdioSessionBinding(config, canonical, new Set(["playtester"])));
+    assert.doesNotThrow(() => assertPlaytestStdioSessionBinding(config, canonical, new Set(["validator"])));
     assert.doesNotThrow(() =>
         assertPlaytestStdioSessionBinding(
             config,
@@ -272,7 +269,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
                     }
                 ]
             },
-            new Set(["playtester"])
+            new Set(["validator"])
         )
     );
     for (const role of ["root", "operator"]) {
@@ -290,7 +287,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
                         }
                     ]
                 },
-                new Set(["playtester"])
+                new Set(["validator"])
             )
         );
     }
@@ -314,7 +311,7 @@ test("playtest MCP server: capabilities follow the canonical workspace catalog",
     try {
         let isWorkspaceEnabled = true;
         const server = createTestPlaytestMcpServer({
-            sessionProvider: { current: () => ({ workspaceId: WORKSPACE_ID, role: "playtester", actor: "runner-1" }) },
+            sessionProvider: { current: () => ({ workspaceId: WORKSPACE_ID, role: "root", actor: "runner-1" }) },
             artifactStoreForWorkspace: () => new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: temporaryRoot }),
             grantRepository: { read: () => null },
             readWorkspaceCatalog: () => workspaceCatalog(isWorkspaceEnabled)
@@ -347,7 +344,7 @@ test("playtest MCP server: cross-workspace access is denied for non-root caller"
     try {
         const session: PlaytestMcpSession = {
             workspaceId: WORKSPACE_ID,
-            role: "playtester",
+            role: "root",
             actor: "runner-1"
         };
 
@@ -369,7 +366,7 @@ test("playtest MCP server: playtest.run rejects a workspace the canonical catalo
     try {
         for (const catalog of [workspaceCatalog(false), { status: "valid", workspaces: [] } as const]) {
             const server = createTestPlaytestMcpServer({
-                sessionProvider: { current: () => ({ workspaceId: WORKSPACE_ID, role: "playtester", actor: "runner-1" }) },
+                sessionProvider: { current: () => ({ workspaceId: WORKSPACE_ID, role: "root", actor: "runner-1" }) },
                 artifactStoreForWorkspace: () => new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: temporaryRoot }),
                 readWorkspaceCatalog: () => catalog
             });
@@ -390,13 +387,13 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
         workspaceId: WORKSPACE_ID,
         rootDirectory: path.join(temporaryRoot, "artifacts")
     });
-    let allowedRoles: readonly string[] = ["playtester"];
+    let allowedRoles: readonly string[] = ["root"];
     try {
         const server = createTestPlaytestMcpServer({
             sessionProvider: {
                 current: () => ({
                     workspaceId: WORKSPACE_ID,
-                    role: "playtester",
+                    role: "root",
                     actor: "scope-owner"
                 })
             },
@@ -430,13 +427,13 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
         };
         assert.deepEqual(await server.playtestRunControl.listActiveRuns(controlViewer, WORKSPACE_ID), []);
 
-        allowedRoles = ["playtest-analyst"];
+        allowedRoles = ["validator"];
         await assert.rejects(
             async () =>
                 server.playtestRunControl.cancelRun(
                     {
                         workspaceId: WORKSPACE_ID,
-                        role: "playtester",
+                        role: "validator",
                         actor: "scope-owner"
                     },
                     WORKSPACE_ID,
@@ -478,7 +475,7 @@ test("run status restores interrupted batch progress from Data and durably close
             }
         }
     });
-    const session: PlaytestMcpSession = { workspaceId: WORKSPACE_ID, role: "playtester", actor: "recovered-run-reader" };
+    const session: PlaytestMcpSession = { workspaceId: WORKSPACE_ID, role: "root", actor: "recovered-run-reader" };
     // Each server is a fresh process over the Data rows the last one left behind.
     const restartedRuntime = () => {
         const state: { batch: PlaytestBatch; writes: number } = { batch: runningBatch, writes: 0 };
@@ -564,7 +561,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
     const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     const artifacts = new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: temporaryRoot });
     try {
-        let currentRole = "playtester";
+        let currentRole = "validator";
         const windowWrite = artifacts.writeWindow({
             entries: ["a", "b", "c", "d", "e"].map((note, step) => ({ step, note }))
         });
@@ -681,8 +678,8 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
         });
         assert.equal(parsedMcpError(unrelatedWindowResult).code, "playtest_forbidden");
 
-        // The session and analyst roles never read findings.
-        for (const role of ["playtester", "playtest-analyst"]) {
+        // The analyst role never reads findings.
+        for (const role of ["playtest-analyst"]) {
             currentRole = role;
             const deniedFindingsResult = await (server as any)._registeredTools["playtest.findings"].handler({});
             assert.equal(parsedMcpError(deniedFindingsResult).code, "playtest_forbidden");

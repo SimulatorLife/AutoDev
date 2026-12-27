@@ -134,14 +134,14 @@ function authorizePlaytestingService(
 
     const authorization = controlApiHeader(request, "authorization");
     if (!authorization) return PLAYTEST_SERVICE_NOT_MATCHED;
-    const configuredRole = process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() || "playtester";
+    const configuredRole = process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim();
     const playtestingServiceRole = CONTROL_API_PLAYTESTING_SERVICE_ROLES.find((role) => role === configuredRole);
     const configuredToken =
         process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN?.trim() || readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN", process.env) || "";
     if (!configuredToken || !playtestingServiceRole || !isControlApiSecretMatches(authorization, "Bearer " + configuredToken)) {
         return PLAYTEST_SERVICE_NOT_MATCHED;
     }
-    const actor = process.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR?.trim() || "autodev-playtester-runtime";
+    const actor = process.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR?.trim() || "autodev-playtesting-runtime";
     if (!isControlApiActorId(actor)) {
         sendControlError(
             response,

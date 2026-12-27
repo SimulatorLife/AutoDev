@@ -22,22 +22,22 @@ test("Core owns the Control API role vocabulary and the local installation ident
 test("the Core-owned Playtesting service roles are the runtime-checked role vocabulary", () => {
     const validatorRole: ControlApiPlaytestingServiceRole = "validator";
     assert.equal(validatorRole, "validator");
-    assert.deepEqual(CONTROL_API_PLAYTESTING_SERVICE_ROLES, ["playtester", "validator", "root", "operator"]);
+    assert.deepEqual(CONTROL_API_PLAYTESTING_SERVICE_ROLES, ["validator", "root", "operator"]);
 });
 
 test("the Core-owned actor carries the host-admin and Playtesting service identities", () => {
     const hostAdmin: ControlApiActor = { actor: "host-admin", role: "operator", hostAdmin: true };
     const playtestingService: ControlApiActor = {
-        actor: "autodev-playtester-runtime",
+        actor: "autodev-playtesting-runtime",
         role: "operator",
         playtestingService: true,
-        playtestingServiceRole: "playtester"
+        playtestingServiceRole: "validator"
     };
     const plain: ControlApiActor = { actor: "viewer", role: "viewer" };
 
     assert.equal(hostAdmin.hostAdmin, true);
     assert.equal(playtestingService.playtestingService, true);
-    assert.equal(playtestingService.playtestingServiceRole, "playtester");
+    assert.equal(playtestingService.playtestingServiceRole, "validator");
     assert.equal(plain.hostAdmin, undefined);
     assert.equal(plain.playtestingService, undefined);
 });

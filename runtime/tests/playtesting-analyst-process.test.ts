@@ -44,7 +44,7 @@ test("analyst dispatch uses the existing provider-agent role with a read-only sc
                 AUTODEV_CONTROL_API_LISTEN_PORT: "4101",
                 AUTODEV_CONTROL_API_TOKEN: "general-secret",
                 AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
-                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtester",
+                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root",
                 AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "runner-secret",
                 AUTODEV_PLAYTEST_ANALYST_CONTROL_API_TOKEN: "analyst-secret"
             },

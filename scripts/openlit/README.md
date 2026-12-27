@@ -96,10 +96,11 @@ source of control semantics. This README documents only deployment wiring.
 
 The same out-of-repository secret file also contains a distinct
 `AUTODEV_PLAYTEST_CONTROL_API_TOKEN`. It is loaded only into the AutoDev Runtime
-model-router process and is never copied into `console/.env.local` or the
-OpenLIT container. The Runtime role bridge passes it only to a Playtester MCP
-process after binding the role, workspace and task session; the generic Console
-Control token is never accepted for Playtest run-control routes.
+model-router process, bound to the run-control role configured in
+`AUTODEV_PLAYTEST_CONTROL_API_ROLE` (`validator`, `root` or `operator`; without
+one it is not exported), and is never copied into `console/.env.local` or the
+OpenLIT container. The player never receives it; the generic Console Control
+token is never accepted for Playtest run-control routes.
 
 Viewer/operator allowlists (`AUTODEV_CONTROL_VIEWERS` /
 `AUTODEV_CONTROL_OPERATORS`) are configured on the AutoDev side and read

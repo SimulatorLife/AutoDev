@@ -311,7 +311,7 @@ test("the scoped Playtesting credential never inherits the authority of an opera
     const service = {
         AUTODEV_PLAYTEST_CONTROL_API_TOKEN: serviceToken,
         AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "workspace-operator",
-        AUTODEV_PLAYTEST_CONTROL_API_ROLE: "playtester"
+        AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root"
     };
     const previous = Object.keys(service).map((name) => [name, process.env[name]] as const);
     Object.assign(process.env, service);
@@ -342,7 +342,7 @@ test("the scoped Playtesting credential never inherits the authority of an opera
     assert.equal(unbound.status, 401);
     assert.equal(diagnosticCode(unbound.body), "autodev_control_playtesting_session_required");
 
-    const session = { workspaceId: WORKSPACE_ID, role: "playtester", actor: "workspace-operator" };
+    const session = { workspaceId: WORKSPACE_ID, role: "root", actor: "workspace-operator" };
     const relayed = await relay({
         [PLAYTEST_PROCESS_SESSION_HEADER]: Buffer.from(JSON.stringify(session), "utf8").toString("base64url")
     });
