@@ -640,6 +640,9 @@ export type PlaytestingAnalysisDispatchOutput = PlaytestingDispatchAnalystReview
 type PlaytestingCreateFindingOperation = AutoDevelopmentOperations["postPlaytestingCreateFinding"];
 export type PlaytestingCreateFindingInput = PlaytestingCreateFindingOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingCreateFindingOutput = PlaytestingCreateFindingOperation["responses"][200]["content"]["application/json"]["data"];
+type PlaytestingReadComparisonOperation = AutoDevelopmentOperations["getPlaytestingReadComparison"];
+export type PlaytestingReadComparisonQuery = PlaytestingReadComparisonOperation["parameters"]["query"];
+export type PlaytestingReadComparisonOutput = PlaytestingReadComparisonOperation["responses"][200]["content"]["application/json"]["data"];
 type PlaytestingDraftIssueOperation = AutoDevelopmentOperations["postPlaytestingDraftIssue"];
 export type PlaytestingDraftIssueInput = PlaytestingDraftIssueOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingDraftIssueOutput = PlaytestingDraftIssueOperation["responses"][200]["content"]["application/json"]["data"];
@@ -845,6 +848,29 @@ export function fetchPlaytestingComparisonRecords<R extends "benchmarks" | "expe
         config,
         options
     );
+}
+
+/**
+One build comparison at its latest revision, read by id.
+*/
+export async function fetchPlaytestingComparison(
+    request: PlaytestingReadComparisonQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingReadComparisonOutput>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
+        return invalidResponse("Playtesting comparison", "playtest.readComparison");
+    }
+    const result = await fetchIncurOperation<PlaytestingReadComparisonOutput>(
+        (client, signal) => client.GET("/playtesting/readComparison", { params: { query: request }, signal }),
+        config,
+        options
+    );
+    if (result.kind !== "ok") return result;
+    if (result.data.workspaceId !== request.workspaceId || result.data.comparisonId !== request.comparisonId) {
+        return invalidResponse("Playtesting comparison", "playtest.readComparison", "autodev_control_playtesting_invalid_response");
+    }
+    return result;
 }
 
 export function fetchPlaytestingHumanStudies(

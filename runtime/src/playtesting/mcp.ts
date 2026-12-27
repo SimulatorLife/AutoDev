@@ -632,9 +632,10 @@ const runComparisonOptionsSchema = z.strictObject({
         "JSON document naming the candidate batches and, optionally, reference batches other than the benchmark's own."
     )
 });
+const comparisonIdSchema = z.string().regex(/^comparison-[A-Za-z0-9._:-]{1,128}$/u);
 const decideComparisonOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
-    comparisonId: z.string().regex(/^comparison-[A-Za-z0-9._:-]{1,128}$/u),
+    comparisonId: comparisonIdSchema,
     expectedRevision: comparisonPositiveIntegerSchema,
     disposition: z.enum([...PLAYTEST_COMPARISON_DISPOSITIONS]),
     reason: z
@@ -644,6 +645,10 @@ const decideComparisonOptionsSchema = z.strictObject({
         .refine((value) => !hasControlCharacters(value))
 });
 const listComparisonRecordsOptionsSchema = z.strictObject({ ...playtestingPageInputShape });
+const readComparisonOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    comparisonId: comparisonIdSchema
+});
 
 function comparisonAudit(action: string, resource: string) {
     return {
@@ -1723,6 +1728,33 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             run: ({ options: arguments_, error, request }) => safely(error, () => page(arguments_, request))
         });
     }
+
+    cli.command("readComparison", {
+        description:
+            "Read one build comparison at its latest revision by id, so an address that names a comparison resolves whichever page of the list holds it.",
+        options: registerAutoDevelopmentOperationPolicy(readComparisonOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: { ...PLAYTEST_PAGE_HTTP_ERROR_STATUSES, autodev_control_playtesting_comparison_not_found: 404 }
+        }),
+        mcp: { name: "playtest.readComparison", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: playtestComparisonOutputSchema,
+        run: ({ options: { workspaceId, comparisonId }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.readComparison");
+                const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+                let comparison;
+                try {
+                    comparison = await comparisonRepository.getComparison(targetWorkspaceId, comparisonId);
+                } catch (error_) {
+                    throw mapPlaytestingPageReadError(error_);
+                }
+                if (comparison === null) {
+                    throw new PlaytestSessionContextError(404, "autodev_control_playtesting_comparison_not_found", "The comparison was not found.");
+                }
+                return comparison;
+            })
+    });
 
     // 10c. playtest.triageFindings
     cli.command("triageFindings", {

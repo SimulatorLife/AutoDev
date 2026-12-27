@@ -29,6 +29,7 @@ import {
 } from "../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 import {
+    fetchPlaytestingComparison,
     fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
     fetchPlaytestingHumanValidation,
@@ -210,18 +211,23 @@ async function loadHumanValidation(workspaceId: string, config: ControlApiConfig
 
 /**
 The Compare view: a page of comparisons, and the one the address names or
-else the newest.
+else the newest. A named comparison is read on its own, so a shared address
+resolves it whichever page of the list holds it; a failed read of it leaves
+the list intact.
 */
 async function loadComparisons(scope: PlaytestingScope, config: ControlApiConfig): Promise<ViewLoadResult> {
-    const [result, runSetup] = await Promise.all([
+    const comparisonId = scope.selectedComparisonId;
+    const [result, runSetup, named] = await Promise.all([
         fetchPlaytestingPage("comparisons", pageRequest(scope, "comparisons"), config),
-        fetchPlaytestingRunSetup(scope.workspaceId!, config)
+        fetchPlaytestingRunSetup(scope.workspaceId!, config),
+        comparisonId === null ? Promise.resolve(null) : fetchPlaytestingComparison(scope.workspaceId!, comparisonId, config)
     ]);
     if (result.kind !== "ok") return { kind: "unavailable", result };
     const { rows, total, nextCursor } = result.data.page;
-    const selected =
-        scope.selectedComparisonId === null ? (rows[0] ?? null) : (rows.find((row) => row.comparisonId === scope.selectedComparisonId) ?? null);
-    return { kind: "list", runSetup, data: { resource: "comparisons", rows, total, nextCursor, selected } };
+    const data = { resource: "comparisons" as const, rows, total, nextCursor };
+    if (named === null) return { kind: "list", runSetup, data: { ...data, selected: rows[0] ?? null, selectedReadFailure: null } };
+    if (named.kind !== "ok") return { kind: "list", runSetup, data: { ...data, selected: null, selectedReadFailure: named.message } };
+    return { kind: "list", runSetup, data: { ...data, selected: named.data, selectedReadFailure: null } };
 }
 
 async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Promise<ViewLoadResult> {

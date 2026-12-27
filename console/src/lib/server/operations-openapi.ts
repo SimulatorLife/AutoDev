@@ -1923,6 +1923,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/readComparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read one build comparison at its latest revision by id, so an address that names a comparison resolves whichever page of the list holds it.
+        */
+        get: operations["getPlaytestingReadComparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/triageFindings": {
         parameters: {
             query?: never;
@@ -23246,6 +23265,197 @@ export interface operations {
                                 total: number;
                                 nextCursor: string | null;
                             };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingReadComparison: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                comparisonId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-comparison-v1";
+                            comparisonId: string;
+                            revision: number;
+                            workspaceId: string;
+                            experimentId: string;
+                            benchmark: {
+                                benchmarkId: string;
+                                version: number;
+                                contentHash: string;
+                            };
+                            reference: {
+                                build: string;
+                                readonly batchIds: string[];
+                                readonly episodeIds: string[];
+                            };
+                            candidate: {
+                                build: string;
+                                readonly batchIds: string[];
+                                readonly episodeIds: string[];
+                            };
+                            /**
+                            @enum {string}
+                            */
+                            mode: "matched-conditions" | "observational" | "not-comparable";
+                            readonly reasons: string[];
+                            coverage: {
+                                pairs: number;
+                                expectedPairs: number;
+                                adequate: boolean;
+                            };
+                            readonly measures: {
+                                /**
+                                @enum {string}
+                                */
+                                measureId:
+                                    | "launch.ready"
+                                    | "launch.install-or-build-failed"
+                                    | "stability.page-error"
+                                    | "stability.console-error"
+                                    | "stability.failed-request"
+                                    | "progress.stuck"
+                                    | "progress.blocked-by-setup"
+                                    | "progress.out-of-budget"
+                                    | "progress.focus.achieved"
+                                    | "progress.focus.partial"
+                                    | "progress.focus.blocked"
+                                    | "progress.focus.unattempted"
+                                    | "progress.focus.unknown";
+                                /**
+                                @enum {string}
+                                */
+                                role: "primary" | "guardrail";
+                                /**
+                                @enum {string}
+                                */
+                                direction: "higher-is-better" | "lower-is-better";
+                                margin: number;
+                                reference: {
+                                    raw: number | null;
+                                    fixedWeight: number | null;
+                                    observedEpisodes: number;
+                                    unknownCells: number;
+                                };
+                                candidate: {
+                                    raw: number | null;
+                                    fixedWeight: number | null;
+                                    observedEpisodes: number;
+                                    unknownCells: number;
+                                };
+                                pairs: number;
+                                expectedPairs: number;
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                                verdict:
+                                    | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
+                                    | ("passes" | "breaches" | "uncertain" | "not-comparable");
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            decision: "eligible-for-owner-promotion" | "hold-regression" | "hold-inconclusive" | "hold-not-comparable";
+                            decisionReason: string;
+                            computedAt: string;
+                            computedBy: string;
+                            disposition: {
+                                /**
+                                @enum {string}
+                                */
+                                disposition: "promote" | "hold";
+                                reason: string;
+                                decidedAt: string;
+                                decidedBy: string;
+                            } | null;
                         };
                         meta: {
                             command: string;

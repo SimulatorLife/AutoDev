@@ -6,6 +6,7 @@ import { PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE, PLAYTESTS_DISCOVERY_SES
 import { visualLaunchRequest } from "../../runtime/tests/support/playtesting-launch.ts";
 import { visualEpisodeRecord } from "../../runtime/tests/support/playtesting-visual-records.ts";
 import {
+    fetchPlaytestingComparison,
     fetchPlaytestingEpisode,
     fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
@@ -596,6 +597,45 @@ test("Playtesting episode detail validates workspace and rejects incompatible Co
             })) as typeof fetch
     });
     assert.equal(withoutLaunch.kind, "invalid-response");
+});
+
+test("a comparison is read by id through the generated readComparison operation", async () => {
+    const comparisonId = "comparison-experiment-9";
+    const requested: string[] = [];
+    const answer = (status: number, body: unknown) =>
+        (async (input: Parameters<typeof fetch>[0]) => {
+            requested.push(input instanceof Request ? input.url : String(input));
+            return Response.json(body, { status });
+        }) as typeof fetch;
+    const stored = { schema: "autodev-playtest-comparison-v1", workspaceId, comparisonId, revision: 2 };
+    const found = await fetchPlaytestingComparison(workspaceId, comparisonId, config, {
+        fetchImpl: answer(200, { ok: true, data: stored, meta: { command: "playtest.readComparison", duration: "0ms" } })
+    });
+    assert.deepEqual(found, { kind: "ok", data: stored });
+    const url = new URL(requested[0]!);
+    assert.equal(url.pathname, "/control/operations/playtesting/readComparison");
+    assert.deepEqual(Object.fromEntries(url.searchParams), { workspaceId, comparisonId });
+
+    const missing = await fetchPlaytestingComparison(workspaceId, comparisonId, config, {
+        fetchImpl: answer(404, { error: { code: "autodev_control_playtesting_comparison_not_found", message: "The comparison was not found." } })
+    });
+    assert.deepEqual(missing, { kind: "ok", data: null }, "a comparison that does not exist reads as none, not as a failed read");
+
+    const unavailable = await fetchPlaytestingComparison(workspaceId, comparisonId, config, {
+        fetchImpl: answer(503, {
+            error: { code: "autodev_control_playtesting_source_unavailable", message: "The Playtesting data source is unavailable." }
+        })
+    });
+    assert.equal(unavailable.kind, "http-error");
+
+    const another = await fetchPlaytestingComparison(workspaceId, comparisonId, config, {
+        fetchImpl: answer(200, {
+            ok: true,
+            data: { ...stored, comparisonId: "comparison-experiment-1" },
+            meta: { command: "playtest.readComparison", duration: "0ms" }
+        })
+    });
+    assert.equal(another.kind, "invalid-response", "a response for another comparison is not rendered as the one named");
 });
 
 test("Playtesting episode detail preserves generated operation failures", async () => {

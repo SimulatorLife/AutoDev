@@ -7,7 +7,7 @@ measures into an overall verdict, and its address names the comparison shown.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { type PlaytestComparison,PLAYTESTS_COMPARISON_SCHEMA } from "@simulatorlife/autodev-core";
+import { type PlaytestComparison, PLAYTESTS_COMPARISON_SCHEMA } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -74,12 +74,17 @@ function comparison(overrides: Partial<PlaytestComparison> = {}): PlaytestCompar
     };
 }
 
-function render(query: Record<string, string>, rows: readonly PlaytestComparison[], selected: PlaytestComparison | null): string {
+function render(
+    query: Record<string, string>,
+    rows: readonly PlaytestComparison[],
+    selected: PlaytestComparison | null,
+    selectedReadFailure: string | null = null
+): string {
     return renderToStaticMarkup(
         React.createElement(PlaytestingView, {
             scope: parsePlaytestingScope({ view: "compare", workspaceId: WORKSPACE, ...query }),
             workspaces: WORKSPACES,
-            list: { resource: "comparisons", rows, total: rows.length, nextCursor: null, selected }
+            list: { resource: "comparisons", rows, total: rows.length, nextCursor: null, selected, selectedReadFailure }
         })
     );
 }
@@ -133,6 +138,15 @@ test("the Compare address names the comparison shown and drops it outside Compar
     assert.equal(playtestingViewHref(scope, "findings"), "/playtesting?view=findings&workspaceId=fixture%2Fcomet-drift");
     assert.equal(parsePlaytestingScope({ view: "compare", comparisonId: "not a comparison" }).invalidQuery, true);
     const missing = render({ comparisonId: "comparison-experiment-9" }, [comparison()], null);
-    assert.match(missing, /The comparison comparison-experiment-9 is not among this page/u);
+    assert.match(missing, /The comparison comparison-experiment-9 does not exist in this workspace\./u);
+    const unreadable = render({ comparisonId: "comparison-experiment-9" }, [comparison()], null, "The Playtesting data source is unavailable.");
+    assert.match(unreadable, /The comparison comparison-experiment-9 could not be read: The Playtesting data source is unavailable\./u);
+    assert.match(unreadable, /comparisonId=comparison-experiment-1/u, "a failed read of the named comparison leaves the list intact");
+    const offPage = comparison({ comparisonId: "comparison-experiment-9", experimentId: "experiment-9" });
+    assert.match(
+        render({ comparisonId: offPage.comparisonId }, [comparison()], offPage),
+        /data-playtesting-compare="comparison-experiment-9"/u,
+        "the named comparison is shown when it is not on the loaded page"
+    );
     assert.match(render({}, [], null), /No build comparison has run in this workspace/u);
 });

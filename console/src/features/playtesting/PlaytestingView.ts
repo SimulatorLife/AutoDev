@@ -193,10 +193,16 @@ export type PlaytestingListData =
           readonly total: number;
           readonly nextCursor: string | null;
           /**
-      The comparison the address names, or else the newest one; null when
-      the page holds neither.
+      The comparison the address names, read by id, or else the newest one;
+      null when the named comparison does not exist, its read failed, or the
+      workspace has none.
       */
           readonly selected: PlaytestComparison | null;
+          /**
+      Why the named comparison could not be read; null when it was read or
+      none was named.
+      */
+          readonly selectedReadFailure: string | null;
       };
 
 /**
@@ -1449,7 +1455,13 @@ function activeList(data: PlaytestingListData, scope: PlaytestingScope, sessions
               });
     }
     if (data.resource === "comparisons") {
-        return React.createElement(PlaytestingCompare, { scope, comparison: data.selected, comparisons: data.rows, total: data.total });
+        return React.createElement(PlaytestingCompare, {
+            scope,
+            comparison: data.selected,
+            readFailure: data.selectedReadFailure,
+            comparisons: data.rows,
+            total: data.total
+        });
     }
     return findingsTable(data.rows, data.total, scope, data.nextCursor, data.reviews ?? [], data.reviewTotal ?? 0, data.selectedFinding ?? null);
 }

@@ -93,6 +93,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "playtest.listReviews",
         "playtest.lookupRequest",
         "playtest.prepareReview",
+        "playtest.readComparison",
         "playtest.readDataReadiness",
         "playtest.readEpisode",
         "playtest.readWindow",

@@ -1041,6 +1041,12 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         { command: "listExperiments", mcpName: "playtest.listExperiments", input: { workspaceId: WORKSPACE_ID }, role: "control-viewer" },
         { command: "listComparisons", mcpName: "playtest.listComparisons", input: { workspaceId: WORKSPACE_ID }, role: "control-viewer" },
         {
+            command: "readComparison",
+            mcpName: "playtest.readComparison",
+            input: { workspaceId: WORKSPACE_ID, comparisonId: decidedComparison.comparisonId },
+            role: "control-viewer"
+        },
+        {
             command: "dispatchAnalystReview",
             mcpName: "playtest.dispatchAnalystReview",
             input: { workspaceId: WORKSPACE_ID, episodeIds: ["episode-parity"] },

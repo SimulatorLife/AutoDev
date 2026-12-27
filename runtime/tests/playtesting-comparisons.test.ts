@@ -321,3 +321,49 @@ test("only root and the operator record a disposition", async () => {
     assert.match(result.content[0]?.text ?? "", /playtest_forbidden/u);
     assert.equal(repository.written.length, 0);
 });
+
+test("one comparison is read by id at its latest revision, and a missing one is not found", async () => {
+    const { repository } = seeded();
+    const stored = await runPlaytestComparison(repository, fixedComparisonStatistics(-0.05, 0.3), {
+        workspaceId: WORKSPACE_ID,
+        experimentId: "experiment-1",
+        candidateBatchIds: ["batch-cand"],
+        actor: "operator-1",
+        now: NOW
+    });
+    const decided = await decidePlaytestComparison(repository, {
+        workspaceId: WORKSPACE_ID,
+        comparisonId: stored.comparisonId,
+        expectedRevision: 1,
+        disposition: "hold",
+        reason: "Owner review.",
+        actor: "operator-1",
+        now: NOW
+    });
+    const session: PlaytestMcpSession = { workspaceId: WORKSPACE_ID, role: "control-viewer", actor: "viewer-1" };
+    const server = createPlaytestMcpServer({
+        sessionProvider: { current: () => session },
+        artifactStoreForWorkspace: () => {
+            throw new Error("no artifacts in this test");
+        },
+        playtestRunControl: null,
+        playtestComparisonRepository: repository,
+        readWorkspaceCatalog: () => ({
+            status: "valid" as const,
+            workspaces: [{ id: WORKSPACE_ID, baseBranch: "main", enabled: true, agentRoles: null }]
+        })
+    });
+    const tools = (server as unknown as { _registeredTools: Record<string, { handler: (a: unknown) => Promise<unknown> }> })._registeredTools;
+    const read = (comparisonId: string) =>
+        tools["playtest.readComparison"]!.handler({ workspaceId: WORKSPACE_ID, comparisonId }) as Promise<{
+            isError?: boolean;
+            structuredContent?: unknown;
+            content: { text?: string }[];
+        }>;
+    const found = await read(stored.comparisonId);
+    assert.notEqual(found.isError, true);
+    assert.deepEqual(JSON.parse(found.content[0]?.text ?? "null"), decided);
+    const missing = await read("comparison-experiment-9");
+    assert.equal(missing.isError, true);
+    assert.match(missing.content[0]?.text ?? "", /autodev_control_playtesting_comparison_not_found/u);
+});

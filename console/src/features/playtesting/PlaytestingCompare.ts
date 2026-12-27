@@ -182,9 +182,15 @@ function summaryGrid(comparison: PlaytestComparison): React.JSX.Element {
 export interface PlaytestingCompareProperties {
     readonly scope: PlaytestingScope;
     /**
-  The comparison the address names, or the newest one; null when none exists.
+  The comparison the address names, or the newest one; null when the named
+  one does not exist or could not be read, or none exists.
   */
     readonly comparison: PlaytestComparison | null;
+    /**
+  Why the named comparison could not be read; null when it was read, does
+  not exist, or none was named.
+  */
+    readonly readFailure: string | null;
     /**
   The workspace's comparisons on this page, to switch between.
   */
@@ -192,12 +198,17 @@ export interface PlaytestingCompareProperties {
     readonly total: number;
 }
 
-export function PlaytestingCompare({ scope, comparison, comparisons, total }: PlaytestingCompareProperties): React.JSX.Element {
+function emptyMessage(selectedComparisonId: string | null, readFailure: string | null): string {
+    if (selectedComparisonId === null) {
+        return "No build comparison has run in this workspace. A comparison runs an experiment registered against a frozen benchmark.";
+    }
+    if (readFailure !== null) return `The comparison ${selectedComparisonId} could not be read: ${readFailure}`;
+    return `The comparison ${selectedComparisonId} does not exist in this workspace.`;
+}
+
+export function PlaytestingCompare({ scope, comparison, readFailure, comparisons, total }: PlaytestingCompareProperties): React.JSX.Element {
     if (comparison === null) {
-        const message =
-            scope.selectedComparisonId === null
-                ? "No build comparison has run in this workspace. A comparison runs an experiment registered against a frozen benchmark."
-                : `The comparison ${scope.selectedComparisonId} is not among this page of the workspace's comparisons.`;
+        const message = emptyMessage(scope.selectedComparisonId, readFailure);
         return React.createElement(
             "section",
             { className: "flex flex-col gap-4", "data-playtesting-compare": "empty", "aria-label": "Build comparison" },

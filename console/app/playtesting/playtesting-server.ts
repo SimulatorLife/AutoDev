@@ -19,6 +19,7 @@ import {
     PLAYTEST_ENTITY_ID_PATTERN,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
+    type PlaytestComparison,
     type PlaytestFinding,
     type PlaytestingReadWindowOutput,
     PLAYTESTS_EPISODE_STATES,
@@ -39,6 +40,7 @@ import {
     type FetchControlApiOptions,
     fetchPlaytestingBatches,
     fetchPlaytestingCapabilities,
+    fetchPlaytestingComparison as fetchPlaytestingComparisonOperation,
     fetchPlaytestingComparisonRecords,
     fetchPlaytestingDataReadinessOperation,
     fetchPlaytestingEpisodeDetail,
@@ -314,6 +316,24 @@ export async function fetchPlaytestingFinding(
     const result = await fetchPlaytestingPage("findings", { workspaceId, limit: 1, findingId }, config, options);
     if (result.kind !== "ok") return result;
     return { kind: "ok", data: result.data.page.rows[0] ?? null };
+}
+
+/**
+One build comparison, read by id.
+
+The Compare view's address names a comparison by id, and a shared address
+must resolve it whichever page of the list holds it. A comparison that does
+not exist reads as null, not as a failed read.
+*/
+export async function fetchPlaytestingComparison(
+    workspaceId: string,
+    comparisonId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestComparison | null>> {
+    const result = await fetchPlaytestingComparisonOperation({ workspaceId, comparisonId }, config, playtestingControlApiOptions(options));
+    if (result.kind === "ok") return result as ControlApiResult<PlaytestComparison>;
+    return controlApiFailureCode(result) === "autodev_control_playtesting_comparison_not_found" ? { kind: "ok", data: null } : result;
 }
 
 /**
