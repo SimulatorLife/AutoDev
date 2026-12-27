@@ -26,6 +26,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import type { PlaytestingFilterKey } from "../../src/features/playtesting/playtesting-url.ts";
+import type { PlaytestingIssueDraftState } from "../../src/features/playtesting/PlaytestingFindingDetail.ts";
 import type { PlaytestingRunSetup } from "../../src/features/playtesting/PlaytestingRunControls.ts";
 import {
     CONTROL_API_PATHS,
@@ -33,6 +34,7 @@ import {
     type ControlApiConfig,
     controlApiFailureCode,
     type ControlApiResult,
+    draftPlaytestingIssue,
     fetchControlApiBinary,
     type FetchControlApiOptions,
     fetchPlaytestingBatches,
@@ -304,6 +306,23 @@ export async function fetchPlaytestingFinding(
     const result = await fetchPlaytestingPage("findings", { workspaceId, limit: 1, findingId }, config, options);
     if (result.kind !== "ok") return result;
     return { kind: "ok", data: result.data.page.rows[0] ?? null };
+}
+
+/**
+Runtime's answer for a finding's issue draft. A refusal (409) is the grant's
+answer and is shown as such; any other failure says the draft could not be
+read, never that the grant refused it.
+*/
+export async function fetchPlaytestingIssueDraft(
+    workspaceId: string,
+    findingId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<PlaytestingIssueDraftState> {
+    const result = await draftPlaytestingIssue({ workspaceId, findingId }, config, playtestingControlApiOptions(options));
+    if (result.kind === "ok") return { kind: "draft", draft: result.data };
+    if (result.kind === "http-error" && result.status === 409) return { kind: "refused", reason: result.message };
+    return { kind: "unavailable", reason: result.message };
 }
 
 export function fetchPlaytestingEpisode(

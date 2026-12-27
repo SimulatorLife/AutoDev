@@ -13,11 +13,17 @@ being tracked as.
 The panel is a disclosure under the list, reached by a link that carries the
 finding's id in the URL, so it is shareable and Back closes it rather than
 losing it.
+
+When the workspace's Playtesting grant reports issues for review, the panel
+also shows the finding written as a GitHub issue draft, to review, copy and
+file. The Console files nothing; when the grant does not allow a draft, the
+panel says why.
 */
 
-import type { PlaytestFinding } from "@simulatorlife/autodev-core";
+import type { PlaytestFinding, PlaytestIssueDraft } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { CodeBlock } from "../../components/code/CodeBlock.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
@@ -144,12 +150,61 @@ function isEpisodeReference(reference: { readonly kind: string }): boolean {
     return reference.kind === "episode";
 }
 
+/**
+What Runtime answered for the finding's issue draft: the draft, why the grant
+does not allow one, or why the answer could not be read.
+*/
+export type PlaytestingIssueDraftState =
+    | { readonly kind: "draft"; readonly draft: PlaytestIssueDraft }
+    | { readonly kind: "refused"; readonly reason: string }
+    | { readonly kind: "unavailable"; readonly reason: string };
+
+function issueDraftSection(state: PlaytestingIssueDraftState): React.JSX.Element {
+    const heading = React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Issue draft");
+    if (state.kind !== "draft") {
+        return React.createElement(
+            "div",
+            { className: `${SECTION_STACK_CLASS} mt-4`, "data-finding-issue-draft": state.kind },
+            heading,
+            React.createElement(
+                "p",
+                { className: MUTED_BODY_CLASS },
+                state.kind === "refused" ? state.reason : `The issue draft could not be read: ${state.reason}`
+            )
+        );
+    }
+    return React.createElement(
+        "div",
+        { className: `${SECTION_STACK_CLASS} mt-4`, "data-finding-issue-draft": "draft" },
+        heading,
+        React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            "Review this draft and file it on GitHub yourself if it holds up. AutoDev does not file, edit or reopen issues."
+        ),
+        React.createElement(CodeBlock, {
+            content: state.draft.title,
+            height: "auto",
+            ariaLabel: "Issue title",
+            copyLabel: "Copy issue title",
+            dataAttributes: { "data-finding-issue-draft-title": state.draft.findingId }
+        }),
+        React.createElement(CodeBlock, {
+            content: state.draft.body,
+            ariaLabel: "Issue body",
+            copyLabel: "Copy issue body",
+            dataAttributes: { "data-finding-issue-draft-body": state.draft.findingId }
+        })
+    );
+}
+
 export interface PlaytestingFindingDetailProperties {
     readonly finding: PlaytestFinding;
     readonly scope: PlaytestingScope;
+    readonly issueDraft: PlaytestingIssueDraftState;
 }
 
-export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingDetailProperties): React.JSX.Element {
+export function PlaytestingFindingDetail({ finding, scope, issueDraft }: PlaytestingFindingDetailProperties): React.JSX.Element {
     const identity = finding.identity;
 
     const badgeRow = React.createElement(
@@ -311,6 +366,7 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
                 "The identity below is what makes this the same finding in another build or another run. It is derived from the game and the failure itself, never from the session that happened to observe it."
             ),
             trackingGrid
-        )
+        ),
+        issueDraftSection(issueDraft)
     );
 }

@@ -25,14 +25,20 @@ second finding. Severity follows the symptom's class, in the order §9 gives:
 a game that cannot start is blocking harm, an uncaught page error is major
 harm, a console error or failed request is minor friction until someone shows
 more. Nothing here is a model's judgement.
+
+A finding the evidence supports can be drafted as a GitHub issue for an
+operator to review, when the workspace's Playtesting grant reports issues for
+review. The draft is text an operator reads, edits and files; nothing here or
+in Runtime files, edits or reopens an issue.
 */
 
 import { isRecord } from "../shared/object-guards.ts";
+import type { WorkspacePlaytestingGrant } from "../workspaces/playtesting-grant-contract.ts";
 import type { PlaytestEpisode } from "./artifacts.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
 import type { PlaytestReproductionSymptom } from "./episode-observations.ts";
 import type { PlaytestEvidenceLocator } from "./evidence-locator.ts";
-import type { PlaytestFinding, PlaytestSeverity } from "./types.ts";
+import type { PlaytestFinding, PlaytestFindingEvidenceStatus, PlaytestSeverity } from "./types.ts";
 
 /**
 Bumping this constant deliberately invalidates every prior fingerprint; it is
@@ -349,5 +355,119 @@ export function playtestFindingFromReproduction(input: {
         issueRefs: [],
         lastVerifiedBuild: null,
         nextReviewAt: null
+    };
+}
+
+export const PLAYTESTS_ISSUE_DRAFT_SCHEMA = "autodev-playtest-issue-draft-v1" as const;
+
+/**
+The evidence statuses a finding is drafted as an issue with: shown again by a
+reproduction, or corroborated independently. A hypothesis, a refuted claim and
+one with too little evidence are not offered as issues.
+*/
+export const PLAYTESTS_ISSUE_DRAFT_EVIDENCE_STATUSES = ["reproducible", "corroborated"] as const satisfies readonly PlaytestFindingEvidenceStatus[];
+
+/**
+How many cited episodes a draft lists by name; the rest are counted.
+*/
+export const PLAYTESTS_ISSUE_DRAFT_MAX_LISTED_EPISODES = 16;
+
+/**
+A finding written as a GitHub issue for an operator to review before filing.
+It is derived on request from the finding's latest revision and never stored.
+*/
+export interface PlaytestIssueDraft {
+    readonly schema: typeof PLAYTESTS_ISSUE_DRAFT_SCHEMA;
+    readonly workspaceId: string;
+    readonly findingId: string;
+    readonly findingVersion: number;
+    readonly title: string;
+    /**
+  GitHub-flavoured Markdown.
+  */
+    readonly body: string;
+}
+
+/**
+What a draft says about an episode it cites: which build it played.
+*/
+export type PlaytestIssueDraftEpisode = Pick<PlaytestEpisode, "episodeId" | "launchSource" | "launchReceipt">;
+
+/**
+Why a finding cannot be drafted as an issue under this grant, or null when it
+can. Only a grant in force whose issue reporting is `review` allows a draft.
+*/
+export function playtestIssueDraftRefusal(
+    grant: Pick<WorkspacePlaytestingGrant, "workspaceId" | "revokedAt" | "issueReporting"> | null,
+    finding: Pick<PlaytestFinding, "identity" | "evidenceStatus">
+): string | null {
+    if (grant === null) return "This workspace has no Playtesting grant, so its findings are not drafted as issues.";
+    if (grant.workspaceId !== finding.identity.workspaceId) throw new TypeError("The grant belongs to another workspace.");
+    if (grant.revokedAt !== null) return "This workspace's Playtesting grant is revoked, so its findings are not drafted as issues.";
+    if (grant.issueReporting !== "review") return "Issue reporting is off in this workspace's Playtesting grant.";
+    if (!(PLAYTESTS_ISSUE_DRAFT_EVIDENCE_STATUSES as readonly string[]).includes(finding.evidenceStatus)) {
+        return `A finding whose evidence is ${finding.evidenceStatus} is not drafted as an issue; only a reproducible or corroborated one is.`;
+    }
+    return null;
+}
+
+/**
+The build an episode played, as an issue reader needs it.
+*/
+function episodeBuildText(episode: PlaytestIssueDraftEpisode): string {
+    if (episode.launchSource.kind === "url") return `the running game at ${episode.launchSource.origin} (build not attested)`;
+    const snapshot = episode.launchReceipt?.snapshot;
+    if (snapshot === undefined) return `a ${episode.launchSource.kind} snapshot with no recorded receipt`;
+    if (snapshot.source === "commit") return `commit ${snapshot.commit ?? "unknown"}`;
+    const base = snapshot.commit === null ? "no commit" : `HEAD ${snapshot.commit}`;
+    return `the working tree on ${base}${snapshot.dirty ? " with uncommitted changes" : ""} (snapshot ${snapshot.contentDigest.slice(0, 12)})`;
+}
+
+const SEVERITY_TEXT: Readonly<Record<PlaytestSeverity, string>> = {
+    catastrophic: "Catastrophic: blocks play",
+    major: "Major",
+    minor: "Minor",
+    informational: "Informational"
+};
+
+/**
+The issue draft of a finding. `episodes` are the cited episodes Runtime could
+read; a cited episode missing from it is listed without its build.
+*/
+export function playtestIssueDraft(finding: PlaytestFinding, episodes: readonly PlaytestIssueDraftEpisode[]): PlaytestIssueDraft {
+    const byId = new Map(episodes.map((episode) => [episode.episodeId, episode]));
+    const cited = finding.evidenceRefs.filter((reference) => reference.kind === "episode");
+    const listed = cited.slice(0, PLAYTESTS_ISSUE_DRAFT_MAX_LISTED_EPISODES).map((reference) => {
+        const episode = byId.get(reference.id);
+        const step = reference.step === undefined ? "" : `, step ${String(reference.step)}`;
+        return `- Episode \`${reference.id}\`${step}: ${episode === undefined ? "build not readable" : episodeBuildText(episode)}`;
+    });
+    const unlisted = cited.length - listed.length;
+    const body = [
+        "## What was observed",
+        "",
+        finding.description,
+        "",
+        `- Symptom class: ${finding.identity.symptomClass}`,
+        `- Signature: \`${finding.identity.signature}\``,
+        `- Severity: ${SEVERITY_TEXT[finding.severity]}`,
+        `- Evidence: ${finding.evidenceStatus}`,
+        "",
+        "## Where it was seen",
+        "",
+        ...(listed.length === 0 ? ["No episode is cited."] : listed),
+        ...(unlisted > 0 ? [`- and ${String(unlisted)} more episodes`] : []),
+        "",
+        "---",
+        "",
+        `Drafted by AutoDev Playtesting from finding \`${finding.findingId}\` (revision ${String(finding.version)}) for review before filing. Closing this issue does not show the symptom is fixed; a reproduction episode on the fixed build does.`
+    ].join("\n");
+    return {
+        schema: PLAYTESTS_ISSUE_DRAFT_SCHEMA,
+        workspaceId: finding.identity.workspaceId,
+        findingId: finding.findingId,
+        findingVersion: finding.version,
+        title: finding.title,
+        body
     };
 }

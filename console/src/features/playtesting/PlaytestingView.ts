@@ -56,7 +56,7 @@ import {
     type PlaytestingView as PlaytestingViewTab,
     playtestingViewHref
 } from "./playtesting-url.ts";
-import { PlaytestingFindingDetail } from "./PlaytestingFindingDetail.ts";
+import { PlaytestingFindingDetail, type PlaytestingIssueDraftState } from "./PlaytestingFindingDetail.ts";
 
 /**
 The stack a drawer's sections are laid out in.
@@ -178,8 +178,16 @@ export type PlaytestingListData =
       a shared address -- and those links must resolve even when the
       finding is not on the page the list happens to be showing.
       */
-          readonly selectedFinding?: PlaytestFinding | null | undefined;
+          readonly selectedFinding?: PlaytestingSelectedFinding | null | undefined;
       };
+
+/**
+The finding whose detail is open, and Runtime's answer for its issue draft.
+*/
+export interface PlaytestingSelectedFinding {
+    readonly finding: PlaytestFinding;
+    readonly issueDraft: PlaytestingIssueDraftState;
+}
 
 export interface PlaytestingViewProperties {
     readonly scope: PlaytestingScope;
@@ -1031,7 +1039,7 @@ function findingsTable(
     nextCursor: string | null,
     reviews: readonly ControlApiPlaytestingReview[] = [],
     reviewTotal: number = 0,
-    selectedFinding: PlaytestFinding | null = null
+    selectedFinding: PlaytestingSelectedFinding | null = null
 ): React.JSX.Element {
     const columns: readonly ColumnDef<DataTableFeatures, PlaytestFinding>[] = [
         {
@@ -1128,8 +1136,9 @@ function findingsTable(
         selectedFinding === null
             ? null
             : React.createElement(PlaytestingFindingDetail, {
-                  finding: selectedFinding,
-                  scope
+                  finding: selectedFinding.finding,
+                  scope,
+                  issueDraft: selectedFinding.issueDraft
               }),
         React.createElement(
             "section",

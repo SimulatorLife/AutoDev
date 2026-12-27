@@ -32,6 +32,7 @@ import {
     fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
     fetchPlaytestingHumanValidation,
+    fetchPlaytestingIssueDraft,
     fetchPlaytestingPage,
     fetchPlaytestingReadiness,
     fetchPlaytestingReviews,
@@ -233,11 +234,12 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
             }
         };
     }
-    const [result, reviews, runSetup, selected] = await Promise.all([
+    const [result, reviews, runSetup, selected, issueDraft] = await Promise.all([
         fetchPlaytestingPage("findings", pageRequest(scope, "findings"), config),
         fetchPlaytestingReviews(scope.workspaceId!, config),
         fetchPlaytestingRunSetup(scope.workspaceId!, config),
-        scope.selectedFindingId === null ? Promise.resolve(null) : fetchPlaytestingFinding(scope.workspaceId!, scope.selectedFindingId, config)
+        scope.selectedFindingId === null ? Promise.resolve(null) : fetchPlaytestingFinding(scope.workspaceId!, scope.selectedFindingId, config),
+        scope.selectedFindingId === null ? Promise.resolve(null) : fetchPlaytestingIssueDraft(scope.workspaceId!, scope.selectedFindingId, config)
     ]);
     if (result.kind !== "ok") return { kind: "unavailable", result };
     if (reviews.kind !== "ok") return { kind: "unavailable", result: reviews };
@@ -254,7 +256,10 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
             // The open finding is read on its own so a link that names it
             // resolves even when the list is showing another page. A failed read
             // leaves the list intact rather than taking the view down with it.
-            selectedFinding: selected !== null && selected.kind === "ok" ? selected.data : null
+            selectedFinding:
+                issueDraft !== null && selected !== null && selected.kind === "ok" && selected.data !== null
+                    ? { finding: selected.data, issueDraft }
+                    : null
         }
     };
 }

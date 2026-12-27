@@ -1771,6 +1771,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/draftIssue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Write a finding's latest revision as a GitHub issue draft for an operator to review before filing. Runtime drafts only when the workspace's Playtesting grant is in force with issue reporting set to review, and only a reproducible or corroborated finding; it files, edits and reopens nothing, and stores no draft. Requires an operator.
+        */
+        post: operations["postPlaytestingDraftIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/triageFindings": {
         parameters: {
             query?: never;
@@ -21945,6 +21964,107 @@ export interface operations {
                             readonly issueRefs: string[];
                             lastVerifiedBuild: string | null;
                             nextReviewAt: string | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingDraftIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    findingId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-issue-draft-v1";
+                            workspaceId: string;
+                            findingId: string;
+                            findingVersion: number;
+                            title: string;
+                            body: string;
                         };
                         meta: {
                             command: string;

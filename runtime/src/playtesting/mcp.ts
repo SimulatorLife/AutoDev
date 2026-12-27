@@ -45,6 +45,7 @@ import {
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
 import { PlaytestInvalidCursorError, type PlaytestRepository, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
+import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
 import { Cli, z } from "incur";
 
 import {
@@ -57,7 +58,12 @@ import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-met
 import { writeErrorLine } from "../shared/output.ts";
 import { type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
-import { createPlaytestFindingFromReproduction, PLAYTEST_FINDING_HTTP_ERROR_STATUSES } from "./findings.ts";
+import {
+    createPlaytestFindingFromReproduction,
+    draftPlaytestIssue,
+    PLAYTEST_FINDING_HTTP_ERROR_STATUSES,
+    PLAYTEST_ISSUE_DRAFT_HTTP_ERROR_STATUSES
+} from "./findings.ts";
 import {
     type PlaytestingHumanStudyOperationOptions,
     type PlaytestingHumanStudyRepository,
@@ -72,6 +78,7 @@ import {
     playtestEvidencePacketPreparationOutputSchema,
     playtestFindingOutputSchema,
     playtestFindingTriageOutputSchema,
+    playtestIssueDraftOutputSchema,
     playtestRunCancellationOutputSchema,
     playtestRunRequestLookupOutputSchema,
     playtestRunStartedOutputSchema,
@@ -530,6 +537,10 @@ const createFindingOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
     episodeId: z.string().min(1).max(EPISODE_FILTER_MAX_LENGTH)
 });
+const draftIssueOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    findingId: z.string().refine(isPlaytestFindingId, "Invalid finding id.")
+});
 const triageFindingsOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
@@ -548,6 +559,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     });
 
     const { sessionProvider, artifactStoreForWorkspace, playtestRepository, playtestRunControl } = options;
+    const grantRepository = options.grantRepository ?? new WorkspacePlaytestingGrantRepository();
     const playtestingDataReadiness = options.playtestingDataReadiness ?? {
         status: defaultPlaytestingRepositoryReadiness,
         startIfIdle: startDefaultPlaytestingRepositoryWarmupIfIdle,
@@ -1401,6 +1413,36 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     options.readWorkspaceCatalog
                 );
                 return createPlaytestFindingFromReproduction(playtestRepository, targetWorkspaceId, episodeId);
+            })
+    });
+
+    // 10b'. playtest.draftIssue
+    cli.command("draftIssue", {
+        description:
+            "Write a finding's latest revision as a GitHub issue draft for an operator to review before filing. Runtime drafts only when the workspace's Playtesting grant is in force with issue reporting set to review, and only a reproducible or corroborated finding; it files, edits and reopens nothing, and stores no draft. Requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(draftIssueOptionsSchema, {
+            requiredRole: "operator",
+            readOnly: true,
+            httpErrorStatuses: { ...PLAYTEST_PAGE_HTTP_ERROR_STATUSES, ...PLAYTEST_ISSUE_DRAFT_HTTP_ERROR_STATUSES }
+        }),
+        mcp: { name: "playtest.draftIssue", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: playtestIssueDraftOutputSchema,
+        run: ({ options: { workspaceId, findingId }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_OWNER_ROLES, "playtest.draftIssue");
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    workspaceId,
+                    session,
+                    "Playtest data repository is not configured for drafting issues."
+                );
+                const targetWorkspaceId = authorizeReadinessWorkspace(
+                    authorizeWorkspace(workspaceId, session),
+                    session,
+                    options.readWorkspaceCatalog
+                );
+                return draftPlaytestIssue(playtestRepository, grantRepository, targetWorkspaceId, findingId);
             })
     });
 

@@ -74,6 +74,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "playtest.cancel",
         "playtest.createFinding",
         "playtest.dispatchAnalystReview",
+        "playtest.draftIssue",
         "playtest.findings",
         "playtest.humanValidationSummary",
         "playtest.importHumanPreferenceResponses",

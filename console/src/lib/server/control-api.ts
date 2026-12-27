@@ -639,6 +639,9 @@ export type PlaytestingAnalysisDispatchOutput = PlaytestingDispatchAnalystReview
 type PlaytestingCreateFindingOperation = AutoDevelopmentOperations["postPlaytestingCreateFinding"];
 export type PlaytestingCreateFindingInput = PlaytestingCreateFindingOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingCreateFindingOutput = PlaytestingCreateFindingOperation["responses"][200]["content"]["application/json"]["data"];
+type PlaytestingDraftIssueOperation = AutoDevelopmentOperations["postPlaytestingDraftIssue"];
+export type PlaytestingDraftIssueInput = PlaytestingDraftIssueOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingDraftIssueOutput = PlaytestingDraftIssueOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
@@ -1047,6 +1050,28 @@ export async function createPlaytestingFinding(
         result.data.evidenceRefs.every((reference) => reference.id !== request.episodeId)
     ) {
         return invalidResponse("Playtesting finding", "playtest.createFinding", "autodev_control_playtesting_invalid_response");
+    }
+    return result;
+}
+
+/**
+Ask Runtime for a finding's issue draft. Runtime refuses it unless the
+workspace's Playtesting grant reports issues for review; the draft is text for
+the operator to review and file, and nothing is filed or stored.
+*/
+export async function draftPlaytestingIssue(
+    request: PlaytestingDraftIssueInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingDraftIssueOutput>> {
+    const result = await fetchIncurOperation<PlaytestingDraftIssueOutput>(
+        (client, signal) => client.POST("/playtesting/draftIssue", { body: request, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+    if (result.data.workspaceId !== request.workspaceId || result.data.findingId !== request.findingId) {
+        return invalidResponse("Playtesting issue draft", "playtest.draftIssue", "autodev_control_playtesting_invalid_response");
     }
     return result;
 }

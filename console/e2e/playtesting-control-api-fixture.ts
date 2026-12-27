@@ -54,8 +54,10 @@ import {
     PENDING_NOT_APPLIED_EXPLANATION,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
+    type PlaytestFinding,
     playtestFindingIdentity,
     playtestFindingIdentityHashInput,
+    playtestIssueDraft,
     playtestLaunchRequestSchema,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -433,7 +435,7 @@ const batch = visualBatchRecord({
     }
 });
 
-const finding = {
+const finding: PlaytestFinding = {
     identity: findingIdentity,
     fingerprint: findingFingerprint,
     findingId,
@@ -1774,6 +1776,31 @@ function syntheticEpisodeDetail(episodeId: string) {
             areasOfFocus: episodeId === VISUAL_EPISODE_ID ? "Explore the setup menu without starting a race." : null
         }
     });
+}
+
+/**
+The fixture workspace's grant reports issues for review, so the fixture
+finding drafts as Core writes it.
+*/
+async function didRespondSyntheticDraftIssueOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== operationPath("playtesting/draftIssue")) return false;
+    if (request.method !== "POST") {
+        sendPostMethodNotAllowed(response, "playtest.draftIssue");
+        return true;
+    }
+    const body = await readJsonBody(request);
+    if (body?.workspaceId !== WORKSPACE_ID || body.findingId !== finding.findingId) {
+        sendOperationFailure(
+            response,
+            "playtest.draftIssue",
+            "autodev_control_playtesting_finding_not_found",
+            "The requested finding was not found.",
+            404
+        );
+        return true;
+    }
+    sendOperationSuccess(response, "playtest.draftIssue", { ...playtestIssueDraft(finding, [episode]) });
+    return true;
 }
 
 async function didRespondSyntheticFindingsOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
@@ -4479,7 +4506,8 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         (await didRespondSyntheticCapabilitiesOperation(request, response, url)) ||
         (await didRespondSyntheticActiveRunsOperation(request, response, url)) ||
         (await didRespondSyntheticInitializeDataOperation(request, response, url)) ||
-        (await didRespondSyntheticFindingsOperation(request, response, url))
+        (await didRespondSyntheticFindingsOperation(request, response, url)) ||
+        (await didRespondSyntheticDraftIssueOperation(request, response, url))
     )
         return;
     if (request.method !== "GET") {

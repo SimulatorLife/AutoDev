@@ -151,6 +151,7 @@ type PlaytestingOperationOverrides = Partial<
         | "sessionProvider"
         | "playtestRunControl"
         | "playtestRepository"
+        | "grantRepository"
         | "playtestingHumanStudyRepository"
         | "restrictedHumanResponseRepository"
         | "humanStudyPreferenceStatistics"
@@ -189,6 +190,7 @@ export function createPlaytestingOperationOptions({
         artifactStoreForWorkspace,
         playtestRunControl,
         playtestRepository: overrides.playtestRepository ?? new PlaytestRepository(),
+        ...(overrides.grantRepository !== undefined && { grantRepository: overrides.grantRepository }),
         ...(overrides.playtestingHumanStudyRepository !== undefined && {
             playtestingHumanStudyRepository: overrides.playtestingHumanStudyRepository
         }),

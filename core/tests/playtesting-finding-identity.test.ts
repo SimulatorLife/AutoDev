@@ -11,10 +11,13 @@ import {
     playtestFindingIdentityHashInput,
     playtestFindingIdFromFingerprint,
     playtestFindingRefusal,
+    playtestIssueDraft,
+    playtestIssueDraftRefusal,
     type PlaytestReproduction,
     type PlaytestReproductionSymptom,
     PLAYTESTS_FINDING_IDENTITY_EXCLUDED_FIELDS,
-    PLAYTESTS_FINDING_IDENTITY_SCHEMA
+    PLAYTESTS_FINDING_IDENTITY_SCHEMA,
+    PLAYTESTS_ISSUE_DRAFT_SCHEMA
 } from "../src/playtesting/index.ts";
 import { sha256 } from "./support/hash.ts";
 
@@ -171,4 +174,48 @@ test("a later reproduction appends a revision with the evidence unioned and reop
         () => playtestFindingFromReproduction({ episode: reproduced("e"), fingerprint: "b".repeat(64), previous: first }),
         /another finding/u
     );
+});
+
+function reviewGrant(issueReporting: "off" | "review", revokedAt: string | null = null) {
+    return { workspaceId: WORKSPACE, revokedAt, issueReporting };
+}
+
+test("a finding is drafted as an issue only under a grant in force that reports for review", () => {
+    const finding = playtestFindingFromReproduction({ episode: reproduced("episode-replay"), fingerprint: fingerprintOf(SYMPTOM), previous: null });
+    assert.equal(playtestIssueDraftRefusal(reviewGrant("review"), finding), null);
+    assert.match(playtestIssueDraftRefusal(reviewGrant("off"), finding) ?? "", /Issue reporting is off/u);
+    assert.match(playtestIssueDraftRefusal(reviewGrant("review", "2026-12-27T00:00:00.000Z"), finding) ?? "", /revoked/u);
+    assert.match(playtestIssueDraftRefusal(null, finding) ?? "", /no Playtesting grant/u);
+    assert.equal(playtestIssueDraftRefusal(reviewGrant("review"), { ...finding, evidenceStatus: "corroborated" }), null);
+    for (const evidenceStatus of ["hypothesis", "refuted", "insufficient"] as const) {
+        assert.match(playtestIssueDraftRefusal(reviewGrant("review"), { ...finding, evidenceStatus }) ?? "", new RegExp(evidenceStatus, "u"));
+    }
+    assert.throws(() => playtestIssueDraftRefusal({ ...reviewGrant("review"), workspaceId: "fixture/other" }, finding), /another workspace/u);
+});
+
+test("an issue draft states the symptom, its evidence and the build each cited episode played", () => {
+    const finding = playtestFindingFromReproduction({ episode: reproduced("episode-replay"), fingerprint: fingerprintOf(SYMPTOM), previous: null });
+    const snapshot = {
+        source: "working-tree",
+        commit: "c".repeat(40),
+        dirty: true,
+        contentDigest: "d".repeat(64),
+        fileCount: 3,
+        bytes: 10,
+        omittedCount: 0
+    } as const;
+    const draft = playtestIssueDraft(finding, [
+        { episodeId: "episode-source", launchSource: { kind: "working-tree" }, launchReceipt: { snapshot } as PlaytestEpisode["launchReceipt"] }
+    ]);
+    assert.equal(draft.schema, PLAYTESTS_ISSUE_DRAFT_SCHEMA);
+    assert.equal(draft.workspaceId, WORKSPACE);
+    assert.equal(draft.findingId, finding.findingId);
+    assert.equal(draft.findingVersion, 1);
+    assert.equal(draft.title, finding.title);
+    assert.match(draft.body, /Symptom class: page-error/u);
+    assert.match(draft.body, /Signature: `lantern is undefined`/u);
+    assert.match(draft.body, /Evidence: reproducible/u);
+    assert.match(draft.body, /Episode `episode-source`: the working tree on HEAD c{40} with uncommitted changes \(snapshot d{12}\)/u);
+    assert.match(draft.body, /Episode `episode-replay`: build not readable/u, "a cited episode Runtime could not read is listed without its build");
+    assert.match(draft.body, /does not show the symptom is fixed/u);
 });

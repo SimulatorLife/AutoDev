@@ -450,7 +450,6 @@ export interface PlaytestCadenceConfig {
     >;
     readonly retryableInfrastructureAttempts: 0 | 1 | 2;
     readonly retentionDays: number;
-    readonly issueReporting: "disabled" | "review";
 }
 
 export interface PlaytestFixLineage {

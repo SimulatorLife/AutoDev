@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +15,8 @@ import {
     type PlaytestBatch,
     type PlaytestEpisode,
     type PlaytestFinding,
+    playtestFindingIdentity,
+    playtestFindingIdentityHashInput,
     type PlaytestLaunchRequest,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
     playtestVisualEpisodeRecordId
@@ -37,7 +40,7 @@ import {
 import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
-import { readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
+import { playtestingGrant, readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { visualBatchRecord, visualEpisodeRecord } from "./support/playtesting-visual-records.ts";
@@ -112,6 +115,16 @@ const DISCOVERY_BATCH_ID = "batch-operation-parity-discovery";
 const DISCOVERY_ASSIGNMENT_ID = "visual-assignment-operation-parity";
 const DISCOVERY_EPISODE_ID = playtestVisualEpisodeRecordId(DISCOVERY_BATCH_ID, DISCOVERY_ASSIGNMENT_ID);
 const REPRODUCTION_EPISODE_ID = "episode-operation-parity-reproduction";
+const REPRODUCED_SYMPTOM = { kind: "page-error", text: "operation parity page error" } as const;
+/**
+The finding `playtest.createFinding` makes from the reproduction, which
+`playtest.draftIssue` then drafts.
+*/
+const REPRODUCED_FINDING_ID =
+    "finding-" +
+    createHash("sha256")
+        .update(playtestFindingIdentityHashInput(playtestFindingIdentity(WORKSPACE_ID, REPRODUCED_SYMPTOM)))
+        .digest("hex");
 const DISCOVERY_FRAME_ID = "frame-operation-parity";
 const DISCOVERY_TRACE_ID = "trace-operation-parity";
 
@@ -223,7 +236,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         reproduction: {
             schema: PLAYTEST_REPRODUCTION_SCHEMA,
             source: { batchId: DISCOVERY_BATCH_ID, episodeId: DISCOVERY_EPISODE_ID },
-            symptom: { kind: "page-error", text: "operation parity page error" },
+            symptom: REPRODUCED_SYMPTOM,
             conditions: "matched",
             outcome: "reproduced",
             replayedCalls: 1,
@@ -311,7 +324,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         getLatestDiscoveryReviewForEpisode: async (_workspaceId: string, episodeId: string) => discoveryReviews.get(episodeId) ?? null,
         getLatestFindingByFingerprint: async (_workspaceId: string, fingerprint: string) =>
             findings.findLast((finding) => finding.fingerprint === fingerprint) ?? null,
-        getFinding: async () => null,
+        getFinding: async (_workspaceId: string, findingId: string) => findings.findLast((finding) => finding.findingId === findingId) ?? null,
         insertFinding: async (_workspaceId: string, finding: PlaytestFinding) => {
             findings.push(finding);
         },
@@ -477,6 +490,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         sessionProvider,
         playtestRepository,
         playtestRunControl,
+        grantRepository: { read: (workspaceId: string) => playtestingGrant(workspaceId, { issueReporting: "review" }) },
         playtestingHumanStudyRepository: humanStudyRepository,
         restrictedHumanResponseRepository: restrictedHumanResponses,
         readWorkspaceCatalog: () => ({
@@ -942,6 +956,12 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             command: "createFinding",
             mcpName: "playtest.createFinding",
             input: { workspaceId: WORKSPACE_ID, episodeId: REPRODUCTION_EPISODE_ID },
+            role: "operator"
+        },
+        {
+            command: "draftIssue",
+            mcpName: "playtest.draftIssue",
+            input: { workspaceId: WORKSPACE_ID, findingId: REPRODUCED_FINDING_ID },
             role: "operator"
         },
         {

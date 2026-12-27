@@ -33,8 +33,7 @@ const validConfig: PlaytestCadenceConfig = {
         }
     },
     retryableInfrastructureAttempts: 2,
-    retentionDays: 90,
-    issueReporting: "review"
+    retentionDays: 90
 };
 
 test("validatePlaytestCadenceConfig accepts standard tiers and rejects malformed configs", () => {

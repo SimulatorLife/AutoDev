@@ -368,7 +368,10 @@ test("a finding opens as its own detail, with the facts a reader needs about it"
                 nextCursor: null,
                 reviews: [],
                 reviewTotal: 0,
-                selectedFinding: finding()
+                selectedFinding: {
+                    finding: finding(),
+                    issueDraft: { kind: "refused", reason: "Issue reporting is off in this workspace's Playtesting grant." }
+                }
             }
         })
     );
@@ -389,6 +392,46 @@ test("a finding opens as its own detail, with the facts a reader needs about it"
     assert.match(html, /pit stop rejected at lap &lt;n&gt;/u);
     assert.match(html, /Console error: Pit stop rejected at lap 3/u);
     assert.match(html, /How this finding is tracked/u);
+    // A grant that reports no issues says so where the draft would be.
+    assert.match(html, /data-finding-issue-draft="refused"/u);
+    assert.match(html, /Issue reporting is off in this workspace&#x27;s Playtesting grant\./u);
+});
+
+test("a finding the grant reports for review shows its issue draft to copy, and files nothing", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(PlaytestingView, {
+            scope: parsePlaytestingScope({ view: "findings", workspaceId: WORKSPACE, finding: FINDING_ID }),
+            workspaces: [{ id: WORKSPACE, baseBranch: "main", enabled: true, agentRoles: null }],
+            list: {
+                resource: "findings",
+                rows: [],
+                total: 0,
+                nextCursor: null,
+                reviews: [],
+                reviewTotal: 0,
+                selectedFinding: {
+                    finding: finding(),
+                    issueDraft: {
+                        kind: "draft",
+                        draft: {
+                            schema: "autodev-playtest-issue-draft-v1",
+                            workspaceId: WORKSPACE,
+                            findingId: FINDING_ID,
+                            findingVersion: 1,
+                            title: "Console error: Pit stop rejected at lap 3",
+                            body: "## What was observed\n\nThe page recorded: Pit stop rejected at lap 3"
+                        }
+                    }
+                }
+            }
+        })
+    );
+    assert.match(html, /data-finding-issue-draft="draft"/u);
+    assert.match(html, new RegExp(`data-finding-issue-draft-title="${FINDING_ID}"`, "u"));
+    assert.match(html, new RegExp(`data-finding-issue-draft-body="${FINDING_ID}"`, "u"));
+    assert.match(html, /## What was observed/u);
+    assert.match(html, /Copy issue body/u);
+    assert.match(html, /AutoDev does not file, edit or reopen issues/u);
 });
 
 test("the finding row opens its own detail, and the detail is addressable", () => {
@@ -430,12 +473,15 @@ test("a finding that was never measured says so instead of showing a zero", () =
                 nextCursor: null,
                 reviews: [],
                 reviewTotal: 0,
-                selectedFinding: finding({
-                    affectedEpisodes: null,
-                    totalEligibleEpisodes: null,
-                    affectedCohorts: [],
-                    lastVerifiedBuild: null
-                })
+                selectedFinding: {
+                    finding: finding({
+                        affectedEpisodes: null,
+                        totalEligibleEpisodes: null,
+                        affectedCohorts: [],
+                        lastVerifiedBuild: null
+                    }),
+                    issueDraft: { kind: "unavailable", reason: "The Control API did not answer." }
+                }
             }
         })
     );

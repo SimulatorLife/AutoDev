@@ -12,6 +12,7 @@ import {
     playtestExecutionProvenanceSchema,
     type PlaytestFinding,
     playtestGrantReferenceSchema,
+    type PlaytestIssueDraft,
     playtestJsonValueSchema as jsonValueSchema,
     playtestPlayerDebriefSchema,
     playtestPlayerIdentitySchema,
@@ -27,6 +28,7 @@ import {
     PLAYTESTS_FINDING_INVESTIGATION_STATUSES,
     PLAYTESTS_FINDING_SYMPTOM_CLASSES,
     PLAYTESTS_GAME_OUTCOMES,
+    PLAYTESTS_ISSUE_DRAFT_SCHEMA,
     PLAYTESTS_LOCATOR_KINDS,
     PLAYTESTS_MISSING_REASONS,
     PLAYTESTS_SEVERITIES,
@@ -86,6 +88,15 @@ export const playtestFindingOutputSchema: z.ZodType<PlaytestFinding> = z.object(
     issueRefs: readonlyArray(z.string()),
     lastVerifiedBuild: z.string().nullable(),
     nextReviewAt: z.string().nullable()
+});
+
+export const playtestIssueDraftOutputSchema: z.ZodType<PlaytestIssueDraft> = z.object({
+    schema: z.literal(PLAYTESTS_ISSUE_DRAFT_SCHEMA),
+    workspaceId: nonEmptyStringSchema,
+    findingId: nonEmptyStringSchema,
+    findingVersion: nonNegativeIntegerSchema,
+    title: nonEmptyStringSchema,
+    body: nonEmptyStringSchema
 });
 
 const evidenceTraceEventOutputSchema = z.object({
