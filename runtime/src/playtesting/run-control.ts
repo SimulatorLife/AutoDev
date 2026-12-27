@@ -9,10 +9,8 @@ import {
     assertPlaytestAssignmentManifest,
     canonicalPlaytestJson,
     type ControlApiPlaytestingCapabilitiesResponse,
-    isPlaytestActionRefusalFromPageMovement,
-    isPlaytestVisualProgressStuck,
+    PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-    PLAYTEST_VISUAL_ACTION_SCHEMA,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
     type PlaytestArtifactReference,
     type PlaytestAssignmentManifest,
@@ -25,43 +23,24 @@ import {
     playtestBatchCountsFromAssignments,
     playtestBatchTerminalState,
     type PlaytestCompletionCounts,
-    type PlaytestDecisionBudget,
     type PlaytestDiscoveryEvidencePacket,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestEpisodeState,
     type PlaytestEvidenceLocator,
-    type PlaytestEvidenceTraceStep,
     type PlaytestFinding,
-    type PlaytestJsonValue,
     type PlaytestLaunchRequest,
     playtestLaunchRequestSchema,
     type PlaytestMissingReason,
-    type PlaytestPersona,
-    type PlaytestPlayerDebriefV1,
-    type PlaytestPlayerEvidenceReference,
+    type PlaytestPlayerDebrief,
     type PlaytestRunAssignmentOutcome,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_VISUAL_PROGRESS_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY,
     type PlaytestSessionReference,
-    type PlaytestVisualAction,
     type PlaytestVisualBatchAssignment,
-    type PlaytestVisualDecision,
-    type PlaytestVisualDecisionProgress,
-    type PlaytestVisualDecisionRequest,
     playtestVisualEpisodeRecordId,
-    type PlaytestVisualHistoryEntry,
-    type PlaytestVisualObservation,
-    type PlaytestVisualPolicy as CorePlaytestVisualPolicy,
-    type PlaytestVisualProgressOutcome,
-    playtestVisualProgressOutcome,
-    type PlaytestVisualProgressState,
-    playtestVisualProgressState,
-    type PlaytestVisualScope,
     recordedPlaytestLaunchSource,
     type WorkspacePlaytestingGrant,
     workspacePlaytestingLimitsAbove
@@ -81,26 +60,20 @@ import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimePackageManifest, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
+import { type AgentEpisodeExit, type AgentEpisodeResult, runAgentEpisode } from "./agent-episode.ts";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "./analyst-process.ts";
 import { type PlaytestArtifactStore } from "./artifact-store.ts";
-import { projectPlaytestingCapabilities, SANDBOX_UNAVAILABLE_REASON } from "./capabilities.ts";
+import { projectPlaytestingCapabilities } from "./capabilities.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "./discovery-review.ts";
-import { createPlaytestPolicyWorkspace, type PlaytestPolicyWorkspace, removePlaytestPolicyWorkspace } from "./policy-workspace.ts";
-import {
-    isSmartDirectVisualPolicyAvailable,
-    SMART_DIRECT_POLICY_VERSION,
-    SmartDirectPolicyError,
-    SmartDirectVisualPolicy
-} from "./smart-direct-policy.ts";
+import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-registry.ts";
+import { type GameSession, GameSessionSandbox, type OpenGameSessionResult } from "./game-session/index.ts";
+import type { PlaytestPlayerLauncher } from "./player-process.ts";
 import {
     isPlaytestVisualBrowserDriverAvailable,
     PlaytestVisualBrowserDriver,
     PlaytestVisualBrowserDriverError,
-    type PlaytestVisualDriverOpener,
-    type PlaytestVisualEpisodeDriver,
-    type PlaytestVisualObservationBlockReason
+    type PlaytestVisualDriverOpener
 } from "./visual-browser-driver.ts";
-import { buildVisualCandidateSet, visualCandidateOffer } from "./visual-candidates.ts";
 
 type KeyedSerialQueue = ReturnType<typeof createKeyedSerialQueue>;
 
@@ -427,35 +400,29 @@ export interface PlaytestRunControlOptions {
     readonly readWorkspaceCatalog?: () => WorkspaceCatalogRead;
     readonly launchAnalystProcess?: PlaytestAnalystProcessLauncher;
     /**
-  Opens the browser for one visual episode; overridable so the episode loop is testable.
+  Opens the browser for one episode; overridable so episodes are testable
+  without Chromium.
   */
     readonly openVisualDriver?: PlaytestVisualDriverOpener;
     /**
-  Builds the policy one visual episode asks for its next action;
-  overridable so the episode loop is testable without a live router.
+  Dispatches the `playtester` agent for one episode. Without one, no episode
+  can be played and launches are refused as the capabilities say.
   */
-    readonly createVisualPolicy?: PlaytestVisualPolicyFactory;
+    readonly player?: PlaytestPlayerLauncher | undefined;
     /**
-  Overridable for tests; default to the installed browser and the Router's
-  own allocation.
+  Builds and starts a game from a workspace snapshot. Its `recover()` runs
+  when the run owner is created.
+  */
+    readonly gameSandbox?: Pick<GameSessionSandbox, "availability" | "recover" | "open">;
+    /**
+  Where an episode's tools are published for its player's MCP server.
+  */
+    readonly episodeTools?: PlaytestEpisodeToolRegistry;
+    /**
+  Overridable for tests; defaults to the installed browser.
   */
     readonly isVisualDriverAvailable?: () => boolean;
-    readonly isPlayerAvailable?: () => boolean;
 }
-
-/**
-The visual policy surface the episode loop depends on.
-*/
-export type PlaytestVisualPolicy = CorePlaytestVisualPolicy;
-
-/**
-Builds the policy for one visual episode.
-*/
-export type PlaytestVisualPolicyFactory = (input: {
-    readonly scope: PlaytestVisualScope;
-    readonly budget: PlaytestDecisionBudget;
-    readonly workspacePath: string;
-}) => PlaytestVisualPolicy;
 
 /**
 Roles that may start and cancel a run.
@@ -475,20 +442,7 @@ const PLAYTEST_BUDGET_TRUNCATED_STATE = "budget-truncated" as const;
 const PLAYTEST_AUTONOMOUS_VISUAL_MODE = "autonomous-visual" as const;
 export const PLAYTEST_REPLAY_SEGMENT_KIND = "replay-segment" as const;
 const PLAYTEST_FROZEN_VISUAL_INVENTORY_STATUS = "frozen-visual" as const;
-const PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS = "not-applicable" as const;
-const PLAYTEST_DEBRIEF_MODEL_RESPONSE_INVALID_REASON = "model-response-invalid" as const;
-const PLAYTEST_VISUAL_ACTION_REFUSED_KIND = "action-refused" as const;
-const PLAYTEST_VISUAL_STEP_LIMIT_KIND = "step-limit" as const;
-const PLAYTEST_VISUAL_LOOP_GUARD_KIND = "loop-guard" as const;
-/**
-The Runtime's own measurement says the game has not advanced.
-
-This is not the decision backend reporting that it is stuck; it is the
-Runtime comparing what the player sees now with what they saw before, and
-finding the game where it was, for as long as the stuck policy allows.
-*/
-const PLAYTEST_VISUAL_NO_PROGRESS_KIND = "no-progress" as const;
-const PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND = "wall-time-limit" as const;
+const PLAYTEST_NOT_APPLICABLE = "not-applicable" as const;
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const SAFE_SESSION_VALUE_PATTERN = /^[A-Za-z0-9@._:-]{1,256}$/u;
 const PLAYTEST_BATCH_ID_PREFIX_PATTERN = /^batch-/u;
@@ -733,7 +687,7 @@ function persistedEpisodesForBatch(repository: PlaytestingRepositoryOps, batch: 
     return readPage(undefined, [], new Set());
 }
 
-function playerDebriefForInterruptedVisualEpisode(report: PlaytestPlayerDebriefV1): PlaytestPlayerDebriefV1 {
+function playerDebriefForInterruptedVisualEpisode(report: PlaytestPlayerDebrief): PlaytestPlayerDebrief {
     if (report.status === "partial") {
         return { ...report, reason: "episode-interrupted" };
     }
@@ -1099,20 +1053,9 @@ after a revocation.
 */
 const GRANT_POLL_INTERVAL_MS = 1000;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
-/**
-The decision backend of every visual episode. It is Runtime's own choice and
-not part of a launch.
-*/
-const VISUAL_POLICY_ID = "smart-direct" as const;
-/**
-The tokens one episode's decisions may use. The grant caps inputs and wall
-time; this only stops a decision loop those do not.
-*/
-const DECISION_TOKENS_PER_EPISODE = 1_000_000;
-
 interface AdmittedLaunch {
     readonly grant: WorkspacePlaytestingGrant;
-    readonly entryUrl: string;
+    readonly source: { readonly kind: "url"; readonly entryUrl: string } | { readonly kind: "commit" | "working-tree"; readonly checkout: string };
 }
 
 /**
@@ -1120,7 +1063,12 @@ Admit a launch against the capabilities published to the same caller, or say
 why not. Nothing is lowered or substituted: a request above its grant is
 refused.
 */
-function admitLaunch(session: PlaytestMcpSession, request: PlaytestLaunchRequest, capabilities: PlaytestRunCapabilities): AdmittedLaunch {
+function admitLaunch(
+    session: PlaytestMcpSession,
+    request: PlaytestLaunchRequest,
+    capabilities: PlaytestRunCapabilities,
+    checkout: string | undefined
+): AdmittedLaunch {
     if (capabilities.grantStore === "unavailable") {
         throw new PlaytestLaunchRefusedError(
             "autodev_control_playtesting_grant_store_unavailable",
@@ -1140,8 +1088,22 @@ function admitLaunch(session: PlaytestMcpSession, request: PlaytestLaunchRequest
             "Playtesting capabilities changed since this launch was prepared. Read them again before launching."
         );
     }
+    const raised = workspacePlaytestingLimitsAbove(request.limits, grant.limits);
+    if (raised.length > 0) {
+        throw new PlaytestLaunchRefusedError(
+            "autodev_control_playtesting_limits_above_grant",
+            "The launch asks for more than the Playtesting grant allows: " + raised.join(", ") + "."
+        );
+    }
+    const sourceReadiness = capabilities.launchSources[request.launchSource.kind];
     if (request.launchSource.kind !== "url") {
-        throw new PlaytestLaunchRefusedError("autodev_control_playtesting_launch_source_unavailable", SANDBOX_UNAVAILABLE_REASON.message);
+        if (checkout === undefined || sourceReadiness.status !== "ready") {
+            throw new PlaytestLaunchRefusedError(
+                "autodev_control_playtesting_launch_source_unavailable",
+                sourceReadiness.reasons[0]?.message ?? "Runtime cannot start this workspace's game from its checkout."
+            );
+        }
+        return { grant, source: { kind: request.launchSource.kind, checkout } };
     }
     if (session.operatorAuthenticated !== true) {
         throw new PlaytestLaunchRefusedError(
@@ -1155,27 +1117,20 @@ function admitLaunch(session: PlaytestMcpSession, request: PlaytestLaunchRequest
             "This workspace's Playtesting grant does not permit playing a game that is already served at a URL."
         );
     }
-    const raised = workspacePlaytestingLimitsAbove(request.limits, grant.limits);
-    if (raised.length > 0) {
-        throw new PlaytestLaunchRefusedError(
-            "autodev_control_playtesting_limits_above_grant",
-            "The launch asks for more than the Playtesting grant allows: " + raised.join(", ") + "."
-        );
-    }
     if (request.persona === "readme-informed-player") {
         throw new PlaytestLaunchRefusedError(
             "autodev_control_playtesting_persona_unavailable",
             "A README-informed player needs the README of the game's source, which a URL launch does not have."
         );
     }
-    return { grant, entryUrl: request.launchSource.url };
+    return { grant, source: { kind: "url", entryUrl: request.launchSource.url } };
 }
 
 interface ExecuteVisualBatchInput {
     readonly session: PlaytestMcpSession;
     readonly workspaceId: string;
     readonly grant: WorkspacePlaytestingGrant;
-    readonly entryUrl: string;
+    readonly source: AdmittedLaunch["source"];
     readonly request: PlaytestLaunchRequest;
     readonly requestedBatchId: string;
     readonly createdAt: string;
@@ -1184,329 +1139,60 @@ interface ExecuteVisualBatchInput {
     readonly grantRepository: Pick<WorkspacePlaytestingGrantRepository, "read">;
     readonly activeRuns: Map<string, ActivePlaytestRun>;
     readonly openVisualDriver: PlaytestVisualDriverOpener;
-    readonly createVisualPolicy: PlaytestVisualPolicyFactory;
+    readonly player: PlaytestPlayerLauncher;
+    readonly gameSandbox: Pick<GameSessionSandbox, "open">;
+    readonly episodeTools: PlaytestEpisodeToolRegistry;
     readonly onRegistered: OnRunRegistered;
 }
 
 /**
-The per-episode usage budget of the decision policy ran out before
-the step cap. The episode is budget-truncated, but it did not reach the step
-limit, and recording it as one tells the operator and the analyst that a cap
-they chose was reached when it was not.
+The tool-call or wall-time budget of the episode ran out before the player
+finished. The episode is budget-truncated; it did not crash.
 */
 const USAGE_BUDGET = "usage-budget" as const;
 
 /**
-Visual-session loop exit signal; mapped to a Core termination/status pair.
+Map how an episode ended to the Core-owned termination reason and execution
+state. Nothing here claims a game-verified outcome: the player's own debrief
+is testimony, not a result Runtime observed.
 */
-type VisualEpisodeExit =
-    | { readonly kind: "cancelled"; readonly reason: LiveCancellationReason; readonly step: number | null }
-    | {
-          readonly kind: typeof PLAYTEST_VISUAL_STEP_LIMIT_KIND;
-          readonly step: number | null;
-      }
-    | { readonly kind: typeof USAGE_BUDGET; readonly step: number | null }
-    | {
-          readonly kind: typeof PLAYTEST_VISUAL_LOOP_GUARD_KIND;
-          readonly step: number | null;
-      }
-    | {
-          readonly kind: typeof PLAYTEST_VISUAL_NO_PROGRESS_KIND;
-          readonly step: number | null;
-      }
-    | { readonly kind: "policy-stop"; readonly step: number | null }
-    | {
-          readonly kind: "driver-blocked";
-          readonly reason: PlaytestVisualObservationBlockReason;
-          readonly step: number | null;
-      }
-    | {
-          readonly kind: typeof PLAYTEST_VISUAL_ACTION_REFUSED_KIND;
-          readonly reason: string;
-          readonly step: number | null;
-      }
-    | {
-          readonly kind: typeof PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND;
-          readonly step: number | null;
-      }
-    | {
-          readonly kind: "infrastructure-failure";
-          readonly code: string;
-          readonly step: number | null;
-      };
-
-function playerEvidenceReferenceForStep(step: number, capturedFrames: readonly PlaytestArtifactReference[]): PlaytestPlayerEvidenceReference | null {
-    const frame = capturedFrames[step];
-    if (!frame) return null;
-    return {
-        kind: "frame",
-        id: frame.artifactId,
-        step,
-        frameIndex: step
-    };
-}
-
-function playerDebriefSource(modelId: string | null) {
-    if (modelId === null) return null;
-    return {
-        authorRole: "player" as const,
-        policyId: "smart-direct" as const,
-        policyVersion: SMART_DIRECT_POLICY_VERSION,
-        modelId,
-        modelVersion: null
-    };
-}
-
-function playerDebriefCheckpoint(
-    step: number,
-    decision: {
-        readonly modelId: string | null;
-        readonly intention: string | null;
-        readonly predictedVisibleEffect: string | null;
-    },
-    capturedFrames: readonly PlaytestArtifactReference[]
-): PlaytestPlayerDebriefV1 {
-    // A checkpoint is the player's own account of the step it is about to
-    // take. A decision backend that reports no intention has no such
-    // account, and the honest record is that the debrief does not apply --
-    // not an empty intention.
-    if (decision.intention === null) {
-        return {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
-            reason: "non-reflective-policy"
-        };
-    }
-    const source = playerDebriefSource(decision.modelId);
-    if (source === null) {
-        return {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: "unavailable",
-            reason: PLAYTEST_DEBRIEF_MODEL_RESPONSE_INVALID_REASON
-        };
-    }
-    const evidence = playerEvidenceReferenceForStep(step, capturedFrames);
-    if (evidence === null) {
-        return {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: "unavailable",
-            reason: PLAYTEST_DEBRIEF_MODEL_RESPONSE_INVALID_REASON
-        };
-    }
-    return {
-        schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-        status: "partial",
-        reason: "checkpoint-only",
-        source,
-        checkpoint: {
-            schema: "autodev-playtest-player-checkpoint-v1",
-            intention: decision.intention,
-            predictedVisibleEffect: decision.predictedVisibleEffect ?? "",
-            evidence
-        }
-    };
-}
-
-function completePlayerDebrief(input: {
-    readonly requestedFocus: string | null;
-    readonly traceSteps: readonly PlaytestEvidenceTraceStep[];
-    readonly capturedFrames: readonly PlaytestArtifactReference[];
-    readonly decision: PlaytestVisualDecision;
-}): PlaytestPlayerDebriefV1 {
-    // A complete debrief is the player's reflective account of the episode.
-    // A backend that produces no self-report has none to give.
-    if (input.decision.selfReport === null) {
-        return {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
-            reason: "non-reflective-policy"
-        };
-    }
-    const source = playerDebriefSource(input.decision.modelId);
-    if (source === null) {
-        return {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: "unavailable",
-            reason: PLAYTEST_DEBRIEF_MODEL_RESPONSE_INVALID_REASON
-        };
-    }
-    const evidence = input.decision.selfReport.evidenceSteps.map((step) => {
-        const recordedStep = input.traceSteps.find((entry) => entry.step === step);
-        const frameReference = recordedStep?.frameRefs.find((reference) => reference.kind === "frame");
-        const frameIndex = input.capturedFrames.findIndex((frame) => frame.artifactId === frameReference?.id);
-        if (frameReference === undefined || frameIndex === -1) return null;
-        return {
-            kind: "frame" as const,
-            id: frameReference.id,
-            step,
-            frameIndex
-        };
-    });
-    if (evidence.includes(null)) {
-        return {
-            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: "unavailable",
-            reason: PLAYTEST_DEBRIEF_MODEL_RESPONSE_INVALID_REASON
-        };
-    }
-    return {
-        schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-        status: "complete",
-        source,
-        focusInterpretation: {
-            schema: "autodev-playtest-focus-interpretation-v1",
-            requestedFocus: input.requestedFocus,
-            objective: input.decision.selfReport.objective,
-            inScope: input.decision.selfReport.inScope,
-            forbiddenScope: input.decision.selfReport.forbiddenScope,
-            stopCriteria: input.decision.selfReport.stopCriteria,
-            outcome: input.decision.selfReport.outcome,
-            assessmentSource: "smart-direct-self-report",
-            evidence: evidence.filter((reference): reference is PlaytestPlayerEvidenceReference => reference !== null)
-        },
-        summary: input.decision.selfReport.summary
-    };
-}
-
-function playerDebriefAfterExit(current: PlaytestPlayerDebriefV1, exit: VisualEpisodeExit): PlaytestPlayerDebriefV1 {
-    if (["complete", PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS, "absent", "unavailable"].includes(current.status)) {
-        return current;
-    }
-    if (current.status === "partial") {
-        const reason: Extract<PlaytestPlayerDebriefV1, { readonly status: "partial" }>["reason"] =
-            exit.kind === PLAYTEST_VISUAL_ACTION_REFUSED_KIND
-                ? PLAYTEST_VISUAL_ACTION_REFUSED_KIND
-                : exit.kind === PLAYTEST_VISUAL_STEP_LIMIT_KIND ||
-                    exit.kind === USAGE_BUDGET ||
-                    exit.kind === PLAYTEST_VISUAL_LOOP_GUARD_KIND ||
-                    exit.kind === PLAYTEST_VISUAL_NO_PROGRESS_KIND ||
-                    exit.kind === PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND ||
-                    (exit.kind === "driver-blocked" && VISUAL_BUDGET_BLOCK_REASONS.has(exit.reason))
-                  ? PLAYTEST_BUDGET_TRUNCATED_STATE
-                  : "episode-interrupted";
-        return { ...current, reason };
-    }
-    return {
-        schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-        status: "unavailable",
-        reason: "interrupted-before-checkpoint"
-    };
-}
-
-/**
-Driver-observed budgets that exhaust like a step cap, not a safety stop.
-*/
-const VISUAL_BUDGET_BLOCK_REASONS = new Set<PlaytestVisualObservationBlockReason>([
-    "capture-budget-exhausted",
-    "event-budget-exhausted",
-    PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND
-]);
-
-/**
-Map an actual visual-session exit to the Core-owned termination reason and
-execution state. Every branch names a value from
-PLAYTESTS_EPISODE_TERMINATION_REASONS; nothing here fabricates a
-game-verified outcome the driver never observed, so \"game-terminal\" is
-never produced by a URL-only visual session.
-*/
-function visualEpisodeDisposition(exit: VisualEpisodeExit): {
+function agentEpisodeDisposition(
+    exit: AgentEpisodeExit,
+    cancellation: LiveCancellationReason
+): {
     readonly status: PlaytestAssignmentTerminalState;
     readonly termination: PlaytestEpisode["termination"];
     readonly missingReason: PlaytestMissingReason | null;
 } {
     switch (exit.kind) {
+        case "finished":
+        case "player-stopped": {
+            // A player that stopped without a debrief, or concluded that the
+            // game did not start, ended an episode that ran: its launch
+            // receipt and timeline are the record.
+            return { status: "completed", termination: { reason: "unknown", step: null }, missingReason: null };
+        }
         case "cancelled": {
-            return {
-                status: "cancelled",
-                termination: { reason: exit.reason, step: exit.step },
-                missingReason: "cancelled"
-            };
+            return { status: "cancelled", termination: { reason: cancellation, step: null }, missingReason: "cancelled" };
         }
-        case PLAYTEST_VISUAL_STEP_LIMIT_KIND:
-        case PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND: {
+        case "tool-call-budget":
+        case "wall-time": {
             return {
                 status: PLAYTEST_BUDGET_TRUNCATED_STATE,
-                termination: {
-                    reason: PLAYTEST_VISUAL_STEP_LIMIT_KIND,
-                    step: exit.step
-                },
+                termination: { reason: USAGE_BUDGET, step: null },
                 missingReason: PLAYTEST_BUDGET_TRUNCATED_STATE
             };
         }
-        case USAGE_BUDGET: {
-            return {
-                status: PLAYTEST_BUDGET_TRUNCATED_STATE,
-                termination: { reason: USAGE_BUDGET, step: exit.step },
-                missingReason: PLAYTEST_BUDGET_TRUNCATED_STATE
-            };
-        }
-        case PLAYTEST_VISUAL_LOOP_GUARD_KIND: {
-            return {
-                status: PLAYTEST_BUDGET_TRUNCATED_STATE,
-                termination: {
-                    reason: PLAYTEST_VISUAL_LOOP_GUARD_KIND,
-                    step: exit.step
-                },
-                missingReason: PLAYTEST_BUDGET_TRUNCATED_STATE
-            };
-        }
-        case PLAYTEST_VISUAL_NO_PROGRESS_KIND: {
-            // The episode was cut short by the no-progress limit. The
-            // reason names which limit it was, so the run is not read as a budget
-            // that ran out or as a game that crashed.
-            return {
-                status: PLAYTEST_BUDGET_TRUNCATED_STATE,
-                termination: {
-                    reason: PLAYTEST_VISUAL_NO_PROGRESS_KIND,
-                    step: exit.step
-                },
-                missingReason: PLAYTEST_BUDGET_TRUNCATED_STATE
-            };
-        }
-        case "infrastructure-failure": {
+        case "player-failed": {
             return {
                 status: PLAYTEST_INFRASTRUCTURE_FAILURE_STATE,
-                termination: { reason: "runtime-failure", step: exit.step },
+                termination: { reason: "runtime-failure", step: null },
                 missingReason: PLAYTEST_INFRASTRUCTURE_FAILURE_STATE
             };
         }
-        case "driver-blocked": {
-            return VISUAL_BUDGET_BLOCK_REASONS.has(exit.reason)
-                ? {
-                      status: PLAYTEST_BUDGET_TRUNCATED_STATE,
-                      termination: {
-                          reason: PLAYTEST_VISUAL_STEP_LIMIT_KIND,
-                          step: exit.step
-                      },
-                      missingReason: PLAYTEST_BUDGET_TRUNCATED_STATE
-                  }
-                : {
-                      status: "crashed",
-                      termination: { reason: "unknown", step: exit.step },
-                      missingReason: "unobserved"
-                  };
-        }
-        case PLAYTEST_VISUAL_ACTION_REFUSED_KIND: {
-            return {
-                status: "crashed",
-                termination: { reason: "action-refused", step: exit.step },
-                missingReason: "unobserved"
-            };
-        }
-        case "policy-stop": {
-            return {
-                status: "completed",
-                termination: { reason: "unknown", step: exit.step },
-                missingReason: null
-            };
-        }
         default: {
-            // Every exit kind is a case above, so this is unreachable with the
-            // kinds this Runtime knows. It is here because an exit kind that
-            // grows later must be reported rather than fall out of the function
-            // with no disposition at all.
             const exhaustive: never = exit;
-            throw new Error(`Unsupported visual episode exit: ${JSON.stringify(exhaustive)}`);
+            throw new Error(`Unsupported episode exit: ${JSON.stringify(exhaustive)}`);
         }
     }
 }
@@ -1514,10 +1200,7 @@ function visualEpisodeDisposition(exit: VisualEpisodeExit): {
 /**
 Typed, non-secret failure tag; never includes a raw error message.
 */
-function visualRuntimeFailureCode(error: unknown): string {
-    if (error instanceof SmartDirectPolicyError) {
-        return "smart-direct:" + error.code;
-    }
+function episodeRuntimeFailureCode(error: unknown): string {
     if (error instanceof PlaytestVisualBrowserDriverError) {
         return "visual-driver:" + error.code;
     }
@@ -1526,17 +1209,13 @@ function visualRuntimeFailureCode(error: unknown): string {
 }
 
 /**
-Report a visual episode that could not start.
+Report an episode that could not start or whose player could not run.
 
-The episode failed before it produced any evidence, so the episode record
-only says "infrastructure-failed" and the batch says it was recovered. The
-reason a playtest could not run is invisible without this line: the same
-episode looks the same whether the browser could not start, the game could
-not be reached, or the Runtime was too busy to answer. The failure code is
-the same typed tag the episode uses for runtime failures, and the message
-is bounded.
+The episode record says only "infrastructure-failed"; without this line the
+reason is invisible. The failure code is typed and the message is bounded.
 */
-function reportVisualDriverOpenFailure(input: {
+function reportEpisodeInfrastructureFailure(input: {
+    readonly event: "game_session_open_failed" | "player_dispatch_failed";
     readonly batchId: string;
     readonly episodeId: string;
     readonly assignmentId: string;
@@ -1547,11 +1226,11 @@ function reportVisualDriverOpenFailure(input: {
         JSON.stringify({
             schema: "autodev-playtest-runtime-event-v1",
             timestamp: new Date().toISOString(),
-            event: "visual_driver_open_failed",
+            event: input.event,
             batchId: input.batchId,
             episodeId: input.episodeId,
             assignmentId: input.assignmentId,
-            failureCode: visualRuntimeFailureCode(input.error),
+            failureCode: episodeRuntimeFailureCode(input.error),
             errorName: input.error instanceof Error ? input.error.name : "unknown-runtime-failure",
             message: message.slice(0, 300)
         })
@@ -1559,35 +1238,7 @@ function reportVisualDriverOpenFailure(input: {
 }
 
 /**
-Whether a Smart-direct failure is the decision deadline running out.
-
-The deadline encodes the approved per-episode wall-time budget, so this
-separates "the approved budget was spent" from "the provider could not
-answer in time" — the first truncates the episode, the second is a runtime
-failure.
-*/
-function isDecisionDeadlineFailure(error: unknown): boolean {
-    return error instanceof SmartDirectPolicyError && error.code === "decision-deadline-exceeded";
-}
-
-/**
-Whether a Smart-direct failure is an approved budget running out.
-
-The request count, the token budget and the per-response usage are approved
-ceilings, and an episode that reaches one of them was cut short by its
-approval rather than lost to a runtime failure. The two must not be
-reported the same way: the first is a truncation the operator can read in
-the episode, the second is infrastructure loss.
-*/
-function isSmartDirectBudgetExhaustion(error: unknown): boolean {
-    return (
-        error instanceof SmartDirectPolicyError &&
-        ["request-budget-exhausted", "token-budget-exhausted", "response-usage-exceeds-budget"].includes(error.code)
-    );
-}
-
-/**
-Nine-field completion counters for exactly one visual-session episode.
+Nine-field completion counters for exactly one episode.
 */
 function visualCompletionCounts(status: PlaytestEpisodeState, isStarted: boolean): PlaytestCompletionCounts {
     return {
@@ -1599,659 +1250,94 @@ function visualCompletionCounts(status: PlaytestEpisodeState, isStarted: boolean
         cancelled: status === "cancelled" ? 1 : 0,
         budgetTruncated: status === PLAYTEST_BUDGET_TRUNCATED_STATE ? 1 : 0,
         reviewed: 0,
-        // Visual URL-only exploration never asserts a verified game-terminal
-        // outcome (Core's visual identity contract forbids claiming an
-        // unobserved outcome), so no visual episode counts as eligible for a
-        // confirmed result.
+        // No episode asserts a verified game-terminal outcome, so none counts
+        // as eligible for a confirmed result.
         eligible: 0
     };
 }
 
 /**
-The episode view one persisted revision records.
-
-The step loop and the writer that persists each revision describe the same
-episode, so the writer takes the view it records rather than reading a
-shared copy that could drift from it.
+The episode fields one persisted revision sets.
 */
-interface VisualEpisodeView {
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
-    readonly stepCount: number;
-}
-
-/**
-What one visual episode's step loop leaves behind for the episode writer.
-*/
-interface VisualEpisodeStepOutcome {
-    readonly exit: VisualEpisodeExit;
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
-}
-
-/**
-The episode fields one persisted revision overrides.
-*/
-interface VisualEpisodeRevisionOverrides {
+interface EpisodeRevision {
     readonly status: PlaytestEpisodeState;
     readonly termination: PlaytestEpisode["termination"];
     readonly completionCounts: PlaytestCompletionCounts;
+    readonly playerDebrief: PlaytestPlayerDebrief;
     readonly trace: PlaytestEvidenceLocator | null;
+    readonly toolTimeline: PlaytestArtifactReference | null;
+    readonly launchReceipt: PlaytestEpisode["launchReceipt"];
+    readonly launchLogs: PlaytestEpisode["launchLogs"];
+    readonly frames: readonly PlaytestEvidenceLocator[];
+    readonly stepCount: number;
+    readonly startedAt: string | null;
     readonly completedAt: string | null;
     readonly completeness: "complete" | "partial" | "unknown";
     readonly missingReasons: readonly PlaytestMissingReason[];
-    readonly policyInferenceMs: number;
     readonly simulationWallMs: number | null;
 }
 
-/**
-The player-visible observation one visual trace step records.
-*/
-function visualVisibleObservation(observation: PlaytestVisualObservation): PlaytestJsonValue {
+const PENDING_DEBRIEF: PlaytestPlayerDebrief = { schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA, status: "pending", reason: "episode-in-progress" };
+const INTERRUPTED_DEBRIEF: PlaytestPlayerDebrief = {
+    schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
+    status: "unavailable",
+    reason: "interrupted-before-checkpoint"
+};
+
+function unstartedRevision(
+    status: PlaytestEpisodeState,
+    termination: PlaytestEpisode["termination"],
+    missing: PlaytestMissingReason | null
+): EpisodeRevision {
     return {
-        capturedAt: observation.capturedAt,
-        viewport: observation.viewport,
-        privacyState: observation.privacyState,
-        controls: observation.controls.map((control) => ({
-            controlId: control.controlId,
-            name: control.name,
-            role: control.role,
-            bounds: control.bounds,
-            enabled: control.enabled
-        })),
-        warnings: observation.visibleWarnings,
-        phase: observation.phaseEvidence,
-        progress: observation.progressEvidence
-    } as unknown as PlaytestJsonValue;
-}
-
-/**
-The control ids the observation offers as legal actions.
-*/
-function visualLegalActionIds(observation: PlaytestVisualObservation): readonly string[] {
-    return observation.controls.filter((control) => control.enabled).map((control) => control.controlId);
-}
-
-/**
-The control a dispatched action names, or null for the other action kinds.
-*/
-function visualSelectedActionId(action: PlaytestVisualAction): string | null {
-    return action.kind === "activate-control" ? action.controlId : null;
-}
-
-/**
-The action detail one dispatched action records for the analyst.
-*/
-function visualActionDetail(action: PlaytestVisualAction): PlaytestJsonValue {
-    if (action.kind === "activate-control") {
-        return { controlId: action.controlId };
-    }
-    if (action.kind === "pointer-click") {
-        return {
-            frameArtifactId: action.frameArtifactId,
-            x: action.x,
-            y: action.y
-        };
-    }
-    return { key: action.key };
-}
-
-/**
-The exit a failed decision produces.
-
-A decision that failed because the approved wall-time budget ran out
-truncates the episode; a decision that failed because an approved request,
-token or usage budget ran out truncates it too; every other failure is
-infrastructure loss. The budget is read only once the failure is known to
-be a deadline, so the driver is not asked for its remaining time on a
-failure that has nothing to do with time.
-*/
-function visualDecisionFailureExit(input: {
-    readonly error: unknown;
-    readonly code: string;
-    readonly step: number;
-    readonly driver: PlaytestVisualEpisodeDriver;
-}): VisualEpisodeExit {
-    if (isDecisionDeadlineFailure(input.error) && input.driver.remainingWallTimeMs() <= 0) {
-        return {
-            kind: PLAYTEST_VISUAL_WALL_TIME_LIMIT_KIND,
-            step: input.step
-        };
-    }
-    if (isSmartDirectBudgetExhaustion(input.error)) {
-        return { kind: USAGE_BUDGET, step: input.step };
-    }
-    return {
-        kind: "infrastructure-failure",
-        code: input.code,
-        step: input.step
+        status,
+        termination,
+        completionCounts: visualCompletionCounts(status, false),
+        playerDebrief: status === "assigned" ? PENDING_DEBRIEF : INTERRUPTED_DEBRIEF,
+        trace: null,
+        toolTimeline: null,
+        launchReceipt: null,
+        launchLogs: [],
+        frames: [],
+        stepCount: 0,
+        startedAt: null,
+        completedAt: status === "assigned" ? null : new Date().toISOString(),
+        completeness: "unknown",
+        missingReasons: missing === null ? [] : [missing],
+        simulationWallMs: null
     };
 }
 
 /**
-The exit a policy stop produces, classified by why the policy stopped.
+Open the game session one episode plays, or say why there is none. A URL
+source has no session: the game is already served.
 */
-function visualStopExit(decision: PlaytestVisualDecision, step: number): VisualEpisodeExit {
-    return {
-        kind: decision.stopReason === "stuck" ? PLAYTEST_VISUAL_LOOP_GUARD_KIND : "policy-stop",
-        step
-    };
-}
-
-/**
-What the episode did with one action.
-
-"dispatched" is the action that reached the game, "page-moved" is the
-refusal that says the page no longer offers what the observation promised,
-and "refused" is the refusal that is final.
-*/
-type VisualActOutcome =
-    { readonly status: "dispatched" } | { readonly status: "page-moved" } | { readonly status: "refused"; readonly exit: VisualEpisodeExit };
-
-/**
-Dispatches one action and records what it did.
-
-The refusal is the interesting part. A refusal that says the page moved is
-not the end of the episode: the player looks again and chooses with the
-refusal in its history. Every other refusal is final, and the episode ends
-with the reason it was refused. What bounds the retries is the budgets the
-operator approved -- the per-episode step cap, the request and token
-budgets, and the wall-time budget -- and not a retry count of the
-Runtime's own.
-*/
-async function actVisualStep(input: {
-    readonly step: number;
-    readonly decision: PlaytestVisualDecision;
-    readonly action: PlaytestVisualAction;
-    readonly observation: PlaytestVisualObservation;
-    readonly driver: PlaytestVisualEpisodeDriver;
-    readonly policy: PlaytestVisualPolicy;
-    readonly artifacts: PlaytestArtifactStore;
-    readonly episodeId: string;
-    readonly episodeStartedAt: string;
-    readonly persistedRevision: number;
-    readonly history: PlaytestVisualHistoryEntry[];
-    readonly traceSteps: PlaytestEvidenceTraceStep[];
-    readonly capturedFrames: readonly PlaytestArtifactReference[];
-    /**
-  What the Runtime measured about the game before this action.
-  */
-    readonly progress: PlaytestVisualDecisionProgress;
-    /**
-  How much of the screen the decision backend was asked about.
-  */
-    readonly offer: PlaytestJsonValue;
-    readonly persistRevision: (overrides: VisualEpisodeRevisionOverrides, view: VisualEpisodeView) => Promise<PlaytestEpisode>;
-}): Promise<{
-    readonly outcome: VisualActOutcome;
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
-    readonly stepCount: number;
-}> {
-    const receipt = await input.driver.act(input.action);
-    input.history.push({
-        step: input.step,
-        action: JSON.stringify(input.action),
-        observation: JSON.stringify({
-            phase: input.observation.phaseEvidence,
-            controls: input.observation.controls.map((control) => control.name)
-        }),
-        outcome: receipt.status === "dispatched" ? "dispatched" : "refused: " + receipt.reason
-    });
-    input.traceSteps.push({
-        step: input.step,
-        phaseId: input.observation.phaseEvidence,
-        revisionBefore: input.step,
-        revisionAfter: input.step + 1,
-        observationVisibility: VISUAL_OBSERVATION_VISIBILITY,
-        visibleObservation: visualVisibleObservation(input.observation),
-        legalActionIds: visualLegalActionIds(input.observation),
-        selectedActionId: visualSelectedActionId(input.action),
-        preActionPrediction: {
-            intention: input.decision.intention ?? "",
-            predictedVisibleEffect: input.decision.predictedVisibleEffect ?? "",
-            reasonCode: input.decision.reasonCode
-        },
-        authoritativeOutcome: {
-            status: receipt.status,
-            actionKind: input.action.kind,
-            observationId: input.action.observationId,
-            actionDetail: visualActionDetail(input.action),
-            dispatchedAt: receipt.status === "dispatched" ? receipt.dispatchedAt : null,
-            receiptAt: new Date().toISOString(),
-            refusalReason: receipt.status === "refused" ? receipt.reason : null,
-            // How much of the screen the decision was made from, so a reader of
-            // the trace can tell an offer the contract's bound shortened from a
-            // decision made on everything the screen showed.
-            offer: input.offer,
-            // What the Runtime measured about the game at this step, so a reader
-            // of the trace can see the reading the episode was stopped by.
-            progress: visualProgressJson(input.progress)
-        },
-        events: [],
-        frameRefs: [{ id: input.observation.frame.artifactId, kind: "frame" }]
-    });
-    const playerDebrief = playerDebriefCheckpoint(input.step, input.decision, input.capturedFrames);
-    const stepCount = input.traceSteps.length;
-    const progressArtifact = input.artifacts.writeWindow({
-        // The trace window is named for the revision the episode writes next,
-        // so the windows are named in the order the episode wrote them.
-        artifactId: "trace-" + input.episodeId + "-r" + String(input.persistedRevision + 1),
-        entries: input.traceSteps
-    }).reference;
-    await input.persistRevision(
-        {
-            status: "started",
-            termination: { reason: "unknown", step: null },
-            completionCounts: visualCompletionCounts("started", true),
-            trace: {
-                id: progressArtifact.artifactId,
-                kind: PLAYTEST_REPLAY_SEGMENT_KIND
-            },
-            completedAt: null,
-            completeness: "unknown",
-            missingReasons: [],
-            policyInferenceMs: input.policy.usage().lastLatencyMs ?? 0,
-            simulationWallMs: Date.now() - Date.parse(input.episodeStartedAt)
-        },
-        { playerDebrief, stepCount }
-    );
-    if (receipt.status === "dispatched") {
-        return { outcome: { status: "dispatched" }, playerDebrief, stepCount };
-    }
-    if (isPlaytestActionRefusalFromPageMovement(receipt.reason)) {
-        return { outcome: { status: "page-moved" }, playerDebrief, stepCount };
-    }
-    return {
-        outcome: {
-            status: "refused",
-            exit: {
-                kind: PLAYTEST_VISUAL_ACTION_REFUSED_KIND,
-                reason: receipt.reason,
-                step: input.step
-            }
-        },
-        playerDebrief,
-        stepCount
-    };
-}
-
-/**
-The progress reading as the trace carries it.
-
-The trace's outcome is free-form JSON, so the reading is spelled out here
-rather than handed over as an object with a contract of its own: a reader
-of the trace sees the numbers the episode was stopped by.
-*/
-function visualProgressJson(progress: PlaytestVisualDecisionProgress): PlaytestJsonValue {
-    return {
-        version: progress.version,
-        advanced: progress.advanced,
-        loading: progress.loading,
-        unchangedSteps: progress.unchangedSteps,
-        unchangedMs: progress.unchangedMs,
-        policy: {
-            version: progress.policy.version,
-            maxUnchangedDecisions: progress.policy.maxUnchangedDecisions,
-            maxUnchangedMs: progress.policy.maxUnchangedMs
-        }
-    };
-}
-
-/**
-How much of the episode the player could see.
-
-A visual episode has no text the player reads, so every trace step says
-what it saw rather than what it inferred.
-*/
-const VISUAL_OBSERVATION_VISIBILITY = "visual-only";
-
-/**
-The Runtime's measurement of one step.
-
-What the game did since the previous observation, and the counters the
-stuck policy's thresholds are measured against. A page that is still loading
-moves neither the count nor the clock: the game has not had the chance to
-advance, and a game that is still starting up must not be cut short.
-*/
-function measureVisualProgress(input: {
-    readonly observation: PlaytestVisualObservation;
-    readonly previous: PlaytestVisualProgressState | null;
-    readonly unchangedSteps: number;
-    readonly unchangedMs: number;
-    readonly elapsedMs: number;
-}): {
-    readonly state: PlaytestVisualProgressState;
-    readonly outcome: PlaytestVisualProgressOutcome;
-    readonly advanced: boolean;
-    readonly unchangedSteps: number;
-    readonly unchangedMs: number;
-} {
-    const state = playtestVisualProgressState(input.observation);
-    const outcome = playtestVisualProgressOutcome(input.previous, state);
-    if (outcome === "advanced") {
-        return {
-            state,
-            outcome,
-            advanced: true,
-            unchangedSteps: 0,
-            unchangedMs: 0
-        };
-    }
-    if (outcome === "unchanged") {
-        return {
-            state,
-            outcome,
-            advanced: false,
-            unchangedSteps: input.unchangedSteps + 1,
-            unchangedMs: input.unchangedMs + input.elapsedMs
-        };
-    }
-    return {
-        state,
-        outcome,
-        advanced: false,
-        unchangedSteps: input.unchangedSteps,
-        unchangedMs: input.unchangedMs
-    };
-}
-
-interface VisualEpisodeStepsInput {
-    readonly assignment: PlaytestVisualBatchAssignment;
-    readonly driver: PlaytestVisualEpisodeDriver;
-    readonly policy: PlaytestVisualPolicy;
-    readonly abortSignal: AbortSignal;
-    /**
-  Why the run was cancelled, once its signal is aborted.
-  */
-    readonly cancellationReason: () => LiveCancellationReason;
-    /**
-  Whether the grant is still in force; cancels the run when it is not.
-  */
-    readonly isGrantLive: () => boolean;
-    readonly artifacts: PlaytestArtifactStore;
-    readonly scope: PlaytestVisualScope;
-    readonly persona: PlaytestPersona;
-    readonly areasOfFocus: string | null;
-    readonly episodeStartedAt: string;
-    readonly episodeId: string;
-    readonly capturedFrames: PlaytestArtifactReference[];
-    readonly traceSteps: PlaytestEvidenceTraceStep[];
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
-    readonly persistRevision: (overrides: VisualEpisodeRevisionOverrides, view: VisualEpisodeView) => Promise<PlaytestEpisode>;
-}
-
-/**
-Ask the player what to do about one observed step. A decision that failed is
-recorded on the step it was asked for, and answers with how the episode ends.
-*/
-async function decideVisualStep(
-    input: VisualEpisodeStepsInput,
-    asked: Pick<PlaytestVisualDecisionRequest, "observation" | "frameBytes" | "history" | "candidates" | "progress"> & {
-        readonly step: number;
-        readonly offer: ReturnType<typeof visualCandidateOffer>;
-    }
-): Promise<{ readonly decision: Awaited<ReturnType<PlaytestVisualPolicy["decide"]>> } | { readonly exit: VisualEpisodeExit }> {
-    const { step, offer, ...request } = asked;
-    const { observation, progress } = request;
+async function openEpisodeGame(input: {
+    readonly source: AdmittedLaunch["source"];
+    readonly sandbox: Pick<GameSessionSandbox, "open">;
+    readonly grant: WorkspacePlaytestingGrant;
+    readonly limits: PlaytestLaunchRequest["limits"];
+    readonly signal: AbortSignal;
+}): Promise<
+    { readonly status: "url" } | { readonly status: "open"; readonly game: GameSession } | { readonly status: "failed"; readonly error: unknown }
+> {
+    if (input.source.kind === "url") return { status: "url" };
+    let opened: OpenGameSessionResult;
     try {
-        const decision = await input.policy.decide({
-            ...request,
-            scope: input.scope,
-            persona: input.persona,
-            signal: input.abortSignal,
-            areasOfFocus: input.areasOfFocus,
-            // The per-episode wall-time budget owns the decision
-            // deadline. The driver enforces that same ceiling before every
-            // observation and every action, so a decision may not outlive it;
-            // a deadline shorter than the budget would cut a healthy provider
-            // off mid-answer and report the episode as a runtime failure.
-            deadlineMonotonicMs: performance.now() + input.driver.remainingWallTimeMs()
+        opened = await input.sandbox.open({
+            workspace: input.source.checkout,
+            source: input.source.kind,
+            grant: input.grant,
+            limits: input.limits,
+            signal: input.signal
         });
-        return { decision };
     } catch (error) {
-        const code = visualRuntimeFailureCode(error);
-        input.traceSteps.push({
-            step,
-            phaseId: observation.phaseEvidence,
-            revisionBefore: step,
-            revisionAfter: step,
-            observationVisibility: VISUAL_OBSERVATION_VISIBILITY,
-            visibleObservation: visualVisibleObservation(observation),
-            legalActionIds: visualLegalActionIds(observation),
-            selectedActionId: null,
-            preActionPrediction: null,
-            authoritativeOutcome: {
-                ...(input.abortSignal.aborted ? { stopReason: input.cancellationReason() } : { runtimeFailureCode: code }),
-                progress: visualProgressJson(progress),
-                offer
-            },
-            events: [],
-            frameRefs: [{ id: observation.frame.artifactId, kind: "frame" }]
-        });
-        return { exit: visualDecisionFailureExit({ error, code, step, driver: input.driver }) };
+        return { status: "failed", error };
     }
+    if (opened.status === "open") return { status: "open", game: opened.session };
+    return { status: "failed", error: new Error(opened.reason) };
 }
 
-/**
-Run one visual episode's step loop.
-
-The steps are deliberately sequential. Each step observes the game as the
-previous step's dispatched action left it, so the observation, the decision
-taken from it and the action dispatched from that decision all depend on
-the frame before them and cannot be reordered or run together.
-*/
-async function runVisualEpisodeSteps(input: VisualEpisodeStepsInput): Promise<VisualEpisodeStepOutcome> {
-    const history: PlaytestVisualHistoryEntry[] = [];
-    let exit: VisualEpisodeExit = {
-        kind: PLAYTEST_VISUAL_STEP_LIMIT_KIND,
-        step: null
-    };
-    let playerDebrief = input.playerDebrief;
-    let stepCount = 0;
-    const cancelledExit = (step: number): VisualEpisodeExit => ({ kind: "cancelled", reason: input.cancellationReason(), step });
-    // A stop explains whatever else went wrong while it took effect.
-    const unlessStopped = (step: number, cause: VisualEpisodeExit): VisualEpisodeExit => (input.abortSignal.aborted ? cancelledExit(step) : cause);
-    // Reading the grant cancels the run when it is gone, so the signal is what
-    // both answers end up in.
-    const isStopped = (): boolean => !input.isGrantLive() || input.abortSignal.aborted;
-    // The Runtime's own measurement of whether the game is advancing.
-    let previousProgress: PlaytestVisualProgressState | null = null;
-    let unchangedSteps = 0;
-    let unchangedMs = 0;
-    let lastMeasuredAtMs = Date.now();
-
-    for (let step = 0; step < input.assignment.maxSteps; step += 1) {
-        if (isStopped()) {
-            exit = cancelledExit(step);
-            break;
-        }
-        let obsResult;
-        try {
-            // eslint-disable-next-line no-await-in-loop -- the observation must see the game as the previous step's dispatched action left it.
-            obsResult = await input.driver.observe();
-        } catch (error) {
-            exit = {
-                kind: "infrastructure-failure",
-                code: visualRuntimeFailureCode(error),
-                step
-            };
-            break;
-        }
-        if (obsResult.status !== "observed") {
-            exit = unlessStopped(step, { kind: "driver-blocked", reason: obsResult.reason, step });
-            break;
-        }
-
-        const measuredAtMs = Date.now();
-        const measurement = measureVisualProgress({
-            observation: obsResult.observation,
-            previous: previousProgress,
-            unchangedSteps,
-            unchangedMs,
-            elapsedMs: Math.max(0, measuredAtMs - lastMeasuredAtMs)
-        });
-        previousProgress = measurement.state;
-        unchangedSteps = measurement.unchangedSteps;
-        unchangedMs = measurement.unchangedMs;
-        lastMeasuredAtMs = measuredAtMs;
-        const progress: PlaytestVisualDecisionProgress = {
-            version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
-            advanced: measurement.advanced,
-            loading: measurement.state.loading,
-            unchangedSteps,
-            unchangedMs,
-            policy: PLAYTESTS_VISUAL_STUCK_POLICY
-        };
-        // The frame the player was looking at when the game stopped advancing is
-        // part of the evidence, so it is captured before the guard can end the
-        // episode.
-        input.capturedFrames.push(obsResult.observation.frame);
-        if (
-            isPlaytestVisualProgressStuck({
-                unchangedSteps,
-                unchangedMs,
-                policy: PLAYTESTS_VISUAL_STUCK_POLICY
-            })
-        ) {
-            // The game has not advanced for as long as the stuck policy allows. The
-            // episode stops here and says so, instead of spending the rest of its
-            // budget on a game that is not responding. The step that showed it is
-            // recorded, so the operator can see the screen the game was showing
-            // when it stopped.
-            input.traceSteps.push({
-                step,
-                phaseId: obsResult.observation.phaseEvidence,
-                revisionBefore: step,
-                revisionAfter: step,
-                observationVisibility: VISUAL_OBSERVATION_VISIBILITY,
-                visibleObservation: visualVisibleObservation(obsResult.observation),
-                legalActionIds: visualLegalActionIds(obsResult.observation),
-                selectedActionId: null,
-                preActionPrediction: null,
-                authoritativeOutcome: {
-                    stopReason: PLAYTEST_VISUAL_NO_PROGRESS_KIND,
-                    progress: visualProgressJson(progress)
-                },
-                events: [],
-                frameRefs: [{ id: obsResult.observation.frame.artifactId, kind: "frame" }]
-            });
-            exit = { kind: PLAYTEST_VISUAL_NO_PROGRESS_KIND, step };
-            break;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- the revision must be persisted before the decision that reads the frame it captured.
-        const persisted = await input.persistRevision(
-            {
-                status: "started",
-                termination: { reason: "unknown", step: null },
-                completionCounts: visualCompletionCounts("started", true),
-                trace: null,
-                completedAt: null,
-                completeness: "unknown",
-                missingReasons: [],
-                policyInferenceMs: 0,
-                simulationWallMs: 0
-            },
-            { playerDebrief, stepCount }
-        );
-        const frameBytes = input.artifacts.readArtifact(obsResult.observation.frame).bytes;
-        // The offer is what a finite-choice backend chooses from. It is derived
-        // from the observation, so every action a backend can return is one the
-        // Runtime proposed, and the bound on it is the contract's.
-        const candidateSet = buildVisualCandidateSet(obsResult.observation);
-        const offer = visualCandidateOffer(candidateSet);
-        // eslint-disable-next-line no-await-in-loop -- the decision must be taken from the frame this step captured.
-        const answered = await decideVisualStep(input, {
-            step,
-            observation: obsResult.observation,
-            frameBytes,
-            history,
-            candidates: candidateSet.candidates,
-            progress,
-            offer
-        });
-        if ("exit" in answered) {
-            exit = unlessStopped(step, answered.exit);
-            break;
-        }
-        const { decision } = answered;
-
-        if (decision.status === "stop") {
-            input.traceSteps.push({
-                step,
-                phaseId: obsResult.observation.phaseEvidence,
-                revisionBefore: step,
-                revisionAfter: step,
-                observationVisibility: VISUAL_OBSERVATION_VISIBILITY,
-                visibleObservation: visualVisibleObservation(obsResult.observation),
-                legalActionIds: visualLegalActionIds(obsResult.observation),
-                selectedActionId: null,
-                preActionPrediction: {
-                    intention: decision.intention ?? "",
-                    predictedVisibleEffect: decision.predictedVisibleEffect ?? "",
-                    reasonCode: decision.reasonCode
-                },
-                authoritativeOutcome: {
-                    stopReason: decision.stopReason ?? "",
-                    progress: visualProgressJson(progress),
-                    offer
-                },
-                events: [],
-                frameRefs: [{ id: obsResult.observation.frame.artifactId, kind: "frame" }]
-            });
-            playerDebrief = completePlayerDebrief({
-                requestedFocus: input.areasOfFocus,
-                traceSteps: input.traceSteps,
-                capturedFrames: input.capturedFrames,
-                decision
-            });
-            exit = visualStopExit(decision, step);
-            break;
-        }
-
-        const chosenAction = decision.action;
-        if (chosenAction === null) {
-            exit = { kind: "policy-stop", step };
-            break;
-        }
-        if (isStopped()) {
-            exit = cancelledExit(step);
-            break;
-        }
-        // eslint-disable-next-line no-await-in-loop -- the action must reach the game before the next step observes it.
-        const act = await actVisualStep({
-            step,
-            decision,
-            action: chosenAction,
-            observation: obsResult.observation,
-            driver: input.driver,
-            policy: input.policy,
-            artifacts: input.artifacts,
-            episodeId: input.episodeId,
-            episodeStartedAt: input.episodeStartedAt,
-            persistedRevision: persisted.revision,
-            history,
-            traceSteps: input.traceSteps,
-            capturedFrames: input.capturedFrames,
-            progress,
-            offer,
-            persistRevision: input.persistRevision
-        });
-        playerDebrief = act.playerDebrief;
-        stepCount = act.stepCount;
-        if (act.outcome.status === "refused") {
-            exit = unlessStopped(step, act.outcome.exit);
-            break;
-        }
-        // A page that moved under the observation ends nothing: the driver refused
-        // to act on a control the game no longer offers as promised, and the player
-        // looks again and chooses with the refusal in its history.
-    }
-    return { exit, playerDebrief };
-}
-
-/**
-Whether the grant a run was admitted under is still the one in force. A grant
-that cannot be read is not in force.
-*/
 function isGrantInForce(repository: Pick<WorkspacePlaytestingGrantRepository, "read">, admitted: WorkspacePlaytestingGrant): boolean {
     try {
         const current = repository.read(admitted.workspaceId);
@@ -2262,13 +1348,45 @@ function isGrantInForce(repository: Pick<WorkspacePlaytestingGrantRepository, "r
 }
 
 /**
-What a browser that did not open means for its episode: nothing broke when the
-run was already stopping.
+What an episode that could not start means: nothing broke when the run was
+already stopping.
 */
-function driverOpenFailure(run: Pick<ActivePlaytestRun, "controller" | "reason">) {
+function episodeStartFailure(run: Pick<ActivePlaytestRun, "controller" | "reason">) {
     return run.controller.signal.aborted
         ? ({ state: "cancelled", reason: run.reason ?? "cancelled" } as const)
         : ({ state: PLAYTEST_INFRASTRUCTURE_FAILURE_STATE, reason: "runtime-failure" } as const);
+}
+
+/**
+The execution provenance of an episode played from `source`. A snapshot's
+commit is recorded, but not as verified: Runtime knows the checkout, not the
+repository it belongs to.
+*/
+function episodeExecutionProvenance(source: AdmittedLaunch["source"], game: GameSession | null): PlaytestEpisode["executionProvenance"] {
+    const snapshot = game?.snapshot.identity ?? null;
+    return {
+        mode: PLAYTEST_AUTONOMOUS_VISUAL_MODE,
+        source:
+            source.kind === "url"
+                ? {
+                      kind: "URL-only",
+                      repository: null,
+                      revision: null,
+                      revisionConfidence: PLAYTEST_NOT_APPLICABLE,
+                      checkoutState: PLAYTEST_NOT_APPLICABLE,
+                      artifactFingerprint: null
+                  }
+                : {
+                      kind: "repo-checkout",
+                      repository: null,
+                      revision: snapshot?.commit ?? null,
+                      revisionConfidence: "unknown",
+                      checkoutState: snapshot === null ? "unknown" : snapshot.dirty ? "dirty" : "clean",
+                      artifactFingerprint: snapshot?.contentDigest ?? null
+                  },
+        observationSource: "browser-ui",
+        actionSource: "browser-input"
+    };
 }
 
 async function executeVisualBatch(input: ExecuteVisualBatchInput) {
@@ -2276,21 +1394,9 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
     const areasOfFocus = input.request.areasOfFocus?.trim() || null;
     const { limits } = input.request;
     const grantReference = { grantId: input.grant.grantId, revision: input.grant.revision };
-    const launchSource = recordedPlaytestLaunchSource({ kind: "url", url: input.entryUrl });
-    // The episode runs against the request's limits, which its grant already
-    // admitted, and never against the grant's own.
-    const scope: PlaytestVisualScope = {
-        workspaceId: input.workspaceId,
-        origin: new URL(input.entryUrl).origin,
-        inputKinds: input.grant.inputKinds,
-        wallTimeMs: limits.wallTimeMs,
-        artifactBytes: limits.artifactBytesPerEpisode
-    };
-    const decisionBudget: PlaytestDecisionBudget = {
-        requestsPerEpisode: limits.inputsPerEpisode,
-        tokensPerEpisode: DECISION_TOKENS_PER_EPISODE,
-        screenshotsPerEpisode: limits.inputsPerEpisode
-    };
+    const launchSource = recordedPlaytestLaunchSource(
+        input.source.kind === "url" ? { kind: "url", url: input.source.entryUrl } : { kind: input.source.kind }
+    );
     const assignments: PlaytestVisualBatchAssignment[] = Array.from({ length: limits.episodeCount }, (_, index) => ({
         assignmentId: "vis-assign-" + batchId.replace(PLAYTEST_BATCH_ID_PREFIX_PATTERN, "").slice(0, 12) + "-" + String(index),
         ordinal: index,
@@ -2305,11 +1411,9 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
         launchSource,
         grant: grantReference,
         persona: input.request.persona,
-        policyId: VISUAL_POLICY_ID,
-        policyVersion: SMART_DIRECT_POLICY_VERSION,
+        player: input.player.identity,
         areasOfFocus,
         limits,
-        decisionBudget,
         createdAt: input.createdAt,
         assignments
     };
@@ -2327,7 +1431,6 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
         revision: 1,
         workspaceId: input.workspaceId,
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-        policyIds: [VISUAL_POLICY_ID],
         unobservedAssignments: [],
         status: "running",
         cancellationReason: null,
@@ -2403,11 +1506,9 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
         didCancelActiveRun(activeRun, "approval-revoked");
         return false;
     };
-    const cancellationReason = (): LiveCancellationReason => activeRun.reason ?? "cancelled";
     const grantPoll = setInterval(isGrantLive, GRANT_POLL_INTERVAL_MS);
     grantPoll.unref();
 
-    const policyWorkspaces: PlaytestPolicyWorkspace[] = [];
     try {
         for (const assignment of assignments) {
             if (activeRun.reason !== null || !isGrantLive()) {
@@ -2421,257 +1522,19 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
                 });
                 continue;
             }
-            // The Smart-direct decision turns are bound to a private, source-empty
-            // workspace: the Router refuses to resolve a turn without one, and the
-            // policy plays a game rather than editing one.
-            const policyWorkspace = createPlaytestPolicyWorkspace();
-            policyWorkspaces.push(policyWorkspace);
             const episodeId = playtestVisualEpisodeRecordId(batchId, assignment.assignmentId);
-
-            const executionProvenance: PlaytestEpisode["executionProvenance"] = {
-                mode: PLAYTEST_AUTONOMOUS_VISUAL_MODE,
-                source: {
-                    kind: "URL-only",
-                    repository: null,
-                    revision: null,
-                    revisionConfidence: PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
-                    checkoutState: PLAYTEST_DEBRIEF_NOT_APPLICABLE_STATUS,
-                    artifactFingerprint: null
-                },
-                observationSource: "browser-ui",
-                actionSource: "browser-input"
-            };
-            const identity: PlaytestEpisode["identity"] = {
-                workspaceId: input.workspaceId,
-                repository: null,
-                buildSha: null,
-                gameBuild: null,
-                policyId: VISUAL_POLICY_ID,
-                policyVersion: SMART_DIRECT_POLICY_VERSION,
-                modelId: "autodev/smart",
-                modelRevision: null,
-                observationSchemaHash: createHash("sha256").update(PLAYTEST_VISUAL_OBSERVATION_SCHEMA).digest("hex"),
-                actionSchemaHash: createHash("sha256").update(PLAYTEST_VISUAL_ACTION_SCHEMA).digest("hex"),
-                eventSchemaHash: createHash("sha256").update("autodev-playtest-visual-event-v1").digest("hex"),
-                runtimeVersion: RUNTIME_VERSION,
-                environmentHash: createHash("sha256").update(input.entryUrl).digest("hex")
-            };
-
-            const capturedFrames: PlaytestArtifactReference[] = [];
-            let revision = 1;
-            let stepCount = 0;
-            let startedAtIso: string | null = null;
-            let playerDebrief: PlaytestPlayerDebriefV1 = {
-                schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-                status: "pending",
-                reason: "episode-in-progress"
-            };
-
-            const persistRevision = async (overrides: VisualEpisodeRevisionOverrides, view: VisualEpisodeView): Promise<PlaytestEpisode> => {
-                const episode: PlaytestEpisode = {
-                    schema: PLAYTESTS_EPISODE_SCHEMA,
-                    episodeId,
-                    revision,
-                    batchId,
-                    assignmentId: assignment.assignmentId,
-                    executionProvenance,
-                    launchSource,
-                    grant: grantReference,
-                    persona: input.request.persona,
-                    launchReceipt: null,
-                    stuckPolicy: PLAYTESTS_VISUAL_STUCK_POLICY,
-                    playerDebrief: view.playerDebrief,
-                    identity,
-                    strategy: "smart-direct-visual",
-                    status: overrides.status,
-                    termination: overrides.termination,
-                    outcome: "unknown",
-                    completionCounts: overrides.completionCounts,
-                    replayStatus: "unavailable",
-                    trace: overrides.trace,
-                    frames: capturedFrames.map((frame, index) => ({
-                        id: frame.artifactId,
-                        kind: "frame",
-                        step: index,
-                        frameIndex: index
-                    })),
-                    stepCount: view.stepCount,
-                    findingIds: [],
-                    assignedAt: input.createdAt,
-                    startedAt: startedAtIso,
-                    completedAt: overrides.completedAt,
-                    simulationWallMs: overrides.simulationWallMs,
-                    logicalTicks: null,
-                    policyInferenceMs: overrides.policyInferenceMs,
-                    nativeDurationMs: null,
-                    completeness: overrides.completeness,
-                    missingReasons: overrides.missingReasons
-                };
-                revision += 1;
-                await input.repository.insertEpisode(episode);
-                return episode;
-            };
-
-            // eslint-disable-next-line no-await-in-loop -- the assigned revision must be persisted before the driver opens, so the episode record exists before any step runs.
-            await persistRevision(
-                {
-                    status: "assigned",
-                    termination: { reason: "unknown", step: null },
-                    completionCounts: visualCompletionCounts("assigned", false),
-                    trace: null,
-                    completedAt: null,
-                    completeness: "unknown",
-                    missingReasons: [],
-                    policyInferenceMs: 0,
-                    simulationWallMs: null
-                },
-                { playerDebrief, stepCount }
-            );
-
-            let driver: PlaytestVisualEpisodeDriver;
-            try {
-                // eslint-disable-next-line no-await-in-loop -- the batch runs one episode at a time, so the browser opens only after the previous episode closed.
-                driver = await input.openVisualDriver({
-                    scope,
-                    entryUrl: input.entryUrl,
-                    isGrantLive,
-                    episodeId,
-                    artifacts: input.artifacts,
-                    viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
-                    actionTimeoutMs: Math.min(10_000, limits.wallTimeMs),
-                    maxSteps: assignment.maxSteps,
-                    maxFrames: assignment.maxSteps
-                });
-            } catch (error) {
-                const { state: openFailureState, reason: openFailureReason } = driverOpenFailure(activeRun);
-                if (openFailureState !== "cancelled") {
-                    reportVisualDriverOpenFailure({
-                        batchId,
-                        episodeId,
-                        assignmentId: assignment.assignmentId,
-                        error: error
-                    });
-                }
-                playerDebrief = {
-                    schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-                    status: "unavailable",
-                    reason: "interrupted-before-checkpoint"
-                };
-                // eslint-disable-next-line no-await-in-loop -- the failed revision must be persisted before the next episode starts, so the batch sees each episode's terminal state in order.
-                const failedEpisode = await persistRevision(
-                    {
-                        status: openFailureState,
-                        termination: { reason: openFailureReason, step: null },
-                        completionCounts: visualCompletionCounts(openFailureState, false),
-                        trace: null,
-                        completedAt: new Date().toISOString(),
-                        completeness: "unknown",
-                        missingReasons: [openFailureState],
-                        policyInferenceMs: 0,
-                        simulationWallMs: null
-                    },
-                    { playerDebrief, stepCount }
-                );
-                activeRun.outcomes.set(assignment.assignmentId, {
-                    assignmentId: assignment.assignmentId,
-                    state: openFailureState,
-                    episodeId: failedEpisode.episodeId,
-                    started: false,
-                    eligible: false,
-                    gameOutcome: null
-                });
-                continue;
-            }
-
-            const episodeStartedAt = new Date().toISOString();
-            startedAtIso = episodeStartedAt;
-            // eslint-disable-next-line no-await-in-loop -- the started revision must be persisted before the first step, so the episode record is ordered before the steps it records.
-            await persistRevision(
-                {
-                    status: "started",
-                    termination: { reason: "unknown", step: null },
-                    completionCounts: visualCompletionCounts("started", true),
-                    trace: null,
-                    completedAt: null,
-                    completeness: "unknown",
-                    missingReasons: [],
-                    policyInferenceMs: 0,
-                    simulationWallMs: 0
-                },
-                { playerDebrief, stepCount }
-            );
-
-            const policy = input.createVisualPolicy({
-                scope,
-                budget: decisionBudget,
-                workspacePath: policyWorkspace.workspacePath
-            });
-            const traceSteps: PlaytestEvidenceTraceStep[] = [];
-            // eslint-disable-next-line no-await-in-loop -- the batch runs one episode at a time, so each episode's steps land in the shared batch state in order.
-            const outcome = await runVisualEpisodeSteps({
+            // eslint-disable-next-line no-await-in-loop -- the batch runs one episode at a time, so each episode's record lands in order.
+            const outcome = await runBatchEpisode({
+                input,
+                activeRun,
                 assignment,
-                driver,
-                policy,
-                abortSignal: activeRun.controller.signal,
-                cancellationReason,
-                isGrantLive,
-                artifacts: input.artifacts,
-                scope,
-                persona: input.request.persona,
-                areasOfFocus,
-                episodeStartedAt,
                 episodeId,
-                capturedFrames,
-                traceSteps,
-                playerDebrief,
-                persistRevision
+                launchSource,
+                grantReference,
+                areasOfFocus,
+                isGrantLive
             });
-            const exit = outcome.exit;
-            playerDebrief = outcome.playerDebrief;
-
-            stepCount = traceSteps.length;
-            // eslint-disable-next-line no-await-in-loop -- the driver must close before the next episode opens, so the browser budget is released in the order the episodes ran.
-            await Promise.allSettled([driver.close()]);
-
-            const traceArtifact = input.artifacts.writeWindow({
-                artifactId: "trace-" + episodeId,
-                entries: traceSteps
-            }).reference;
-
-            const disposition = visualEpisodeDisposition(exit);
-            const completeness: "complete" | "partial" | "unknown" =
-                disposition.status === "completed" ? "complete" : stepCount > 0 ? "partial" : "unknown";
-            const missingReasons: readonly PlaytestMissingReason[] = disposition.missingReason === null ? [] : [disposition.missingReason];
-            const completedAt = new Date().toISOString();
-            playerDebrief = playerDebriefAfterExit(playerDebrief, exit);
-            // eslint-disable-next-line no-await-in-loop -- the final revision must be persisted before the next episode starts, so the batch sees each episode's terminal state in order.
-            const finalEpisode = await persistRevision(
-                {
-                    status: disposition.status,
-                    termination: disposition.termination,
-                    completionCounts: visualCompletionCounts(disposition.status, true),
-                    trace: {
-                        id: traceArtifact.artifactId,
-                        kind: PLAYTEST_REPLAY_SEGMENT_KIND
-                    },
-                    completedAt,
-                    completeness,
-                    missingReasons,
-                    policyInferenceMs: policy.usage().lastLatencyMs ?? 0,
-                    simulationWallMs: Date.now() - Date.parse(episodeStartedAt)
-                },
-                { playerDebrief, stepCount }
-            );
-            activeRun.outcomes.set(assignment.assignmentId, {
-                assignmentId: assignment.assignmentId,
-                state: disposition.status,
-                episodeId: finalEpisode.episodeId,
-                started: true,
-                // Visual URL-only exploration never asserts a verified game-terminal
-                // outcome, so no visual episode is eligible for measured completion.
-                eligible: false,
-                gameOutcome: null
-            });
+            activeRun.outcomes.set(assignment.assignmentId, outcome);
         }
 
         markRunPersisting(activeRun);
@@ -2702,11 +1565,181 @@ async function executeVisualBatch(input: ExecuteVisualBatchInput) {
         };
     } finally {
         clearInterval(grantPoll);
-        for (const workspace of policyWorkspaces) {
-            removePlaytestPolicyWorkspace(workspace);
-        }
     }
 }
+
+/**
+Play one assignment: open its game, dispatch its player, and persist the
+episode's assigned, started and terminal revisions in that order.
+*/
+async function runBatchEpisode(context: {
+    readonly input: ExecuteVisualBatchInput;
+    readonly activeRun: ActivePlaytestRun;
+    readonly assignment: PlaytestVisualBatchAssignment;
+    readonly episodeId: string;
+    readonly launchSource: PlaytestEpisode["launchSource"];
+    readonly grantReference: NonNullable<PlaytestEpisode["grant"]>;
+    readonly areasOfFocus: string | null;
+    readonly isGrantLive: () => boolean;
+}): Promise<PlaytestRunAssignmentOutcome> {
+    const { input, activeRun, assignment, episodeId } = context;
+    const player = input.player.identity;
+    let revision = 1;
+    let provenance = episodeExecutionProvenance(input.source, null);
+    const persist = async (fields: EpisodeRevision): Promise<PlaytestEpisode> => {
+        const episode: PlaytestEpisode = {
+            schema: PLAYTESTS_EPISODE_SCHEMA,
+            episodeId,
+            revision,
+            batchId: input.requestedBatchId,
+            assignmentId: assignment.assignmentId,
+            executionProvenance: provenance,
+            launchSource: context.launchSource,
+            grant: context.grantReference,
+            persona: input.request.persona,
+            launchReceipt: fields.launchReceipt,
+            playerDebrief: fields.playerDebrief,
+            identity: {
+                workspaceId: input.workspaceId,
+                repository: null,
+                buildSha: null,
+                gameBuild: null,
+                player,
+                modelId: null,
+                modelRevision: null,
+                observationSchemaHash: createHash("sha256").update(PLAYTEST_VISUAL_OBSERVATION_SCHEMA).digest("hex"),
+                actionSchemaHash: player.toolSurfaceVersion,
+                eventSchemaHash: createHash("sha256").update(PLAYTEST_EPISODE_TOOL_EVENT_SCHEMA).digest("hex"),
+                runtimeVersion: RUNTIME_VERSION,
+                environmentHash: createHash("sha256")
+                    .update(input.source.kind === "url" ? input.source.entryUrl : (provenance.source.artifactFingerprint ?? input.source.kind))
+                    .digest("hex")
+            },
+            status: fields.status,
+            termination: fields.termination,
+            outcome: "unknown",
+            completionCounts: fields.completionCounts,
+            replayStatus: "unavailable",
+            trace: fields.trace,
+            toolTimeline: fields.toolTimeline,
+            launchLogs: fields.launchLogs,
+            frames: fields.frames,
+            stepCount: fields.stepCount,
+            findingIds: [],
+            assignedAt: input.createdAt,
+            startedAt: fields.startedAt,
+            completedAt: fields.completedAt,
+            simulationWallMs: fields.simulationWallMs,
+            logicalTicks: null,
+            nativeDurationMs: null,
+            completeness: fields.completeness,
+            missingReasons: fields.missingReasons
+        };
+        revision += 1;
+        await input.repository.insertEpisode(episode);
+        return episode;
+    };
+    const failedToStart = async (
+        event: "game_session_open_failed" | "player_dispatch_failed",
+        error: unknown
+    ): Promise<PlaytestRunAssignmentOutcome> => {
+        const { state, reason } = episodeStartFailure(activeRun);
+        if (state !== "cancelled")
+            reportEpisodeInfrastructureFailure({ event, batchId: input.requestedBatchId, episodeId, assignmentId: assignment.assignmentId, error });
+        const failed = await persist(unstartedRevision(state, { reason, step: null }, state));
+        return { assignmentId: assignment.assignmentId, state, episodeId: failed.episodeId, started: false, eligible: false, gameOutcome: null };
+    };
+
+    await persist(unstartedRevision("assigned", { reason: "unknown", step: null }, null));
+    // The episode's own signal ends its game session: on cancellation, on
+    // revocation, and when the episode is over.
+    const episodeEnd = new AbortController();
+    const episodeSignal = AbortSignal.any([activeRun.controller.signal, episodeEnd.signal]);
+    const opened = await openEpisodeGame({
+        source: input.source,
+        sandbox: input.gameSandbox,
+        grant: input.grant,
+        limits: input.request.limits,
+        signal: episodeSignal
+    });
+    if (opened.status === "failed") return failedToStart("game_session_open_failed", opened.error);
+    const game = opened.status === "open" ? opened.game : null;
+    try {
+        provenance = episodeExecutionProvenance(input.source, game);
+        const startedAt = new Date().toISOString();
+        await persist({
+            ...unstartedRevision("started", { reason: "unknown", step: null }, null),
+            completionCounts: visualCompletionCounts("started", true),
+            playerDebrief: PENDING_DEBRIEF,
+            completedAt: null,
+            startedAt,
+            simulationWallMs: 0
+        });
+        let result: AgentEpisodeResult;
+        try {
+            result = await runAgentEpisode({
+                workspaceId: input.workspaceId,
+                batchId: input.requestedBatchId,
+                episodeId,
+                persona: input.request.persona,
+                areasOfFocus: context.areasOfFocus,
+                grant: input.grant,
+                limits: input.request.limits,
+                source:
+                    game === null ? { kind: "url", entryUrl: (input.source as { readonly entryUrl: string }).entryUrl } : { kind: "snapshot", game },
+                isGrantLive: context.isGrantLive,
+                signal: activeRun.controller.signal,
+                artifacts: input.artifacts,
+                openVisualDriver: input.openVisualDriver,
+                registry: input.episodeTools,
+                player: input.player
+            });
+        } catch (error) {
+            return await failedToStart("player_dispatch_failed", error);
+        }
+        if (result.exit.kind === "player-failed") {
+            reportEpisodeInfrastructureFailure({
+                event: "player_dispatch_failed",
+                batchId: input.requestedBatchId,
+                episodeId,
+                assignmentId: assignment.assignmentId,
+                error: new Error(result.exit.diagnostic ?? "The player process ended before it played.")
+            });
+        }
+        const trace =
+            result.steps.length === 0 ? null : input.artifacts.writeWindow({ artifactId: "trace-" + episodeId, entries: result.steps }).reference;
+        const disposition = agentEpisodeDisposition(result.exit, activeRun.reason ?? "cancelled");
+        const final = await persist({
+            status: disposition.status,
+            termination: disposition.termination,
+            completionCounts: visualCompletionCounts(disposition.status, true),
+            playerDebrief: result.playerDebrief,
+            trace: trace === null ? null : { id: trace.artifactId, kind: PLAYTEST_REPLAY_SEGMENT_KIND },
+            toolTimeline: result.toolTimeline,
+            launchReceipt: result.launchReceipt,
+            launchLogs: result.launchLogs,
+            frames: result.frames,
+            stepCount: result.steps.length,
+            startedAt,
+            completedAt: result.completedAt,
+            completeness: disposition.status === "completed" ? "complete" : result.steps.length > 0 ? "partial" : "unknown",
+            missingReasons: disposition.missingReason === null ? [] : [disposition.missingReason],
+            simulationWallMs: result.simulationWallMs
+        });
+        return {
+            assignmentId: assignment.assignmentId,
+            state: disposition.status,
+            episodeId: final.episodeId,
+            started: true,
+            eligible: false,
+            gameOutcome: null
+        };
+    } finally {
+        episodeEnd.abort();
+        await game?.close();
+    }
+}
+
 function parsePlaytestLaunchRequest(request: unknown): PlaytestLaunchRequest {
     const parsed = playtestLaunchRequestSchema.safeParse(request);
     if (parsed.success) return parsed.data;
@@ -2833,10 +1866,14 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         grantRepository = new WorkspacePlaytestingGrantRepository(),
         readWorkspaceCatalog = () => new ConfigRepository().readWorkspaceCatalog(),
         launchAnalystProcess,
-        createVisualPolicy = ({ scope, budget, workspacePath }) => new SmartDirectVisualPolicy(scope, budget, { workspacePath }),
-        isVisualDriverAvailable = isPlaytestVisualBrowserDriverAvailable,
-        isPlayerAvailable = isSmartDirectVisualPolicyAvailable
+        player,
+        gameSandbox = new GameSessionSandbox(),
+        episodeTools = new PlaytestEpisodeToolRegistry(),
+        isVisualDriverAvailable = isPlaytestVisualBrowserDriverAvailable
     } = options;
+    // Remove what an earlier Runtime's game sessions left behind before the
+    // first episode of this one opens a session.
+    void gameSandbox.recover().catch(() => undefined);
     const activeRuns = new Map<string, ActivePlaytestRun>();
     const analystReviewRuns = new Map<string, PlaytestAnalystReviewRun>();
     const activeAnalystRuns = new Map<string, ActiveAnalystReviewRun>();
@@ -2999,6 +2036,11 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         return grant;
     };
 
+    const workspaceCheckout = (workspaceId: string): string | undefined => {
+        const catalog = readWorkspaceCatalog();
+        return catalog.status === "valid" ? catalog.workspaces.find((entry) => entry.id === workspaceId)?.localPath : undefined;
+    };
+
     const capabilitiesFor = (session: PlaytestMcpSession, workspaceId: string): PlaytestRunCapabilities => {
         assertRunStatusReader(session);
         const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
@@ -3022,7 +2064,9 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             isWorkspaceEnabled: workspace?.enabled === true,
             grant: readGrant(authorizedWorkspaceId),
             isDriverAvailable: isVisualDriverAvailable(),
-            isPlayerAvailable: isPlayerAvailable()
+            isPlayerAvailable: player !== undefined,
+            sandbox: gameSandbox.availability(),
+            hasCheckout: workspace?.localPath !== undefined
         });
     };
 
@@ -3050,7 +2094,18 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 });
                 if (priorReceipt !== null) return priorReceipt;
 
-                const { grant, entryUrl } = admitLaunch(session, parsed, capabilitiesFor(session, targetWorkspaceId));
+                const { grant, source } = admitLaunch(
+                    session,
+                    parsed,
+                    capabilitiesFor(session, targetWorkspaceId),
+                    workspaceCheckout(targetWorkspaceId)
+                );
+                if (player === undefined) {
+                    throw new PlaytestLaunchRefusedError(
+                        "autodev_control_playtesting_launch_source_unavailable",
+                        "Runtime has no playtester to dispatch."
+                    );
+                }
                 const artifacts = artifactStoreForWorkspace(targetWorkspaceId, grant.evidenceRetentionDays * MILLISECONDS_PER_DAY);
                 return startWithLaunchIntent({
                     workspaceId: targetWorkspaceId,
@@ -3064,7 +2119,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             session,
                             workspaceId: targetWorkspaceId,
                             grant,
-                            entryUrl,
+                            source,
                             request: parsed,
                             requestedBatchId: intent.batchId,
                             createdAt: intent.createdAt,
@@ -3073,7 +2128,9 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             grantRepository,
                             activeRuns,
                             openVisualDriver: options.openVisualDriver ?? ((driverOptions) => PlaytestVisualBrowserDriver.open(driverOptions)),
-                            createVisualPolicy,
+                            player,
+                            gameSandbox,
+                            episodeTools,
                             onRegistered
                         })
                 });

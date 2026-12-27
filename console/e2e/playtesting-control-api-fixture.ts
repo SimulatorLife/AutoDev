@@ -95,7 +95,6 @@ The fixture is a stand-in for the Control API, so the values it writes are
 the API's values; naming them once keeps the fixture from spelling the
 same mode or policy two ways.
 */
-const FIXTURE_SMART_DIRECT_POLICY = "smart-direct";
 const FIXTURE_BATCH_ID_PREFIX = /^batch-/u;
 
 /**
@@ -251,24 +250,23 @@ const visualEpisode: PlaytestEpisode = visualEpisodeRecord({
     overrides: {
         episodeId: VISUAL_EPISODE_ID,
         playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "complete",
             source: {
                 authorRole: "player",
-                policyId: FIXTURE_SMART_DIRECT_POLICY,
-                policyVersion: "1",
+                player: { agentRole: "playtester", skillVersion: "a".repeat(64), toolSurfaceVersion: "b".repeat(64) },
                 modelId: "synthetic-fixture-model",
                 modelVersion: null
             },
             focusInterpretation: {
-                schema: "autodev-playtest-focus-interpretation-v1",
+                schema: "autodev-playtest-focus-interpretation-v2",
                 requestedFocus: "Explore the setup menu without starting a race.",
                 objective: "Inspect the setup menu.",
                 inScope: ["Visible setup controls"],
                 forbiddenScope: ["Starting a race"],
                 stopCriteria: ["Stop at the setup menu."],
                 outcome: "achieved",
-                assessmentSource: "smart-direct-self-report",
+                assessmentSource: "player-self-report",
                 evidence: [{ kind: "frame", id: VISUAL_FRAME_ID, step: 0, frameIndex: 0 }]
             },
             summary: "Synthetic fixture report: the setup menu was inspected without starting a race."

@@ -21,8 +21,8 @@ import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./spe
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
 const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["reserve_specialized_turn", "authorize_specialized_turn", "release_managed_turn"]);
-type ManagedTurnTransport = "acp" | "opencli" | "smart-direct";
-const MANAGED_TURN_TRANSPORTS: ReadonlySet<unknown> = new Set<ManagedTurnTransport | undefined>([undefined, "opencli", "acp", "smart-direct"]);
+type ManagedTurnTransport = "acp" | "opencli";
+const MANAGED_TURN_TRANSPORTS: ReadonlySet<unknown> = new Set<ManagedTurnTransport | undefined>([undefined, "opencli", "acp"]);
 
 function isManagedTurnTransport(value: unknown): value is ManagedTurnTransport | undefined {
     return MANAGED_TURN_TRANSPORTS.has(value);

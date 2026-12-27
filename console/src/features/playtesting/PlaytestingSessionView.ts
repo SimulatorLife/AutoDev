@@ -41,7 +41,7 @@ import {
     missingReasonLabel,
     personaLabel,
     playerDebriefStatusLabel,
-    policyLabel,
+    playerLabel,
     RUNTIME_FAILURE_TERMINATION_REASON,
     runtimeFailureExplanation as runtimeFailureSentence
 } from "./playtesting-labels.ts";
@@ -1051,7 +1051,7 @@ function spectatorTelemetryCard(title: string, content: React.ReactNode): React.
 }
 
 function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: string | null, phaseText: string | null): React.JSX.Element {
-    const policyText = policyLabel(episode.identity.policyId);
+    const playerText = playerLabel(episode.identity.player);
     const ticks = episode.logicalTicks ?? episode.stepCount;
     const actionContent = React.createElement(
         "p",
@@ -1061,13 +1061,13 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
         },
         executedAction ?? NOT_RECORDED_LABEL
     );
-    const policyContent = React.createElement(
+    const playerContent = React.createElement(
         "p",
         {
             className: "mt-1 wrap-anywhere font-mono text-xs font-medium text-fg",
-            title: policyText
+            title: playerText
         },
-        policyText
+        playerText
     );
     const phaseContent = React.createElement(
         "p",
@@ -1087,7 +1087,7 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
         "div",
         { className: "grid grid-cols-2 gap-3 sm:grid-cols-4" },
         spectatorTelemetryCard("Executed Action", actionContent),
-        spectatorTelemetryCard("Decision Policy", policyContent),
+        spectatorTelemetryCard("Player", playerContent),
         spectatorTelemetryCard("Game Phase", phaseContent),
         spectatorTelemetryCard("Execution Duration", executionContent)
     );
@@ -1352,12 +1352,12 @@ function spectatorIntentionCallout(
     const titleIcon = React.createElement(Icon, { name: "brain", size: 18 });
     const title = React.createElement("h4", { className: "text-sm font-semibold text-fg" }, "AI Player Tactical Intention & Prediction");
     const titleGroup = React.createElement("div", { className: "flex items-center gap-2" }, titleIcon, title);
-    const policy = React.createElement("span", { className: MONO_META_CLASS }, "Policy: " + policyLabel(episode.identity.policyId));
+    const player = React.createElement("span", { className: MONO_META_CLASS }, "Player: " + playerLabel(episode.identity.player));
     const header = React.createElement(
         "div",
         { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5" },
         titleGroup,
-        policy
+        player
     );
     const panels = spectatorCockpitPanels(currentFacts, executedAction, phaseText);
     const warnings = spectatorVisibleWarnings(currentFacts);
@@ -1602,8 +1602,8 @@ function completePlayerReportContent(
     const inScope = joinPlayerReportItems(focus.inScope, "No in-scope items were authored.");
     const forbiddenScope = joinPlayerReportItems(focus.forbiddenScope, "No forbidden scope was authored.");
     const stopCriteria = joinPlayerReportItems(focus.stopCriteria, "No stop criteria were authored.");
-    const reportSource = `${report.source.modelId} · ${policyLabel(report.source.policyId)} policy v${report.source.policyVersion} · model version ${report.source.modelVersion ?? "not reported"}`;
-    const assessment = `${policyLabel(report.source.policyId)} self-report; not a verified game outcome.`;
+    const reportSource = playerReportSource(report.source);
+    const assessment = "Player self-report; not a verified game outcome.";
     const evidence = focus.evidence.map((reference) => playerDebriefEvidenceLink(episode, workspaceId, scope, reference));
     const facts = [
         visualDebriefFact("Player-authored summary", report.summary),
@@ -1620,13 +1620,22 @@ function completePlayerReportContent(
     return React.createElement(React.Fragment, null, ...facts);
 }
 
+/**
+Who wrote a report: the player the episode dispatched, and the model only
+when the provider reported one.
+*/
+function playerReportSource(source: Extract<PlaytestEpisode["playerDebrief"], { readonly status: "complete" }>["source"]): string {
+    const model = source.modelId === null ? "model not reported" : `${source.modelId} · model version ${source.modelVersion ?? "not reported"}`;
+    return `${playerLabel(source.player)} · ${model}`;
+}
+
 function partialPlayerReportContent(
     episode: PlaytestEpisode,
     workspaceId: string,
     scope: PlaytestingScope,
     report: Extract<PlaytestEpisode["playerDebrief"], { readonly status: "partial" }>
 ): React.JSX.Element {
-    const reportSource = `${report.source.modelId} · ${report.source.policyId} policy v${report.source.policyVersion} · model version ${report.source.modelVersion ?? "not reported"}`;
+    const reportSource = playerReportSource(report.source);
     const evidence = playerDebriefEvidenceLink(episode, workspaceId, scope, report.checkpoint.evidence);
     const facts = [
         visualDebriefFact("Partial player report", report.reason),
@@ -1648,10 +1657,6 @@ function playerDebriefStatusMessage(report: PlaytestEpisode["playerDebrief"]): R
         }
         case "pending": {
             message = "Player debrief is pending while the episode is in progress.";
-            break;
-        }
-        case "not-applicable": {
-            message = "Player debrief is not applicable to this non-reflective policy.";
             break;
         }
         case "unavailable": {
@@ -1821,18 +1826,16 @@ function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingSc
 
 function playtestingSessionMeasurements(episode: PlaytestEpisode): React.JSX.Element {
     const simulationDuration = durationLabel(episode.simulationWallMs);
-    const inferenceDuration = durationLabel(episode.policyInferenceMs);
     const nativeDuration = durationLabel(episode.nativeDurationMs);
     return React.createElement(
         DetailGrid,
         {
-            columns: 4,
+            columns: 3,
             className: "rounded-lg border border-border py-3",
             label: "Recorded execution measurements"
         },
         compactStat("Steps", episode.stepCount),
         compactStat("Simulation", simulationDuration),
-        compactStat("Policy inference", inferenceDuration),
         compactStat("Native duration", nativeDuration)
     );
 }

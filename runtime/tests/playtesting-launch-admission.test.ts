@@ -17,11 +17,13 @@ import {
 
 import { resolvePlaytestingSessionContext } from "../src/control-api/playtesting-session-context.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
+import { PlaytestEpisodeToolRegistry } from "../src/playtesting/episode-tools/episode-tool-registry.ts";
 import { type PlaytestLaunchRefusal, PlaytestLaunchRefusedError, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
 import { playtestingGrant, playtestingLimits, revokedPlaytestingGrant } from "./support/playtesting-grant.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
 import { consoleOperatorSession, hostReadyRunControl, urlLaunchRequest } from "./support/playtesting-run-control.ts";
-import { ACT_DECISION, runVisualEpisode, visualEpisodeFixture } from "./support/playtesting-visual-episode.ts";
+import { callOrNull, standInPlayer } from "./support/playtesting-stand-in-player.ts";
+import { runAgentEpisode, visualEpisodeFixture } from "./support/playtesting-visual-episode.ts";
 
 function temporaryDirectory(prefix: string): string {
     const directory = mkdtempSync(path.join(tmpdir(), prefix));
@@ -68,12 +70,12 @@ const REFUSALS: readonly {
         request: { capabilityRevision: "0".repeat(64) }
     },
     {
-        name: "the current commit",
+        name: "the current commit on a host that cannot confine a game",
         code: "autodev_control_playtesting_launch_source_unavailable",
         request: { launchSource: { kind: "commit" } }
     },
     {
-        name: "the working tree",
+        name: "the working tree on a host that cannot confine a game",
         code: "autodev_control_playtesting_launch_source_unavailable",
         request: { launchSource: { kind: "working-tree" } }
     },
@@ -163,7 +165,7 @@ test("capabilities say what each caller may launch and why not", async (t) => {
     assert.deepEqual(operator.grant, GRANT);
     for (const kind of ["commit", "working-tree"] as const) {
         assert.equal(operator.launchSources[kind].status, "unavailable");
-        assert.deepEqual(codes(operator.launchSources[kind]), ["launch-sandbox-unavailable"]);
+        assert.deepEqual(codes(operator.launchSources[kind]), ["launch-sandbox-unavailable", "workspace-checkout-unavailable"]);
     }
 
     const agent = await control.getCapabilities({ workspaceId: WORKSPACE_ID, role: "playtester", actor: "agent-1" }, WORKSPACE_ID);
@@ -181,17 +183,16 @@ test("a repeated launch request returns its first receipt even after the grant i
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const fixture = visualEpisodeFixture({ workspaceId: WORKSPACE_ID, limits: {} });
     const batches: never[] = [];
-    let opened = 0;
+    const episodeTools = new PlaytestEpisodeToolRegistry();
+    const player = standInPlayer(episodeTools, async () => 0);
     const control = hostReadyRunControl({
         artifactStoreForWorkspace: () => new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: root }),
         playtestRepository: fixture.repository([], batches),
         launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
         grantRepository: fixture.grants,
         readWorkspaceCatalog: fixture.workspaceCatalog,
-        openVisualDriver: async () => {
-            opened += 1;
-            throw new Error("this host opens no browser");
-        }
+        episodeTools,
+        player
     });
     const request = await urlLaunchRequest(control, OPERATOR);
     const first = await control.startRun(OPERATOR, request);
@@ -199,43 +200,35 @@ test("a repeated launch request returns its first receipt even after the grant i
     fixture.grants.grant = null;
     const second = await control.startRun(OPERATOR, request);
     assert.equal(second.batchId, first.batchId);
-    assert.equal(opened, 1, "the retry must not start a second run");
+    assert.equal(player.launches.length, 1, "the retry must not start a second run");
 });
 
-test("revoking the grant stops the decision in flight, refuses its input and cancels the queued episodes", async () => {
-    const run = await runVisualEpisode({
-        script: [],
-        decisions: [ACT_DECISION],
+test("revoking the grant ends the episode in play, refuses its next call and cancels the queued episodes", async () => {
+    const { promise: playing, resolve: hasStarted } = Promise.withResolvers<void>();
+    const afterRevocation: boolean[] = [];
+    const run = await runAgentEpisode({
         limits: { episodeCount: 2 },
-        duringDecision: async (request, grants) => {
+        script: async (turn) => {
+            await turn.call("playtest.launchGame", { kind: "url" });
+            hasStarted();
+            await new Promise<void>((resolve) => {
+                turn.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            afterRevocation.push((await callOrNull(turn, "playtest.pressKey", { key: "Space" }))?.isError ?? true);
+        },
+        whileRunning: async (grants) => {
+            await playing;
             assert.ok(grants.grant);
             grants.grant = revokedPlaytestingGrant(grants.grant);
-            await new Promise((resolve) => {
-                request.signal.addEventListener("abort", resolve, { once: true });
-            });
-            request.signal.throwIfAborted();
         }
     });
-    assert.equal(run.decisionRequests.length, 1, "the second episode never asked for a decision");
-    assert.deepEqual(run.driver.attempts, [], "no input followed the revocation");
+    assert.equal(run.player.launches.length, 1, "the second episode never dispatched a player");
+    assert.deepEqual(afterRevocation, [true], "no input followed the revocation");
     assert.equal(run.episode.status, "cancelled");
     assert.equal(run.batch.status, "cancelled");
     assert.equal(run.batch.cancellationReason, "approval-revoked");
     assert.equal(run.batch.counts.started, 1);
     assert.equal(run.batch.unobservedAssignments?.length, 1);
-});
-
-test("an answer that arrives after the revocation is not acted on", async () => {
-    const run = await runVisualEpisode({
-        script: [],
-        decisions: [ACT_DECISION],
-        duringDecision: (_request, grants) => {
-            assert.ok(grants.grant);
-            grants.grant = revokedPlaytestingGrant(grants.grant);
-        }
-    });
-    assert.deepEqual(run.driver.attempts, []);
-    assert.equal(run.batch.cancellationReason, "approval-revoked");
 });
 
 test("only an operator the Control API authenticated itself carries operator authority", () => {

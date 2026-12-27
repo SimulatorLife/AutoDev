@@ -5,7 +5,7 @@ import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestJsonValue } from "./json-value.ts";
 import type { PlaytestLaunchReceipt } from "./launch-receipt.ts";
 import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
-import type { PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
+import type { PlaytestPlayerDebrief, PlaytestPlayerIdentity } from "./player-debrief.ts";
 import {
     type PlaytestAssignmentManifest,
     type PlaytestAssignmentOutcome,
@@ -21,7 +21,6 @@ import {
     type PLAYTESTS_HUMAN_STUDY_SCHEMA,
     type PlaytestVersionedReference
 } from "./types.ts";
-import type { PlaytestStuckPolicy } from "./visual-progress.ts";
 
 export const PLAYTESTS_GAME_OUTCOMES = ["win", "loss", "dnf", "other", "unknown"] as const;
 export type PlaytestGameOutcomeKind = (typeof PLAYTESTS_GAME_OUTCOMES)[number];
@@ -42,8 +41,11 @@ export interface PlaytestEpisodeIdentity {
   */
     readonly buildSha: string | null;
     readonly gameBuild: string | null;
-    readonly policyId: string;
-    readonly policyVersion: string;
+    /**
+  The agent that played, or null for an episode recorded before the player
+  identity was.
+  */
+    readonly player: PlaytestPlayerIdentity | null;
     readonly modelId: string | null;
     readonly modelRevision: string | null;
     readonly observationSchemaHash: string;
@@ -95,22 +97,26 @@ export interface PlaytestEpisode {
   */
     readonly launchReceipt: PlaytestLaunchReceipt | null;
     /**
-  The no-progress thresholds the episode ran under, or null when they were
-  not recorded.
-  */
-    readonly stuckPolicy: PlaytestStuckPolicy | null;
-    /**
   Explicit player-authored report state, or absent for migrated history.
   */
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
+    readonly playerDebrief: PlaytestPlayerDebrief;
     readonly identity: PlaytestEpisodeIdentity;
-    readonly strategy: string;
     readonly status: PlaytestEpisodeState;
     readonly termination: PlaytestEpisodeTermination;
     readonly outcome: PlaytestGameOutcomeKind;
     readonly completionCounts: PlaytestCompletionCounts;
     readonly replayStatus: PlaytestReplayStatus;
     readonly trace: PlaytestEvidenceLocator | null;
+    /**
+  Every episode tool call in order, as Runtime recorded it; null for an
+  episode recorded before the player had episode tools.
+  */
+    readonly toolTimeline: PlaytestArtifactReference | null;
+    /**
+  The bounded, redacted output of every process Runtime ran to start the
+  game, keyed by the log id the launch receipt names.
+  */
+    readonly launchLogs: readonly { readonly logId: string; readonly artifact: PlaytestArtifactReference }[];
     readonly frames: readonly PlaytestEvidenceLocator[];
     /**
   Bounded animated highlight GIFs synthesized from recorded step frames.
@@ -123,7 +129,6 @@ export interface PlaytestEpisode {
     readonly completedAt: string | null;
     readonly simulationWallMs: number | null;
     readonly logicalTicks: number | null;
-    readonly policyInferenceMs: number | null;
     readonly nativeDurationMs: number | null;
     readonly completeness: "complete" | "partial" | "unknown";
     readonly missingReasons: readonly PlaytestMissingReason[];
@@ -160,7 +165,6 @@ export interface PlaytestBatch {
   Null until a launch source can attest the exact build it served.
   */
     readonly buildSha: string | null;
-    readonly policyIds: readonly string[];
     readonly assignmentInventory: {
         readonly status: "frozen-visual";
         readonly manifest: PlaytestAssignmentManifest;

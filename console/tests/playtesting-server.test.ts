@@ -227,7 +227,7 @@ test("Playtesting episode page fetch uses the generated operation path and valid
             workspaceId,
             limit: 25,
             cursor: "next-keyset",
-            filters: { buildSha: "a".repeat(40), policy: "smart-direct" }
+            filters: { buildSha: "a".repeat(40), gameOutcome: "win" }
         },
         config,
         {
@@ -258,7 +258,7 @@ test("Playtesting episode page fetch uses the generated operation path and valid
     assert.equal(url.pathname, "/control/operations/playtesting/listEpisodes");
     assert.equal(url.searchParams.get("workspaceId"), workspaceId);
     assert.equal(url.searchParams.get("buildSha"), "a".repeat(40));
-    assert.equal(url.searchParams.get("policy"), "smart-direct");
+    assert.equal(url.searchParams.get("gameOutcome"), "win");
     assert.equal(url.searchParams.get("cursor"), "next-keyset");
     assert.equal(authorization, `Bearer ${config.serviceToken}`);
     assert.equal(actor, "autodev-local");

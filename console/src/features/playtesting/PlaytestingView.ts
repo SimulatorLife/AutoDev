@@ -224,10 +224,9 @@ function filterFields(scope: PlaytestingScope): {
     const children: React.ReactNode[] = [];
     const editable: PlaytestingFilterKey[] = [];
     if (scope.view === "sessions") {
-        editable.push("buildSha", "policy", "status", "gameOutcome");
+        editable.push("buildSha", "status", "gameOutcome");
         children.push(
             textFilter("Build SHA", "buildSha", scope.filters.buildSha),
-            textFilter("Policy", "policy", scope.filters.policy),
             selectFilter("Execution status", "status", scope.filters.status, [
                 "assigned",
                 "started",

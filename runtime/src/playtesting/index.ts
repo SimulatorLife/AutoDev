@@ -1,11 +1,12 @@
 /**
-Runtime-owned playtesting execution, bounded evidence, policy and analysis APIs.
+Runtime-owned playtesting execution, bounded evidence and analysis APIs.
 */
 export * from "./artifact-store.ts";
 export * from "./control-api-run-control-client.ts";
 export * from "./game-session/index.ts";
 export * from "./highlight-gif.ts";
 export * from "./mcp.ts";
+export * from "./player-process.ts";
 export type {
     PlaytestActiveRunSummary,
     PlaytestAnalystProcessLauncher,
@@ -24,9 +25,7 @@ export type {
     PlaytestRunOwner,
     PlaytestRunRequestLookup,
     PlaytestRunStartReceipt,
-    PlaytestRunStatus,
-    PlaytestVisualPolicy,
-    PlaytestVisualPolicyFactory
+    PlaytestRunStatus
 } from "./run-control.ts";
 export {
     createPlaytestRunControl,
@@ -36,7 +35,5 @@ export {
     PlaytestMcpValidationError
 } from "./run-control.ts";
 export * from "./run-control-service.ts";
-export * from "./smart-direct-policy.ts";
 export * from "./statistics/index.ts";
 export * from "./visual-browser-driver.ts";
-export * from "./visual-candidates.ts";

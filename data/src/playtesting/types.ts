@@ -43,13 +43,12 @@ export interface PlaytestEpisodeFilter {
     /**
   Free-text search over the session's own identity.
   
-  The session id, the batch it belongs to and its policy: the facts a
-  reader already has when they are looking for one particular session.
+  The session id and the batch it belongs to: the facts a reader already
+  has when they are looking for one particular session.
   */
     readonly query?: string;
     readonly batchId?: string;
     readonly buildSha?: string;
-    readonly policy?: string;
     readonly status?: PlaytestEpisodeState;
     readonly gameOutcome?: PlaytestEpisode["outcome"];
     readonly reviewStatus?: "reviewed" | "unreviewed";

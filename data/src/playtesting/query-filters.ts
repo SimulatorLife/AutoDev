@@ -53,11 +53,7 @@ export function buildEpisodeWhereClause(filter: PlaytestEpisodeFilter): BoundWhe
         // session, so a reader can paste the id they were given. The match is
         // case-insensitive because an id typed from a terminal is often typed
         // in the wrong case.
-        clauses.push(
-            "(positionCaseInsensitive(episode_id, {query:String}) > 0 OR " +
-                "positionCaseInsensitive(batch_id, {query:String}) > 0 OR " +
-                "positionCaseInsensitive(policy, {query:String}) > 0)"
-        );
+        clauses.push("(positionCaseInsensitive(episode_id, {query:String}) > 0 OR positionCaseInsensitive(batch_id, {query:String}) > 0)");
         parameters.query = filter.query;
     }
     if (filter.batchId !== undefined) {
@@ -67,10 +63,6 @@ export function buildEpisodeWhereClause(filter: PlaytestEpisodeFilter): BoundWhe
     if (filter.buildSha !== undefined) {
         clauses.push("build_sha = {buildSha:String}");
         parameters.buildSha = filter.buildSha;
-    }
-    if (filter.policy !== undefined) {
-        clauses.push("policy = {policy:String}");
-        parameters.policy = filter.policy;
     }
     if (filter.status !== undefined) {
         clauses.push("status = {status:String}");

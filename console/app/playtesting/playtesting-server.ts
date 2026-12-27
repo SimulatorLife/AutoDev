@@ -277,7 +277,6 @@ export function fetchPlaytestingEpisodesPage(
         ...(request.filters?.q && { q: request.filters.q }),
         ...(request.filters?.batchId && { batchId: request.filters.batchId }),
         ...(request.filters?.buildSha && { buildSha: request.filters.buildSha }),
-        ...(request.filters?.policy && { policy: request.filters.policy }),
         ...parsedFilters.filters,
         ...(request.filters?.startedAtFrom && { startedAtFrom: request.filters.startedAtFrom }),
         ...(request.filters?.startedAtTo && { startedAtTo: request.filters.startedAtTo })

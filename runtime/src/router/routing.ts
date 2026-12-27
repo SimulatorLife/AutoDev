@@ -257,7 +257,7 @@ export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
     inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot>;
-    acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp" | "smart-direct"): Promise<ManagedTurnDenial | null>;
+    acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
     release(id: string, isSettled: boolean): Promise<void>;
 }
@@ -1178,7 +1178,7 @@ export class RoutingPolicy {
         candidate: Pick<Candidate, "provider" | "model" | "reasoningEffort">,
         subject: string,
         sessionId: string,
-        transport?: "opencli" | "acp" | "smart-direct"
+        transport?: "opencli" | "acp"
     ): Promise<ManagedTurnLease> {
         await this.refreshManagedTransportReadiness(candidate.provider);
         const admissionBlocker = this.admissionBlocker(candidate);
@@ -1207,7 +1207,7 @@ export class RoutingPolicy {
         return {
             id: reservation.id,
             ...(admission &&
-                (transport === "acp" || transport === "smart-direct") && {
+                transport === "acp" && {
                     bindExecutor: (existingId?: string) => admission.bindExecutor(reservation.id, existingId)
                 }),
             release: async (isSettled) => {

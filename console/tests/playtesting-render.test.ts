@@ -46,7 +46,7 @@ function episode(): PlaytestEpisode {
             episodeId: "episode-17",
             revision: 2,
             playerDebrief: {
-                schema: "autodev-playtest-player-debrief-v1",
+                schema: "autodev-playtest-player-debrief-v2",
                 status: "absent",
                 reason: "legacy-no-report"
             },
@@ -150,27 +150,26 @@ test("overview renders visual batches without fabricating a source commit", () =
     assert.doesNotMatch(html, /Human validation/u);
 });
 
-test("the decision policy is named the way an operator names it", () => {
-    // The tile that says "Decision Policy" used to print the policy's own id --
-    // "smart-direct" -- where the Console already has a word for it, and where
-    // the run dashboard and the episode summary were already using that word.
-    // One policy, three spellings, and the raw one on the page the operator is
-    // looking at.
-    const smart = episode();
+test("the player is named as the dispatched agent, never as a raw digest", () => {
+    const played = episode();
+    const player = { agentRole: "playtester" as const, skillVersion: "c".repeat(64), toolSurfaceVersion: "d".repeat(64) };
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
-            detail: detail({
-                ...smart,
-                identity: { ...smart.identity, policyId: "smart-direct" }
-            }),
+            detail: detail({ ...played, identity: { ...played.identity, player } }),
             scope: scope({ view: "sessions" }),
             window: null
         })
     );
-
-    assert.match(html, /Decision Policy/u);
-    assert.match(html, /Smart-directed/u);
-    assert.doesNotMatch(html, />smart-direct</u);
+    assert.match(html, /Playtester agent · skill cccccccc/u);
+    assert.doesNotMatch(html, /c{64}/u);
+    const migrated = renderToStaticMarkup(
+        React.createElement(PlaytestingSessionView, {
+            detail: detail({ ...played, identity: { ...played.identity, player: null } }),
+            scope: scope({ view: "sessions" }),
+            window: null
+        })
+    );
+    assert.match(migrated, /No dispatched player recorded/u);
 });
 
 test("Playtesting list view uses accessible links and explicit empty/unavailable distinctions", () => {
@@ -811,9 +810,9 @@ test("a step that recorded no intention, prediction or action says so instead of
     // The frame's own action chip says that no action was executed rather than
     // naming the policy as if it were one.
     assert.match(html, /NO ACTION RECORDED/u);
-    // The policy that decided is still recorded, and the phase the screen
-    // showed is still shown.
-    assert.match(html, /Decision Policy/u);
+    // The player is still named, and the phase the screen showed is still
+    // shown.
+    assert.match(html, /Player: Playtester agent · skill aaaaaaaa/u);
     assert.match(html, /RacingGame Prototype/u);
 });
 
@@ -1157,24 +1156,23 @@ test("player debrief renders persisted self-report and exact stored frame/trace 
         ...episode(),
         frames: [{ id: "debrief-frame", kind: "frame", step: 1, frameIndex: 4 }],
         playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "complete",
             source: {
                 authorRole: "player",
-                policyId: "smart-direct",
-                policyVersion: "1",
+                player: { agentRole: "playtester", skillVersion: "a".repeat(64), toolSurfaceVersion: "b".repeat(64) },
                 modelId: "synthetic-model",
                 modelVersion: null
             },
             focusInterpretation: {
-                schema: "autodev-playtest-focus-interpretation-v1",
+                schema: "autodev-playtest-focus-interpretation-v2",
                 requestedFocus: "Inspect the visible setup menu.",
                 objective: "Inspect setup",
                 inScope: ["visible setup"],
                 forbiddenScope: [],
                 stopCriteria: [],
                 outcome: "achieved",
-                assessmentSource: "smart-direct-self-report",
+                assessmentSource: "player-self-report",
                 evidence: [{ kind: "frame", id: "debrief-frame", step: 1, frameIndex: 4 }]
             },
             summary: "Synthetic persisted report: I inspected the setup menu."
@@ -1217,13 +1215,13 @@ test("player debrief renders persisted self-report and exact stored frame/trace 
     assert.doesNotMatch(panel, /TRACE PREDICTION MUST NOT BECOME REPORT/u);
 });
 
-test("an episode renders its persisted not-applicable debrief state", () => {
+test("an episode renders a debrief its player did not author", () => {
     const record: PlaytestEpisode = {
         ...episode(),
         playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
-            status: "not-applicable",
-            reason: "non-reflective-policy"
+            schema: "autodev-playtest-player-debrief-v2",
+            status: "unavailable",
+            reason: "player-report-not-authored"
         }
     };
     const html = renderToStaticMarkup(
@@ -1233,8 +1231,8 @@ test("an episode renders its persisted not-applicable debrief state", () => {
             window: null
         })
     );
-    assert.match(html, /data-player-debrief-status="not-applicable"/u);
-    assert.match(html, /not applicable to this non-reflective policy/u);
+    assert.match(html, /data-player-debrief-status="unavailable"/u);
+    assert.match(html, /Player debrief is unavailable: player-report-not-authored/u);
 });
 
 test("visual spectator surfaces the Follow live jump link when the operator navigates away from the latest step", () => {

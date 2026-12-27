@@ -4,19 +4,10 @@ Core-owned, versioned player-authored report contracts.
 import { isRecord } from "../shared/object-guards.ts";
 import { isBoundedText } from "../shared/text-guards.ts";
 
-export const PLAYTEST_PLAYER_DEBRIEF_SCHEMA = "autodev-playtest-player-debrief-v1" as const;
-export const PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA = "autodev-playtest-focus-interpretation-v1" as const;
+export const PLAYTEST_PLAYER_DEBRIEF_SCHEMA = "autodev-playtest-player-debrief-v2" as const;
+export const PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA = "autodev-playtest-focus-interpretation-v2" as const;
 export const PLAYTEST_PLAYER_CHECKPOINT_SCHEMA = "autodev-playtest-player-checkpoint-v1" as const;
-export const PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS = "not-applicable" as const;
-
-export const PLAYTEST_PLAYER_DEBRIEF_STATUSES = [
-    "absent",
-    "pending",
-    "complete",
-    "partial",
-    PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS,
-    "unavailable"
-] as const;
+export const PLAYTEST_PLAYER_DEBRIEF_STATUSES = ["absent", "pending", "complete", "partial", "unavailable"] as const;
 export type PlaytestPlayerDebriefStatus = (typeof PLAYTEST_PLAYER_DEBRIEF_STATUSES)[number];
 
 export const PLAYTEST_PLAYER_DEBRIEF_AUTHOR_ROLES = ["player", "supervising-director"] as const;
@@ -31,15 +22,50 @@ export type PlaytestPlayerDebriefAbsentReason = (typeof PLAYTEST_PLAYER_DEBRIEF_
 export const PLAYTEST_PLAYER_DEBRIEF_PENDING_REASONS = ["episode-in-progress"] as const;
 export type PlaytestPlayerDebriefPendingReason = (typeof PLAYTEST_PLAYER_DEBRIEF_PENDING_REASONS)[number];
 
-export const PLAYTEST_PLAYER_DEBRIEF_UNAVAILABLE_REASONS = [
-    "player-report-not-authored",
-    "model-response-invalid",
-    "interrupted-before-checkpoint"
-] as const;
+export const PLAYTEST_PLAYER_DEBRIEF_UNAVAILABLE_REASONS = ["player-report-not-authored", "interrupted-before-checkpoint"] as const;
 export type PlaytestPlayerDebriefUnavailableReason = (typeof PLAYTEST_PLAYER_DEBRIEF_UNAVAILABLE_REASONS)[number];
 
 export const PLAYTEST_PLAYER_DEBRIEF_PARTIAL_REASONS = ["checkpoint-only", "episode-interrupted", "budget-truncated", "action-refused"] as const;
 export type PlaytestPlayerDebriefPartialReason = (typeof PLAYTEST_PLAYER_DEBRIEF_PARTIAL_REASONS)[number];
+
+/**
+The agent that played an episode, as Runtime dispatched it: its role, and
+the versions of the skill and the tool surface it played with. The model is
+recorded beside it only when routing telemetry reports one.
+*/
+export interface PlaytestPlayerIdentity {
+    readonly agentRole: "playtester";
+    /**
+  SHA-256 of the playtester role prompt and the `game-playtesting` skill.
+  */
+    readonly skillVersion: string;
+    /**
+  SHA-256 of the episode tool names and input schemas.
+  */
+    readonly toolSurfaceVersion: string;
+}
+
+const SHA256_PATTERN = /^[a-f\d]{64}$/u;
+
+export function isPlaytestPlayerIdentity(value: unknown): value is PlaytestPlayerIdentity {
+    return (
+        isRecord(value) &&
+        hasExactKeys(value, ["agentRole", "skillVersion", "toolSurfaceVersion"]) &&
+        value.agentRole === "playtester" &&
+        typeof value.skillVersion === "string" &&
+        SHA256_PATTERN.test(value.skillVersion) &&
+        typeof value.toolSurfaceVersion === "string" &&
+        SHA256_PATTERN.test(value.toolSurfaceVersion)
+    );
+}
+
+/**
+Whether two recorded player identities name the same player.
+*/
+export function isSamePlaytestPlayer(left: PlaytestPlayerIdentity | null, right: PlaytestPlayerIdentity | null): boolean {
+    if (left === null || right === null) return left === right;
+    return left.agentRole === right.agentRole && left.skillVersion === right.skillVersion && left.toolSurfaceVersion === right.toolSurfaceVersion;
+}
 
 /**
 Exact frame locator supporting one self-reported claim.
@@ -52,9 +78,9 @@ export interface PlaytestPlayerEvidenceReference {
 }
 
 /**
-Smart-direct's interpretation of operator-requested prose, not game truth.
+The player's interpretation of operator-requested prose, not game truth.
 */
-export interface PlaytestPlayerFocusInterpretationV1 {
+export interface PlaytestPlayerFocusInterpretation {
     readonly schema: typeof PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA;
     /**
   Exact operator text frozen into the run, or null when no focus was requested.
@@ -68,15 +94,20 @@ export interface PlaytestPlayerFocusInterpretationV1 {
   A model self-report; never a verified game outcome.
   */
     readonly outcome: PlaytestPlayerFocusOutcome;
-    readonly assessmentSource: "smart-direct-self-report";
+    readonly assessmentSource: "player-self-report";
     readonly evidence: readonly PlaytestPlayerEvidenceReference[];
 }
 
 export interface PlaytestPlayerDebriefSource {
     readonly authorRole: PlaytestPlayerDebriefAuthorRole;
-    readonly policyId: "smart-direct";
-    readonly policyVersion: string;
-    readonly modelId: string;
+    /**
+  Null for a report recorded before the player identity was.
+  */
+    readonly player: PlaytestPlayerIdentity | null;
+    /**
+  Null when routing telemetry reports no model for the player's turns.
+  */
+    readonly modelId: string | null;
     /**
   Null when the router does not report a separately pinned model revision.
   */
@@ -93,7 +124,7 @@ export interface PlaytestPlayerCheckpointV1 {
     readonly evidence: PlaytestPlayerEvidenceReference;
 }
 
-export type PlaytestPlayerDebriefV1 =
+export type PlaytestPlayerDebrief =
     | {
           readonly schema: typeof PLAYTEST_PLAYER_DEBRIEF_SCHEMA;
           readonly status: "absent";
@@ -103,11 +134,6 @@ export type PlaytestPlayerDebriefV1 =
           readonly schema: typeof PLAYTEST_PLAYER_DEBRIEF_SCHEMA;
           readonly status: "pending";
           readonly reason: PlaytestPlayerDebriefPendingReason;
-      }
-    | {
-          readonly schema: typeof PLAYTEST_PLAYER_DEBRIEF_SCHEMA;
-          readonly status: typeof PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS;
-          readonly reason: "non-reflective-policy";
       }
     | {
           readonly schema: typeof PLAYTEST_PLAYER_DEBRIEF_SCHEMA;
@@ -125,7 +151,7 @@ export type PlaytestPlayerDebriefV1 =
           readonly schema: typeof PLAYTEST_PLAYER_DEBRIEF_SCHEMA;
           readonly status: "complete";
           readonly source: PlaytestPlayerDebriefSource;
-          readonly focusInterpretation: PlaytestPlayerFocusInterpretationV1;
+          readonly focusInterpretation: PlaytestPlayerFocusInterpretation;
           readonly summary: string;
       };
 
@@ -159,18 +185,17 @@ function assertEvidenceReference(value: unknown): asserts value is PlaytestPlaye
 function assertSource(value: unknown): asserts value is PlaytestPlayerDebriefSource {
     if (
         !isRecord(value) ||
-        !hasExactKeys(value, ["authorRole", "policyId", "policyVersion", "modelId", "modelVersion"]) ||
+        !hasExactKeys(value, ["authorRole", "player", "modelId", "modelVersion"]) ||
         !(PLAYTEST_PLAYER_DEBRIEF_AUTHOR_ROLES as readonly unknown[]).includes(value.authorRole) ||
-        value.policyId !== "smart-direct" ||
-        !isBoundedText(value.policyVersion, 128) ||
-        !isBoundedText(value.modelId, 256) ||
+        (value.player !== null && !isPlaytestPlayerIdentity(value.player)) ||
+        (value.modelId !== null && !isBoundedText(value.modelId, 256)) ||
         (value.modelVersion !== null && !isBoundedText(value.modelVersion, 256))
     ) {
         throw new TypeError("Player debrief source is invalid.");
     }
 }
 
-export function assertPlaytestPlayerFocusInterpretation(value: unknown): asserts value is PlaytestPlayerFocusInterpretationV1 {
+export function assertPlaytestPlayerFocusInterpretation(value: unknown): asserts value is PlaytestPlayerFocusInterpretation {
     if (
         !isRecord(value) ||
         !hasExactKeys(value, [
@@ -188,7 +213,7 @@ export function assertPlaytestPlayerFocusInterpretation(value: unknown): asserts
         (value.requestedFocus !== null && !isBoundedText(value.requestedFocus, 2000)) ||
         (value.objective !== null && !isBoundedText(value.objective, 200)) ||
         !(PLAYTEST_PLAYER_FOCUS_OUTCOMES as readonly unknown[]).includes(value.outcome) ||
-        value.assessmentSource !== "smart-direct-self-report" ||
+        value.assessmentSource !== "player-self-report" ||
         !Array.isArray(value.evidence) ||
         value.evidence.length > 3
     ) {
@@ -233,7 +258,7 @@ function assertStatusReason(value: Record<string, unknown>, status: string, reas
     }
 }
 
-function assertPartialDebrief(value: Record<string, unknown>): asserts value is Extract<PlaytestPlayerDebriefV1, { readonly status: "partial" }> {
+function assertPartialDebrief(value: Record<string, unknown>): asserts value is Extract<PlaytestPlayerDebrief, { readonly status: "partial" }> {
     if (
         !hasExactKeys(value, ["schema", "status", "reason", "source", "checkpoint"]) ||
         value.status !== "partial" ||
@@ -245,7 +270,7 @@ function assertPartialDebrief(value: Record<string, unknown>): asserts value is 
     assertCheckpoint(value.checkpoint);
 }
 
-function assertCompleteDebrief(value: Record<string, unknown>): asserts value is Extract<PlaytestPlayerDebriefV1, { readonly status: "complete" }> {
+function assertCompleteDebrief(value: Record<string, unknown>): asserts value is Extract<PlaytestPlayerDebrief, { readonly status: "complete" }> {
     if (
         !hasExactKeys(value, ["schema", "status", "source", "focusInterpretation", "summary"]) ||
         value.status !== "complete" ||
@@ -260,7 +285,7 @@ function assertCompleteDebrief(value: Record<string, unknown>): asserts value is
 /**
 Strict validator for persisted and API-facing player report payloads.
 */
-export function assertPlaytestPlayerDebrief(value: unknown): asserts value is PlaytestPlayerDebriefV1 {
+export function assertPlaytestPlayerDebrief(value: unknown): asserts value is PlaytestPlayerDebrief {
     if (!isRecord(value) || value.schema !== PLAYTEST_PLAYER_DEBRIEF_SCHEMA || typeof value.status !== "string") {
         throw new TypeError("Player debrief envelope is invalid.");
     }
@@ -271,10 +296,6 @@ export function assertPlaytestPlayerDebrief(value: unknown): asserts value is Pl
         }
         case "pending": {
             assertStatusReason(value, "pending", PLAYTEST_PLAYER_DEBRIEF_PENDING_REASONS, "Pending");
-            return;
-        }
-        case PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS: {
-            assertStatusReason(value, PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS, ["non-reflective-policy"], "Not-applicable");
             return;
         }
         case "unavailable": {
@@ -299,9 +320,9 @@ export function assertPlaytestPlayerDebrief(value: unknown): asserts value is Pl
 Enforce report-author/mode provenance and resolve refs against stored frames.
 */
 export function assertPlaytestPlayerDebriefForEpisode(input: {
-    readonly policyId: string;
+    readonly player: PlaytestPlayerIdentity | null;
     readonly episodeStatus: string;
-    readonly playerDebrief: PlaytestPlayerDebriefV1;
+    readonly playerDebrief: PlaytestPlayerDebrief;
     readonly frames: readonly {
         readonly id: string;
         readonly kind: string;
@@ -310,30 +331,29 @@ export function assertPlaytestPlayerDebriefForEpisode(input: {
     }[];
 }): void {
     assertPlaytestPlayerDebrief(input.playerDebrief);
-    assertDebriefStatusMatchesEpisode(input.playerDebrief, input.episodeStatus, input.policyId);
+    assertDebriefStatusMatchesEpisode(input.playerDebrief, input.episodeStatus, input.player);
     const evidence = playerDebriefEvidence(input.playerDebrief);
     for (const reference of evidence) {
         assertStoredPlayerFrame(reference, input.frames);
     }
 }
 
-function assertDebriefStatusMatchesEpisode(report: PlaytestPlayerDebriefV1, episodeStatus: string, policyId: string): void {
+function assertDebriefStatusMatchesEpisode(report: PlaytestPlayerDebrief, episodeStatus: string, player: PlaytestPlayerIdentity | null): void {
     switch (report.status) {
         case "absent":
-        case PLAYTEST_PLAYER_DEBRIEF_NOT_APPLICABLE_STATUS:
         case "unavailable": {
             return;
         }
         case "pending": {
-            if (policyId !== "smart-direct" || (episodeStatus !== "assigned" && episodeStatus !== "started")) {
-                throw new TypeError("Pending player debrief status requires an active Smart-direct visual episode.");
+            if (player === null || (episodeStatus !== "assigned" && episodeStatus !== "started")) {
+                throw new TypeError("Pending player debrief status requires an active episode with a recorded player.");
             }
             return;
         }
         case "partial":
         case "complete": {
-            if (report.source.policyId !== policyId) {
-                throw new TypeError("Player debrief policy identity does not match its episode.");
+            if (!isSamePlaytestPlayer(report.source.player, player)) {
+                throw new TypeError("Player debrief player identity does not match its episode.");
             }
             if (report.status === "complete" && (episodeStatus === "assigned" || episodeStatus === "started")) {
                 throw new TypeError("A complete player debrief requires a terminal visual episode.");
@@ -342,7 +362,7 @@ function assertDebriefStatusMatchesEpisode(report: PlaytestPlayerDebriefV1, epis
     }
 }
 
-function playerDebriefEvidence(report: PlaytestPlayerDebriefV1): readonly PlaytestPlayerEvidenceReference[] {
+function playerDebriefEvidence(report: PlaytestPlayerDebrief): readonly PlaytestPlayerEvidenceReference[] {
     if (report.status === "complete") return report.focusInterpretation.evidence;
     if (report.status === "partial") return [report.checkpoint.evidence];
     return [];

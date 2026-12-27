@@ -53,6 +53,8 @@ import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrie
 import { PLAYTESTS_BATCH_SCHEMA, PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
 import { WORKSPACE_PLAYTESTING_GRANT_SCHEMA } from "../src/workspaces/playtesting-grant-contract.ts";
 
+const PLAYER = { agentRole: "playtester", skillVersion: "a".repeat(64), toolSurfaceVersion: "b".repeat(64) } as const;
+
 test("playtesting preflight contracts validate readiness and visual mode capabilities", () => {
     assert.equal(
         controlApiPlaytestingReadinessResponseSchema.safeParse({
@@ -454,19 +456,17 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         grant: { grantId: "grant-1", revision: 1 },
         persona: "first-time-player",
         launchReceipt: null,
-        stuckPolicy: null,
         playerDebrief: {
             schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
-            status: "not-applicable",
-            reason: "non-reflective-policy"
+            status: "unavailable",
+            reason: "player-report-not-authored"
         },
         identity: {
             workspaceId: "owner/game",
             repository: null,
             buildSha: null,
             gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: "1",
+            player: PLAYER,
             modelId: null,
             modelRevision: null,
             observationSchemaHash: "c".repeat(64),
@@ -476,7 +476,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
             environmentHash: "f".repeat(64),
             runtimePlatform: "fixture"
         },
-        strategy: "test",
         status: "completed",
         termination: { reason: "unknown", step: null },
         outcome: "unknown",
@@ -493,6 +492,8 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         },
         replayStatus: "unavailable",
         trace: null,
+        toolTimeline: null,
+        launchLogs: [],
         frames: [],
         stepCount: 0,
         findingIds: [],
@@ -501,7 +502,6 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         completedAt: "2025-01-01T00:00:02.000Z",
         simulationWallMs: null,
         logicalTicks: null,
-        policyInferenceMs: null,
         nativeDurationMs: null,
         completeness: "unknown",
         missingReasons: ["unobserved"]
@@ -603,7 +603,6 @@ const batchRow = {
     workspaceId: "owner/game",
     batchId: "batch-1",
     revision: 1,
-    policyIds: [],
     counts: { assigned: 1 }
 };
 

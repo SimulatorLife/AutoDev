@@ -38,10 +38,10 @@ test("visual episode mode facts validate the player debrief against the episode"
                 launchSource,
                 launchReceipt,
                 executionProvenance: visualProvenance,
-                identity: { policyId: "smart-direct" },
+                identity: { player: null },
                 status: "completed",
                 playerDebrief: {
-                    schema: "autodev-playtest-player-debrief-v1",
+                    schema: "autodev-playtest-player-debrief-v2",
                     status: "absent",
                     reason: "legacy-no-report"
                 },

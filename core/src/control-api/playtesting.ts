@@ -771,13 +771,7 @@ function hasRecordSchema(value: unknown, resource: ControlApiPlaytestingResource
 
 function isValidBatchRecord(value: Record<string, unknown>, workspaceId: string): boolean {
     const batch = value as unknown as PlaytestBatch;
-    return (
-        batch.workspaceId === workspaceId &&
-        isNonEmptyString(batch.batchId) &&
-        isCount(batch.revision) &&
-        Array.isArray(batch.policyIds) &&
-        isCount(batch.counts?.assigned)
-    );
+    return batch.workspaceId === workspaceId && isNonEmptyString(batch.batchId) && isCount(batch.revision) && isCount(batch.counts?.assigned);
 }
 
 function isValidEpisodeRecord(value: Record<string, unknown>, workspaceId: string): boolean {

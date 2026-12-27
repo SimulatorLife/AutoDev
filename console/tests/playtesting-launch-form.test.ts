@@ -43,7 +43,8 @@ test("only the source Runtime can launch is selectable, and the others say why",
     const markup = renderForm(readyPlaytestingCapabilities(WORKSPACE_ID));
     assert.match(radio(markup, "launchSource", "commit"), /disabled/u);
     assert.match(radio(markup, "launchSource", "working-tree"), /disabled/u);
-    assert.match(markup, /cannot yet build and start/u);
+    assert.match(markup, /has no game sandbox/u);
+    assert.match(markup, /Only a game already served at a URL can be played here/u);
     const url = radio(markup, "launchSource", "url");
     assert.match(url, /checked/u);
     assert.doesNotMatch(url, /disabled/u);

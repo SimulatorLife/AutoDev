@@ -187,10 +187,17 @@ test("[host] a script that never serves times out and is ended", host, async (t)
     assert.equal(session.receipt()!.attempts[0]!.steps[0]!.outcome, "stopped");
 });
 
-test("[host] a game that other machines could reach is ended", host, async (t) => {
+test("[host] a game that other machines could reach is ended, even past the listen constraint", host, async (t) => {
+    // The child clears NODE_OPTIONS, so Runtime's preload never loads in it;
+    // the listener it opens on every interface is what the backstop ends.
     const workspace = gameRepository(t, {
-        "package.json": packageManifest({ start: "node server.mjs" }),
+        "package.json": packageManifest({ start: "node launcher.mjs" }),
         "pnpm-lock.yaml": PNPM_LOCKFILE,
+        "launcher.mjs": `import { spawn } from "node:child_process";
+const environment = { ...process.env };
+delete environment.NODE_OPTIONS;
+spawn(process.execPath, ["server.mjs"], { env: environment, stdio: "inherit" });
+setInterval(() => {}, 1000);`,
         "server.mjs": pageServer({ host: "0.0.0.0" })
     });
     const { session } = await openGame(t, workspace);

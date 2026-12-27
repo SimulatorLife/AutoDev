@@ -8,9 +8,10 @@ import {
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
-    PLAYTESTS_VISUAL_STUCK_POLICY,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
+
+const PLAYER = { agentRole: "playtester", skillVersion: "a".repeat(64), toolSurfaceVersion: "b".repeat(64) } as const;
 
 const RECORDED_AT = "2026-10-17T12:00:00.000Z";
 
@@ -38,8 +39,7 @@ export function visualBatchRecord(input: {
         launchSource: LAUNCH_SOURCE,
         grant: GRANT,
         persona: "first-time-player" as const,
-        policyId: "smart-direct" as const,
-        policyVersion: "1",
+        player: PLAYER,
         areasOfFocus: input.areasOfFocus ?? null,
         limits: {
             episodeCount: assigned,
@@ -50,7 +50,6 @@ export function visualBatchRecord(input: {
             artifactBytesPerEpisode: 1_048_576,
             launchAttemptsPerEpisode: 1
         },
-        decisionBudget: { requestsPerEpisode: 2, tokensPerEpisode: 2000, screenshotsPerEpisode: 2 },
         createdAt: RECORDED_AT,
         assignments: input.assignmentIds.map((assignmentId, ordinal) => ({ assignmentId, ordinal, maxSteps: 2 }))
     };
@@ -60,7 +59,6 @@ export function visualBatchRecord(input: {
         revision: 1,
         workspaceId: input.workspaceId,
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
-        policyIds: ["smart-direct"],
         unobservedAssignments: [],
         status: "truncated",
         cancellationReason: null,
@@ -139,9 +137,8 @@ export function visualEpisodeRecord(input: {
         grant: GRANT,
         persona: "first-time-player",
         launchReceipt: null,
-        stuckPolicy: PLAYTESTS_VISUAL_STUCK_POLICY,
         playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "unavailable",
             reason: "player-report-not-authored"
         },
@@ -150,8 +147,7 @@ export function visualEpisodeRecord(input: {
             repository: null,
             buildSha: null,
             gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: "1",
+            player: PLAYER,
             modelId: "autodev/smart",
             modelRevision: null,
             observationSchemaHash: "a".repeat(64),
@@ -160,7 +156,6 @@ export function visualEpisodeRecord(input: {
             runtimeVersion: "runtime-test",
             environmentHash: "d".repeat(64)
         },
-        strategy: "smart-direct-visual",
         status: "budget-truncated",
         termination: { reason: "step-limit", step: 1 },
         outcome: "unknown",
@@ -177,6 +172,8 @@ export function visualEpisodeRecord(input: {
         },
         replayStatus: "unavailable",
         trace: null,
+        toolTimeline: null,
+        launchLogs: [],
         frames: [],
         stepCount: 1,
         findingIds: [],
@@ -185,7 +182,6 @@ export function visualEpisodeRecord(input: {
         completedAt: RECORDED_AT,
         simulationWallMs: 1000,
         logicalTicks: null,
-        policyInferenceMs: 1500,
         nativeDurationMs: null,
         completeness: "partial",
         missingReasons: ["budget-truncated"],

@@ -7,17 +7,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    PLAYTEST_VISUAL_ACTION_SCHEMA,
-    PLAYTESTS_VISUAL_LOADING_WARNING,
-    type PlaytestVisualAction,
-    type PlaytestVisualObservation
-} from "@simulatorlife/autodev-core";
+import { PLAYTESTS_VISUAL_LOADING_WARNING } from "@simulatorlife/autodev-core";
 import { type Browser, chromium } from "playwright-core";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import {
     isPlaytestVisualBrowserDriverAvailable,
+    type PlaytestEpisodeInput,
     PlaytestVisualBrowserDriver,
     PlaytestVisualBrowserDriverError,
     type PlaytestVisualBrowserDriverOptions,
@@ -141,30 +137,28 @@ test("[host] visual browser uses transient context, redacts text fields, stores 
         assert.equal(JSON.stringify(captured.observation).includes("private-player-name"), false);
         const start = captured.observation.controls.find((control) => control.name === "Start race");
         assert.ok(start);
-        const receipt = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "activate-control",
-            controlId: start.controlId
-        });
+        const receipt = await driver.input({ kind: "click", target: { ref: start.controlId } });
         assert.equal(receipt.status, "dispatched");
-        assert.equal(receipt.gameAcknowledgement, "not-observed");
-        assert.deepEqual(driver.telemetry(), {
-            schema: "autodev-playtest-visual-telemetry-v1",
-            version: 1,
-            inputAttempts: 1,
-            inputValidated: 1,
-            inputDispatched: 1,
-            inputAcknowledged: 0,
-            inputRejected: 0,
-            driverToolCalls: { observe: 1, act: 1 },
-            captureCount: 1,
-            capturedBytes: captured.observation.frame.bytes,
-            blockedRequestCount: 0,
-            coverage: "complete"
-        });
+        const telemetry = driver.telemetry();
+        assert.deepEqual(
+            {
+                inputAttempts: telemetry.inputAttempts,
+                inputDispatched: telemetry.inputDispatched,
+                inputRejected: telemetry.inputRejected,
+                driverToolCalls: telemetry.driverToolCalls,
+                blockedRequestCount: telemetry.blockedRequestCount,
+                coverage: telemetry.coverage
+            },
+            {
+                inputAttempts: 1,
+                inputDispatched: 1,
+                inputRejected: 0,
+                driverToolCalls: { observe: 1, input: 1 },
+                blockedRequestCount: 0,
+                coverage: "complete"
+            }
+        );
+        assert.ok(telemetry.captureCount >= 1);
         const closed = await driver.close();
         assert.ok(closed.events);
         assert.equal(closed.eventMissingReason, null);
@@ -377,21 +371,13 @@ test("[host] visual browser refuses a game action that attempts to navigate else
         if (captured.status !== "observed") return;
         const link = captured.observation.controls.find((control) => control.name === "Leave the game");
         assert.ok(link);
-        const receipt = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "activate-control",
-            controlId: link.controlId
-        });
-        assert.deepEqual(receipt, {
-            status: "refused",
-            step: 0,
-            reason: "origin-not-approved"
-        });
+        const receipt = await driver.input({ kind: "click", target: { ref: link.controlId } });
+        assert.equal(receipt.status, "refused");
+        assert.equal(receipt.status === "refused" && receipt.reason, "origin-not-approved");
         assert.equal(externalRequests, 0);
-        assert.equal(driver.telemetry().coverage, "partial");
+        // The link is refused before anything is dispatched, so nothing left
+        // the origin and the recorded coverage is still whole.
+        assert.equal(driver.telemetry().coverage, "complete");
     } finally {
         await driver?.close();
         await source.close();
@@ -462,28 +448,11 @@ test("[host] visual browser stops before further input when a password gate appe
         if (captured.status !== "observed") return;
         const continueControl = captured.observation.controls.find((control) => control.name === "Continue");
         assert.ok(continueControl);
-        const opening = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "activate-control",
-            controlId: continueControl.controlId
-        });
+        const opening = await driver.input({ kind: "click", target: { ref: continueControl.controlId } });
         assert.equal(opening.status, "dispatched");
-        const nextInput = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "key-press",
-            key: "Enter"
-        });
-        assert.deepEqual(nextInput, {
-            status: "refused",
-            step: 1,
-            reason: "auth-or-setup-required"
-        });
+        const nextInput = await driver.input({ kind: "key", action: "press", key: "Enter" });
+        assert.equal(nextInput.status, "refused");
+        assert.equal(nextInput.status === "refused" && nextInput.reason, "auth-or-setup-required");
     } finally {
         await driver?.close();
         await source.close();
@@ -539,118 +508,8 @@ test("[host] visual browser dispatches a control that moved after the observatio
         assert.ok(start, "the observation offered the button the action names");
         isShiftRequested = true;
         assert.ok(await didWaitFor(() => shiftedAcknowledged >= 1), "the page was asked to move its layout and said it had");
-        const receipt = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "activate-control",
-            controlId: start.controlId
-        });
+        const receipt = await driver.input({ kind: "click", target: { ref: start.controlId } });
         assert.equal(receipt.status, "dispatched", "a control that moved is still the control the observation promised");
-    } finally {
-        await driver?.close();
-        await source.close();
-        rmSync(root, { recursive: true, force: true });
-    }
-});
-
-test("[host] visual browser refuses coordinate input when the captured canvas frame changes", async () => {
-    // The frame has to change after the observation and before the action.
-    // The test asks the page to change and waits for the page to say it did,
-    // so the refusal is never a race against a loaded machine.
-    let isRepaintRequested = false;
-    let repaintsAcknowledged = 0;
-    const source = await listen((requestPath) => {
-        if (requestPath === "/phase") {
-            if (!isRepaintRequested) return "hold";
-            repaintsAcknowledged += 1;
-            return "repaint";
-        }
-        if (requestPath === "/painted") {
-            repaintsAcknowledged += 1;
-            return "painted";
-        }
-        return `<!doctype html><html><body>
-    <canvas id="game" width="100" height="100"></canvas>
-    <script>
-      const context=document.getElementById('game').getContext('2d');
-      context.fillStyle='red'; context.fillRect(0,0,30,30);
-      const poll = () => {
-        fetch('/phase').then((response) => response.text()).then((answer) => {
-          if (answer === 'repaint') {
-            context.fillStyle='blue'; context.fillRect(0,0,30,30);
-            fetch('/painted');
-            return;
-          }
-          setTimeout(poll, 25);
-        });
-      };
-      setTimeout(poll, 0);
-    </script>
-  </body></html>`;
-    });
-    const { store, root } = artifacts();
-    let driver: PlaytestVisualBrowserDriver | null = null;
-    try {
-        driver = await openDriver({ source, store });
-        const captured = await driver.observe();
-        assert.equal(captured.status, "observed");
-        if (captured.status !== "observed") return;
-        isRepaintRequested = true;
-        assert.ok(await didWaitFor(() => repaintsAcknowledged >= 2), "the page was asked to repaint and said it had");
-        const receipt = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "pointer-click",
-            frameArtifactId: captured.observation.frame.artifactId,
-            x: 50,
-            y: 50
-        });
-        assert.deepEqual(receipt, {
-            status: "refused",
-            step: 0,
-            reason: "stale-observation"
-        });
-    } finally {
-        await driver?.close();
-        await source.close();
-        rmSync(root, { recursive: true, force: true });
-    }
-});
-
-test("[host] a decision that arrives late in the episode is still acted on", async () => {
-    // A model that needs most of the wall-time budget to answer is still
-    // answering inside it. The observation it
-    // answers is the latest one, and the page is read again before the input
-    // goes out, so the action is not a guess about a screen that is gone.
-    const source = await listen(
-        () => `<!doctype html><html><body>
-    <button id="start" onclick="this.textContent='Started'">Start race</button>
-  </body></html>`
-    );
-    const { store, root } = artifacts();
-    let driver: PlaytestVisualBrowserDriver | null = null;
-    let clock = Date.now();
-    try {
-        driver = await openDriver({ source, store, now: () => clock });
-        const captured = await driver.observe();
-        assert.equal(captured.status, "observed");
-        if (captured.status !== "observed") return;
-        const start = captured.observation.controls.find((control) => control.name === "Start race");
-        assert.ok(start);
-        clock += 30_000;
-        const receipt = await driver.act({
-            schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-            workspaceId: WORKSPACE,
-            episodeId: EPISODE_ID,
-            observationId: captured.observation.observationId,
-            kind: "activate-control",
-            controlId: start.controlId
-        });
-        assert.equal(receipt.status, "dispatched");
     } finally {
         await driver?.close();
         await source.close();
@@ -827,7 +686,7 @@ test("[host] a redirect from the bound origin never reaches another host", async
         if (captured.status !== "observed") return;
         const link = captured.observation.controls.find((control) => control.name === "Leave the game");
         assert.ok(link);
-        const receipt = await opened.act(actionFor(captured.observation, { kind: "activate-control", controlId: link.controlId }));
+        const receipt = await opened.input({ kind: "click", target: { ref: link.controlId } });
         const after = await opened.observe();
         assert.deepEqual(after, { status: "blocked", reason: "origin-escape" });
         assert.ok(receipt.status === "dispatched" || receipt.reason === "origin-not-approved");
@@ -891,22 +750,6 @@ test("[host] a game whose entry page redirects elsewhere is not opened", async (
     }
 });
 
-type ActionInput = PlaytestVisualAction extends infer Action
-    ? Action extends PlaytestVisualAction
-        ? Omit<Action, "schema" | "workspaceId" | "episodeId" | "observationId">
-        : never
-    : never;
-
-function actionFor(observation: PlaytestVisualObservation, action: ActionInput): PlaytestVisualAction {
-    return {
-        schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-        workspaceId: observation.workspaceId,
-        episodeId: observation.episodeId,
-        observationId: observation.observationId,
-        ...action
-    } as PlaytestVisualAction;
-}
-
 test("[host] a grant revoked before an input is dispatched refuses that input", async (t) => {
     // The page says when it receives anything, so "refused" is checked at the
     // game and not only in the driver's own receipt.
@@ -919,7 +762,7 @@ test("[host] a grant revoked before an input is dispatched refuses that input", 
     </script></body></html>`;
     });
     try {
-        for (const kind of ["activate-control", "pointer-click", "key-press"] as const) {
+        for (const kind of ["click-ref", "click-point", "key-press"] as const) {
             await t.test(kind, async () => {
                 const { store, root } = artifacts();
                 let isLive = true;
@@ -930,19 +773,17 @@ test("[host] a grant revoked before an input is dispatched refuses that input", 
                     if (captured.status !== "observed") return;
                     const start = captured.observation.controls[0];
                     assert.ok(start);
-                    const input: ActionInput =
-                        kind === "activate-control"
-                            ? { kind, controlId: start.controlId }
-                            : kind === "pointer-click"
-                              ? { kind, frameArtifactId: captured.observation.frame.artifactId, x: 60, y: 40 }
-                              : { kind, key: "Enter" };
+                    const input: PlaytestEpisodeInput =
+                        kind === "click-ref"
+                            ? { kind: "click", target: { ref: start.controlId } }
+                            : kind === "click-point"
+                              ? { kind: "click", target: { frame: captured.observation.frame.artifactId, x: 60, y: 40 } }
+                              : { kind: "key", action: "press", key: "Enter" };
                     // The observation was made under a live grant and still stands.
                     isLive = false;
-                    assert.deepEqual(await driver.act(actionFor(captured.observation, input)), {
-                        status: "refused",
-                        step: 0,
-                        reason: "grant-revoked"
-                    });
+                    const receipt = await driver.input(input);
+                    assert.equal(receipt.status, "refused");
+                    assert.equal(receipt.status === "refused" && receipt.reason, "grant-revoked");
                     isLive = true;
                     assert.deepEqual(await driver.observe(), { status: "blocked", reason: "grant-revoked" }, "the session does not come back");
                     assert.equal(driver.telemetry().inputDispatched, 0);
@@ -986,11 +827,13 @@ test("[host] a grant revoked while a click waits for its control refuses the cli
         if (captured.status !== "observed") return;
         const start = captured.observation.controls[0];
         assert.ok(start);
-        const acting = driver.act(actionFor(captured.observation, { kind: "activate-control", controlId: start.controlId }));
+        const acting = driver.input({ kind: "click", target: { ref: start.controlId } });
         await new Promise((resolve) => setTimeout(resolve, 500));
         isLive = false;
         isUncovered = true;
-        assert.deepEqual(await acting, { status: "refused", step: 0, reason: "grant-revoked" });
+        const receipt = await acting;
+        assert.equal(receipt.status, "refused");
+        assert.equal(receipt.status === "refused" && receipt.reason, "grant-revoked");
         assert.equal(clicks, 0);
     } finally {
         await driver?.close();

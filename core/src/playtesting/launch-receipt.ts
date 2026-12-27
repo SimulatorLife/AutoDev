@@ -4,7 +4,7 @@ import { isPlaytestLaunchOrigin } from "./launch-request.ts";
 Versioned record of how Runtime tried to start a game from a snapshot. A URL
 launch has none: Runtime starts nothing for it.
 */
-export const PLAYTEST_LAUNCH_RECEIPT_SCHEMA = "autodev-playtest-launch-receipt-v1" as const;
+export const PLAYTEST_LAUNCH_RECEIPT_SCHEMA = "autodev-playtest-launch-receipt-v2" as const;
 
 export const PLAYTEST_PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"] as const;
 export type PlaytestPackageManager = (typeof PLAYTEST_PACKAGE_MANAGERS)[number];
@@ -168,6 +168,33 @@ export interface PlaytestLaunchConclusion {
     readonly evidence: readonly string[];
 }
 
+/**
+How Runtime kept the game's servers on loopback. A Node process listens on
+loopback when it asks for every interface or for none: Runtime loads its
+listen preload into each one before the game's code, and leaves an explicit
+host, a path, a file descriptor and a handle as the game wrote them. Any
+listener seen beyond loopback anyway -- a process that cleared the preload, a
+native binary, a server of another runtime -- ends the attempt as
+`listens-beyond-loopback`.
+*/
+export interface PlaytestLaunchListenConstraint {
+    readonly mechanism: "node-preload";
+    /**
+  SHA-256 of the preload Runtime loaded, so a reader can tell which rules ran.
+  */
+    readonly preloadSha256: string;
+    /**
+  The requested hosts that are rewritten, as the preload names them.
+  */
+    readonly rewrittenHosts: readonly ["unspecified", "0.0.0.0", "::", "::0"];
+    readonly ipv4Loopback: "127.0.0.1";
+    /**
+  Where an IPv6-only listener, or a UDP6 socket, is placed instead.
+  */
+    readonly ipv6Loopback: "::1";
+    readonly backstop: "listens-beyond-loopback";
+}
+
 export const PLAYTEST_LAUNCH_RESULTS = ["ready", "launch-failed", "timeout", "launch-not-found", "unsupported-platform"] as const;
 export type PlaytestLaunchResult = (typeof PLAYTEST_LAUNCH_RESULTS)[number];
 
@@ -179,6 +206,7 @@ export interface PlaytestLaunchReceipt {
   */
     readonly candidates: readonly PlaytestConsideredLaunchCandidate[];
     readonly attemptLimit: number;
+    readonly listenConstraint: PlaytestLaunchListenConstraint;
     readonly attempts: readonly PlaytestLaunchAttempt[];
     readonly conclusion: PlaytestLaunchConclusion | null;
     /**

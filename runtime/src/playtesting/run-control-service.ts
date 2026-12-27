@@ -9,6 +9,8 @@ import { setPlaytestingShutdown } from "../router/playtesting-shutdown.ts";
 import { launchPlaytestAnalystProcess } from "./analyst-process.ts";
 import { PlaytestArtifactStore } from "./artifact-store.ts";
 import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-registry.ts";
+import { GameSessionSandbox } from "./game-session/index.ts";
+import { createPlaytestPlayerLauncher, type PlaytestPlayerLauncher } from "./player-process.ts";
 import { createPlaytestRunControl, type PlaytestRunOwner } from "./run-control.ts";
 
 /**
@@ -25,6 +27,21 @@ const episodeTools = new PlaytestEpisodeToolRegistry();
 
 export function getDefaultPlaytestEpisodeToolRegistry(): PlaytestEpisodeToolRegistry {
     return episodeTools;
+}
+
+/**
+The playtester launcher, or none when this Runtime cannot read the role and
+skill the player plays with; the capabilities then say no player is
+available.
+*/
+function defaultPlayerLauncher(): PlaytestPlayerLauncher | undefined {
+    let launcher: PlaytestPlayerLauncher | undefined;
+    try {
+        launcher = createPlaytestPlayerLauncher();
+    } catch {
+        // The capabilities report the player as unavailable.
+    }
+    return launcher;
 }
 
 /**
@@ -52,7 +69,10 @@ export function getDefaultPlaytestRunControl(): PlaytestRunOwner {
         playtestRepository,
         launchIntentRepository: playtestRepository,
         readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog(),
-        launchAnalystProcess: launchPlaytestAnalystProcess
+        launchAnalystProcess: launchPlaytestAnalystProcess,
+        player: defaultPlayerLauncher(),
+        gameSandbox: new GameSessionSandbox(),
+        episodeTools
     });
     // The Router ends this process, and the run control is in-process state that
     // must not outlive it. The Router layer may not depend on the playtesting

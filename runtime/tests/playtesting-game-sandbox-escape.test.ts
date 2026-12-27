@@ -5,12 +5,14 @@ system rather than of the profile's text.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { GameSessionSandbox } from "../src/playtesting/game-session/index.ts";
+import { GAME_LISTEN_CONSTRAINT } from "../src/playtesting/game-session/listen-preload.ts";
 import { startOrphanOwner } from "./support/game-orphan-owner.ts";
 import {
     canLaunchGames,
@@ -70,12 +72,13 @@ test("[host] a game inherits no environment and no credential", host, async (t) 
     });
     const names = await report<string[]>(t, `console.log("REPORT " + JSON.stringify(Object.keys(process.env)));`);
     const allowed =
-        /^(?:PATH|HOME|TMPDIR|XDG_\w+|LANG|CI|NO_COLOR|GIT_\w+|HOST|PORT|BROWSER|CHOKIDAR_USEPOLLING|WATCHPACK_POLLING|YARN_\w+|AUTODEV_GAME_SESSION|(?:npm|pnpm)_\w+|PNPM_\w+|NODE|NODE_PATH|INIT_CWD|PWD|OLDPWD|SHLVL|_|__CF_USER_TEXT_ENCODING)$/u;
+        /^(?:PATH|HOME|TMPDIR|XDG_\w+|LANG|CI|NO_COLOR|GIT_\w+|HOST|PORT|BROWSER|CHOKIDAR_USEPOLLING|WATCHPACK_POLLING|YARN_\w+|AUTODEV_GAME_SESSION|(?:npm|pnpm)_\w+|PNPM_\w+|NODE|NODE_PATH|NODE_OPTIONS|INIT_CWD|PWD|OLDPWD|SHLVL|_|__CF_USER_TEXT_ENCODING)$/u;
     assert.deepEqual(
         names.filter((name) => !allowed.test(name)),
         []
     );
     assert.ok(names.includes("HOME"));
+    assert.ok(names.includes("NODE_OPTIONS"), "Runtime's listen constraint is loaded into every Node process of the game.");
 });
 
 test("[host] a game reads and writes nothing outside its session", host, async (t) => {
@@ -164,6 +167,63 @@ const own = net.createServer().listen(0, "127.0.0.1", async () => {
     await fetch(`http://127.0.0.1:${String(port)}/control`);
     assert.ok(connections.includes("/control"));
 });
+
+/**
+The addresses other machines reach this one on.
+*/
+function nonLoopbackAddresses(): readonly string[] {
+    return Object.values(networkInterfaces())
+        .flat()
+        .filter((entry) => entry !== undefined && !entry.internal)
+        .map((entry) => entry!.address);
+}
+
+async function isReachable(address: string, port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+        const socket = connect({ host: address, port, timeout: 1000 });
+        socket.on("connect", () => {
+            socket.destroy();
+            resolve(true);
+        });
+        socket.on("timeout", () => {
+            socket.destroy();
+            resolve(false);
+        });
+        socket.on("error", () => resolve(false));
+    });
+}
+
+/**
+A stock server that names only its port, as Express's app.listen(port) and
+http.createServer().listen(port) do, and one that binds "::" as a Next dev
+server does by default. Neither names loopback; both are played on it.
+*/
+const STOCK_SERVERS = {
+    "listen(port)": `import { createServer } from "node:http";
+createServer((request, response) => response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>game</title>")).listen(Number(process.env.PORT ?? 0) || 0);`,
+    'listen(port, "::")': `import { createServer } from "node:http";
+createServer((request, response) => response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>game</title>")).listen(0, "::");`
+} as const;
+
+for (const [name, server] of Object.entries(STOCK_SERVERS)) {
+    test(`[host] a stock server that calls ${name} is played on loopback and reachable from nowhere else`, host, async (t) => {
+        const workspace = game(t, server);
+        const { session } = await openGame(t, workspace);
+        const result = await session.launch(scriptCandidate("start"));
+        assert.equal(result.status, "ready", JSON.stringify(result));
+        assert.ok(result.status === "ready");
+        const origin = new URL(result.origin);
+        assert.equal(origin.hostname, "127.0.0.1");
+        const port = Number(origin.port);
+        assert.equal((await fetch(result.origin + "/")).status, 200);
+        for (const address of nonLoopbackAddresses()) {
+            assert.equal(await isReachable(address, port), false, `the game is reachable on ${address}`);
+        }
+        assert.equal(await isReachable("::1", port), false, "an IPv4 loopback listener is not also on IPv6");
+        const receipt = session.receipt();
+        assert.deepEqual(receipt?.listenConstraint, GAME_LISTEN_CONSTRAINT);
+    });
+}
 
 const DETACHING_GAME = pageServer({
     before: `

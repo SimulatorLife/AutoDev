@@ -9,7 +9,7 @@ import {
     executionStateTone,
     gameOutcomeBadgeLabel,
     launchSourceLabel,
-    policyLabel
+    playerLabel
 } from "./playtesting-labels.ts";
 
 const LOOP_GUARD_STOP_REASON = "loop-guard" as const;
@@ -62,17 +62,14 @@ export function gameOutcomeBadge(value: PlaytestGameOutcomeKind): React.JSX.Elem
 The metadata line under a session row.
 
 The fields here are the ones that tell one session from another: the
-execution mode, the decision backend, how much of the episode ran, the
+execution mode, the player, how much of the episode ran, the
 and the build the session actually ran against.
 */
 export function sessionMetaLine(episode: Pick<PlaytestEpisode, "identity" | "executionProvenance" | "launchSource" | "stepCount">): string {
     const steps = `${String(episode.stepCount)} ${episode.stepCount === 1 ? "step" : "steps"}`;
-    return [
-        executionModeLabel(episode.executionProvenance.mode),
-        policyLabel(episode.identity.policyId),
-        steps,
-        executionSourceSummary(episode)
-    ].join(" · ");
+    return [executionModeLabel(episode.executionProvenance.mode), playerLabel(episode.identity.player), steps, executionSourceSummary(episode)].join(
+        " · "
+    );
 }
 
 /**

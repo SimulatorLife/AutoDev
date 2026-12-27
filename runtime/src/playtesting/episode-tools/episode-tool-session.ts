@@ -73,7 +73,7 @@ export type EpisodeGameSession = Pick<
     "snapshot" | "declarations" | "readSnapshotFile" | "launch" | "conclude" | "stop" | "readLog" | "served" | "receipt"
 >;
 
-type EpisodeSource = { readonly kind: "url"; readonly entryUrl: string } | { readonly kind: "snapshot"; readonly game: EpisodeGameSession };
+export type EpisodeSource = { readonly kind: "url"; readonly entryUrl: string } | { readonly kind: "snapshot"; readonly game: EpisodeGameSession };
 
 /**
 The parts of the visual browser driver the tools use.
@@ -177,6 +177,18 @@ interface CallOutput {
     readonly frames?: readonly string[];
     readonly frameBefore?: string | null;
     readonly frameAfter?: string | null;
+    /**
+  The screen the call read, kept for the episode's trace.
+  */
+    readonly observation?: PlaytestVisualObservation;
+}
+
+/**
+A screen the player read, with the call that read it.
+*/
+export interface PlaytestEpisodeObservation {
+    readonly sequence: number;
+    readonly observation: PlaytestVisualObservation;
 }
 
 const DISCOVER_TOOLS = new Set<PlaytestEpisodeToolName>(["playtest.listFiles", "playtest.readFile", "playtest.searchFiles"]);
@@ -274,6 +286,7 @@ export class PlaytestEpisodeToolSession {
     private readonly events: PlaytestEpisodeToolEvent[] = [];
     private readonly frameList: PlaytestEpisodeFrame[] = [];
     private readonly noteList: PlaytestEpisodeNote[] = [];
+    private readonly observationList: PlaytestEpisodeObservation[] = [];
     private readonly recentCalls: number[] = [];
     private readonly withdrawn = new Set<PlaytestEpisodeToolName>();
     private browser: EpisodeBrowser | null = null;
@@ -358,6 +371,7 @@ export class PlaytestEpisodeToolSession {
         const completedAt = this.now();
         const sequence = this.events.length;
         const frames = output.frames ?? [];
+        if (output.observation !== undefined) this.observationList.push({ sequence, observation: output.observation });
         for (const artifactId of frames) {
             if (this.frameList.every((frame) => frame.artifactId !== artifactId)) {
                 this.frameList.push({ artifactId, sequence, frameIndex: this.frameList.length });
@@ -767,7 +781,8 @@ export class PlaytestEpisodeToolSession {
                     dialog: browser.openDialog()
                 }),
             summary: `frame ${observation.frame.artifactId}, ${String(observation.controls.length)} control(s)`,
-            frames: [observation.frame.artifactId]
+            frames: [observation.frame.artifactId],
+            observation
         };
     }
 
@@ -777,7 +792,8 @@ export class PlaytestEpisodeToolSession {
             text: json({ frame: observation.frame.artifactId, viewport: observation.viewport, privacy: observation.privacyState }),
             summary: `frame ${observation.frame.artifactId}`,
             image: this.frameImage(observation.frame.artifactId),
-            frames: [observation.frame.artifactId]
+            frames: [observation.frame.artifactId],
+            observation
         };
     }
 
@@ -910,6 +926,10 @@ export class PlaytestEpisodeToolSession {
 
     notes(): readonly PlaytestEpisodeNote[] {
         return [...this.noteList];
+    }
+
+    observations(): readonly PlaytestEpisodeObservation[] {
+        return [...this.observationList];
     }
 
     finish(): PlaytestEpisodeFinish | null {

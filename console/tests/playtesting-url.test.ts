@@ -21,7 +21,7 @@ test("Playtesting view navigation preserves workspace and destination-compatible
         view: "sessions",
         workspaceId: "owner/game",
         buildSha,
-        policy: "smart-direct",
+        gameOutcome: "win",
         cursor: "opaque-page-2"
     });
     const href = playtestingViewHref(scope, "findings");
@@ -94,16 +94,16 @@ test("Playtesting filters reset the keyset cursor while preserving the selected 
         view: "sessions",
         workspaceId: "owner/game",
         cursor: "page-9",
-        policy: "smart-direct"
+        gameOutcome: "win"
     });
     const href = playtestingFilterHref(scope, {
         status: "completed",
-        policy: null
+        gameOutcome: null
     });
     const url = new URL(href, "http://console.test");
     assert.equal(url.searchParams.get("view"), "sessions");
     assert.equal(url.searchParams.get("status"), "completed");
-    assert.equal(url.searchParams.has("policy"), false);
+    assert.equal(url.searchParams.has("gameOutcome"), false);
     assert.equal(url.searchParams.has("cursor"), false);
 });
 
@@ -221,7 +221,7 @@ test("view changes and replay selection stay fast on a saturated filter set", ()
         severity: "major",
         status: "open",
         cohort: "novice",
-        policy: "random",
+        gameOutcome: "loss",
         cursor: "page-3"
     });
 

@@ -27,11 +27,10 @@ const MAX_RECORD_BYTES = 2 * 1024 * 1024;
 const uuidSchema = z.uuid();
 const boundedIdentity = z.string().min(1).max(512);
 const receiptIdentity = z.object({ dev: z.number(), ino: z.number() }).strict();
-const SMART_DIRECT_TRANSPORT = "smart-direct" as const;
 const workerIdentity = z.strictObject({
     pid: z.number().int().positive(),
     start: boundedIdentity.nullable(),
-    transport: z.enum(["opencli", "acp", SMART_DIRECT_TRANSPORT]).optional()
+    transport: z.enum(["opencli", "acp"]).optional()
 });
 const supervisorIdentity = z.strictObject({ pid: z.number().int().positive(), start: boundedIdentity });
 const executorRecordSchema = z.strictObject({
@@ -187,7 +186,7 @@ export function inspectSpecializedTurns(directory: string): SpecializedTurnRecov
                         recommendedAction:
                             record.worker.transport === "opencli"
                                 ? "Waiting for durable OpenCLI execution settlement. Do not replay or delete the reservation."
-                                : record.worker.transport === "acp" || record.worker.transport === SMART_DIRECT_TRANSPORT
+                                : record.worker.transport === "acp"
                                   ? "Waiting for verified executor supervisor settlement. Do not replay or delete the reservation."
                                   : "Managed turn settlement has not been acknowledged. Reconcile the original execution evidence; do not replay or delete the reservation."
                     };
@@ -307,10 +306,7 @@ export class SpecializedTurnRecovery {
             const receipt = this.readReceipt(record);
             if (receipt === MANAGED_TURN_SETTLED) return true;
             const isWorkerAlive = this.processObservation.isAlive(record.worker.pid, record.worker.start);
-            if (
-                (record.worker.transport === "acp" || record.worker.transport === SMART_DIRECT_TRANSPORT) &&
-                (receipt === MANAGED_TURN_UNCERTAIN || (receipt === MANAGED_TURN_AUTHORIZED && !isWorkerAlive))
-            )
+            if (record.worker.transport === "acp" && (receipt === MANAGED_TURN_UNCERTAIN || (receipt === MANAGED_TURN_AUTHORIZED && !isWorkerAlive)))
                 return this.hasManagedExecutorSettlement(record);
             if (receipt !== "" || isWorkerAlive) return false;
             // Observe death before re-reading the launch marker. The owner
@@ -420,7 +416,7 @@ export class SpecializedTurnRecovery {
     /**
     Persist an ordinary managed admission before returning it to its worker.
     */
-    reserveManaged(reservation: ManagedTurnReservation, pid: number, transport?: "opencli" | "acp" | typeof SMART_DIRECT_TRANSPORT): string {
+    reserveManaged(reservation: ManagedTurnReservation, pid: number, transport?: "opencli" | "acp"): string {
         let start: string | null = null;
         try {
             start = this.processObservation.readStart(pid);
@@ -440,7 +436,7 @@ export class SpecializedTurnRecovery {
         const turn = this.records.get(id);
         if (
             !turn?.worker ||
-            (turn.worker.transport !== "acp" && turn.worker.transport !== SMART_DIRECT_TRANSPORT) ||
+            turn.worker.transport !== "acp" ||
             turn.reservation.owner !== owner ||
             turn.executorId ||
             this.readReceipt(turn) !== MANAGED_TURN_AUTHORIZED

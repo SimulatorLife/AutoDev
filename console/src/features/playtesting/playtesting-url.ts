@@ -11,7 +11,6 @@ export type PlaytestingLayout = "list" | "grid";
 
 const PLAYTESTING_FILTER_KEYS = [
     "buildSha",
-    "policy",
     "status",
     "gameOutcome",
     "severity",
@@ -28,17 +27,7 @@ const PLAYTESTING_FILTER_KEYS = [
 
 const FILTERS_BY_VIEW: Readonly<Record<PlaytestingView, ReadonlySet<PlaytestingFilterKey>>> = {
     overview: new Set<PlaytestingFilterKey>(),
-    sessions: new Set<PlaytestingFilterKey>([
-        "q",
-        "buildSha",
-        "policy",
-        "status",
-        "gameOutcome",
-        "batchId",
-        "reviewStatus",
-        "startedAtFrom",
-        "startedAtTo"
-    ]),
+    sessions: new Set<PlaytestingFilterKey>(["q", "buildSha", "status", "gameOutcome", "batchId", "reviewStatus", "startedAtFrom", "startedAtTo"]),
     findings: new Set<PlaytestingFilterKey>(["severity", "status", "verificationStage", "evidenceStatus"])
 };
 export type PlaytestingFilterKey = (typeof PLAYTESTING_FILTER_KEYS)[number];
@@ -58,7 +47,7 @@ Query keys accepted by each server-filtered Data resource.
 */
 export const PLAYTESTING_FILTERS_BY_RESOURCE = {
     batches: ["buildSha", "status"],
-    episodes: ["q", "batchId", "buildSha", "policy", "status", "gameOutcome", "reviewStatus", "startedAtFrom", "startedAtTo"],
+    episodes: ["q", "batchId", "buildSha", "status", "gameOutcome", "reviewStatus", "startedAtFrom", "startedAtTo"],
     findings: ["severity", "status", "verificationStage", "evidenceStatus"],
     "human-studies": ["instrument", "approved"]
 } as const satisfies Record<ControlApiPlaytestingResource, readonly PlaytestingFilterKey[]>;

@@ -15,9 +15,9 @@ import {
     limitTerminationReason,
     missingReasonLabel,
     playerDebriefStatusLabel,
+    playerLabel,
     playtestingSessionFailureHint,
     playtestingSessionFailureTitle,
-    policyLabel,
     runtimeFailureExplanation
 } from "../src/features/playtesting/playtesting-labels.ts";
 import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-url.ts";
@@ -182,19 +182,21 @@ test("an outcome badge names what it did not observe", () => {
 
 test("a player debrief's status reads as a word, not as the code it was stored as", () => {
     // The debrief panel printed the status as the contract stores it, so a
-    // labelled field read "Report status: not-applicable" -- in the readable
+    // labelled field read "Report status: budget-truncated" -- in the readable
     // style the debrief's other facts use.
     assert.equal(playerDebriefStatusLabel("absent"), "Absent");
     assert.equal(playerDebriefStatusLabel("pending"), "Pending");
-    assert.equal(playerDebriefStatusLabel("not-applicable"), "Not applicable");
     assert.equal(playerDebriefStatusLabel("unavailable"), "Unavailable");
     assert.equal(playerDebriefStatusLabel("partial"), "Partial");
     assert.equal(playerDebriefStatusLabel("complete"), "Complete");
 });
 
-test("the decision backend is named the way an operator names it", () => {
-    assert.equal(policyLabel("smart-direct"), "Smart-directed");
-    assert.equal(policyLabel("weak-bot"), "weak-bot");
+test("the player is named as the agent and the skill it played with", () => {
+    assert.equal(
+        playerLabel({ agentRole: "playtester", skillVersion: "0123456789".repeat(6) + "abcd", toolSurfaceVersion: "e".repeat(64) }),
+        "Playtester agent · skill 01234567"
+    );
+    assert.equal(playerLabel(null), "No dispatched player recorded");
 });
 
 test("a missing reason reads as a reason", () => {

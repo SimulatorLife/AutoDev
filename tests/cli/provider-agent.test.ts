@@ -17,6 +17,7 @@ import { roleSubagent } from "@simulatorlife/autodev-runtime/shared/role-subagen
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { parse as parseRawToml } from "smol-toml";
 
+import { PLAYER_PROCESS_ENVIRONMENT_VARIABLES, playtestPlayerDispatch } from "../../runtime/src/playtesting/player-process.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../../runtime/src/router/shared-state-ipc.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../../runtime/src/shared/managed-turn-receipt.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../../runtime/src/shared/router-ingress-client.ts";
@@ -123,9 +124,7 @@ const PLAYTESTER_MCP_ENV_ALLOWLIST = [
     "AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE",
     "AUTODEV_REPO_ROOT",
     "CODEX_HOME",
-    "AUTODEV_CONTROL_API_BASE_URL",
-    "AUTODEV_CONTROL_API_LISTEN_HOST",
-    "AUTODEV_CONTROL_API_LISTEN_PORT"
+    "AUTODEV_CONTROL_API_BASE_URL"
 ] as const;
 
 function fixture(): {
@@ -1004,6 +1003,91 @@ test("playtester provider run enables only the exact episode-tool Playtesting MC
         );
         assert.equal(call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN, undefined, "the player never holds a Playtesting service credential");
         assert.equal(call.environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE, environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE);
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
+test("the run owner's player dispatch is the bounded playtester run, assembled without calling a provider", async () => {
+    const f = fixture();
+    try {
+        const base = playtesterEnvironment(f);
+        const capabilityFile = base.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE!;
+        const dispatch = playtestPlayerDispatch({
+            episode: {
+                workspaceId: "fixture/game",
+                batchId: "batch-1",
+                episodeId: "episode-1",
+                persona: "first-time-player",
+                areasOfFocus: null,
+                sourceKind: "snapshot",
+                capability: "episode-capability-fixture",
+                timeoutMs: 60_000
+            },
+            workspace: join(f.root, "workspace"),
+            capabilityFile,
+            environment: { ...base, ANTHROPIC_API_KEY: "runtime-provider-secret", GITHUB_TOKEN: "runtime-github-secret" },
+            configRoot: repositoryRoot
+        });
+        assert.equal(dispatch.command, process.execPath);
+        assert.match(dispatch.arguments[0]!, /cli[\\/]provider-agent\.ts$/u);
+        assert.deepEqual(dispatch.arguments.slice(1, 5), ["--role", "playtester", "--cwd", join(f.root, "workspace")]);
+        assert.equal(dispatch.arguments[5], "--prompt");
+        assert.match(dispatch.arguments[6]!, /first-time player/u);
+        assert.equal(
+            dispatch.arguments.join(" ").includes("episode-capability-fixture"),
+            false,
+            "the capability is passed in a private file, never on the command line"
+        );
+        const names = Object.keys(dispatch.environment);
+        const allowed = new Set<string>([
+            ...PLAYER_PROCESS_ENVIRONMENT_VARIABLES,
+            "AUTODEV_REPO_ROOT",
+            "AUTODEV_CONFIGURATION_ROOT",
+            "AUTODEV_PLAYTEST_ROLE",
+            "AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE",
+            "AUTODEV_CONTROL_API_BASE_URL",
+            "AUTODEV_MEMORY_MODE"
+        ]);
+        assert.deepEqual(
+            names.filter((name) => !allowed.has(name) && !name.startsWith("OTEL_")),
+            []
+        );
+        for (const secret of [
+            "AUTODEV_CONTROL_API_TOKEN",
+            "AUTODEV_PLAYTEST_CONTROL_API_TOKEN",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GITHUB_TOKEN",
+            "AUTODEV_MEMORY_DATABASE_URL"
+        ]) {
+            assert.equal(dispatch.environment[secret], undefined, secret);
+        }
+        assert.equal(dispatch.environment.AUTODEV_PLAYTEST_ROLE, "playtester");
+        assert.equal(dispatch.environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE, capabilityFile);
+        assert.equal(dispatch.environment.AUTODEV_CONTROL_API_BASE_URL, "http://127.0.0.1:4101");
+
+        // The provider-agent that command starts runs the playtester role with
+        // only the episode's MCP tools. Codex itself is replaced.
+        const calls: Array<{ args: string[]; environment: NodeJS.ProcessEnv }> = [];
+        const result = await runProviderAgent(dispatch.arguments.slice(1), dispatch.environment, {
+            runCodex: (_binary, arguments_, processEnvironment) => {
+                calls.push({ args: arguments_, environment: processEnvironment });
+                return 0;
+            }
+        });
+        assert.equal(result, 0);
+        const [call] = calls;
+        assert.ok(call);
+        assert.ok(call.args.includes("features.shell_tool=false"));
+        assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
+        const enabledToolsArgument = call.args.find((argument) => argument.startsWith("mcp_servers.playtest.enabled_tools="));
+        assert.ok(enabledToolsArgument);
+        const enabledTools = parseToml(enabledToolsArgument) as { mcp_servers: { playtest: { enabled_tools: string[] } } };
+        assert.deepEqual(enabledTools.mcp_servers.playtest.enabled_tools, PLAYTESTER_TOOL_ALLOWLIST);
+        assert.equal(call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN, undefined);
+        assert.equal(call.environment.OPENAI_API_KEY, undefined);
+        assert.equal(call.environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE, capabilityFile);
     } finally {
         rmSync(f.root, { recursive: true, force: true });
     }

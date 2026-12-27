@@ -28,6 +28,8 @@ import {
     PLAYTESTS_MEASUREMENT_VERSION
 } from "../src/playtesting/index.ts";
 
+const PLAYER = { agentRole: "playtester", skillVersion: "a".repeat(64), toolSurfaceVersion: "b".repeat(64) } as const;
+
 const WORKSPACE = "SimulatorLife/RacingGame";
 const BATCH_ID = "batch-visual-discovery-1";
 const EPISODE_ID = "ep-visual-discovery-1";
@@ -41,8 +43,7 @@ function visualManifest(): PlaytestAssignmentManifest {
         launchSource: { kind: "url" as const, origin: "http://127.0.0.1:5173" },
         grant: { grantId: "grant-racinggame-1", revision: 1 },
         persona: "first-time-player" as const,
-        policyId: "smart-direct" as const,
-        policyVersion: "1",
+        player: PLAYER,
         areasOfFocus: "Explore the race setup screen.",
         limits: {
             episodeCount: 1,
@@ -53,7 +54,6 @@ function visualManifest(): PlaytestAssignmentManifest {
             artifactBytesPerEpisode: 1024 * 1024,
             launchAttemptsPerEpisode: 1
         },
-        decisionBudget: { requestsPerEpisode: 4, tokensPerEpisode: 1000, screenshotsPerEpisode: 4 },
         createdAt: "2026-10-17T12:00:00.000Z",
         assignments: [{ assignmentId: "vis-assign-1", ordinal: 0, maxSteps: 2 }]
     };
@@ -87,9 +87,8 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
         grant: manifest.grant,
         persona: manifest.persona,
         launchReceipt: null,
-        stuckPolicy: null,
         playerDebrief: {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "unavailable",
             reason: "player-report-not-authored"
         },
@@ -98,8 +97,7 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             repository: null,
             buildSha: null,
             gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: "1",
+            player: PLAYER,
             modelId: "autodev/smart",
             modelRevision: null,
             observationSchemaHash: "a".repeat(64),
@@ -108,7 +106,6 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
             runtimeVersion: "runtime-test",
             environmentHash: "d".repeat(64)
         },
-        strategy: "smart-direct-visual",
         status: "completed",
         termination: { reason: "step-limit", step: 2 },
         outcome: "unknown",
@@ -125,6 +122,8 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
         },
         replayStatus: "unavailable",
         trace: { kind: "replay-segment", id: "trace-visual-1" },
+        toolTimeline: null,
+        launchLogs: [],
         frames: [
             { kind: "frame", id: "frame-visual-0", step: 0, frameIndex: 0 },
             { kind: "frame", id: "frame-visual-1", step: 1, frameIndex: 1 }
@@ -136,7 +135,6 @@ function visualEpisode(manifest = visualManifest()): PlaytestEpisode {
         completedAt: "2026-10-17T12:00:05.000Z",
         simulationWallMs: 4000,
         logicalTicks: null,
-        policyInferenceMs: 500,
         nativeDurationMs: null,
         completeness: "partial",
         missingReasons: ["budget-truncated"]
@@ -257,7 +255,7 @@ test("a discovery packet names the launch and refuses fields outside its contrac
     for (const incomplete of [
         { ...rest, launch },
         { ...packet, extra: true },
-        { ...packet, schema: "autodev-playtest-discovery-evidence-packet-v5" }
+        { ...packet, schema: "autodev-playtest-discovery-evidence-packet-v6" }
     ]) {
         assert.throws(() => assertPlaytestDiscoveryEvidencePacket(incomplete), /unknown or missing fields/u);
     }
@@ -279,7 +277,7 @@ test("the packet hash covers playerSelfReport and validates report states and fr
         hash({
             ...packet,
             playerSelfReport: {
-                schema: "autodev-playtest-player-debrief-v1",
+                schema: "autodev-playtest-player-debrief-v2",
                 status: "absent",
                 reason: "legacy-no-report"
             }
@@ -289,33 +287,27 @@ test("the packet hash covers playerSelfReport and validates report states and fr
 
     const reports = [
         {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "absent",
             reason: "legacy-no-report"
         },
         {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "pending",
             reason: "episode-in-progress"
         },
         {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "unavailable",
             reason: "player-report-not-authored"
         },
         {
-            schema: "autodev-playtest-player-debrief-v1",
-            status: "not-applicable",
-            reason: "non-reflective-policy"
-        },
-        {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "partial",
             reason: "checkpoint-only",
             source: {
                 authorRole: "player",
-                policyId: "smart-direct",
-                policyVersion: "1",
+                player: PLAYER,
                 modelId: "autodev/smart",
                 modelVersion: null
             },
@@ -332,24 +324,23 @@ test("the packet hash covers playerSelfReport and validates report states and fr
             }
         },
         {
-            schema: "autodev-playtest-player-debrief-v1",
+            schema: "autodev-playtest-player-debrief-v2",
             status: "complete",
             source: {
                 authorRole: "player",
-                policyId: "smart-direct",
-                policyVersion: "1",
+                player: PLAYER,
                 modelId: "autodev/smart",
                 modelVersion: null
             },
             focusInterpretation: {
-                schema: "autodev-playtest-focus-interpretation-v1",
+                schema: "autodev-playtest-focus-interpretation-v2",
                 requestedFocus: null,
                 objective: null,
                 inScope: [],
                 forbiddenScope: [],
                 stopCriteria: [],
                 outcome: "unattempted",
-                assessmentSource: "smart-direct-self-report",
+                assessmentSource: "player-self-report",
                 evidence: [{ kind: "frame", id: "frame-visual-0", step: 0, frameIndex: 0 }]
             },
             summary: "I inspected the stages."
@@ -363,9 +354,9 @@ test("the packet hash covers playerSelfReport and validates report states and fr
             })
         );
     const invalidReference = {
-        ...reports[4]!,
+        ...reports[3]!,
         checkpoint: {
-            ...(reports[4] as { checkpoint: object }).checkpoint,
+            ...(reports[3] as { checkpoint: object }).checkpoint,
             evidence: { kind: "frame", id: "unknown", step: 9, frameIndex: 0 }
         }
     };
@@ -379,9 +370,9 @@ test("the packet hash covers playerSelfReport and validates report states and fr
     );
 
     const omittedReport = {
-        ...reports[4]!,
+        ...reports[3]!,
         checkpoint: {
-            ...(reports[4] as { checkpoint: object }).checkpoint,
+            ...(reports[3] as { checkpoint: object }).checkpoint,
             evidence: { kind: "frame", id: "receipt-frame", step: 1, frameIndex: 0 }
         }
     };
@@ -751,8 +742,7 @@ function nullFocusManifest(): PlaytestAssignmentManifest {
         launchSource: { kind: "url" as const, origin: "http://127.0.0.1:5173" },
         grant: { grantId: "grant-racinggame-1", revision: 1 },
         persona: "first-time-player" as const,
-        policyId: "smart-direct" as const,
-        policyVersion: "1",
+        player: PLAYER,
         areasOfFocus: null,
         limits: {
             episodeCount: 1,
@@ -763,7 +753,6 @@ function nullFocusManifest(): PlaytestAssignmentManifest {
             artifactBytesPerEpisode: 1024 * 1024,
             launchAttemptsPerEpisode: 1
         },
-        decisionBudget: { requestsPerEpisode: 4, tokensPerEpisode: 1000, screenshotsPerEpisode: 4 },
         createdAt: "2026-10-17T12:00:00.000Z",
         assignments: [{ assignmentId: "vis-assign-1", ordinal: 0, maxSteps: 2 }]
     };

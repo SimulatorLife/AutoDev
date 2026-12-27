@@ -305,9 +305,7 @@
                     "AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE",
                     "AUTODEV_REPO_ROOT",
                     "CODEX_HOME",
-                    "AUTODEV_CONTROL_API_BASE_URL",
-                    "AUTODEV_CONTROL_API_LISTEN_HOST",
-                    "AUTODEV_CONTROL_API_LISTEN_PORT"
+                    "AUTODEV_CONTROL_API_BASE_URL"
                 ]
             },
             "skillsPolicy": {

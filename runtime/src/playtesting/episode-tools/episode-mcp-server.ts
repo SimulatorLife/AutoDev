@@ -41,10 +41,7 @@ export function episodeToolEndpointFromEnvironment(environment: NodeJS.ProcessEn
     const capabilityFile = environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE?.trim();
     if (!capabilityFile) throw new Error("The trusted playtest episode capability is not configured.");
     const capability = readFileSync(capabilityFile, "utf8").trim();
-    const configured = environment.AUTODEV_CONTROL_API_BASE_URL?.trim();
-    const host = environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim();
-    const port = environment.AUTODEV_CONTROL_API_LISTEN_PORT?.trim() || "4101";
-    const baseUrl = configured || (host ? `http://${host}:${port}` : "");
+    const baseUrl = environment.AUTODEV_CONTROL_API_BASE_URL?.trim();
     if (!baseUrl) throw new Error("Configure the private Runtime Control API URL before starting the playtest episode server.");
     return { baseUrl, capability };
 }

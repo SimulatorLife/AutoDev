@@ -130,12 +130,22 @@ const attemptSchema = z.strictObject({
     durationMs: countSchema
 });
 
+const listenConstraintSchema = z.strictObject({
+    mechanism: z.literal("node-preload"),
+    preloadSha256: sha256Schema,
+    rewrittenHosts: z.tuple([z.literal("unspecified"), z.literal("0.0.0.0"), z.literal("::"), z.literal("::0")]).readonly(),
+    ipv4Loopback: z.literal("127.0.0.1"),
+    ipv6Loopback: z.literal("::1"),
+    backstop: z.literal("listens-beyond-loopback")
+});
+
 export const playtestLaunchReceiptSchema = z
     .strictObject({
         schema: z.literal(PLAYTEST_LAUNCH_RECEIPT_SCHEMA),
         snapshot: snapshotSchema,
         candidates: z.array(playtestConsideredLaunchCandidateSchema).max(MAX_CANDIDATES).readonly(),
         attemptLimit: z.number().int().min(1).max(MAX_ATTEMPTS),
+        listenConstraint: listenConstraintSchema,
         attempts: z.array(attemptSchema).max(MAX_ATTEMPTS).readonly(),
         conclusion: playtestLaunchConclusionSchema.nullable(),
         result: z.enum(PLAYTEST_LAUNCH_RESULTS),

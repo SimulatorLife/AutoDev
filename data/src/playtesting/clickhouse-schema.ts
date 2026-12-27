@@ -64,7 +64,6 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_EPISODES_TABLE} (
   batch_id String,
   episode_id String,
   revision UInt32,
-  policy String,
   assignment_id Nullable(String),
   status String,
   game_outcome String,
@@ -238,8 +237,12 @@ const MIXED_MODE_EPISODE_SCHEMAS = [
 The retired artifact schemas that autonomous-visual runs were stored under.
 The repository promotes these rows; the statements below never delete one.
 */
-export const PLAYTEST_PROMOTABLE_BATCH_SCHEMAS = [...MIXED_MODE_BATCH_SCHEMAS, "autodev-playtest-batch-v5"] as const;
-export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [...MIXED_MODE_EPISODE_SCHEMAS, "autodev-playtest-episode-v9"] as const;
+export const PLAYTEST_PROMOTABLE_BATCH_SCHEMAS = [...MIXED_MODE_BATCH_SCHEMAS, "autodev-playtest-batch-v5", "autodev-playtest-batch-v6"] as const;
+export const PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS = [
+    ...MIXED_MODE_EPISODE_SCHEMAS,
+    "autodev-playtest-episode-v9",
+    "autodev-playtest-episode-v10"
+] as const;
 
 function sqlStrings(values: readonly string[]): string {
     return `(${values.map((value) => `'${value}'`).join(", ")})`;
@@ -291,6 +294,19 @@ export const PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS: readonly string[] = 
     `ALTER TABLE ${PLAYTEST_HUMAN_STUDIES_TABLE} DROP COLUMN IF EXISTS benchmark_id`,
     `ALTER TABLE ${PLAYTEST_HUMAN_SUMMARIES_TABLE} DROP COLUMN IF EXISTS benchmark_id`
 ];
+
+/**
+The ledger id of {@link PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS}.
+*/
+export const PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID = "retire-runtime-decision-policy-v1" as const;
+
+/**
+One-time, idempotent removal of the episode index column that named the
+Runtime decision policy an episode ran under. Episodes are played by the
+dispatched agent; the payload records that player, and no index names a
+policy.
+*/
+export const PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS: readonly string[] = [`ALTER TABLE ${PLAYTEST_EPISODES_TABLE} DROP COLUMN IF EXISTS policy`];
 
 /**
 Idempotent DDL initialization; errors fail closed as typed unavailability.
@@ -361,6 +377,7 @@ export async function ensurePlaytestSchema(endpoint: string, fetchImpl?: typeof 
         })
     );
     await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, fetchImpl);
+    await applyOneTimeMigration(endpoint, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS, fetchImpl);
 }
 
 /**

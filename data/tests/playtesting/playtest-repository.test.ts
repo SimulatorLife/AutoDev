@@ -13,16 +13,21 @@ import {
     type PlaytestEpisode,
     type PlaytestFinding,
     playtestFindingIdentityHashInput,
+    type PlaytestPlayerIdentity,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
-    PLAYTESTS_HUMAN_STUDY_SCHEMA,
-    PLAYTESTS_VISUAL_STUCK_POLICY
+    PLAYTESTS_HUMAN_STUDY_SCHEMA
 } from "@simulatorlife/autodev-core";
 
-import { PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID } from "../../src/playtesting/clickhouse-schema.ts";
+import {
+    PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID,
+    PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS,
+    PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS,
+    PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID
+} from "../../src/playtesting/clickhouse-schema.ts";
 import { encodePlaytestCursor } from "../../src/playtesting/cursor.ts";
 import {
     type PlaytestHumanAggregateRecord,
@@ -47,6 +52,7 @@ import {
 const OBSERVATION_SCHEMA_HASH = "d".repeat(64);
 const ACTION_SCHEMA_HASH = "e".repeat(64);
 const EVENT_SCHEMA_HASH = "f".repeat(64);
+const PLAYER: PlaytestPlayerIdentity = { agentRole: "playtester", skillVersion: "a".repeat(64), toolSurfaceVersion: "b".repeat(64) };
 
 function counts() {
     return {
@@ -87,14 +93,12 @@ function episode(index: number, workspaceId = "workspace-a/game"): PlaytestEpiso
         grant: { grantId: "grant-1", revision: 2 },
         persona: "first-time-player",
         launchReceipt: null,
-        stuckPolicy: PLAYTESTS_VISUAL_STUCK_POLICY,
         identity: {
             workspaceId,
             repository: null,
             buildSha: null,
             gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: index % 3 ? "smart-direct-v1" : "smart-direct-v2",
+            player: PLAYER,
             modelId: null,
             modelRevision: null,
             observationSchemaHash: OBSERVATION_SCHEMA_HASH,
@@ -108,7 +112,6 @@ function episode(index: number, workspaceId = "workspace-a/game"): PlaytestEpiso
             status: "absent",
             reason: "legacy-no-report"
         },
-        strategy: "smart-direct-visual",
         status: index % 5 ? "completed" : "crashed",
         termination: {
             reason: index % 5 ? "game-terminal" : "runtime-failure",
@@ -118,6 +121,8 @@ function episode(index: number, workspaceId = "workspace-a/game"): PlaytestEpiso
         completionCounts: counts(),
         replayStatus: "trace-replayable",
         trace: { kind: "episode", id: `sha256:${String(index).padStart(64, "0")}` },
+        toolTimeline: null,
+        launchLogs: [],
         frames: [],
         stepCount: 0,
         findingIds: [],
@@ -126,7 +131,6 @@ function episode(index: number, workspaceId = "workspace-a/game"): PlaytestEpiso
         completedAt: timestamp,
         simulationWallMs: 10,
         logicalTicks: 12,
-        policyInferenceMs: 1,
         nativeDurationMs: null,
         completeness: "complete",
         missingReasons: []
@@ -144,6 +148,7 @@ The launch facts a batch stored under a per-target approval promotes to.
 const PROMOTED_LAUNCH = {
     grant: null,
     persona: null,
+    player: null,
     limits: {
         episodeCount: 1,
         wallTimeMs: 60_000,
@@ -164,8 +169,7 @@ function visualBatch(launch: Partial<PlaytestAssignmentManifest> = {}): Playtest
         launchSource: { kind: "url", origin: "http://localhost:5173" },
         grant: { grantId: "grant-1", revision: 2 },
         persona: "readme-informed-player",
-        policyId: "smart-direct",
-        policyVersion: "smart-direct-v1",
+        player: PLAYER,
         areasOfFocus: "Explore the tutorial without submitting purchases.",
         limits: {
             episodeCount: 1,
@@ -176,7 +180,6 @@ function visualBatch(launch: Partial<PlaytestAssignmentManifest> = {}): Playtest
             artifactBytesPerEpisode: 10_000_000,
             launchAttemptsPerEpisode: 3
         },
-        decisionBudget: { requestsPerEpisode: 20, tokensPerEpisode: 10_000, screenshotsPerEpisode: 40 },
         createdAt: "2026-10-17T12:00:00.000Z",
         assignments: [{ assignmentId: "v-0001", ordinal: 0, maxSteps: 30 }],
         ...launch
@@ -189,7 +192,6 @@ function visualBatch(launch: Partial<PlaytestAssignmentManifest> = {}): Playtest
         workspaceId: manifest.workspaceId,
         buildSha: null,
         measurementVersion: "playtesting-measurement-v2",
-        policyIds: ["smart-direct"],
         assignmentInventory: { status: "frozen-visual", manifest },
         unobservedAssignments: [],
         status: "completed",
@@ -416,7 +418,6 @@ const SYNTHETIC_ID_COLUMNS = {
 } as const;
 const SYNTHETIC_FILTER_COLUMNS: readonly (readonly [string, string])[] = [
     ["buildSha", "build_sha"],
-    ["policy", "policy"],
     ["status", "status"],
     ["gameOutcome", "game_outcome"],
     ["severity", "severity"],
@@ -683,12 +684,10 @@ test("Data round-trips an in-flight visual episode revision with a durable frame
             repository: null,
             buildSha: null,
             gameBuild: null,
-            policyId: "smart-direct",
-            policyVersion: "1",
-            modelId: "autodev/smart",
+            player: PLAYER,
+            modelId: null,
             modelRevision: null
         },
-        strategy: "smart-direct-visual",
         status: "started",
         termination: { reason: "unknown", step: null },
         outcome: "unknown",
@@ -719,7 +718,6 @@ test("Data round-trips an in-flight visual episode revision with a durable frame
         completedAt: null,
         simulationWallMs: 0,
         logicalTicks: null,
-        policyInferenceMs: 0,
         nativeDurationMs: null,
         completeness: "unknown",
         missingReasons: []
@@ -822,24 +820,24 @@ test("filtered episode counts reflect the full 10k population and SQL binds valu
     const page = await repository.listEpisodes(
         {
             workspaceId: "workspace-a/game",
-            policy: "smart-direct",
+            batchId: "batch-3",
             status: "completed",
             gameOutcome: "win"
         },
         { limit: 7 }
     );
     const expected = (fake.tables.get("playtest_episodes") ?? []).filter(
-        (row) => row.workspace_id === "workspace-a/game" && row.policy === "smart-direct" && row.status === "completed" && row.game_outcome === "win"
+        (row) => row.workspace_id === "workspace-a/game" && row.batch_id === "batch-3" && row.status === "completed" && row.game_outcome === "win"
     ).length;
     assert.equal(page.total, expected);
     const episodeSelect = fake.calls
         .map((url) => url.searchParams.get("query") ?? "")
         .find((query) => query.startsWith("SELECT workspace_id, batch_id, episode_id"));
-    assert.ok(episodeSelect?.includes("revision, build_sha, policy, assignment_id"));
+    assert.ok(episodeSelect?.includes("revision, build_sha, assignment_id"));
     assert.equal(
         await repository.countEpisodes({
             workspaceId: "workspace-a/game",
-            policy: "smart-direct",
+            batchId: "batch-3",
             status: "completed",
             gameOutcome: "win"
         }),
@@ -849,11 +847,12 @@ test("filtered episode counts reflect the full 10k population and SQL binds valu
     assert.ok(page.nextCursor);
     const select = fake.calls.find((url) => url.searchParams.get("query")?.includes("ORDER BY assigned_at DESC"))!;
     const sql = select.searchParams.get("query")!;
-    assert.match(sql, /policy = \{policy:String\}/u);
+    assert.match(sql, /batch_id = \{batchId:String\}/u);
     assert.match(sql, /game_outcome = \{gameOutcome:String\}/u);
-    assert.ok(sql.indexOf("policy =") < sql.indexOf("LIMIT"));
+    assert.ok(sql.indexOf("batch_id =") < sql.indexOf("LIMIT"));
+    assert.doesNotMatch(sql, /\bpolicy\b/u);
     assert.equal(select.searchParams.get("param_workspaceId"), "workspace-a/game");
-    assert.equal(select.searchParams.get("param_policy"), "smart-direct");
+    assert.equal(select.searchParams.get("param_batchId"), "batch-3");
 });
 
 test("a finding can be read by its own id, so a link that names it resolves", async () => {
@@ -932,12 +931,12 @@ test("SQL-like workspace and filter values remain bound parameters", async () =>
     const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
     await repository.countEpisodes({
         workspaceId: "ws'; DROP TABLE playtest_episodes; --",
-        policy: "x' OR 1=1 --"
+        batchId: "x' OR 1=1 --"
     });
     const query = fake.calls[0]!.searchParams.get("query")!;
     assert.doesNotMatch(query, /DROP TABLE|x' OR 1=1/u);
     assert.equal(fake.calls[0]!.searchParams.get("param_workspaceId"), "ws'; DROP TABLE playtest_episodes; --");
-    assert.equal(fake.calls[0]!.searchParams.get("param_policy"), "x' OR 1=1 --");
+    assert.equal(fake.calls[0]!.searchParams.get("param_batchId"), "x' OR 1=1 --");
 });
 
 test("missing artifacts are distinct from malformed, unavailable, and failed ClickHouse sources", async () => {
@@ -1393,14 +1392,30 @@ function perTargetManifest(overrides: Readonly<Record<string, unknown>> = {}) {
 }
 
 /**
-A visual batch exactly as the release that wrote batch v4 or v5 stored it.
+The assignment manifest exactly as a launch under a Runtime decision policy froze it.
+*/
+function decisionPolicyManifest(overrides: Readonly<Record<string, unknown>> = {}) {
+    const { contentHash: _contentHash, player: _player, ...launch } = visualBatch().assignmentInventory.manifest;
+    return hashedManifest({
+        ...launch,
+        schema: "autodev-playtest-visual-assignment-manifest-v2",
+        policyId: "smart-direct",
+        policyVersion: "smart-direct-v1",
+        decisionBudget: { requestsPerEpisode: 20, tokensPerEpisode: 10_000, screenshotsPerEpisode: 40 },
+        ...overrides
+    });
+}
+
+/**
+A visual batch exactly as the release that wrote batch v4, v5 or v6 stored it.
 */
 function storedVisualBatch(version: number, manifest: object = perTargetManifest()): Record<string, unknown> {
     const batch = visualBatch(PROMOTED_LAUNCH);
     return storedRow(encodeBatch(batch), {
         ...batch,
         schema: `autodev-playtest-batch-v${String(version)}`,
-        cohortIds: [],
+        policyIds: ["smart-direct"],
+        ...(version < 6 && { cohortIds: [] }),
         assignmentInventory: { status: "frozen-visual", manifest },
         ...(version === 4 && {
             scenarioIds: [],
@@ -1428,18 +1443,39 @@ function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: un
     const current = episode(episodeIndex);
     const {
         playerDebrief,
-        launchSource: _launchSource,
-        grant: _grant,
-        persona: _persona,
-        launchReceipt: _launchReceipt,
-        stuckPolicy: _stuckPolicy,
+        launchSource,
+        grant,
+        persona,
+        launchReceipt,
+        toolTimeline: _toolTimeline,
+        launchLogs: _launchLogs,
+        identity: { player: _player, ...identity },
         ...recorded
     } = current;
+    const decisionPolicyFacts = {
+        identity: { ...identity, policyId: "smart-direct", policyVersion: "smart-direct-v1" },
+        strategy: "smart-direct-visual",
+        policyInferenceMs: 1
+    };
+    if (version === 10) {
+        return storedRow(encodeEpisode(current), {
+            ...recorded,
+            ...decisionPolicyFacts,
+            schema: "autodev-playtest-episode-v10",
+            launchSource,
+            grant,
+            persona,
+            launchReceipt,
+            stuckPolicy: { minimumSteps: 4, maximumSameSteps: 3 },
+            playerDebrief: { ...playerDebrief, schema: "autodev-playtest-player-debrief-v1" }
+        });
+    }
     const source = { ...current.executionProvenance.source, targetId: "target-visual-1", targetOrigin };
     return storedRow(encodeEpisode(current), {
         ...recorded,
+        ...decisionPolicyFacts,
         schema: `autodev-playtest-episode-v${String(version)}`,
-        ...(version >= 8 && { playerDebrief }),
+        ...(version >= 8 && { playerDebrief: { ...playerDebrief, schema: "autodev-playtest-player-debrief-v1" } }),
         executionProvenance: { ...current.executionProvenance, source, ...(version < 9 && { derivedFrom: null }) },
         ...(version < 9 && {
             branchLineage: null,
@@ -1447,7 +1483,7 @@ function storedVisualEpisode(version: number, episodeIndex = 3, targetOrigin: un
             policyCohort: null,
             metrics: [],
             identity: {
-                ...current.identity,
+                ...decisionPolicyFacts.identity,
                 scenarioId: null,
                 configHash: null,
                 seed: null,
@@ -1464,12 +1500,12 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
     const fake = makeWarmupClickHouseFetch(seed);
     const repository = new PlaytestRepository({ fetchImpl: fake.fetchImpl });
     await repository.ensureSchema();
-    for (const statement of PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS) {
+    for (const statement of [...PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, ...PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS]) {
         assert.ok(fake.statements.includes(statement), `missing cleanup statement: ${statement}`);
     }
     assert.deepEqual(
         (fake.tables.get("playtest_schema_migrations") ?? []).map((row) => row.migration_id),
-        [PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID]
+        [PLAYTEST_RETIRED_EXECUTION_MIGRATION_ID, PLAYTEST_RETIRED_DECISION_POLICY_MIGRATION_ID]
     );
     const afterFirstWarmup = new Map(Array.from(fake.tables, ([table, rows]) => [table, [...rows]]));
     const statementsBeforeRerun = fake.statements.length;
@@ -1477,7 +1513,9 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
     assert.deepEqual(fake.tables, afterFirstWarmup, "a rerun changes nothing");
     const rerun = fake.statements.slice(statementsBeforeRerun);
     assert.ok(
-        PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS.every((statement) => !rerun.includes(statement)),
+        [...PLAYTEST_RETIRED_EXECUTION_CLEANUP_STATEMENTS, ...PLAYTEST_RETIRED_DECISION_POLICY_STATEMENTS].every(
+            (statement) => !rerun.includes(statement)
+        ),
         "a recorded migration is never reissued"
     );
     return (table: string): readonly Record<string, unknown>[] => fake.tables.get(table) ?? [];
@@ -1485,24 +1523,28 @@ async function warmedTables(seed: Readonly<Record<string, readonly object[]>>) {
 
 test("schema warmup keeps every visual batch and removes the retired ones", async () => {
     const current = encodeBatch(visualBatch());
-    const later = storedRow(current, { ...visualBatch(), schema: "autodev-playtest-batch-v7" });
+    const later = storedRow(current, { ...visualBatch(), schema: "autodev-playtest-batch-v8" });
     const retired = [
         ...[1, 2, 3].map((version) => ({ schema: `autodev-playtest-batch-v${String(version)}` })),
         { schema: "autodev-playtest-batch-v4", executionMode: "engine-run" }
     ].map((payload) => storedRow(current, payload));
 
-    const rows = await warmedTables({ playtest_batches: [current, later, storedVisualBatch(4), storedVisualBatch(5), ...retired] });
+    const rows = await warmedTables({
+        playtest_batches: [current, later, storedVisualBatch(4), storedVisualBatch(5), storedVisualBatch(6, decisionPolicyManifest()), ...retired]
+    });
 
     // A run under a per-target approval opened a running URL. It keeps every
     // fact it recorded; a budget nothing capped and the grant it never had are
-    // null.
+    // null. A run under a Runtime decision policy keeps its launch; it had no
+    // dispatched player, and the policy and its decision budget are dropped.
     const promoted = encodeBatch(visualBatch(PROMOTED_LAUNCH));
-    assert.deepEqual(rows("playtest_batches"), [current, later, promoted, promoted]);
+    const promotedDecisionRun = encodeBatch(visualBatch({ player: null }));
+    assert.deepEqual(rows("playtest_batches"), [current, later, promoted, promoted, promotedDecisionRun]);
 });
 
 test("schema warmup keeps every visual episode and removes the retired ones", async () => {
     const current = encodeEpisode(episode(1));
-    const later = storedRow(current, { ...episode(1), schema: "autodev-playtest-episode-v11" });
+    const later = storedRow(current, { ...episode(1), schema: "autodev-playtest-episode-v12" });
     const visualVersions = [5, 6, 7, 8, 9];
     const retired = [
         ...[1, 2, 3, 4].map((version) => ({ schema: `autodev-playtest-episode-v${String(version)}` })),
@@ -1513,10 +1555,18 @@ test("schema warmup keeps every visual episode and removes the retired ones", as
     ].map((payload) => storedRow(current, payload));
 
     const rows = await warmedTables({
-        playtest_episodes: [current, later, ...visualVersions.map((version) => storedVisualEpisode(version, version)), ...retired]
+        playtest_episodes: [
+            current,
+            later,
+            ...visualVersions.map((version) => storedVisualEpisode(version, version)),
+            storedVisualEpisode(10, 10),
+            ...retired
+        ]
     });
 
-    const [keptCurrent, keptLater, ...promoted] = rows("playtest_episodes");
+    const [keptCurrent, keptLater, ...promotedRows] = rows("playtest_episodes");
+    const promoted = promotedRows.slice(0, visualVersions.length);
+    const promotedDecisionEpisode = promotedRows.at(-1)!;
     assert.deepEqual([keptCurrent, keptLater], [current, later]);
     assert.deepEqual(
         promoted.map((row) => decodeEpisode(row)),
@@ -1526,8 +1576,29 @@ test("schema warmup keeps every visual episode and removes the retired ones", as
             grant: null,
             persona: null,
             launchReceipt: null,
-            stuckPolicy: null
+            identity: { ...episode(version).identity, player: null }
         }))
+    );
+    assert.deepEqual(decodeEpisode(promotedDecisionEpisode), { ...episode(10), identity: { ...episode(10).identity, player: null } });
+});
+
+test("a decision policy's debrief promotes to the report it was, naming no player", async () => {
+    const stored = (playerDebrief: Record<string, unknown>) => {
+        const row = storedVisualEpisode(10, 10);
+        return storedRow(row, { ...JSON.parse(row.payload_json as string), playerDebrief });
+    };
+    const rows = await warmedTables({
+        playtest_episodes: [
+            stored({ schema: "autodev-playtest-player-debrief-v1", status: "not-applicable", reason: "non-reflective-policy" }),
+            stored({ schema: "autodev-playtest-player-debrief-v1", status: "unavailable", reason: "model-response-invalid" })
+        ]
+    });
+    assert.deepEqual(
+        rows("playtest_episodes").map((row) => decodeEpisode(row).playerDebrief),
+        [
+            { schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA, status: "absent", reason: "legacy-no-report" },
+            { schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA, status: "unavailable", reason: "player-report-not-authored" }
+        ]
     );
 });
 
@@ -1576,7 +1647,9 @@ test("schema warmup fails closed and keeps every stored visual row when one cann
             storedVisualBatch(5, altered),
             storedVisualBatch(5, perTargetManifest({ cohortId: "validated-first-time" })),
             storedVisualBatch(5, perTargetManifest({ unknownFact: true })),
-            storedVisualBatch(5, perTargetManifest({ targetOrigin: "http://games.example.test" }))
+            storedVisualBatch(5, perTargetManifest({ targetOrigin: "http://games.example.test" })),
+            storedVisualBatch(6, { ...decisionPolicyManifest(), persona: "first-time-player" }),
+            storedVisualBatch(6, decisionPolicyManifest({ unknownFact: true }))
         ],
         playtest_episodes: [
             storedVisualEpisode(9, 1, null),

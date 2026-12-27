@@ -16,15 +16,11 @@ import { readProcessStartIdentitySync } from "../../mcp/command-process-tree.ts"
 import { autodevRunDirectory } from "../../shared/autodev-home.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../../shared/runtime-directory-lease.ts";
-import {
-    createGameSessionDirectories,
-    createGameToolResolver,
-    type GameSandboxAvailability,
-    gameSandboxAvailability,
-    type ResolveGameTools
-} from "./game-sandbox.ts";
+import type { GameSandboxAvailability } from "./availability.ts";
+import { createGameSessionDirectories, createGameToolResolver, gameSandboxAvailability, type ResolveGameTools } from "./game-sandbox.ts";
 import { GameSession, type GameSessionBounds } from "./game-session.ts";
 import { readGameLaunchDeclarations } from "./launch-declarations.ts";
+import { writeListenLoopbackPreload } from "./listen-preload.ts";
 import { removePrivateTree } from "./private-tree.ts";
 import { SessionProcesses, type SessionProcessIdentity } from "./session-processes.ts";
 import { type GameSnapshotRequest, materializeGameSnapshot, pruneGameSnapshots } from "./snapshot.ts";
@@ -202,6 +198,7 @@ export class GameSessionSandbox {
             const lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
             if (lease === null) throw new Error("The game session directory could not be claimed.");
             const directories = createGameSessionDirectories(path.join(directory, "box"));
+            const preload = writeListenLoopbackPreload(directory);
             const marker = randomBytes(16).toString("hex");
             const startedAtMs = Date.now();
             const supervisors: SessionProcessIdentity[] = [];
@@ -227,6 +224,7 @@ export class GameSessionSandbox {
                 directories,
                 lease,
                 marker,
+                preload,
                 processes,
                 onSupervisor(pid) {
                     const started = readProcessStartIdentitySync(pid);

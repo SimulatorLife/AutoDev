@@ -2,14 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    admitPlaytestVisualAction,
-    assertPlaytestVisualAction,
     assertPlaytestVisualObservation,
-    isPlaytestActionRefusalFromPageMovement,
-    PLAYTEST_VISUAL_ACTION_SCHEMA,
+    assertPlaytestVisualScope,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
-    type PlaytestVisualAction,
-    type PlaytestVisualActionRefusalReason,
     type PlaytestVisualObservation,
     type PlaytestVisualScope
 } from "@simulatorlife/autodev-core";
@@ -77,37 +72,6 @@ function observation(overrides: Partial<PlaytestVisualObservation> = {}): Playte
     };
 }
 
-function action(overrides: Readonly<Record<string, unknown>> = {}): PlaytestVisualAction {
-    const base = {
-        schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
-        workspaceId: WORKSPACE,
-        episodeId: EPISODE_ID,
-        observationId: OBSERVATION_ID,
-        ...overrides
-    };
-    return ("kind" in overrides
-        ? base
-        : {
-              ...base,
-              kind: "activate-control",
-              controlId: overrides.controlId ?? "start-button"
-          }) as unknown as PlaytestVisualAction;
-}
-
-function admission(overrides: Partial<Parameters<typeof admitPlaytestVisualAction>[0]> = {}): ReturnType<typeof admitPlaytestVisualAction> {
-    return admitPlaytestVisualAction({
-        scope,
-        observation: observation(),
-        action: action(),
-        runtimeSupportedInputs: ["keyboard", "pointer"],
-        currentOrigin: ORIGIN,
-        currentViewport: VIEWPORT,
-        nowMs: Date.parse(CAPTURED_AT) + 250,
-        maxObservationAgeMs: 1000,
-        ...overrides
-    });
-}
-
 test("visual observations admit only bounded sanitized player-visible data", () => {
     assert.doesNotThrow(() => assertPlaytestVisualObservation(observation(), scope));
     assert.throws(
@@ -126,124 +90,8 @@ test("visual observations admit only bounded sanitized player-visible data", () 
     );
 });
 
-test("fresh semantic actions are admitted only against the exact live session", () => {
-    assert.deepEqual(admission(), { admitted: true });
-    assert.deepEqual(
-        admission({
-            action: action({ observationId: "observation-from-another-step" })
-        }),
-        { admitted: false, reason: "stale-observation" }
-    );
-    assert.deepEqual(admission({ action: action({ episodeId: "episode-from-another-run" }) }), { admitted: false, reason: "session-mismatch" });
-});
-
-test("admission rejects stale captures, origin changes, and viewport changes", () => {
-    assert.deepEqual(admission({ nowMs: Date.parse(CAPTURED_AT) + 1001 }), {
-        admitted: false,
-        reason: "stale-observation"
-    });
-    assert.deepEqual(admission({ currentOrigin: "http://localhost:5174" }), {
-        admitted: false,
-        reason: "origin-not-approved"
-    });
-    assert.deepEqual(
-        admission({
-            currentOrigin: "https://another.example"
-        }),
-        { admitted: false, reason: "origin-not-approved" }
-    );
-    assert.deepEqual(
-        admission({
-            currentViewport: { ...VIEWPORT, width: VIEWPORT.width + 1 }
-        }),
-        { admitted: false, reason: "viewport-changed" }
-    );
-});
-
-test("only a refusal that says the page moved is recoverable", () => {
-    // The two owners of a refusal both say the same thing when the page no
-    // longer offers what the observation promised, and the episode answers that
-    // by looking again.
-    assert.equal(isPlaytestActionRefusalFromPageMovement("control-changed"), true);
-    assert.equal(isPlaytestActionRefusalFromPageMovement("stale-observation"), true);
-    // Every other refusal is final: the action was not allowed, the game needs
-    // setup, or the episode is out of budget, and none of those changes because
-    // the page was read again.
-    const finalRefusals: readonly PlaytestVisualActionRefusalReason[] = [
-        "control-unavailable",
-        "auth-or-setup-required",
-        "sensitive-visual-unredactable",
-        "action-budget-exhausted",
-        "wall-time-limit",
-        "driver-state-unavailable",
-        "event-budget-exhausted",
-        "origin-not-approved",
-        "input-not-approved"
-    ];
-    for (const reason of finalRefusals) {
-        assert.equal(isPlaytestActionRefusalFromPageMovement(reason), false, `${reason} must not send the episode back to observe`);
-    }
-});
-
-test("semantic and coordinate inputs cannot target text-entry surfaces or stale frames", () => {
-    assert.deepEqual(admission({ action: action({ controlId: "player-name" }) }), { admitted: false, reason: "sensitive-control" });
-    assert.deepEqual(
-        admission({
-            action: action({
-                kind: "pointer-click",
-                frameArtifactId: FRAME_ID,
-                x: 200,
-                y: 20
-            })
-        }),
-        { admitted: false, reason: "sensitive-control" }
-    );
-    assert.deepEqual(
-        admission({
-            action: action({
-                kind: "pointer-click",
-                frameArtifactId: "old-frame",
-                x: 20,
-                y: 20
-            })
-        }),
-        { admitted: false, reason: "frame-mismatch" }
-    );
-    assert.deepEqual(
-        admission({
-            action: action({
-                kind: "pointer-click",
-                frameArtifactId: FRAME_ID,
-                x: VIEWPORT.width,
-                y: 20
-            })
-        }),
-        { admitted: false, reason: "coordinate-out-of-bounds" }
-    );
-});
-
-test("keyboard text entry is refused and only a finite key set is valid", () => {
-    const focusedText = observation({
-        controls: observation().controls.map((control) => (control.controlId === "player-name" ? { ...control, focused: true } : control))
-    });
-    assert.deepEqual(
-        admission({
-            observation: focusedText,
-            action: action({ kind: "key-press", key: "Space" })
-        }),
-        { admitted: false, reason: "text-entry-not-supported" }
-    );
-    assert.throws(() => assertPlaytestVisualAction(action({ kind: "key-press", key: "hello" })), /Visual key action is malformed/u);
-});
-
-test("input outside the scope and input the driver lacks fail closed", () => {
-    const click = action({ kind: "key-press", key: "Space" });
-    assert.deepEqual(admission({ action: click, scope: { ...scope, inputKinds: ["pointer"] } }), { admitted: false, reason: "input-not-approved" });
-    assert.deepEqual(admission({ action: click, runtimeSupportedInputs: ["pointer"] }), { admitted: false, reason: "input-unsupported" });
-    assert.throws(() => assertPlaytestVisualAction(action({ kind: "gamepad-press", button: "a" })), TypeError);
-});
-
 test("an episode scope must bind one playable origin and at least one input kind", () => {
+    assert.doesNotThrow(() => assertPlaytestVisualScope(scope));
     for (const invalid of [
         { origin: "http://games.example.test" },
         { origin: `${ORIGIN}/` },
@@ -253,6 +101,6 @@ test("an episode scope must bind one playable origin and at least one input kind
         { artifactBytes: 0 },
         { workspaceId: "game" }
     ]) {
-        assert.throws(() => admission({ scope: { ...scope, ...invalid } as PlaytestVisualScope }), /scope is invalid/u, JSON.stringify(invalid));
+        assert.throws(() => assertPlaytestVisualScope({ ...scope, ...invalid } as PlaytestVisualScope), /scope is invalid/u, JSON.stringify(invalid));
     }
 });

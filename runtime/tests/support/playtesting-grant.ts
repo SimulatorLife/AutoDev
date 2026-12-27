@@ -73,6 +73,8 @@ export function readyPlaytestingCapabilities(workspaceId: string, overrides: Par
         grant: playtestingGrant(workspaceId),
         isDriverAvailable: true,
         isPlayerAvailable: true,
+        sandbox: { status: "unavailable", code: "sandbox-unavailable", reason: "This fixture host has no game sandbox." },
+        hasCheckout: false,
         ...overrides
     });
 }

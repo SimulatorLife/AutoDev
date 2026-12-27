@@ -44,12 +44,12 @@ export const WORKSPACE_PLAYTESTING_LIMITS = Object.keys(WORKSPACE_PLAYTESTING_LI
 /**
 Limits that are granted and recorded but that no Runtime path meters yet.
 Whoever shows a limit must say so instead of presenting it as a guard.
+
+Model cost is one: the player's turns go through provider routing, and no
+routing telemetry reports a trustworthy per-episode cost to Runtime, so
+there is nothing to meter it against.
 */
-export const WORKSPACE_PLAYTESTING_UNENFORCED_LIMITS: readonly WorkspacePlaytestingLimit[] = [
-    "toolCallsPerEpisode",
-    "modelCostUsdCentsPerEpisode",
-    "launchAttemptsPerEpisode"
-];
+export const WORKSPACE_PLAYTESTING_UNENFORCED_LIMITS: readonly WorkspacePlaytestingLimit[] = ["modelCostUsdCentsPerEpisode"];
 
 export const WORKSPACE_PLAYTESTING_GRANT_SCHEMA = "autodev-workspace-playtesting-grant-v1" as const;
 

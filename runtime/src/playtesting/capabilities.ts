@@ -17,18 +17,22 @@ import {
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 
+import type { GameSandboxAvailability } from "./game-session/availability.ts";
+
 const CHECK_REQUIRED = "check-required" as const;
 const UNAVAILABLE = "unavailable" as const;
 
 /**
-Why a source Runtime has to build and start is refused.
+Why a source Runtime has to build and start is refused on this host.
 */
-export const SANDBOX_UNAVAILABLE_REASON: ControlApiPlaytestingCapabilityReason = {
-    code: "launch-sandbox-unavailable",
-    label: "Not available yet",
-    message: "Runtime cannot yet build and start this workspace's game in a sandbox, so only a game already served at a URL can be played.",
-    severity: UNAVAILABLE
-};
+function sandboxUnavailableReason(reason: string): ControlApiPlaytestingCapabilityReason {
+    return {
+        code: "launch-sandbox-unavailable",
+        label: "Sandbox unavailable",
+        message: reason + " Only a game already served at a URL can be played here.",
+        severity: UNAVAILABLE
+    };
+}
 
 const REASONS = {
     driver: {
@@ -39,9 +43,14 @@ const REASONS = {
     },
     player: {
         code: "player-unavailable",
-        label: "Player model unavailable",
-        message:
-            "The player needs an eligible Codex Smart allocation: install and sign in to Codex, enable the role and model on Providers, and check quota and cooldown availability.",
+        label: "Player unavailable",
+        message: "This Runtime cannot dispatch the playtester agent, so no episode can be played.",
+        severity: UNAVAILABLE
+    },
+    checkout: {
+        code: "workspace-checkout-unavailable",
+        label: "No local checkout",
+        message: "This workspace has no local checkout in the workspace catalog, so Runtime has no source to build the game from.",
         severity: UNAVAILABLE
     },
     workspace: {
@@ -107,6 +116,14 @@ export interface PlaytestingCapabilityFacts {
     readonly grant: WorkspacePlaytestingGrant | null | undefined;
     readonly isDriverAvailable: boolean;
     readonly isPlayerAvailable: boolean;
+    /**
+  Whether this host can confine a game Runtime builds and starts.
+  */
+    readonly sandbox: GameSandboxAvailability;
+    /**
+  Whether the workspace catalog names a local checkout for the workspace.
+  */
+    readonly hasCheckout: boolean;
 }
 
 export function projectPlaytestingCapabilities(facts: PlaytestingCapabilityFacts): ControlApiPlaytestingCapabilitiesResponse {
@@ -120,6 +137,10 @@ export function projectPlaytestingCapabilities(facts: PlaytestingCapabilityFacts
     if (!session.canStartRuns) reasons.push(REASONS.runner);
     if (grantStore === "unavailable") reasons.push(REASONS.grantStore);
     else if (grant === null) reasons.push(REASONS.grant);
+
+    const sourceReasons: ControlApiPlaytestingCapabilityReason[] = [];
+    if (facts.sandbox.status === "unavailable") sourceReasons.push(sandboxUnavailableReason(facts.sandbox.reason));
+    if (!facts.hasCheckout) sourceReasons.push(REASONS.checkout);
 
     const urlReasons: ControlApiPlaytestingCapabilityReason[] = [];
     if (!session.isOperatorAuthenticated) urlReasons.push(REASONS.urlOperator);
@@ -135,8 +156,8 @@ export function projectPlaytestingCapabilities(facts: PlaytestingCapabilityFacts
         grant,
         readiness: readinessFromReasons(reasons),
         launchSources: {
-            commit: readinessFromReasons([SANDBOX_UNAVAILABLE_REASON]),
-            "working-tree": readinessFromReasons([SANDBOX_UNAVAILABLE_REASON]),
+            commit: readinessFromReasons(sourceReasons),
+            "working-tree": readinessFromReasons(sourceReasons),
             url: readinessFromReasons(urlReasons)
         },
         runPreflight: "required-at-start"

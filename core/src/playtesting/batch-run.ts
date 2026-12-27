@@ -12,6 +12,7 @@ import { workspacePlaytestingLimitsSchema } from "../workspaces/playtesting-gran
 import type { PlaytestBatchState } from "./artifacts.ts";
 import { PLAYTESTS_ASSIGNMENT_ID_PATTERN, PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES, PLAYTESTS_MAX_BATCH_ASSIGNMENTS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
+import { playtestPlayerIdentitySchema } from "./episode-schema.ts";
 import { PLAYTEST_PERSONAS } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
 import {
@@ -22,7 +23,6 @@ import {
     type PlaytestCompletionCounts,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA
 } from "./types.ts";
-import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 
 const MAX_ASSIGNMENT_TEXT = 256;
 const SHA256_PATTERN = /^[a-f\d]{64}$/u;
@@ -52,18 +52,12 @@ const assignmentManifestSchema = z.strictObject({
     launchSource: playtestRecordedLaunchSourceSchema,
     grant: playtestGrantReferenceSchema.nullable(),
     persona: z.enum(PLAYTEST_PERSONAS).nullable(),
-    policyId: z.custom<PlaytestVisualPolicyId>(isPlaytestVisualPolicyId),
-    policyVersion: manifestTextSchema(),
+    player: playtestPlayerIdentitySchema.nullable(),
     areasOfFocus: manifestTextSchema(2000).nullable(),
     limits: workspacePlaytestingLimitsSchema.extend({
         toolCallsPerEpisode: workspacePlaytestingLimitsSchema.shape.toolCallsPerEpisode.nullable(),
         modelCostUsdCentsPerEpisode: workspacePlaytestingLimitsSchema.shape.modelCostUsdCentsPerEpisode.nullable(),
         launchAttemptsPerEpisode: workspacePlaytestingLimitsSchema.shape.launchAttemptsPerEpisode.nullable()
-    }),
-    decisionBudget: z.strictObject({
-        requestsPerEpisode: safeIntegerSchema(0),
-        tokensPerEpisode: safeIntegerSchema(0),
-        screenshotsPerEpisode: safeIntegerSchema(1)
     }),
     createdAt: validTimestampSchema,
     assignments: z.array(z.unknown()).min(1).max(PLAYTESTS_MAX_BATCH_ASSIGNMENTS),

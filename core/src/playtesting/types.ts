@@ -13,12 +13,11 @@ This module only declares types and small `is*` predicates; the schema and
 evidence logic lives in its own files and is consumed through `./index.ts`.
 */
 
-import type { AgentRole } from "../agents/types.ts";
 import type { WorkspacePlaytestingLimits } from "../workspaces/playtesting-grant-contract.ts";
 import type { PlaytestEvidenceLocator } from "./evidence-locator.ts";
 import type { PlaytestFindingIdentity } from "./finding-identity.ts";
 import type { PlaytestGrantReference, PlaytestPersona, PlaytestRecordedLaunchSource } from "./launch-request.ts";
-import type { PlaytestVisualPolicyId } from "./visual-decision.ts";
+import type { PlaytestPlayerIdentity } from "./player-debrief.ts";
 
 /**
 Current Core schema version for the playtesting artifact family.
@@ -41,7 +40,7 @@ an evidence citation. Both the visible state of a step and the steps carried
 are bounded, so a session of a real game fits the analyst's byte budget; the
 packet records what it condensed and which steps it left out.
 */
-export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v4" as const;
+export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA = "autodev-playtest-discovery-evidence-packet-v5" as const;
 
 /**
 Identifier for the v1 human-study import contract.
@@ -51,14 +50,14 @@ export const PLAYTESTS_HUMAN_STUDY_SCHEMA = "autodev-playtest-human-study-v1" as
 /**
 Content-hashed launch inventory frozen into every batch.
 */
-export const PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA = "autodev-playtest-visual-assignment-manifest-v2" as const;
+export const PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA = "autodev-playtest-visual-assignment-manifest-v3" as const;
 /**
-v6 batches and v10 episodes carry the launch source, the workspace grant and
-the persona; the one-time Data migration promotes earlier visual rows onto
-them.
+v7 batches and v11 episodes record the playtester agent that played, its
+episode tool timeline and the launch logs; the Data migration promotes
+earlier visual rows onto them.
 */
-export const PLAYTESTS_BATCH_SCHEMA = "autodev-playtest-batch-v6" as const;
-export const PLAYTESTS_EPISODE_SCHEMA = "autodev-playtest-episode-v10" as const;
+export const PLAYTESTS_BATCH_SCHEMA = "autodev-playtest-batch-v7" as const;
+export const PLAYTESTS_EPISODE_SCHEMA = "autodev-playtest-episode-v11" as const;
 
 /**
 Runtime-owned reason an episode stopped, separate from its execution state.
@@ -188,11 +187,6 @@ export const PLAYTESTS_MINIPXI_CATEGORIES = [-3, -2, -1, 0, 1, 2, 3] as const;
 export type PlaytestMiniPxiCategory = (typeof PLAYTESTS_MINIPXI_CATEGORIES)[number];
 
 /**
-Closed vocabulary of permitted agent roles for analysis/policy work.
-*/
-export type PlaytestAnalysisRole = Extract<AgentRole, "playtester" | "playtest-analyst" | "validator">;
-
-/**
 A versioned identifier pair. The Core layer never silently rewrites the
 version: any change creates a fresh identifier and an explicit
 "not-comparable" verdict in `PlaytestComparison`.
@@ -262,15 +256,6 @@ export type PlaytestRecordedLimits = Omit<
 };
 
 /**
-The internal budget Runtime gave the decision policy of one episode.
-*/
-export interface PlaytestDecisionBudget {
-    readonly requestsPerEpisode: number;
-    readonly tokensPerEpisode: number;
-    readonly screenshotsPerEpisode: number;
-}
-
-/**
 Canonical launch inventory for autonomous visual sessions. A URL source is
 recorded by origin only; the entry path and engine state are deliberately not
 copied into it.
@@ -289,11 +274,13 @@ export interface PlaytestAssignmentManifest {
   Null when the launch predates personas.
   */
     readonly persona: PlaytestPersona | null;
-    readonly policyId: PlaytestVisualPolicyId;
-    readonly policyVersion: string;
+    /**
+  The agent every assignment is played by, or null when the launch predates
+  the recorded player identity.
+  */
+    readonly player: PlaytestPlayerIdentity | null;
     readonly areasOfFocus: string | null;
     readonly limits: PlaytestRecordedLimits;
-    readonly decisionBudget: PlaytestDecisionBudget;
     readonly createdAt: string;
     readonly assignments: readonly PlaytestVisualBatchAssignment[];
     readonly contentHash: string;

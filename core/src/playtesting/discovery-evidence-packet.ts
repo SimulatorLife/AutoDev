@@ -50,7 +50,13 @@ import {
 import { assertPlaytestEpisodeModeFacts } from "./execution-provenance.ts";
 import { isPlaytestPersona, type PlaytestGrantReference, type PlaytestPersona, type PlaytestRecordedLaunchSource } from "./launch-request.ts";
 import { playtestGrantReferenceSchema, playtestRecordedLaunchSourceSchema } from "./launch-request-schema.ts";
-import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
+import {
+    assertPlaytestPlayerDebrief,
+    isPlaytestPlayerIdentity,
+    isSamePlaytestPlayer,
+    type PlaytestPlayerDebrief,
+    type PlaytestPlayerIdentity
+} from "./player-debrief.ts";
 import {
     type PlaytestAssignmentManifest,
     type PlaytestMissingReason,
@@ -63,7 +69,6 @@ import {
     PLAYTESTS_MISSING_REASONS,
     type PlaytestVisualBatchAssignment
 } from "./types.ts";
-import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 
 export const PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS = 32_768;
 const MAX_SUMMARY_TEXT = 4096;
@@ -89,8 +94,8 @@ export const PLAYTESTS_DISCOVERY_MAX_CONTROLS_PER_STEP = 32;
 /**
 Upper bound (in UTF-16 code units) for the operator-requested focus
 context copied from the frozen visual assignment manifest. Mirrors the
-manifest's own validation in batch-run.ts and Smart-direct's contract,
-so a packet can never widen the focus budget the launch request allowed.
+manifest's own validation in batch-run.ts, so a packet can never widen
+the focus budget the launch request allowed.
 */
 export const PLAYTESTS_DISCOVERY_AREAS_OF_FOCUS_MAX_LENGTH = 2000;
 
@@ -296,10 +301,11 @@ export interface PlaytestDiscoveryEvidencePacket {
   */
     readonly areasOfFocus: string | null;
     readonly launch: PlaytestDiscoveryEvidenceLaunch;
-    readonly policy: {
-        readonly policyId: PlaytestVisualPolicyId;
-        readonly policyVersion: string;
-    };
+    /**
+  The agent that played, or null for a session recorded before the player
+  identity was.
+  */
+    readonly player: PlaytestPlayerIdentity | null;
     readonly model: {
         readonly modelId: string | null;
         readonly modelRevision: string | null;
@@ -317,7 +323,7 @@ export interface PlaytestDiscoveryEvidencePacket {
     readonly chronologicalSummary: string;
     readonly traceArtifactId: string;
     readonly stepEvidence: readonly PlaytestDiscoveryStepEvidence[];
-    readonly playerSelfReport: PlaytestPlayerDebriefV1;
+    readonly playerSelfReport: PlaytestPlayerDebrief;
     readonly frames: readonly PlaytestDiscoveryEvidenceFrame[];
     readonly omittedFrames: readonly {
         readonly frameId: string;
@@ -408,9 +414,6 @@ function assertVisualBatchContract(input: {
     ) {
         throw new TypeError("Discovery packets require a frozen autonomous-visual batch inventory.");
     }
-    if (!isPlaytestVisualPolicyId(manifest.policyId)) {
-        throw new TypeError("Discovery packets require a known visual policy identity.");
-    }
 }
 
 function episodeLaunch(record: {
@@ -436,11 +439,7 @@ function assertDiscoveryEpisodeBinding(input: {
     }
     const matchingAssignments = assignmentManifest.assignments.filter((candidate) => candidate.assignmentId === episode.assignmentId);
     const assignment = matchingAssignments.length === 1 ? matchingAssignments[0] : undefined;
-    if (
-        !assignment ||
-        episode.identity.policyId !== assignmentManifest.policyId ||
-        episode.identity.policyVersion !== assignmentManifest.policyVersion
-    ) {
+    if (!assignment || !isSamePlaytestPlayer(episode.identity.player, assignmentManifest.player)) {
         throw new TypeError("Discovery packet episode does not match its frozen visual assignment identity.");
     }
     if (
@@ -575,10 +574,7 @@ function buildDiscoveryPacketValue(input: {
         playerSelfReport: data.episode.playerDebrief,
         areasOfFocus: manifest.areasOfFocus,
         launch: episodeLaunch(manifest),
-        policy: {
-            policyId: manifest.policyId,
-            policyVersion: manifest.policyVersion
-        },
+        player: manifest.player,
         model: {
             modelId: data.modelId,
             modelRevision: data.modelRevision,
@@ -828,7 +824,7 @@ const DISCOVERY_PACKET_KEYS = new Set([
     "assignmentId",
     "areasOfFocus",
     "launch",
-    "policy",
+    "player",
     "model",
     "observationMode",
     "executionProvenance",
@@ -896,12 +892,12 @@ export function assertPlaytestDiscoveryEvidencePacket(value: unknown): asserts v
     }
     assertPlaytestPlayerDebrief(value.playerSelfReport);
     assertPlayerSelfReportFrameReferences(
-        value.playerSelfReport as PlaytestPlayerDebriefV1,
+        value.playerSelfReport as PlaytestPlayerDebrief,
         value.frames as PlaytestDiscoveryEvidenceFrame[],
         value.omittedFrames as PlaytestDiscoveryEvidencePacket["omittedFrames"]
     );
     assertLaunch(value.launch);
-    assertPolicy(value.policy);
+    assertPlayer(value.player);
     assertModel(value.model);
     assertSessionContext(value.sessionContext, value.batchId);
     assertDiscoveryPacketAreasOfFocus(value);
@@ -1053,7 +1049,7 @@ function assertDiscoveryPacketStepWindowMatch(
 }
 
 function assertPlayerSelfReportFrameReferences(
-    report: PlaytestPlayerDebriefV1,
+    report: PlaytestPlayerDebrief,
     frames: readonly PlaytestDiscoveryEvidenceFrame[],
     omittedFrames: readonly { readonly frameId: string; readonly step: number }[]
 ): void {
@@ -1082,9 +1078,9 @@ function assertLaunch(value: unknown): asserts value is PlaytestDiscoveryEvidenc
     }
 }
 
-function assertPolicy(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket["policy"] {
-    if (!isRecord(value) || Object.keys(value).length !== 2 || !isPlaytestVisualPolicyId(value.policyId) || !isText(value.policyVersion)) {
-        throw new TypeError("Discovery evidence packet policy binding is malformed.");
+function assertPlayer(value: unknown): asserts value is PlaytestDiscoveryEvidencePacket["player"] {
+    if (value !== null && !isPlaytestPlayerIdentity(value)) {
+        throw new TypeError("Discovery evidence packet player binding is malformed.");
     }
 }
 

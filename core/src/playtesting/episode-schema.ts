@@ -39,7 +39,7 @@ import {
     PLAYTEST_PLAYER_DEBRIEF_UNAVAILABLE_REASONS,
     PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA,
     PLAYTEST_PLAYER_FOCUS_OUTCOMES,
-    type PlaytestPlayerDebriefV1
+    type PlaytestPlayerDebrief
 } from "./player-debrief.ts";
 import { PLAYTESTS_EPISODE_SCHEMA, PLAYTESTS_EPISODE_STATES, PLAYTESTS_EPISODE_TERMINATION_REASONS, PLAYTESTS_MISSING_REASONS } from "./types.ts";
 
@@ -55,12 +55,21 @@ const playerEvidenceReferenceSchema = z
     })
     .readonly();
 
+const sha256Schema = z.string().regex(/^[a-f\d]{64}$/u);
+
+export const playtestPlayerIdentitySchema = z
+    .strictObject({
+        agentRole: z.literal("playtester"),
+        skillVersion: sha256Schema,
+        toolSurfaceVersion: sha256Schema
+    })
+    .readonly();
+
 const playerDebriefSourceSchema = z
     .strictObject({
         authorRole: z.enum(["player", "supervising-director"]),
-        policyId: z.literal("smart-direct"),
-        policyVersion: nonEmptyStringSchema,
-        modelId: nonEmptyStringSchema,
+        player: playtestPlayerIdentitySchema.nullable(),
+        modelId: nonEmptyStringSchema.nullable(),
         modelVersion: z.string().nullable()
     })
     .readonly();
@@ -83,12 +92,12 @@ const playerFocusInterpretationSchema = z
         forbiddenScope: z.array(z.string()).readonly(),
         stopCriteria: z.array(z.string()).readonly(),
         outcome: z.enum(PLAYTEST_PLAYER_FOCUS_OUTCOMES),
-        assessmentSource: z.literal("smart-direct-self-report"),
+        assessmentSource: z.literal("player-self-report"),
         evidence: z.array(playerEvidenceReferenceSchema).readonly()
     })
     .readonly();
 
-export const playtestPlayerDebriefSchema: z.ZodType<PlaytestPlayerDebriefV1> = z
+export const playtestPlayerDebriefSchema: z.ZodType<PlaytestPlayerDebrief> = z
     .discriminatedUnion("status", [
         z
             .strictObject({
@@ -102,13 +111,6 @@ export const playtestPlayerDebriefSchema: z.ZodType<PlaytestPlayerDebriefV1> = z
                 schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
                 status: z.literal("pending"),
                 reason: z.enum(PLAYTEST_PLAYER_DEBRIEF_PENDING_REASONS)
-            })
-            .readonly(),
-        z
-            .strictObject({
-                schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
-                status: z.literal("not-applicable"),
-                reason: z.literal("non-reflective-policy")
             })
             .readonly(),
         z
@@ -170,8 +172,7 @@ export const playtestEpisodeIdentitySchema = z
         repository: z.string().nullable(),
         buildSha: z.string().nullable(),
         gameBuild: z.string().nullable(),
-        policyId: nonEmptyStringSchema,
-        policyVersion: nonEmptyStringSchema,
+        player: playtestPlayerIdentitySchema.nullable(),
         modelId: z.string().nullable(),
         modelRevision: z.string().nullable(),
         observationSchemaHash: nonEmptyStringSchema,
@@ -220,17 +221,8 @@ const playtestEpisodeShapeSchema = z
         grant: playtestGrantReferenceSchema.nullable(),
         persona: z.enum(PLAYTEST_PERSONAS).nullable(),
         launchReceipt: playtestLaunchReceiptSchema.nullable(),
-        stuckPolicy: z
-            .strictObject({
-                version: nonEmptyStringSchema,
-                maxUnchangedDecisions: z.number().int().positive(),
-                maxUnchangedMs: z.number().int().positive()
-            })
-            .readonly()
-            .nullable(),
         playerDebrief: playtestPlayerDebriefSchema,
         identity: playtestEpisodeIdentitySchema,
-        strategy: z.string(),
         status: z.enum(PLAYTESTS_EPISODE_STATES),
         termination: z
             .object({
@@ -254,6 +246,8 @@ const playtestEpisodeShapeSchema = z
             .readonly(),
         replayStatus: z.enum(PLAYTESTS_REPLAY_STATUSES),
         trace: playtestEvidenceLocatorSchema.nullable(),
+        toolTimeline: playtestArtifactReferenceSchema.nullable(),
+        launchLogs: z.array(z.strictObject({ logId: nonEmptyStringSchema, artifact: playtestArtifactReferenceSchema }).readonly()).readonly(),
         frames: z.array(playtestEvidenceLocatorSchema).readonly(),
         highlightClips: z.array(highlightClipSchema).readonly().optional(),
         stepCount: nonNegativeIntegerSchema,
@@ -263,7 +257,6 @@ const playtestEpisodeShapeSchema = z
         completedAt: z.string().nullable(),
         simulationWallMs: nonNegativeIntegerSchema.nullable(),
         logicalTicks: nonNegativeIntegerSchema.nullable(),
-        policyInferenceMs: nonNegativeIntegerSchema.nullable(),
         nativeDurationMs: nonNegativeIntegerSchema.nullable(),
         completeness: z.enum(["complete", "partial", "unknown"]),
         missingReasons: z.array(z.enum(PLAYTESTS_MISSING_REASONS)).readonly()

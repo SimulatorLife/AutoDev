@@ -183,7 +183,7 @@ test("Play submits the chosen source, player, focus and lowered budgets without 
     // A source Runtime cannot launch is shown with its reason, not hidden.
     await expect(form.getByRole("radio", { name: "Current commit" })).toBeDisabled();
     await expect(form.getByRole("radio", { name: "Working tree" })).toBeDisabled();
-    await expect(form.getByTestId("playtesting-launch-source")).toContainText("cannot yet build and start");
+    await expect(form.getByTestId("playtesting-launch-source")).toContainText("has no game sandbox");
 
     // An address the player may not open never reaches Runtime.
     const launch = form.locator(LAUNCH_SUBMIT_SELECTOR);

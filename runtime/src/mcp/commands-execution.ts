@@ -382,6 +382,11 @@ export function commandSandboxProfile(
     */
         readonly acceptsLoopbackConnections?: boolean;
         /**
+    Runtime-owned directories the command may read but not write or execute
+    from, such as the listen preload a game's Node processes load.
+    */
+        readonly readOnlyRoots?: readonly string[];
+        /**
     Host directories a `host_install` command may write, already resolved
     to real absolute paths under the operator's home. Their presence also
     grants host-wide reads and process execution: an install builds from the
@@ -425,6 +430,7 @@ export function commandSandboxProfile(
             [
                 ...readRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
+                ...(options.readOnlyRoots ?? []).map(subtree),
                 ...["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
                 // The host's public TLS configuration and trust store. LibreSSL
                 // reads openssl.cnf at initialisation, so Git and openssl fail
@@ -467,7 +473,9 @@ export function commandSandboxProfile(
         // private writable roots. The credential rules above still apply there.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.codex|\.autodev)(/|$)") ` +
             "(require-not (require-any " +
-            [scratch, cache, ...(observationCacheRoot ? [observationCacheRoot] : []), ...hostExempt].map(subtree).join(" ") +
+            [scratch, cache, ...(observationCacheRoot ? [observationCacheRoot] : []), ...(options.readOnlyRoots ?? []), ...hostExempt]
+                .map(subtree)
+                .join(" ") +
             "))))",
         "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`,
         ...(options.excludedCacheRoot ? ["(deny file-read-data file-write* " + subtree(options.excludedCacheRoot) + ")"] : []),

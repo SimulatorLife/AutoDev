@@ -41,6 +41,7 @@ import { startRegistryProxy } from "../../mcp/commands-registry-proxy.ts";
 import { GameProcess, type GameProcessSettlement, type GameResourceBounds } from "./game-process.ts";
 import { type GameSessionDirectories, prepareGameCommand, type ResolveGameTools } from "./game-sandbox.ts";
 import type { GameLaunchDeclarations, GamePackageDeclaration } from "./launch-declarations.ts";
+import { GAME_LISTEN_CONSTRAINT } from "./listen-preload.ts";
 import { cloneWritableTree, removePrivateTree } from "./private-tree.ts";
 import { announcedAddresses, type GameAddress, gameAddressCandidates, probeHtml } from "./readiness.ts";
 import type { SessionListener, SessionProcesses } from "./session-processes.ts";
@@ -83,6 +84,10 @@ export interface GameSessionParts {
     readonly directories: GameSessionDirectories;
     readonly lease: number;
     readonly marker: string;
+    /**
+  The read-only listen preload, outside the box.
+  */
+    readonly preload: string;
     readonly processes: SessionProcesses;
     readonly onSupervisor: (pid: number) => void;
     readonly resolveTools: ResolveGameTools;
@@ -358,6 +363,7 @@ export class GameSession {
                 tools: target.tools,
                 arguments: run.arguments,
                 marker,
+                preload: this.parts.preload,
                 port: await freePort(),
                 ...(run.registryEndpoint !== undefined && { registryEndpoint: run.registryEndpoint })
             }),
@@ -677,6 +683,7 @@ export class GameSession {
             snapshot: this.parts.snapshot.identity,
             candidates: candidates.values().toArray(),
             attemptLimit: this.parts.attemptLimit,
+            listenConstraint: GAME_LISTEN_CONSTRAINT,
             attempts,
             conclusion: this.conclusion,
             result,

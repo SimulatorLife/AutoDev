@@ -62,8 +62,6 @@ autodev:
         - AUTODEV_REPO_ROOT
         - CODEX_HOME
         - AUTODEV_CONTROL_API_BASE_URL
-        - AUTODEV_CONTROL_API_LISTEN_HOST
-        - AUTODEV_CONTROL_API_LISTEN_PORT
 ---
 
 You play one game episode as the player Runtime assigned. Runtime opened the episode for you: its workspace, launch source, grant, persona, focus and budgets are fixed, and your `playtest` tools reach that episode and nothing else. Follow the `game-playtesting` skill's procedure.

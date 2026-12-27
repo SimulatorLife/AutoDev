@@ -479,6 +479,26 @@ function analystCodexEnvironment(environment: NodeJS.ProcessEnv, options: Provid
 }
 
 /**
+The variables the playtester's own process keeps. The playtester plays one
+episode through its episode tools and nothing else, so it is given what
+Codex and its MCP launcher need and no other credential or socket.
+*/
+const PLAYTESTER_PROCESS_ENVIRONMENT_VARIABLES = [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "CODEX_BIN",
+    "AUTODEV_NODE_BIN",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_PROTOCOL",
+    "OTEL_RESOURCE_ATTRIBUTES"
+] as const;
+
+/**
 Bind the playtester's MCP server to the one episode Runtime opened for it.
 
 The episode capability is a private file Runtime wrote; the server reads it
@@ -491,25 +511,24 @@ function bindPlaytesterMcpContext(environment: NodeJS.ProcessEnv, options: Provi
         throw new Error("Playtester MCP context is bound to another role.");
     }
     const capabilityFile = environment.AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE?.trim();
-    if (
-        !capabilityFile ||
-        !path.isAbsolute(capabilityFile) ||
-        !existsSync(capabilityFile) ||
-        (!environment.AUTODEV_CONTROL_API_BASE_URL?.trim() && !environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim())
-    ) {
+    const controlApiBaseUrl = environment.AUTODEV_CONTROL_API_BASE_URL?.trim();
+    if (!capabilityFile || !controlApiBaseUrl || !path.isAbsolute(capabilityFile) || !existsSync(capabilityFile)) {
         throw new Error("Playtester dispatch requires the episode capability Runtime opened and the private Control API URL.");
     }
-    const boundEnvironment: NodeJS.ProcessEnv = {
-        ...environment,
+    const boundEnvironment: NodeJS.ProcessEnv = {};
+    for (const name of PLAYTESTER_PROCESS_ENVIRONMENT_VARIABLES) {
+        const value = environment[name];
+        if (value !== undefined) boundEnvironment[name] = value;
+    }
+    return {
+        ...boundEnvironment,
+        CODEX_HOME: options.codexHome,
+        CODEX_PROJECT_ROOT: options.workspace,
+        AUTODEV_REPO_ROOT: options.repositoryRoot,
         AUTODEV_PLAYTEST_ROLE: PLAYTESTER_ROLE,
         AUTODEV_PLAYTEST_EPISODE_CAPABILITY_FILE: capabilityFile,
-        CODEX_HOME: options.codexHome,
-        AUTODEV_REPO_ROOT: options.repositoryRoot
+        AUTODEV_CONTROL_API_BASE_URL: controlApiBaseUrl
     };
-    delete boundEnvironment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN;
-    delete boundEnvironment.AUTODEV_PLAYTEST_CONTROL_API_ROLE;
-    delete boundEnvironment.AUTODEV_PLAYTEST_CONTROL_API_ACTOR;
-    return boundEnvironment;
 }
 
 /**

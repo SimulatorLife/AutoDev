@@ -606,7 +606,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
             totalEligibleEpisodes: 1,
             affectedOpportunities: 1,
             totalEligibleOpportunities: 1,
-            affectedCohorts: ["smart-direct"],
+            affectedCohorts: ["first-time-player"],
             evidenceRefs: [{ kind: "episode", id: linkedEpisode.episodeId }],
             issueRefs: [],
             lastVerifiedBuild: null,
@@ -625,7 +625,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
             readWorkspaceCatalog: () => workspaceCatalog()
         });
 
-        const listResult = await (server as any)._registeredTools["playtest.listEpisodes"].handler({ policy: "smart-direct" });
+        const listResult = await (server as any)._registeredTools["playtest.listEpisodes"].handler({ batchId });
         assert.equal(listResult.isError, undefined);
         assert.equal(JSON.parse(listResult.content[0].text).page.total, 2);
 

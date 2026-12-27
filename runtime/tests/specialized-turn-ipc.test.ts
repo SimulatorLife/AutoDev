@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -305,95 +305,6 @@ test(
             closeSync(nextFd);
         }
         assert.deepEqual(await current.worker.call("release_managed_turn", { id: nextId }), { ok: true });
-    }
-);
-
-test(
-    "[host] managed decision worker death retains capacity across ingress restart until native descendants settle",
-    { timeout: 60_000 },
-    async (t) => {
-        const fixture = await createFixture(t);
-        const pidsFile = path.join(fixture.directory, "decision-pids.json");
-        const home = path.join(fixture.directory, "codex-home");
-        await mkdir(home);
-        await writeFile(path.join(home, "auth.json"), "{}", { mode: 0o600 });
-        const binary = path.join(fixture.directory, "codex-fixture");
-        await writeFile(
-            binary,
-            [
-                "#!" + process.execPath,
-                'const {spawn}=require("node:child_process");',
-                'const {writeFileSync}=require("node:fs");',
-                'const descendant=spawn("/bin/sleep",["120"],{detached:true,stdio:"ignore"});',
-                "descendant.unref();",
-                `writeFileSync(${JSON.stringify(pidsFile)},JSON.stringify([process.pid,descendant.pid]));`,
-                "setInterval(()=>{},1000);"
-            ].join("\n"),
-            { mode: 0o700 }
-        );
-        const launcherScript = [
-            'import {randomUUID} from "node:crypto";',
-            'import {closeSync} from "node:fs";',
-            `import {SharedRouterStateClient} from ${JSON.stringify(new URL("../src/router/shared-state-ipc.ts", import.meta.url).href)};`,
-            `import {authorizeManagedTurnReceipt,openManagedTurnReceipt} from ${JSON.stringify(new URL("../src/shared/managed-turn-receipt.ts", import.meta.url).href)};`,
-            `import {runCodexDecision} from ${JSON.stringify(new URL("../src/playtesting/codex-decision.ts", import.meta.url).href)};`,
-            `process.env.CODEX_BIN=${JSON.stringify(binary)};process.env.CODEX_HOME=${JSON.stringify(home)};`,
-            `const client=new SharedRouterStateClient({socketPath:${JSON.stringify(fixture.socketPath)},generationId:"decision-worker",onSync:()=>{}});`,
-            "await client.connectAndSync();const id=randomUUID();",
-            'const a=await client.call("reserve_managed_turn",{id,subject:"decision-worker",sessionId:"decision-worker",provider:"codex",model:"gpt-6-luna",pid:process.pid,transport:"smart-direct"});',
-            "if(a.reason!==null)throw new Error(a.reason);",
-            "const fd=openManagedTurnReceipt(a.receiptPath,id);authorizeManagedTurnReceipt(fd);closeSync(fd);",
-            'const b=await client.call("bind_managed_executor",{id});process.send({id,receiptPath:a.receiptPath});',
-            `await runCodexDecision({model:"gpt-6-luna",reasoningEffort:null,instructions:"fixture",prompt:"fixture",image:new Uint8Array([1]),outputSchema:{type:"object"},workspacePath:${JSON.stringify(fixture.directory)},maxOutputBytes:1024,signal:AbortSignal.timeout(45000),binding:{...b,async registerSupervisor(pid){const r=await client.call("register_managed_executor",{id,pid});if(!r.ok)throw new Error("registration refused");}}});`
-        ].join("\n");
-        const launcher = spawn(process.execPath, ["--input-type=module", "--eval", launcherScript], {
-            stdio: ["ignore", "ignore", "inherit", "ipc"]
-        });
-        const exited = once(launcher, "exit");
-        let pids: number[] = [];
-        try {
-            const [allocation] = await Promise.race([once(launcher, "message"), exited]);
-            assert.equal(typeof allocation, "object");
-            const receipt = (allocation as Allocation).receiptPath;
-            assert.ok(await didWaitForProbe({ sleep: delay, probe: async () => existsSync(pidsFile) }, 10_000));
-            pids = JSON.parse(await readFile(pidsFile, "utf8")) as number[];
-            assert.equal(pids.length, 2);
-            await delay(500);
-            assert.deepEqual(await fixture.reserveWorker("conflict"), { reason: "agent_limit_across_sessions" });
-            launcher.kill("SIGKILL");
-            await exited;
-            await fixture.restart();
-            assert.ok(
-                await didWaitForProbe(
-                    {
-                        sleep: delay,
-                        probe: async () => {
-                            const result = await fixture.reserveWorker("after-decision-crash");
-                            if (result.reason !== null) return false;
-                            assert.ok(
-                                pids.every((pid) => !isRecordedProcessAlive(pid)),
-                                "decision capacity released while descendants remained"
-                            );
-                            assert.equal(existsSync(receipt), false);
-                            return true;
-                        }
-                    },
-                    20_000
-                )
-            );
-        } finally {
-            if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill("SIGKILL");
-            await exited;
-            for (const pid of pids) {
-                if (isRecordedProcessAlive(pid)) {
-                    try {
-                        process.kill(pid, "SIGKILL");
-                    } catch {
-                        // The fixture exited concurrently.
-                    }
-                }
-            }
-        }
     }
 );
 

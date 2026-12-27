@@ -43,7 +43,7 @@ function frameBytes(): Uint8Array {
 }
 frameBytes.count = 0;
 
-function fakeBrowser(store: PlaytestArtifactStore, inputs: PlaytestEpisodeInput[]): EpisodeBrowser {
+export function fakeBrowser(store: PlaytestArtifactStore, inputs: PlaytestEpisodeInput[]): EpisodeBrowser {
     const capture = (): string => store.writeArtifact({ mediaType: "image/png", bytes: frameBytes() }).reference.artifactId;
     const browser = {
         observe() {

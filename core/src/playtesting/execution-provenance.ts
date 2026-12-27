@@ -2,7 +2,7 @@ import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import type { PlaytestEpisode, PlaytestEpisodeIdentity } from "./artifacts.ts";
 import { PLAYTEST_EXECUTION_MODES, type PlaytestExecutionMode } from "./launch-request.ts";
-import { assertPlaytestPlayerDebriefForEpisode } from "./player-debrief.ts";
+import { assertPlaytestPlayerDebriefForEpisode, isPlaytestPlayerIdentity } from "./player-debrief.ts";
 
 const NOT_APPLICABLE = "not-applicable";
 
@@ -38,7 +38,6 @@ export interface PlaytestExecutionProvenance {
     readonly actionSource: PlaytestExecutionActionSource;
 }
 
-const RECORD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const COMMIT_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 
@@ -119,8 +118,7 @@ export function assertPlaytestEpisodeIdentity(
         !WORKSPACE_ID_PATTERN.test(workspaceId) ||
         nullableTextFields.some((field) => !isNullableText(identity[field])) ||
         (identity.buildSha !== null && (typeof identity.buildSha !== "string" || !COMMIT_PATTERN.test(identity.buildSha))) ||
-        !RECORD_ID_PATTERN.test(String(identity.policyId)) ||
-        !isNonEmptyText(identity.policyVersion)
+        (identity.player !== null && !isPlaytestPlayerIdentity(identity.player))
     ) {
         throw new TypeError("Playtest episode identity contains invalid fields.");
     }
@@ -146,7 +144,7 @@ export function assertPlaytestEpisodeModeFacts(input: {
     readonly executionProvenance: PlaytestEpisode["executionProvenance"];
     readonly launchSource: PlaytestEpisode["launchSource"];
     readonly launchReceipt: PlaytestEpisode["launchReceipt"];
-    readonly identity: Pick<PlaytestEpisodeIdentity, "policyId">;
+    readonly identity: Pick<PlaytestEpisodeIdentity, "player">;
     readonly status: PlaytestEpisode["status"];
     readonly playerDebrief: PlaytestEpisode["playerDebrief"];
     readonly frames: PlaytestEpisode["frames"];
@@ -160,7 +158,7 @@ export function assertPlaytestEpisodeModeFacts(input: {
         throw new TypeError("Episode launch receipt describes a different launch source.");
     }
     assertPlaytestPlayerDebriefForEpisode({
-        policyId: input.identity.policyId,
+        player: input.identity.player,
         episodeStatus: input.status,
         playerDebrief: input.playerDebrief,
         frames: input.frames

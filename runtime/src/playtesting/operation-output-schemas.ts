@@ -14,6 +14,7 @@ import {
     playtestGrantReferenceSchema,
     playtestJsonValueSchema as jsonValueSchema,
     playtestPlayerDebriefSchema,
+    playtestPlayerIdentitySchema,
     playtestRecordedLaunchSourceSchema,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_OMISSION_REASONS,
@@ -27,8 +28,7 @@ import {
     PLAYTESTS_LOCATOR_KINDS,
     PLAYTESTS_MISSING_REASONS,
     PLAYTESTS_SEVERITIES,
-    PLAYTESTS_VERIFICATION_STAGES,
-    PLAYTESTS_VISUAL_POLICY_IDS
+    PLAYTESTS_VERIFICATION_STAGES
 } from "@simulatorlife/autodev-core";
 import { z } from "incur";
 
@@ -245,10 +245,7 @@ const discoveryPacketOutputSchema = z
             grant: playtestGrantReferenceSchema.nullable(),
             persona: z.enum(PLAYTEST_PERSONAS).nullable()
         }),
-        policy: z.object({
-            policyId: z.enum(PLAYTESTS_VISUAL_POLICY_IDS),
-            policyVersion: nonEmptyStringSchema
-        }),
+        player: playtestPlayerIdentitySchema.nullable(),
         model: z.object({
             modelId: z.string().nullable(),
             modelRevision: z.string().nullable(),

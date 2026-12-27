@@ -3,9 +3,10 @@ The confinement one game process runs under: its writable directories, its
 environment and its Seatbelt profile.
 
 The profile is the one Commands MCP owns. A game may read the operating
-system, the toolchain and its own session directory, write only the latter,
-accept connections from this machine, and open none -- except, during an
-install the grant allows, to the package-registry proxy.
+system, the toolchain, Runtime's listen preload and its own session
+directory, write only the latter, accept connections from this machine, and
+open none -- except, during an install the grant allows, to the
+package-registry proxy.
 */
 import { accessSync, constants, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -22,10 +23,9 @@ import {
     type TrustedExecutables
 } from "../../mcp/commands-execution.ts";
 import { REGISTRY_IDENTITY_ORIGIN } from "../../mcp/commands-registry-proxy.ts";
+import type { GameSandboxAvailability } from "./availability.ts";
+import { listenLoopbackNodeOptions } from "./listen-preload.ts";
 import { SESSION_MARKER_ENV } from "./session-processes.ts";
-
-export type GameSandboxAvailability =
-    { readonly status: "available" } | { readonly status: "unavailable"; readonly code: "sandbox-unavailable"; readonly reason: string };
 
 /**
 Whether this machine can confine a game. There is no unconfined fallback.
@@ -96,6 +96,10 @@ export interface GameCommandRequest {
   */
     readonly port: number;
     /**
+  The Runtime-owned listen preload every Node process of the game loads.
+  */
+    readonly preload: string;
+    /**
   The registry proxy, for an install the grant allows.
   */
     readonly registryEndpoint?: string;
@@ -122,9 +126,11 @@ function gameEnvironment(request: GameCommandRequest): Record<string, string> {
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_TERMINAL_PROMPT: "0",
-        // Ask for a loopback bind on a free port; a game that listens on every
-        // interface anyway is refused.
+        // Ask for a loopback bind on a free port. The preload places a Node
+        // server that asks for every interface on loopback; any other listener
+        // seen beyond loopback is refused.
         HOST: "127.0.0.1",
+        NODE_OPTIONS: listenLoopbackNodeOptions(request.preload),
         PORT: String(request.port),
         BROWSER: "none",
         // File-change events come from a system service the sandbox denies, and
@@ -163,6 +169,7 @@ export function prepareGameCommand(request: GameCommandRequest): PreparedCommand
             "-p",
             commandSandboxProfile(directories.work, directories.box, directories.cache, tools.toolchainRoots, {
                 acceptsLoopbackConnections: true,
+                readOnlyRoots: [path.dirname(request.preload)],
                 ...(registryEndpoint !== undefined && { registryPort: Number(new URL(registryEndpoint).port) })
             }),
             executable,

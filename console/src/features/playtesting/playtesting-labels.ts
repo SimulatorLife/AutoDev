@@ -2,7 +2,7 @@
 The one place where AutoDev's playtest vocabulary becomes words.
 
 Core and Runtime speak in stable machine codes — `budget-truncated`,
-`usage-budget`, `smart-direct`, `URL-only`. Those codes are the
+`usage-budget`, `first-time-player`, `URL-only`. Those codes are the
 persisted contract and must not change. They are also not what an
 operator wants to read at a glance, and several of them read as
 something they are not.
@@ -25,6 +25,7 @@ import {
     type PlaytestLaunchSourceKind,
     type PlaytestMissingReason,
     type PlaytestPersona,
+    type PlaytestPlayerIdentity,
     type PlaytestRecordedLaunchSource
 } from "@simulatorlife/autodev-core";
 
@@ -330,7 +331,7 @@ export function gameOutcomeBadgeLabel(value: PlaytestGameOutcomeKind): string {
 The operator-facing label for a player debrief's status.
 
 The debrief panel printed the status as the contract stores it, so a
-labelled field read "Report status: not-applicable" -- in the readable
+labelled field read "Report status: budget-truncated" -- in the readable
 style the debrief's other facts use, which is the part that made it a
 defect rather than a disclosed token: the panel is prose, and a
 hyphenated key in the middle of prose is not prose.
@@ -342,7 +343,6 @@ fact said twice, which is what a field label and its explanation are.
 const PLAYER_DEBRIEF_STATUS_LABEL: Record<PlaytestEpisode["playerDebrief"]["status"], string> = {
     absent: "Absent",
     pending: "Pending",
-    "not-applicable": "Not applicable",
     unavailable: "Unavailable",
     partial: "Partial",
     complete: "Complete"
@@ -437,13 +437,14 @@ export function personaDescription(persona: PlaytestPersona): string {
 }
 
 /**
-The decision backend a session used.
+The player that played a session.
 
-The backend is the thing that chose the actions, so it is named the way
-an operator would name it rather than by its internal id.
+Runtime dispatches the playtester agent; the episode records the skill and
+tool surface it played with by digest. A session recorded before Runtime
+dispatched a player names none.
 */
-export function policyLabel(policyId: string): string {
-    return policyId === "smart-direct" ? "Smart-directed" : policyId;
+export function playerLabel(player: PlaytestPlayerIdentity | null): string {
+    return player === null ? "No dispatched player recorded" : "Playtester agent · skill " + player.skillVersion.slice(0, 8);
 }
 
 const EXECUTION_MODE_LABELS: Readonly<Record<PlaytestExecutionProvenance["mode"], string>> = {

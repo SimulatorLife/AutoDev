@@ -1,5 +1,6 @@
 import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, type PlaytestLaunchRequest } from "@simulatorlife/autodev-core";
 
+import { PlaytestEpisodeToolRegistry } from "../../src/playtesting/episode-tools/episode-tool-registry.ts";
 import {
     createPlaytestRunControl,
     type PlaytestMcpSession,
@@ -7,6 +8,7 @@ import {
     type PlaytestRunControlOptions
 } from "../../src/playtesting/run-control.ts";
 import { playtestingLimits } from "./playtesting-grant.ts";
+import { standInPlayer } from "./playtesting-stand-in-player.ts";
 
 /**
 The session the Control API gives a Console operator it authenticated itself.
@@ -16,10 +18,33 @@ export function consoleOperatorSession(workspaceId: string): PlaytestMcpSession 
 }
 
 /**
-A run control on a host with a browser and a reachable player.
+A run control on a host with a browser and a player to dispatch. Unless the
+test supplies one, the player is a stand-in that ends its turn at once.
 */
 export function hostReadyRunControl(options: PlaytestRunControlOptions) {
-    return createPlaytestRunControl({ isVisualDriverAvailable: () => true, isPlayerAvailable: () => true, ...options });
+    const episodeTools = options.episodeTools ?? new PlaytestEpisodeToolRegistry();
+    return createPlaytestRunControl({
+        isVisualDriverAvailable: () => true,
+        player: standInPlayer(episodeTools, async () => 0),
+        gameSandbox: unavailableGameSandbox(),
+        ...options,
+        episodeTools
+    });
+}
+
+/**
+A host that cannot confine a game, so only URL sources are ready.
+*/
+export function unavailableGameSandbox(): NonNullable<PlaytestRunControlOptions["gameSandbox"]> {
+    return {
+        availability: () => ({
+            status: "unavailable" as const,
+            code: "sandbox-unavailable" as const,
+            reason: "This fixture host has no game sandbox."
+        }),
+        recover: async () => undefined,
+        open: async () => ({ status: "unavailable" as const, code: "sandbox-unavailable" as const, reason: "This fixture host has no game sandbox." })
+    };
 }
 
 /**

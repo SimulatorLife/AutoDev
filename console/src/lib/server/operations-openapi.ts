@@ -2624,7 +2624,7 @@ export interface components {
                 /**
                 @constant
                 */
-                schema: "autodev-playtest-discovery-evidence-packet-v4";
+                schema: "autodev-playtest-discovery-evidence-packet-v5";
                 packetId: string;
                 packetHash: string;
                 /**
@@ -2664,13 +2664,14 @@ export interface components {
                     } | null;
                     persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
                 };
-                policy: {
+                player: {
                     /**
-                    @enum {string}
+                    @constant
                     */
-                    policyId: "smart-direct";
-                    policyVersion: string;
-                };
+                    agentRole: "playtester";
+                    skillVersion: string;
+                    toolSurfaceVersion: string;
+                } | null;
                 model: {
                     modelId: string | null;
                     modelRevision: string | null;
@@ -2939,7 +2940,7 @@ export interface components {
                           /**
                     @constant
                     */
-                          schema: "autodev-playtest-player-debrief-v1";
+                          schema: "autodev-playtest-player-debrief-v2";
                           /**
                     @constant
                     */
@@ -2953,7 +2954,7 @@ export interface components {
                           /**
                     @constant
                     */
-                          schema: "autodev-playtest-player-debrief-v1";
+                          schema: "autodev-playtest-player-debrief-v2";
                           /**
                     @constant
                     */
@@ -2967,21 +2968,7 @@ export interface components {
                           /**
                     @constant
                     */
-                          schema: "autodev-playtest-player-debrief-v1";
-                          /**
-                    @constant
-                    */
-                          status: "not-applicable";
-                          /**
-                    @constant
-                    */
-                          reason: "non-reflective-policy";
-                      }
-                    | {
-                          /**
-                    @constant
-                    */
-                          schema: "autodev-playtest-player-debrief-v1";
+                          schema: "autodev-playtest-player-debrief-v2";
                           /**
                     @constant
                     */
@@ -2989,13 +2976,13 @@ export interface components {
                           /**
                     @enum {string}
                     */
-                          reason: "player-report-not-authored" | "model-response-invalid" | "interrupted-before-checkpoint";
+                          reason: "player-report-not-authored" | "interrupted-before-checkpoint";
                       }
                     | {
                           /**
                     @constant
                     */
-                          schema: "autodev-playtest-player-debrief-v1";
+                          schema: "autodev-playtest-player-debrief-v2";
                           /**
                     @constant
                     */
@@ -3009,12 +2996,15 @@ export interface components {
                         @enum {string}
                         */
                               authorRole: "player" | "supervising-director";
-                              /**
-                        @constant
-                        */
-                              policyId: "smart-direct";
-                              policyVersion: string;
-                              modelId: string;
+                              player: {
+                                  /**
+                            @constant
+                            */
+                                  agentRole: "playtester";
+                                  skillVersion: string;
+                                  toolSurfaceVersion: string;
+                              } | null;
+                              modelId: string | null;
                               modelVersion: string | null;
                           };
                           readonly checkpoint: {
@@ -3039,7 +3029,7 @@ export interface components {
                           /**
                     @constant
                     */
-                          schema: "autodev-playtest-player-debrief-v1";
+                          schema: "autodev-playtest-player-debrief-v2";
                           /**
                     @constant
                     */
@@ -3049,19 +3039,22 @@ export interface components {
                         @enum {string}
                         */
                               authorRole: "player" | "supervising-director";
-                              /**
-                        @constant
-                        */
-                              policyId: "smart-direct";
-                              policyVersion: string;
-                              modelId: string;
+                              player: {
+                                  /**
+                            @constant
+                            */
+                                  agentRole: "playtester";
+                                  skillVersion: string;
+                                  toolSurfaceVersion: string;
+                              } | null;
+                              modelId: string | null;
                               modelVersion: string | null;
                           };
                           readonly focusInterpretation: {
                               /**
                         @constant
                         */
-                              schema: "autodev-playtest-focus-interpretation-v1";
+                              schema: "autodev-playtest-focus-interpretation-v2";
                               requestedFocus: string | null;
                               objective: string | null;
                               readonly inScope: string[];
@@ -3074,7 +3067,7 @@ export interface components {
                               /**
                         @constant
                         */
-                              assessmentSource: "smart-direct-self-report";
+                              assessmentSource: "player-self-report";
                               readonly evidence: {
                                   /**
                             @constant
@@ -19962,7 +19955,6 @@ export interface operations {
                 q?: string;
                 batchId?: string;
                 buildSha?: string;
-                policy?: string;
                 status?: "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
                 gameOutcome?: "win" | "loss" | "dnf" | "other" | "unknown";
                 reviewStatus?: "reviewed" | "unreviewed";
@@ -20114,7 +20106,7 @@ export interface operations {
                                 /**
                                 @constant
                                 */
-                                schema: "autodev-playtest-episode-v10";
+                                schema: "autodev-playtest-episode-v11";
                                 episodeId: string;
                                 revision: number;
                                 batchId: string;
@@ -20183,7 +20175,7 @@ export interface operations {
                                     /**
                                     @constant
                                     */
-                                    schema: "autodev-playtest-launch-receipt-v1";
+                                    schema: "autodev-playtest-launch-receipt-v2";
                                     snapshot: {
                                         /**
                                         @enum {string}
@@ -20225,6 +20217,26 @@ export interface operations {
                                         readonly evidence: string[];
                                     }[];
                                     attemptLimit: number;
+                                    listenConstraint: {
+                                        /**
+                                        @constant
+                                        */
+                                        mechanism: "node-preload";
+                                        preloadSha256: string;
+                                        readonly rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"];
+                                        /**
+                                        @constant
+                                        */
+                                        ipv4Loopback: "127.0.0.1";
+                                        /**
+                                        @constant
+                                        */
+                                        ipv6Loopback: "::1";
+                                        /**
+                                        @constant
+                                        */
+                                        backstop: "listens-beyond-loopback";
+                                    };
                                     readonly attempts: {
                                         ordinal: number;
                                         considered: {
@@ -20360,17 +20372,12 @@ export interface operations {
                                     startedAt: string;
                                     durationMs: number;
                                 } | null;
-                                stuckPolicy: {
-                                    version: string;
-                                    maxUnchangedDecisions: number;
-                                    maxUnchangedMs: number;
-                                } | null;
                                 readonly playerDebrief:
                                     | {
                                           /**
                                     @constant
                                     */
-                                          schema: "autodev-playtest-player-debrief-v1";
+                                          schema: "autodev-playtest-player-debrief-v2";
                                           /**
                                     @constant
                                     */
@@ -20384,7 +20391,7 @@ export interface operations {
                                           /**
                                     @constant
                                     */
-                                          schema: "autodev-playtest-player-debrief-v1";
+                                          schema: "autodev-playtest-player-debrief-v2";
                                           /**
                                     @constant
                                     */
@@ -20398,21 +20405,7 @@ export interface operations {
                                           /**
                                     @constant
                                     */
-                                          schema: "autodev-playtest-player-debrief-v1";
-                                          /**
-                                    @constant
-                                    */
-                                          status: "not-applicable";
-                                          /**
-                                    @constant
-                                    */
-                                          reason: "non-reflective-policy";
-                                      }
-                                    | {
-                                          /**
-                                    @constant
-                                    */
-                                          schema: "autodev-playtest-player-debrief-v1";
+                                          schema: "autodev-playtest-player-debrief-v2";
                                           /**
                                     @constant
                                     */
@@ -20420,13 +20413,13 @@ export interface operations {
                                           /**
                                     @enum {string}
                                     */
-                                          reason: "player-report-not-authored" | "model-response-invalid" | "interrupted-before-checkpoint";
+                                          reason: "player-report-not-authored" | "interrupted-before-checkpoint";
                                       }
                                     | {
                                           /**
                                     @constant
                                     */
-                                          schema: "autodev-playtest-player-debrief-v1";
+                                          schema: "autodev-playtest-player-debrief-v2";
                                           /**
                                     @constant
                                     */
@@ -20440,12 +20433,15 @@ export interface operations {
                                         @enum {string}
                                         */
                                               authorRole: "player" | "supervising-director";
-                                              /**
-                                        @constant
-                                        */
-                                              policyId: "smart-direct";
-                                              policyVersion: string;
-                                              modelId: string;
+                                              player: {
+                                                  /**
+                                            @constant
+                                            */
+                                                  agentRole: "playtester";
+                                                  skillVersion: string;
+                                                  toolSurfaceVersion: string;
+                                              } | null;
+                                              modelId: string | null;
                                               modelVersion: string | null;
                                           };
                                           readonly checkpoint: {
@@ -20470,7 +20466,7 @@ export interface operations {
                                           /**
                                     @constant
                                     */
-                                          schema: "autodev-playtest-player-debrief-v1";
+                                          schema: "autodev-playtest-player-debrief-v2";
                                           /**
                                     @constant
                                     */
@@ -20480,19 +20476,22 @@ export interface operations {
                                         @enum {string}
                                         */
                                               authorRole: "player" | "supervising-director";
-                                              /**
-                                        @constant
-                                        */
-                                              policyId: "smart-direct";
-                                              policyVersion: string;
-                                              modelId: string;
+                                              player: {
+                                                  /**
+                                            @constant
+                                            */
+                                                  agentRole: "playtester";
+                                                  skillVersion: string;
+                                                  toolSurfaceVersion: string;
+                                              } | null;
+                                              modelId: string | null;
                                               modelVersion: string | null;
                                           };
                                           readonly focusInterpretation: {
                                               /**
                                         @constant
                                         */
-                                              schema: "autodev-playtest-focus-interpretation-v1";
+                                              schema: "autodev-playtest-focus-interpretation-v2";
                                               requestedFocus: string | null;
                                               objective: string | null;
                                               readonly inScope: string[];
@@ -20505,7 +20504,7 @@ export interface operations {
                                               /**
                                         @constant
                                         */
-                                              assessmentSource: "smart-direct-self-report";
+                                              assessmentSource: "player-self-report";
                                               readonly evidence: {
                                                   /**
                                             @constant
@@ -20523,8 +20522,14 @@ export interface operations {
                                     repository: string | null;
                                     buildSha: string | null;
                                     gameBuild: string | null;
-                                    policyId: string;
-                                    policyVersion: string;
+                                    player: {
+                                        /**
+                                        @constant
+                                        */
+                                        agentRole: "playtester";
+                                        skillVersion: string;
+                                        toolSurfaceVersion: string;
+                                    } | null;
                                     modelId: string | null;
                                     modelRevision: string | null;
                                     observationSchemaHash: string;
@@ -20535,7 +20540,6 @@ export interface operations {
                                 } & {
                                     [key: string]: unknown;
                                 };
-                                strategy: string;
                                 /**
                                 @enum {string}
                                 */
@@ -20587,6 +20591,23 @@ export interface operations {
                                     frameIndex?: number;
                                     phaseId?: string;
                                 } | null;
+                                toolTimeline: {
+                                    artifactId: string;
+                                    sha256: string;
+                                    bytes: number;
+                                    mediaType: string;
+                                    revision?: number;
+                                } | null;
+                                readonly launchLogs: {
+                                    logId: string;
+                                    readonly artifact: {
+                                        artifactId: string;
+                                        sha256: string;
+                                        bytes: number;
+                                        mediaType: string;
+                                        revision?: number;
+                                    };
+                                }[];
                                 readonly frames: {
                                     /**
                                     @enum {string}
@@ -20624,7 +20645,6 @@ export interface operations {
                                 completedAt: string | null;
                                 simulationWallMs: number | null;
                                 logicalTicks: number | null;
-                                policyInferenceMs: number | null;
                                 nativeDurationMs: number | null;
                                 /**
                                 @enum {string}

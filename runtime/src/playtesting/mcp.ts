@@ -124,7 +124,6 @@ const playtestEpisodeListInputSchema = z
         q: episodeFilterTextSchema.optional(),
         batchId: episodeFilterTextSchema.optional(),
         buildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
-        policy: episodeFilterTextSchema.optional(),
         status: z.enum([...PLAYTESTS_EPISODE_STATES]).optional(),
         gameOutcome: z.enum([...PLAYTESTS_GAME_OUTCOMES]).optional(),
         reviewStatus: z.enum([...CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES]).optional(),
@@ -878,7 +877,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                         ...(arguments_.q && { query: arguments_.q }),
                         ...(arguments_.batchId && { batchId: arguments_.batchId }),
                         ...(arguments_.buildSha && { buildSha: arguments_.buildSha }),
-                        ...(arguments_.policy && { policy: arguments_.policy }),
                         ...(arguments_.status && { status: arguments_.status }),
                         ...(arguments_.gameOutcome && {
                             gameOutcome: arguments_.gameOutcome
