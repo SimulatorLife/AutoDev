@@ -29,6 +29,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { PlaytestNumericInterval } from "@simulatorlife/autodev-core";
+import { autodevHome } from "@simulatorlife/autodev-data";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import { errorMessage } from "../../shared/error-message.ts";
@@ -138,6 +139,11 @@ Lower-level handle for tests and the integration runner.
 */
 export interface RuntimePlaytestStatAnalysisOptions {
     readonly timeoutMs?: number;
+    /**
+    The AutoDev home whose pinned uv, managed CPython and worker environment run
+    the worker; `$AUTODEV_HOME` by default.
+    */
+    readonly toolchainHome?: string;
     readonly uvBinary?: string;
     readonly environment?: ResolvedPlaytestStatEnvironment;
     readonly fixturePathOverride?: string;
@@ -146,6 +152,7 @@ export interface RuntimePlaytestStatAnalysisOptions {
 
 export class RuntimePlaytestStatAnalysis {
     private readonly environment: ResolvedPlaytestStatEnvironment;
+    private readonly toolchainHome: string;
     private readonly uvBinary: string | undefined;
     private readonly timeoutMs: number;
     private readonly fixturePathOverride: string | undefined;
@@ -153,6 +160,7 @@ export class RuntimePlaytestStatAnalysis {
 
     constructor(options: RuntimePlaytestStatAnalysisOptions = {}) {
         this.environment = options.environment ?? resolvePlaytestStatEnvironment();
+        this.toolchainHome = options.toolchainHome ?? autodevHome();
         this.uvBinary = options.uvBinary;
         this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         this.fixturePathOverride = options.fixturePathOverride;
@@ -163,7 +171,7 @@ export class RuntimePlaytestStatAnalysis {
         method: "statistics.bootstrap" | "statistics.binomial_proportion" | "statistics.multipletests",
         parameters: Record<string, unknown>
     ): Promise<Extract<JsonRpcEnvelope, { kind: "response" }>> {
-        const uvBinary = this.uvBinary ?? resolveUvBinary();
+        const uvBinary = this.uvBinary ?? resolveUvBinary(this.toolchainHome);
 
         const requestId = randomUUID();
         const payload = JSON.stringify({
@@ -172,7 +180,13 @@ export class RuntimePlaytestStatAnalysis {
             method,
             params: parameters
         });
-        const collected = await runUvWorker(uvBinary, this.environment, payload, requestId, this.timeoutMs);
+        const collected = await runUvWorker(
+            uvBinary,
+            playtestStatWorkerInvocation(this.environment, this.toolchainHome),
+            payload,
+            requestId,
+            this.timeoutMs
+        );
         if (collected.envelope.kind === "error") {
             const error = collected.envelope.error;
             const data = error.data ?? {};
@@ -331,13 +345,13 @@ const JSON_LINE_SPLIT_REGEX = /\r?\n/u;
 const STDERR_TAIL_CHARS = 32 * 1024;
 
 /**
-The pinned uv the AutoDev installer provisions, or the `AUTODEV_UV_BIN`
-override; a failure when neither is runnable.
+The pinned uv the AutoDev installer provisions in `toolchainHome`, or the
+`AUTODEV_UV_BIN` override; a failure when neither is runnable.
 */
-function resolveUvBinary(): string {
+function resolveUvBinary(toolchainHome: string): string {
     let uvBinary: string | null;
     try {
-        uvBinary = resolvePinnedReleaseBinary(UV_RELEASE);
+        uvBinary = resolvePinnedReleaseBinary(UV_RELEASE, { ...process.env, AUTODEV_HOME: toolchainHome });
     } catch (error) {
         throw new PlaytestStatisticTransportError("uv-missing", errorMessage(error));
     }
@@ -350,27 +364,56 @@ function resolveUvBinary(): string {
 }
 
 /**
+How uv runs the locked worker: its arguments, working directory and
+environment.
+*/
+export interface PlaytestStatWorkerInvocation {
+    readonly arguments: readonly string[];
+    readonly cwd: string;
+    readonly env: NodeJS.ProcessEnv;
+}
+
+/**
+The one uv invocation of the locked worker: frozen against `uv.lock`, on the
+managed CPython of `toolchainHome` (`<home>/tools/python`), in the virtual
+environment `<home>/tools/playtest-statistics/<lock digest>/` built on it. The
+environment lives with the interpreter it links to, so a worker of another
+AutoDev home never rebuilds it under a running worker or leaves it pointing at
+an interpreter that home has since removed.
+*/
+export function playtestStatWorkerInvocation(
+    environment: ResolvedPlaytestStatEnvironment,
+    toolchainHome: string = autodevHome()
+): PlaytestStatWorkerInvocation {
+    return {
+        arguments: ["run", "--frozen", "--project", environment.projectRoot, "--no-progress", "python", "-m", environment.workerModule],
+        cwd: environment.projectRoot,
+        env: {
+            ...process.env,
+            ...managedPythonEnvironment({ AUTODEV_HOME: toolchainHome }),
+            UV_PROJECT_ENVIRONMENT: path.join(toolchainHome, "tools", "playtest-statistics", environment.lockDigest.slice(0, 16)),
+            UV_NO_CACHE: "1",
+            UV_FROZEN: "1",
+            PYTHONHASHSEED: "0"
+        }
+    };
+}
+
+/**
 Run one uv worker request to completion: the JSON-RPC payload goes in on
 stdin, the matching envelope comes back on stdout, and a worker that outlives
 its timeout is killed outright.
 */
 async function runUvWorker(
     uvBinary: string,
-    environment: ResolvedPlaytestStatEnvironment,
+    invocation: PlaytestStatWorkerInvocation,
     payload: string,
     requestId: string,
     timeoutMs: number
 ): Promise<WorkerCollected> {
-    const arguments_ = ["run", "--frozen", "--project", environment.projectRoot, "--no-progress", "python", "-m", environment.workerModule];
-    const result = await runCommand(uvBinary, arguments_, {
-        cwd: environment.projectRoot,
-        env: {
-            ...process.env,
-            ...managedPythonEnvironment(),
-            UV_NO_CACHE: "1",
-            UV_FROZEN: "1",
-            PYTHONHASHSEED: "0"
-        },
+    const result = await runCommand(uvBinary, invocation.arguments, {
+        cwd: invocation.cwd,
+        env: invocation.env,
         stdio: "pipe",
         input: `${payload}\n`,
         timeoutMs,

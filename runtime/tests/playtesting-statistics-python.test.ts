@@ -22,10 +22,22 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
+import { playtestStatWorkerInvocation } from "../src/playtesting/statistics/analysis.ts";
 import { resolvePlaytestStatEnvironment } from "../src/playtesting/statistics/environment.ts";
 import { EXPECTED_LOCK_TAG, EXPECTED_SCIENTIFIC_LOCK } from "../src/playtesting/statistics/lock-manifest.ts";
+import { resolvePinnedReleaseBinary, UV_RELEASE } from "../src/shared/executables.ts";
+
+/**
+The live AutoDev installation, whose pinned uv and managed CPython run the
+worker exactly as Runtime runs it; the test isolation module points
+`AUTODEV_HOME` away from that installation.
+*/
+const hostToolchainHome = path.join(homedir(), ".autodev");
+const hostUvBinary = resolvePinnedReleaseBinary(UV_RELEASE, { ...process.env, AUTODEV_HOME: hostToolchainHome });
 
 interface JsonRpcResponse {
     readonly id: string | null;
@@ -39,16 +51,11 @@ interface JsonRpcResponse {
 
 async function callWorker(request: object): Promise<JsonRpcResponse> {
     const timeoutMs = 60_000;
-    const environment = resolvePlaytestStatEnvironment();
-    const arguments_ = ["run", "--frozen", "--project", environment.projectRoot, "--no-progress", "python", "-m", environment.workerModule];
-    const child = spawn("uv", arguments_, {
-        cwd: environment.projectRoot,
-        env: {
-            ...process.env,
-            UV_NO_CACHE: "1",
-            UV_FROZEN: "1",
-            PYTHONHASHSEED: "0"
-        },
+    assert.ok(hostUvBinary, `uv ${UV_RELEASE.version} is not installed; run the AutoDev installer.`);
+    const invocation = playtestStatWorkerInvocation(resolvePlaytestStatEnvironment(), hostToolchainHome);
+    const child = spawn(hostUvBinary, invocation.arguments, {
+        cwd: invocation.cwd,
+        env: invocation.env,
         stdio: ["pipe", "pipe", "pipe"]
     });
 

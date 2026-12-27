@@ -576,7 +576,11 @@ on. The installer installs it like the GitHub MCP server: `UV_RELEASE` in
 publishes for each platform archive (the static musl builds on Linux), the
 archive is downloaded with Node's `fetch` over HTTPS only, verified, and
 published to `$AUTODEV_HOME/tools/uv/<version>/uv`. A `uv` on `PATH` is never
-adopted; `AUTODEV_UV_BIN` selects an operator-owned executable.
+adopted; `AUTODEV_UV_BIN` selects an operator-owned executable. The statistics
+worker runs `uv run --frozen` against `runtime/src/playtesting/statistics/` in
+its own environment, `$AUTODEV_HOME/tools/playtest-statistics/<lock
+digest>/`, next to the managed CPython it is built on, so a worker of
+another `AUTODEV_HOME` never rebuilds the environment a running worker uses.
 
 Code-capable roles receive the contracted `code-graph`, CocoIndex and LSP tools; other roles must not receive ungranted code-navigation tools. The current ACP provider profile implementation (`runtime/src/acp/provider-profiles.ts`) isolates native settings and effective role capabilities. Missing required tool exposure is an integration defect, not a reason to weaken a role or exclude a provider on tool support. At gateway cutover every provider connects only to its role-scoped gateway endpoints.
 

@@ -31,18 +31,17 @@ import {
     PlaytestStatisticInputError,
     PlaytestStatisticLockDriftError,
     PlaytestStatisticTransportError,
+    playtestStatWorkerInvocation,
     resolvePlaytestStatEnvironment,
     RuntimePlaytestStatAnalysis
 } from "@simulatorlife/autodev-runtime/playtesting/statistics";
-import { resolvePinnedReleaseBinary, UV_RELEASE } from "@simulatorlife/autodev-runtime/shared/executables";
 
 /**
-The pinned uv of the live AutoDev installation. Host tests run the real worker
-with it; the test isolation module points `AUTODEV_HOME` away from that
-installation.
+The live AutoDev installation, whose pinned uv and managed CPython the host
+tests run the real worker on; the test isolation module points `AUTODEV_HOME`
+away from that installation.
 */
-const hostUvBinary = resolvePinnedReleaseBinary(UV_RELEASE, { ...process.env, AUTODEV_HOME: path.join(homedir(), ".autodev") });
-const hostAnalysisOptions = hostUvBinary ? { uvBinary: hostUvBinary } : {};
+const hostAnalysisOptions = { toolchainHome: path.join(homedir(), ".autodev") };
 
 const RUN_FIXTURE_FLAG = "RUN_PLAYTEST_STATISTICS_FIXTURE";
 
@@ -429,6 +428,7 @@ test(
         };
         const text = JSON.stringify(tampered);
         const analysis = new RuntimePlaytestStatAnalysis({
+            ...hostAnalysisOptions,
             fixturePathOverride: "/does-not-matter.json",
             fixtureTextOverride: text
         });
@@ -463,6 +463,16 @@ test("transport failures reference a categorised error rather than a plain Error
         }),
         (error: unknown) => error instanceof PlaytestStatisticTransportError
     );
+});
+
+test("the worker's virtual environment lives with the managed CPython of its toolchain home", () => {
+    const environment = resolvePlaytestStatEnvironment();
+    for (const toolchainHome of ["/autodev-a", "/autodev-b"]) {
+        const { env } = playtestStatWorkerInvocation(environment, toolchainHome);
+        assert.equal(env.UV_PYTHON_INSTALL_DIR, path.join(toolchainHome, "tools", "python"));
+        assert.equal(env.UV_PYTHON_PREFERENCE, "only-managed");
+        assert.equal(env.UV_PROJECT_ENVIRONMENT, path.join(toolchainHome, "tools", "playtest-statistics", environment.lockDigest.slice(0, 16)));
+    }
 });
 
 test("Run-scoped environment resolution does not require a fixture", () => {

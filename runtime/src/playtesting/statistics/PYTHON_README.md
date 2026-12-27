@@ -21,10 +21,14 @@ without rewriting correlation/bootstrap math.
 | statsmodels | 0.15.0       |
 
 The exact resolved package set, including hashes, lives in `uv.lock`.
-Reproducing the install:
+Runtime runs the worker with the pinned uv on the managed CPython
+(`$AUTODEV_HOME/tools/python`) in its own virtual environment,
+`$AUTODEV_HOME/tools/playtest-statistics/<lock digest>/`
+(`playtestStatWorkerInvocation` in `analysis.ts`). Reproducing the install:
 
 ```
-uv sync --frozen --project .
+UV_PROJECT_ENVIRONMENT="$AUTODEV_HOME/tools/playtest-statistics/<lock digest>" \
+  uv sync --frozen --project .
 ```
 
 `uv sync` refuses to mutate `uv.lock`; any drift in resolved versions

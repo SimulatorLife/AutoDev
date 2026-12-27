@@ -16,6 +16,8 @@ export {
     PlaytestStatisticInputError,
     PlaytestStatisticLockDriftError,
     PlaytestStatisticTransportError,
+    type PlaytestStatWorkerInvocation,
+    playtestStatWorkerInvocation,
     RuntimePlaytestStatAnalysis,
     type RuntimePlaytestStatAnalysisOptions
 } from "./analysis.ts";

@@ -78,6 +78,11 @@ export interface ResolvedPlaytestStatEnvironment {
     readonly uvLockPath: string;
     readonly workerModule: string;
     readonly contentHash: string;
+    /**
+    SHA-256 of `pyproject.toml` and `uv.lock` alone: two checkouts of one lock
+    resolve the same packages, so they share one worker environment.
+    */
+    readonly lockDigest: string;
     readonly declaredPins: {
         readonly numpy: string;
         readonly scipy: string;
@@ -237,6 +242,7 @@ export function resolvePlaytestStatEnvironment(): ResolvedPlaytestStatEnvironmen
         uvLockPath: uvLockAbsPath,
         workerModule,
         contentHash: hash,
+        lockDigest: sha256(Buffer.concat([Buffer.from(pySource, "utf8"), Buffer.from(lockSource, "utf8")])),
         declaredPins
     };
 }
