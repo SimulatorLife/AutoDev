@@ -956,7 +956,8 @@ test("idempotent schema stores complete canonical payloads but no human-response
     });
     await repository.ensureSchema();
     await repository.ensureSchema();
-    assert.equal(queries.filter((query) => query.includes("CREATE TABLE IF NOT EXISTS")).length, 16);
+    // Eleven tables, each created on both calls.
+    assert.equal(queries.filter((query) => query.includes("CREATE TABLE IF NOT EXISTS")).length, 22);
     assert.equal(queries.filter((query) => query.includes("ADD COLUMN IF NOT EXISTS fingerprint")).length, 2);
     assert.equal(queries.filter((query) => query.includes("MODIFY COLUMN") && query.includes("Nullable(UInt32)")).length, 8);
     assert.equal(queries.filter((query) => query.includes("playtest_launch_intents") && query.includes("DateTime64(3, 'UTC')")).length, 4);

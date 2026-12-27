@@ -15,6 +15,14 @@ import {
     PLAYTESTS_BATCH_CANCELLATION_REASONS
 } from "../playtesting/artifacts.ts";
 import { canonicalPlaytestJson } from "../playtesting/canonical-json.ts";
+import {
+    type PlaytestBenchmark,
+    type PlaytestComparison,
+    type PlaytestExperiment,
+    PLAYTESTS_BENCHMARK_SCHEMA,
+    PLAYTESTS_COMPARISON_SCHEMA,
+    PLAYTESTS_EXPERIMENT_SCHEMA
+} from "../playtesting/comparison.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
 import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/evidence-locator.ts";
@@ -735,7 +743,15 @@ export type ControlApiPlaytestingHumanStudyRegistrationResponse = z.infer<typeof
 /**
 Resource names exposed by the authenticated Playtesting API.
 */
-export const CONTROL_API_PLAYTESTING_RESOURCES = ["batches", "episodes", "findings", "human-studies"] as const;
+export const CONTROL_API_PLAYTESTING_RESOURCES = [
+    "batches",
+    "episodes",
+    "findings",
+    "human-studies",
+    "benchmarks",
+    "experiments",
+    "comparisons"
+] as const;
 
 export const controlApiPlaytestingResourceSchema = z.enum(CONTROL_API_PLAYTESTING_RESOURCES);
 
@@ -746,13 +762,19 @@ type ControlApiPlaytestingEntityMap = {
     readonly episodes: PlaytestEpisode;
     readonly findings: PlaytestFinding;
     readonly "human-studies": HumanPlaytestStudy;
+    readonly benchmarks: PlaytestBenchmark;
+    readonly experiments: PlaytestExperiment;
+    readonly comparisons: PlaytestComparison;
 };
 
 const RESOURCE_SCHEMAS: Readonly<Record<ControlApiPlaytestingResource, string>> = {
     batches: PLAYTESTS_BATCH_SCHEMA,
     episodes: PLAYTESTS_EPISODE_SCHEMA,
     findings: "",
-    "human-studies": "autodev-playtest-human-study-v1"
+    "human-studies": "autodev-playtest-human-study-v1",
+    benchmarks: PLAYTESTS_BENCHMARK_SCHEMA,
+    experiments: PLAYTESTS_EXPERIMENT_SCHEMA,
+    comparisons: PLAYTESTS_COMPARISON_SCHEMA
 };
 
 function isNonEmptyString(value: unknown): value is string {
@@ -815,6 +837,18 @@ function isValidPlaytestRecord<R extends ControlApiPlaytestingResource>(
                 !("participantId" in value) &&
                 !("responses" in value)
             );
+        }
+        case "benchmarks": {
+            const benchmark = value as unknown as PlaytestBenchmark;
+            return benchmark.workspaceId === workspaceId && isNonEmptyString(benchmark.benchmarkId) && isCount(benchmark.version);
+        }
+        case "experiments": {
+            const experiment = value as unknown as PlaytestExperiment;
+            return experiment.workspaceId === workspaceId && isNonEmptyString(experiment.experimentId) && isNonEmptyString(experiment.candidateBuild);
+        }
+        case "comparisons": {
+            const comparison = value as unknown as PlaytestComparison;
+            return comparison.workspaceId === workspaceId && isNonEmptyString(comparison.comparisonId) && isCount(comparison.revision);
         }
         default: {
             return false;

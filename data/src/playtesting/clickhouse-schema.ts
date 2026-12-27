@@ -17,6 +17,14 @@ export const PLAYTEST_REVIEWS_TABLE = "playtest_reviews";
 export const PLAYTEST_HUMAN_STUDIES_TABLE = "playtest_human_studies";
 export const PLAYTEST_HUMAN_SUMMARIES_TABLE = "playtest_human_summaries";
 export const PLAYTEST_SCHEMA_MIGRATIONS_TABLE = "playtest_schema_migrations";
+/**
+Benchmarks, experiments and comparisons rebuilt on matched launch conditions.
+Their names differ from the retired comparison tables, which a fresh database
+still drops through the retirement migration.
+*/
+export const PLAYTEST_FROZEN_BENCHMARKS_TABLE = "playtest_frozen_benchmarks";
+export const PLAYTEST_REGISTERED_EXPERIMENTS_TABLE = "playtest_registered_experiments";
+export const PLAYTEST_BUILD_COMPARISONS_TABLE = "playtest_build_comparisons";
 
 /* payload_json is the complete versioned Core artifact. The other columns are
  * bounded indexes only; traces and frames remain Runtime-owned artifacts. */
@@ -162,6 +170,48 @@ CREATE TABLE IF NOT EXISTS ${PLAYTEST_HUMAN_SUMMARIES_TABLE} (
 ORDER BY (workspace_id, study_id, revision)
 `;
 
+const CREATE_PLAYTEST_FROZEN_BENCHMARKS = `
+CREATE TABLE IF NOT EXISTS ${PLAYTEST_FROZEN_BENCHMARKS_TABLE} (
+  workspace_id String,
+  benchmark_id String,
+  version UInt32,
+  content_hash String,
+  reference_build String,
+  created_at DateTime64(3),
+  payload_json String
+) ENGINE = MergeTree
+ORDER BY (workspace_id, benchmark_id, version)
+`;
+
+const CREATE_PLAYTEST_REGISTERED_EXPERIMENTS = `
+CREATE TABLE IF NOT EXISTS ${PLAYTEST_REGISTERED_EXPERIMENTS_TABLE} (
+  workspace_id String,
+  experiment_id String,
+  version UInt32,
+  benchmark_id String,
+  benchmark_version UInt32,
+  candidate_build String,
+  created_at DateTime64(3),
+  payload_json String
+) ENGINE = MergeTree
+ORDER BY (workspace_id, experiment_id, version)
+`;
+
+const CREATE_PLAYTEST_BUILD_COMPARISONS = `
+CREATE TABLE IF NOT EXISTS ${PLAYTEST_BUILD_COMPARISONS_TABLE} (
+  workspace_id String,
+  comparison_id String,
+  version UInt32,
+  experiment_id String,
+  mode String,
+  decision String,
+  disposition Nullable(String),
+  created_at DateTime64(3),
+  payload_json String
+) ENGINE = MergeTree
+ORDER BY (workspace_id, comparison_id, version)
+`;
+
 /**
 The one-time migrations a Playtesting database has applied. A migration that
 deletes or rewrites rows runs only while its id is absent, and records it
@@ -184,6 +234,9 @@ export const PLAYTEST_SCHEMA_STATEMENTS: readonly string[] = [
     CREATE_PLAYTEST_REVIEWS,
     CREATE_PLAYTEST_HUMAN_STUDIES,
     CREATE_PLAYTEST_HUMAN_SUMMARIES,
+    CREATE_PLAYTEST_FROZEN_BENCHMARKS,
+    CREATE_PLAYTEST_REGISTERED_EXPERIMENTS,
+    CREATE_PLAYTEST_BUILD_COMPARISONS,
     CREATE_PLAYTEST_SCHEMA_MIGRATIONS
 ];
 

@@ -28,6 +28,7 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
+import { runPlaytestComparison } from "../src/playtesting/comparisons.ts";
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
 import { playtestEpisodeReadOutputSchema } from "../src/playtesting/operation-output-schemas.ts";
 import {
@@ -40,6 +41,16 @@ import {
 import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
+import {
+    COMPARISON_CANDIDATE_BUILD,
+    COMPARISON_REFERENCE_BUILD,
+    COMPARISON_TERMS,
+    comparisonArm,
+    fixedComparisonStatistics,
+    frozenComparisonBenchmark,
+    inMemoryComparisonRepository,
+    registeredComparisonExperiment
+} from "./support/playtest-comparison-fixtures.ts";
 import { playtestingGrant, readyPlaytestingCapabilities } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
@@ -486,11 +497,36 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         getCapabilities: async (_session: PlaytestMcpSession, workspaceId: string) => readyPlaytestingCapabilities(workspaceId)
     } as unknown as PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch>;
     const readinessCalls = { startIfIdle: 0, retry: 0 };
+    // Comparison writes are recorded but not read back, so every transport
+    // observes the same benchmarks, experiments and comparisons.
+    const comparisonReference = comparisonArm(WORKSPACE_ID, "batch-ref", COMPARISON_REFERENCE_BUILD, "2026-12-27T00:00:00.000Z", [1, 1, 1, 1]);
+    const comparisonCandidate = comparisonArm(WORKSPACE_ID, "batch-cand", COMPARISON_CANDIDATE_BUILD, "2026-12-27T03:00:00.000Z", [0, 0, 0, 1]);
+    const comparisonBenchmark = frozenComparisonBenchmark(WORKSPACE_ID, comparisonReference);
+    const comparisonSeed = {
+        batches: [comparisonReference.batch, comparisonCandidate.batch],
+        episodes: [...comparisonReference.episodes, ...comparisonCandidate.episodes],
+        benchmarks: [comparisonBenchmark],
+        experiments: [
+            registeredComparisonExperiment(comparisonBenchmark, "experiment-1"),
+            registeredComparisonExperiment(comparisonBenchmark, "experiment-decided")
+        ]
+    };
+    const decidedComparison = await runPlaytestComparison(inMemoryComparisonRepository(comparisonSeed), fixedComparisonStatistics(0.25, 1), {
+        workspaceId: WORKSPACE_ID,
+        experimentId: "experiment-decided",
+        candidateBatchIds: ["batch-cand"],
+        actor: "operator-1",
+        now: "2026-12-27T04:00:00.000Z"
+    });
+    const comparisonRepository = inMemoryComparisonRepository({ ...comparisonSeed, comparisons: [decidedComparison] }, { persist: false });
     const playtestingOptions = {
         sessionProvider,
         playtestRepository,
         playtestRunControl,
         grantRepository: { read: (workspaceId: string) => playtestingGrant(workspaceId, { issueReporting: "review" }) },
+        playtestComparisonRepository: comparisonRepository,
+        playtestComparisonStatistics: fixedComparisonStatistics(0.25, 1),
+        playtestComparisonClock: () => new Date("2026-12-27T05:00:00.000Z"),
         playtestingHumanStudyRepository: humanStudyRepository,
         restrictedHumanResponseRepository: restrictedHumanResponses,
         readWorkspaceCatalog: () => ({
@@ -964,6 +1000,46 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             input: { workspaceId: WORKSPACE_ID, findingId: REPRODUCED_FINDING_ID },
             role: "operator"
         },
+        {
+            command: "createBenchmark",
+            mcpName: "playtest.createBenchmark",
+            input: { workspaceId: WORKSPACE_ID, benchmark: { ...COMPARISON_TERMS, benchmarkId: "smoke-next", referenceBatchIds: ["batch-ref"] } },
+            role: "operator"
+        },
+        {
+            command: "registerExperiment",
+            mcpName: "playtest.registerExperiment",
+            input: {
+                workspaceId: WORKSPACE_ID,
+                experimentId: "experiment-new",
+                benchmarkId: "smoke",
+                benchmarkVersion: 1,
+                candidateBuild: COMPARISON_CANDIDATE_BUILD,
+                hypothesis: "Guarding the lantern stops the uncaught error."
+            },
+            role: "operator"
+        },
+        {
+            command: "runComparison",
+            mcpName: "playtest.runComparison",
+            input: { workspaceId: WORKSPACE_ID, experimentId: "experiment-1", arms: { candidateBatchIds: ["batch-cand"] } },
+            role: "operator"
+        },
+        {
+            command: "decideComparison",
+            mcpName: "playtest.decideComparison",
+            input: {
+                workspaceId: WORKSPACE_ID,
+                comparisonId: decidedComparison.comparisonId,
+                expectedRevision: 1,
+                disposition: "promote",
+                reason: "The primary improved and every guardrail passed."
+            },
+            role: "operator"
+        },
+        { command: "listBenchmarks", mcpName: "playtest.listBenchmarks", input: { workspaceId: WORKSPACE_ID }, role: "control-viewer" },
+        { command: "listExperiments", mcpName: "playtest.listExperiments", input: { workspaceId: WORKSPACE_ID }, role: "control-viewer" },
+        { command: "listComparisons", mcpName: "playtest.listComparisons", input: { workspaceId: WORKSPACE_ID }, role: "control-viewer" },
         {
             command: "dispatchAnalystReview",
             mcpName: "playtest.dispatchAnalystReview",

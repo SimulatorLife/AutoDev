@@ -25,6 +25,11 @@ import {
     controlApiPlaytestingWindowReadOutputSchema,
     hasControlCharacters,
     isPlaytestFindingId,
+    jsonDocumentInput,
+    PLAYTEST_BENCHMARK_MEASURE_ROLES,
+    PLAYTEST_COMPARISON_DISPOSITIONS,
+    PLAYTEST_COMPARISON_MEASURE_IDS,
+    PLAYTEST_MEASURE_DIRECTIONS,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestDiscoveryReviewDraft,
@@ -44,8 +49,9 @@ import {
     SHA256_PATTERN,
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
-import { PlaytestInvalidCursorError, type PlaytestRepository, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
+import { PlaytestInvalidCursorError, PlaytestRepository, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
+import { RuntimePlaytestStatAnalysis } from "@simulatorlife/autodev-runtime/playtesting/statistics";
 import { Cli, z } from "incur";
 
 import {
@@ -57,6 +63,15 @@ import {
 import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
+import {
+    createPlaytestBenchmark,
+    decidePlaytestComparison,
+    PLAYTEST_COMPARISON_HTTP_ERROR_STATUSES,
+    type PlaytestComparisonRepository,
+    type PlaytestComparisonStatistics,
+    registerPlaytestExperiment,
+    runPlaytestComparison
+} from "./comparisons.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import {
     createPlaytestFindingFromReproduction,
@@ -71,11 +86,14 @@ import {
 } from "./human-study-operations.ts";
 import {
     playtestActiveRunsOutputSchema,
+    playtestBenchmarkOutputSchema,
     playtestCapabilitiesOutputSchema,
+    playtestComparisonOutputSchema,
     playtestDiscoverySessionReviewOutputSchema,
     playtestEpisodePageOutputSchema,
     playtestEpisodeReadOutputSchema,
     playtestEvidencePacketPreparationOutputSchema,
+    playtestExperimentOutputSchema,
     playtestFindingOutputSchema,
     playtestFindingTriageOutputSchema,
     playtestIssueDraftOutputSchema,
@@ -161,6 +179,19 @@ export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     readonly playtestingHumanStudyRepository?: PlaytestingHumanStudyRepository;
     readonly restrictedHumanResponseRepository?: PlaytestingHumanStudyOperationOptions["responses"];
     readonly humanStudyPreferenceStatistics?: PlaytestingHumanStudyOperationOptions["preferenceStatistics"];
+    /**
+  Benchmarks, experiments and comparisons; defaults to the Data repository.
+  */
+    readonly playtestComparisonRepository?: PlaytestComparisonRepository;
+    /**
+  The pinned statistics worker comparisons take their intervals from.
+  */
+    readonly playtestComparisonStatistics?: PlaytestComparisonStatistics;
+    /**
+  The time benchmarks, experiments, comparisons and dispositions are stamped
+  with; defaults to the system clock.
+  */
+    readonly playtestComparisonClock?: () => Date;
     readonly playtestingDataReadiness?: {
         readonly status: () => "initializing" | "ready" | "unavailable";
         readonly startIfIdle: () => void;
@@ -541,6 +572,100 @@ const draftIssueOptionsSchema = z.strictObject({
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
     findingId: z.string().refine(isPlaytestFindingId, "Invalid finding id.")
 });
+const comparisonEntityIdSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/u);
+const comparisonBatchIdsSchema = z
+    .array(z.string().regex(/^batch-[A-Za-z0-9._:-]{1,128}$/u))
+    .min(1)
+    .max(32);
+const comparisonPositiveIntegerSchema = z.union([
+    z.number().int().min(1),
+    z
+        .string()
+        .regex(/^[1-9]\d{0,8}$/u)
+        .transform(Number)
+]);
+const benchmarkMeasureInputSchema = z.strictObject({
+    measureId: z.enum([...PLAYTEST_COMPARISON_MEASURE_IDS]),
+    role: z.enum([...PLAYTEST_BENCHMARK_MEASURE_ROLES]),
+    direction: z.enum([...PLAYTEST_MEASURE_DIRECTIONS]),
+    margin: z.number().gt(0).max(1)
+});
+const benchmarkPrecisionInputSchema = z.strictObject({
+    confidenceLevel: z.number().gt(0).lt(1),
+    resamples: z.number().int().min(1).max(1_000_000),
+    seed: z.number().int().min(0)
+});
+const benchmarkDocumentSchema = z.strictObject({
+    benchmarkId: comparisonEntityIdSchema,
+    referenceBatchIds: comparisonBatchIdsSchema,
+    measures: z.array(benchmarkMeasureInputSchema).min(1).max(16),
+    batchWindowMs: z.number().int().min(1),
+    missingnessBound: z.number().min(0).lt(1),
+    precision: benchmarkPrecisionInputSchema
+});
+const createBenchmarkOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    benchmark: jsonDocumentInput(benchmarkDocumentSchema).describe(
+        "JSON document naming the benchmark id, its reference batches, measures, batch window, missingness bound and precision plan."
+    )
+});
+const registerExperimentOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    experimentId: comparisonEntityIdSchema,
+    benchmarkId: comparisonEntityIdSchema,
+    benchmarkVersion: comparisonPositiveIntegerSchema,
+    candidateBuild: z.string().regex(PLAYTEST_SHA_PATTERN),
+    hypothesis: z
+        .string()
+        .min(1)
+        .max(2000)
+        .refine((value) => !hasControlCharacters(value))
+});
+const comparisonArmsDocumentSchema = z.strictObject({
+    referenceBatchIds: comparisonBatchIdsSchema.optional(),
+    candidateBatchIds: comparisonBatchIdsSchema
+});
+const runComparisonOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    experimentId: comparisonEntityIdSchema,
+    arms: jsonDocumentInput(comparisonArmsDocumentSchema).describe(
+        "JSON document naming the candidate batches and, optionally, reference batches other than the benchmark's own."
+    )
+});
+const decideComparisonOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    comparisonId: z.string().regex(/^comparison-[A-Za-z0-9._:-]{1,128}$/u),
+    expectedRevision: comparisonPositiveIntegerSchema,
+    disposition: z.enum([...PLAYTEST_COMPARISON_DISPOSITIONS]),
+    reason: z
+        .string()
+        .min(1)
+        .max(2000)
+        .refine((value) => !hasControlCharacters(value))
+});
+const listComparisonRecordsOptionsSchema = z.strictObject({ ...playtestingPageInputShape });
+
+function comparisonAudit(action: string, resource: string) {
+    return {
+        action,
+        resource: () => resource,
+        workspaceId: (input: unknown) =>
+            typeof input === "object" && input !== null && "workspaceId" in input && typeof input.workspaceId === "string"
+                ? input.workspaceId
+                : undefined,
+        changes: null,
+        failureReason: (status: number, code: string | undefined) =>
+            status === 403 || code === "playtest_forbidden"
+                ? "forbidden"
+                : status >= 500
+                  ? "runtime_unavailable"
+                  : status >= 400
+                    ? "invalid_request"
+                    : null,
+        transportFailureReason: "runtime_unavailable"
+    } as const;
+}
+
 const triageFindingsOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
@@ -560,6 +685,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     const { sessionProvider, artifactStoreForWorkspace, playtestRepository, playtestRunControl } = options;
     const grantRepository = options.grantRepository ?? new WorkspacePlaytestingGrantRepository();
+    const comparisonRepository = options.playtestComparisonRepository ?? new PlaytestRepository();
     const playtestingDataReadiness = options.playtestingDataReadiness ?? {
         status: defaultPlaytestingRepositoryReadiness,
         startIfIdle: startDefaultPlaytestingRepositoryWarmupIfIdle,
@@ -1445,6 +1571,158 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 return draftPlaytestIssue(playtestRepository, grantRepository, targetWorkspaceId, findingId);
             })
     });
+
+    // 10b. Benchmarks, experiments and comparisons (measurement §4, §5)
+    const comparisonStatistics = (): PlaytestComparisonStatistics => options.playtestComparisonStatistics ?? new RuntimePlaytestStatAnalysis();
+    const comparisonNow = (): string => (options.playtestComparisonClock?.() ?? new Date()).toISOString();
+    const comparisonErrorStatuses = { ...PLAYTEST_PAGE_HTTP_ERROR_STATUSES, ...PLAYTEST_COMPARISON_HTTP_ERROR_STATUSES };
+    const authorizeComparisonOwner = async (request: Request | undefined, workspaceId: string, toolName: string) => {
+        const session = await sessionProvider.current(request, workspaceId);
+        assertPlaytestToolRole(session.role, PLAYTEST_OWNER_ROLES, toolName);
+        return { session, workspaceId: authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog) };
+    };
+    const comparisonPage = (resource: "benchmarks" | "experiments" | "comparisons") => {
+        const toolName = `playtest.list${resource[0]!.toUpperCase()}${resource.slice(1)}`;
+        return async ({ workspaceId, limit, cursor }: z.output<typeof listComparisonRecordsOptionsSchema>, request: Request | undefined) => {
+            const session = await sessionProvider.current(request, workspaceId);
+            assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, toolName);
+            const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+            const listOptions = { limit, ...(cursor && { cursor }) };
+            try {
+                if (resource === "benchmarks") {
+                    return playtestingPageEnvelope(
+                        resource,
+                        targetWorkspaceId,
+                        await comparisonRepository.listBenchmarks(targetWorkspaceId, listOptions)
+                    );
+                }
+                if (resource === "experiments") {
+                    return playtestingPageEnvelope(
+                        resource,
+                        targetWorkspaceId,
+                        await comparisonRepository.listExperiments(targetWorkspaceId, listOptions)
+                    );
+                }
+                return playtestingPageEnvelope(
+                    resource,
+                    targetWorkspaceId,
+                    await comparisonRepository.listComparisons(targetWorkspaceId, listOptions)
+                );
+            } catch (error) {
+                throw mapPlaytestingPageReadError(error);
+            }
+        };
+    };
+
+    cli.command("createBenchmark", {
+        description:
+            "Freeze the next version of a benchmark from reference batches that already ran on one build. Runtime reads the launch kind, player, model route, limits and measurement version from the batches and their episodes and refuses batches that differ; the caller names only the batches, the measures with their direction and margin, the batch window, the missingness bound and the precision plan. Requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(createBenchmarkOptionsSchema, {
+            requiredRole: "operator",
+            httpErrorStatuses: comparisonErrorStatuses,
+            audit: comparisonAudit("create_playtest_benchmark", "/control/playtesting/benchmarks")
+        }),
+        mcp: { name: "playtest.createBenchmark", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: playtestBenchmarkOutputSchema,
+        run: ({ options: { workspaceId, benchmark }, error, request }) =>
+            safely(error, async () => {
+                const owner = await authorizeComparisonOwner(request, workspaceId, "playtest.createBenchmark");
+                const { referenceBatchIds, ...terms } = benchmark;
+                return createPlaytestBenchmark(comparisonRepository, {
+                    workspaceId: owner.workspaceId,
+                    terms,
+                    referenceBatchIds,
+                    actor: owner.session.actor,
+                    now: comparisonNow()
+                });
+            })
+    });
+
+    cli.command("registerExperiment", {
+        description:
+            "Register an experiment before its confirming episodes run: one candidate build and the hypothesis it tests, against one benchmark version. Candidate batches created before the registration are spent and make the comparison not comparable. Requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(registerExperimentOptionsSchema, {
+            requiredRole: "operator",
+            httpErrorStatuses: comparisonErrorStatuses,
+            audit: comparisonAudit("register_playtest_experiment", "/control/playtesting/experiments")
+        }),
+        mcp: { name: "playtest.registerExperiment", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: playtestExperimentOutputSchema,
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const owner = await authorizeComparisonOwner(request, arguments_.workspaceId, "playtest.registerExperiment");
+                return registerPlaytestExperiment(comparisonRepository, {
+                    ...arguments_,
+                    workspaceId: owner.workspaceId,
+                    actor: owner.session.actor,
+                    now: comparisonNow()
+                });
+            })
+    });
+
+    cli.command("runComparison", {
+        description:
+            "Run an experiment's one comparison over batches that already ran on its reference and candidate builds. Runtime checks the launch conditions against the frozen benchmark, pairs each cell's episodes in start order, takes each measure's interval from the pinned statistics worker and applies the §4 verdict and decision rules. A second comparison for the same experiment is refused. Requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(runComparisonOptionsSchema, {
+            requiredRole: "operator",
+            httpErrorStatuses: comparisonErrorStatuses,
+            audit: comparisonAudit("run_playtest_comparison", "/control/playtesting/comparisons")
+        }),
+        mcp: { name: "playtest.runComparison", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: playtestComparisonOutputSchema,
+        run: ({ options: { workspaceId, experimentId, arms }, error, request }) =>
+            safely(error, async () => {
+                const owner = await authorizeComparisonOwner(request, workspaceId, "playtest.runComparison");
+                return runPlaytestComparison(comparisonRepository, comparisonStatistics(), {
+                    workspaceId: owner.workspaceId,
+                    experimentId,
+                    ...(arms.referenceBatchIds && { referenceBatchIds: arms.referenceBatchIds }),
+                    candidateBatchIds: arms.candidateBatchIds,
+                    actor: owner.session.actor,
+                    now: comparisonNow()
+                });
+            })
+    });
+
+    cli.command("decideComparison", {
+        description:
+            "Record the owner's immutable disposition on a comparison's current revision: promote only a comparison eligible for owner promotion, or hold. The disposition is a decision record; Runtime never deploys a build. Requires root or an operator.",
+        options: registerAutoDevelopmentOperationPolicy(decideComparisonOptionsSchema, {
+            requiredRole: "operator",
+            httpErrorStatuses: comparisonErrorStatuses,
+            audit: comparisonAudit("decide_playtest_comparison", "/control/playtesting/comparisons")
+        }),
+        mcp: { name: "playtest.decideComparison", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: playtestComparisonOutputSchema,
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const owner = await authorizeComparisonOwner(request, arguments_.workspaceId, "playtest.decideComparison");
+                return decidePlaytestComparison(comparisonRepository, {
+                    ...arguments_,
+                    workspaceId: owner.workspaceId,
+                    actor: owner.session.actor,
+                    now: comparisonNow()
+                });
+            })
+    });
+
+    for (const [command, resource, description] of [
+        ["listBenchmarks", "benchmarks", "List a workspace's frozen benchmark versions, newest first, with keyset pagination."],
+        ["listExperiments", "experiments", "List a workspace's registered experiments, newest first, with keyset pagination."],
+        ["listComparisons", "comparisons", "List a workspace's build comparisons at their latest revision, newest first, with keyset pagination."]
+    ] as const) {
+        const page = comparisonPage(resource);
+        cli.command(command, {
+            description,
+            options: registerAutoDevelopmentOperationPolicy(listComparisonRecordsOptionsSchema, {
+                readOnly: true,
+                httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+            }),
+            mcp: { name: `playtest.${command}`, annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+            output: controlApiPlaytestingPageResponseSchema(resource),
+            run: ({ options: arguments_, error, request }) => safely(error, () => page(arguments_, request))
+        });
+    }
 
     // 10c. playtest.triageFindings
     cli.command("triageFindings", {

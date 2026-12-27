@@ -1790,6 +1790,139 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/createBenchmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Freeze the next version of a benchmark from reference batches that already ran on one build. Runtime reads the launch kind, player, model route, limits and measurement version from the batches and their episodes and refuses batches that differ; the caller names only the batches, the measures with their direction and margin, the batch window, the missingness bound and the precision plan. Requires an operator.
+        */
+        post: operations["postPlaytestingCreateBenchmark"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/registerExperiment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Register an experiment before its confirming episodes run: one candidate build and the hypothesis it tests, against one benchmark version. Candidate batches created before the registration are spent and make the comparison not comparable. Requires an operator.
+        */
+        post: operations["postPlaytestingRegisterExperiment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/runComparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Run an experiment's one comparison over batches that already ran on its reference and candidate builds. Runtime checks the launch conditions against the frozen benchmark, pairs each cell's episodes in start order, takes each measure's interval from the pinned statistics worker and applies the §4 verdict and decision rules. A second comparison for the same experiment is refused. Requires an operator.
+        */
+        post: operations["postPlaytestingRunComparison"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/decideComparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Record the owner's immutable disposition on a comparison's current revision: promote only a comparison eligible for owner promotion, or hold. The disposition is a decision record; Runtime never deploys a build. Requires root or an operator.
+        */
+        post: operations["postPlaytestingDecideComparison"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listBenchmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List a workspace's frozen benchmark versions, newest first, with keyset pagination.
+        */
+        get: operations["getPlaytestingListBenchmarks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listExperiments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List a workspace's registered experiments, newest first, with keyset pagination.
+        */
+        get: operations["getPlaytestingListExperiments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listComparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List a workspace's build comparisons at their latest revision, newest first, with keyset pagination.
+        */
+        get: operations["getPlaytestingListComparisons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/triageFindings": {
         parameters: {
             query?: never;
@@ -22065,6 +22198,1054 @@ export interface operations {
                             findingVersion: number;
                             title: string;
                             body: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingCreateBenchmark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    /**
+                    @description JSON document naming the benchmark id, its reference batches, measures, batch window, missingness bound and precision plan.
+                    */
+                    benchmark: {
+                        benchmarkId: string;
+                        referenceBatchIds: string[];
+                        measures: {
+                            /**
+                            @enum {string}
+                            */
+                            measureId:
+                                | "launch.ready"
+                                | "launch.install-or-build-failed"
+                                | "stability.page-error"
+                                | "stability.console-error"
+                                | "stability.failed-request"
+                                | "progress.stuck"
+                                | "progress.blocked-by-setup"
+                                | "progress.out-of-budget"
+                                | "progress.focus.achieved"
+                                | "progress.focus.partial"
+                                | "progress.focus.blocked"
+                                | "progress.focus.unattempted"
+                                | "progress.focus.unknown";
+                            /**
+                            @enum {string}
+                            */
+                            role: "primary" | "guardrail";
+                            /**
+                            @enum {string}
+                            */
+                            direction: "higher-is-better" | "lower-is-better";
+                            margin: number;
+                        }[];
+                        batchWindowMs: number;
+                        missingnessBound: number;
+                        precision: {
+                            confidenceLevel: number;
+                            resamples: number;
+                            seed: number;
+                        };
+                    };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-benchmark-v1";
+                            benchmarkId: string;
+                            version: number;
+                            workspaceId: string;
+                            referenceBuild: string;
+                            readonly referenceBatchIds: string[];
+                            conditions: {
+                                /**
+                                @enum {string}
+                                */
+                                launchKind: "commit" | "working-tree";
+                                player: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    agentRole: "playtester" | "replay";
+                                    skillVersion: string;
+                                    toolSurfaceVersion: string;
+                                } | null;
+                                model: {
+                                    modelId: string | null;
+                                    modelRevision: string | null;
+                                };
+                                limits: {
+                                    episodeCount: number;
+                                    wallTimeMs: number;
+                                    inputsPerEpisode: number;
+                                    toolCallsPerEpisode: number | null;
+                                    modelCostUsdCentsPerEpisode: number | null;
+                                    artifactBytesPerEpisode: number;
+                                    launchAttemptsPerEpisode: number | null;
+                                };
+                                measurementVersion: string;
+                            };
+                            readonly cells: {
+                                persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
+                                areasOfFocus: string | null;
+                                episodes: number;
+                            }[];
+                            readonly measures: {
+                                /**
+                                @enum {string}
+                                */
+                                measureId:
+                                    | "launch.ready"
+                                    | "launch.install-or-build-failed"
+                                    | "stability.page-error"
+                                    | "stability.console-error"
+                                    | "stability.failed-request"
+                                    | "progress.stuck"
+                                    | "progress.blocked-by-setup"
+                                    | "progress.out-of-budget"
+                                    | "progress.focus.achieved"
+                                    | "progress.focus.partial"
+                                    | "progress.focus.blocked"
+                                    | "progress.focus.unattempted"
+                                    | "progress.focus.unknown";
+                                /**
+                                @enum {string}
+                                */
+                                role: "primary" | "guardrail";
+                                /**
+                                @enum {string}
+                                */
+                                direction: "higher-is-better" | "lower-is-better";
+                                margin: number;
+                            }[];
+                            batchWindowMs: number;
+                            missingnessBound: number;
+                            precision: {
+                                confidenceLevel: number;
+                                resamples: number;
+                                seed: number;
+                            };
+                            createdAt: string;
+                            createdBy: string;
+                            contentHash: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingRegisterExperiment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    experimentId: string;
+                    benchmarkId: string;
+                    benchmarkVersion: number | string;
+                    candidateBuild: string;
+                    hypothesis: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-experiment-v1";
+                            experimentId: string;
+                            workspaceId: string;
+                            benchmark: {
+                                benchmarkId: string;
+                                version: number;
+                                contentHash: string;
+                            };
+                            candidateBuild: string;
+                            hypothesis: string;
+                            registeredAt: string;
+                            registeredBy: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingRunComparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    experimentId: string;
+                    /**
+                    @description JSON document naming the candidate batches and, optionally, reference batches other than the benchmark's own.
+                    */
+                    arms: {
+                        referenceBatchIds?: string[];
+                        candidateBatchIds: string[];
+                    };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-comparison-v1";
+                            comparisonId: string;
+                            revision: number;
+                            workspaceId: string;
+                            experimentId: string;
+                            benchmark: {
+                                benchmarkId: string;
+                                version: number;
+                                contentHash: string;
+                            };
+                            reference: {
+                                build: string;
+                                readonly batchIds: string[];
+                                readonly episodeIds: string[];
+                            };
+                            candidate: {
+                                build: string;
+                                readonly batchIds: string[];
+                                readonly episodeIds: string[];
+                            };
+                            /**
+                            @enum {string}
+                            */
+                            mode: "matched-conditions" | "observational" | "not-comparable";
+                            readonly reasons: string[];
+                            coverage: {
+                                pairs: number;
+                                expectedPairs: number;
+                                adequate: boolean;
+                            };
+                            readonly measures: {
+                                /**
+                                @enum {string}
+                                */
+                                measureId:
+                                    | "launch.ready"
+                                    | "launch.install-or-build-failed"
+                                    | "stability.page-error"
+                                    | "stability.console-error"
+                                    | "stability.failed-request"
+                                    | "progress.stuck"
+                                    | "progress.blocked-by-setup"
+                                    | "progress.out-of-budget"
+                                    | "progress.focus.achieved"
+                                    | "progress.focus.partial"
+                                    | "progress.focus.blocked"
+                                    | "progress.focus.unattempted"
+                                    | "progress.focus.unknown";
+                                /**
+                                @enum {string}
+                                */
+                                role: "primary" | "guardrail";
+                                /**
+                                @enum {string}
+                                */
+                                direction: "higher-is-better" | "lower-is-better";
+                                margin: number;
+                                reference: {
+                                    raw: number | null;
+                                    fixedWeight: number | null;
+                                    observedEpisodes: number;
+                                    unknownCells: number;
+                                };
+                                candidate: {
+                                    raw: number | null;
+                                    fixedWeight: number | null;
+                                    observedEpisodes: number;
+                                    unknownCells: number;
+                                };
+                                pairs: number;
+                                expectedPairs: number;
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                                verdict:
+                                    | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
+                                    | ("passes" | "breaches" | "uncertain" | "not-comparable");
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            decision: "eligible-for-owner-promotion" | "hold-regression" | "hold-inconclusive" | "hold-not-comparable";
+                            decisionReason: string;
+                            computedAt: string;
+                            computedBy: string;
+                            disposition: {
+                                /**
+                                @enum {string}
+                                */
+                                disposition: "promote" | "hold";
+                                reason: string;
+                                decidedAt: string;
+                                decidedBy: string;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingDecideComparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    comparisonId: string;
+                    expectedRevision: number | string;
+                    /**
+                    @enum {string}
+                    */
+                    disposition: "promote" | "hold";
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-comparison-v1";
+                            comparisonId: string;
+                            revision: number;
+                            workspaceId: string;
+                            experimentId: string;
+                            benchmark: {
+                                benchmarkId: string;
+                                version: number;
+                                contentHash: string;
+                            };
+                            reference: {
+                                build: string;
+                                readonly batchIds: string[];
+                                readonly episodeIds: string[];
+                            };
+                            candidate: {
+                                build: string;
+                                readonly batchIds: string[];
+                                readonly episodeIds: string[];
+                            };
+                            /**
+                            @enum {string}
+                            */
+                            mode: "matched-conditions" | "observational" | "not-comparable";
+                            readonly reasons: string[];
+                            coverage: {
+                                pairs: number;
+                                expectedPairs: number;
+                                adequate: boolean;
+                            };
+                            readonly measures: {
+                                /**
+                                @enum {string}
+                                */
+                                measureId:
+                                    | "launch.ready"
+                                    | "launch.install-or-build-failed"
+                                    | "stability.page-error"
+                                    | "stability.console-error"
+                                    | "stability.failed-request"
+                                    | "progress.stuck"
+                                    | "progress.blocked-by-setup"
+                                    | "progress.out-of-budget"
+                                    | "progress.focus.achieved"
+                                    | "progress.focus.partial"
+                                    | "progress.focus.blocked"
+                                    | "progress.focus.unattempted"
+                                    | "progress.focus.unknown";
+                                /**
+                                @enum {string}
+                                */
+                                role: "primary" | "guardrail";
+                                /**
+                                @enum {string}
+                                */
+                                direction: "higher-is-better" | "lower-is-better";
+                                margin: number;
+                                reference: {
+                                    raw: number | null;
+                                    fixedWeight: number | null;
+                                    observedEpisodes: number;
+                                    unknownCells: number;
+                                };
+                                candidate: {
+                                    raw: number | null;
+                                    fixedWeight: number | null;
+                                    observedEpisodes: number;
+                                    unknownCells: number;
+                                };
+                                pairs: number;
+                                expectedPairs: number;
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                                verdict:
+                                    | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
+                                    | ("passes" | "breaches" | "uncertain" | "not-comparable");
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            decision: "eligible-for-owner-promotion" | "hold-regression" | "hold-inconclusive" | "hold-not-comparable";
+                            decisionReason: string;
+                            computedAt: string;
+                            computedBy: string;
+                            disposition: {
+                                /**
+                                @enum {string}
+                                */
+                                disposition: "promote" | "hold";
+                                reason: string;
+                                decidedAt: string;
+                                decidedBy: string;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListBenchmarks: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "benchmarks";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListExperiments: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "experiments";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListComparisons: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "comparisons";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
                         };
                         meta: {
                             command: string;

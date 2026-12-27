@@ -155,6 +155,9 @@ type PlaytestingOperationOverrides = Partial<
         | "playtestingHumanStudyRepository"
         | "restrictedHumanResponseRepository"
         | "humanStudyPreferenceStatistics"
+        | "playtestComparisonRepository"
+        | "playtestComparisonStatistics"
+        | "playtestComparisonClock"
         | "readWorkspaceCatalog"
         | "playtestingDataReadiness"
     >
@@ -200,6 +203,9 @@ export function createPlaytestingOperationOptions({
         ...(overrides.humanStudyPreferenceStatistics !== undefined && {
             humanStudyPreferenceStatistics: overrides.humanStudyPreferenceStatistics
         }),
+        ...(overrides.playtestComparisonRepository !== undefined && { playtestComparisonRepository: overrides.playtestComparisonRepository }),
+        ...(overrides.playtestComparisonStatistics !== undefined && { playtestComparisonStatistics: overrides.playtestComparisonStatistics }),
+        ...(overrides.playtestComparisonClock !== undefined && { playtestComparisonClock: overrides.playtestComparisonClock }),
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog()),
         ...(overrides.playtestingDataReadiness !== undefined && { playtestingDataReadiness: overrides.playtestingDataReadiness })
     };

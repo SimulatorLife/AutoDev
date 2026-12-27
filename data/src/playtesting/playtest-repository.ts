@@ -19,8 +19,11 @@ import {
     type HumanPlaytestStudy,
     isRecord,
     type PlaytestBatch,
+    type PlaytestBenchmark,
+    type PlaytestComparison,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
+    type PlaytestExperiment,
     type PlaytestFinding,
     SHA256_PATTERN
 } from "@simulatorlife/autodev-core";
@@ -30,13 +33,16 @@ import { type OpenLitClickHouseOptions, resolveOpenLitClickHouseConnection } fro
 import {
     ensurePlaytestSchema,
     PLAYTEST_BATCHES_TABLE,
+    PLAYTEST_BUILD_COMPARISONS_TABLE,
     PLAYTEST_EPISODES_TABLE,
     PLAYTEST_FINDINGS_TABLE,
+    PLAYTEST_FROZEN_BENCHMARKS_TABLE,
     PLAYTEST_HUMAN_STUDIES_TABLE,
     PLAYTEST_HUMAN_SUMMARIES_TABLE,
     PLAYTEST_LAUNCH_INTENTS_TABLE,
     PLAYTEST_PROMOTABLE_BATCH_SCHEMAS,
     PLAYTEST_PROMOTABLE_EPISODE_SCHEMAS,
+    PLAYTEST_REGISTERED_EXPERIMENTS_TABLE,
     PLAYTEST_REVIEWS_TABLE,
     storedSchemaIn
 } from "./clickhouse-schema.ts";
@@ -54,15 +60,21 @@ import {
 import {
     clickHouseDateTimeAsIso,
     decodeBatch,
+    decodeBenchmark,
+    decodeComparison,
     decodeDiscoveryReview,
     decodeEpisode,
+    decodeExperiment,
     decodeFinding,
     decodeHumanStudy,
     decodeHumanSummary,
     decodeReviewSummary,
     encodeBatch,
+    encodeBenchmark,
+    encodeComparison,
     encodeDiscoveryReview,
     encodeEpisode,
+    encodeExperiment,
     encodeFinding,
     encodeHumanStudy,
     encodeHumanSummary,
@@ -409,6 +421,50 @@ export class PlaytestRepository {
     }
 
     /**
+  The latest stored row of one record in a versioned table, or null.
+  */
+    private async latestRow(
+        table: string,
+        idColumn: string,
+        workspaceId: string,
+        id: string,
+        version?: number
+    ): Promise<Record<string, unknown> | null> {
+        const versionClause = version === undefined ? "" : " AND version = {version:UInt32}";
+        const text = await this.execute(
+            `SELECT * FROM (
+        SELECT *, row_number() OVER (PARTITION BY workspace_id, ${idColumn} ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn
+        FROM ${table}
+        WHERE workspace_id = {workspaceId:String} AND ${idColumn} = {id:String}${versionClause}
+      ) WHERE rn = 1
+      FORMAT JSONEachRow`,
+            { workspaceId, id, ...(version !== undefined && { version }) }
+        );
+        return parseNdjsonLines(text)[0] ?? null;
+    }
+
+    private workspacePage<T>(
+        table: string,
+        idColumn: string,
+        workspaceId: string,
+        listOptions: PlaytestListOptions,
+        cursorId: (record: T) => string,
+        decode: (row: Record<string, unknown>) => T
+    ) {
+        if (!WORKSPACE_ID_PATTERN.test(workspaceId)) throw new TypeError("workspaceId is required for every Playtesting query");
+        return this.listLatestVersionPage<T>({
+            listOptions,
+            table,
+            selectColumns: "*",
+            partitionBy: `workspace_id, ${idColumn}`,
+            idColumn,
+            cursorId,
+            getWhere: () => ({ innerWhere: WORKSPACE_ID_PREDICATE, outerClauses: [], params: { workspaceId } }),
+            decode
+        });
+    }
+
+    /**
   Idempotently create every Playtesting table. Safe to call repeatedly.
   */
     async ensureSchema(): Promise<void> {
@@ -742,6 +798,88 @@ export class PlaytestRepository {
             getWhere: () => latestVersionWhere(buildFindingWhereClause(filter)),
             decode: decodeFinding
         });
+    }
+
+    /**
+  Store a benchmark version. Its content hash is recomputed here and on every
+  read; a benchmark whose hash disagrees with its content is refused.
+  */
+    async insertBenchmark(benchmark: PlaytestBenchmark): Promise<void> {
+        await this.execute(
+            `INSERT INTO ${PLAYTEST_FROZEN_BENCHMARKS_TABLE} FORMAT JSONEachRow`,
+            {},
+            JSON.stringify(encodeBenchmark(benchmark)) + "\n"
+        );
+    }
+
+    /**
+  One benchmark version, or its latest version when none is named.
+  */
+    async getBenchmark(workspaceId: string, benchmarkId: string, version?: number): Promise<PlaytestBenchmark | null> {
+        const row = await this.latestRow(PLAYTEST_FROZEN_BENCHMARKS_TABLE, "benchmark_id", workspaceId, benchmarkId, version);
+        return row === null ? null : decodeBenchmark(row);
+    }
+
+    listBenchmarks(workspaceId: string, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestBenchmark>> {
+        return this.workspacePage(
+            PLAYTEST_FROZEN_BENCHMARKS_TABLE,
+            "benchmark_id",
+            workspaceId,
+            listOptions,
+            (benchmark) => benchmark.benchmarkId,
+            decodeBenchmark
+        );
+    }
+
+    async insertExperiment(experiment: PlaytestExperiment): Promise<void> {
+        await this.execute(
+            `INSERT INTO ${PLAYTEST_REGISTERED_EXPERIMENTS_TABLE} FORMAT JSONEachRow`,
+            {},
+            JSON.stringify(encodeExperiment(experiment)) + "\n"
+        );
+    }
+
+    async getExperiment(workspaceId: string, experimentId: string): Promise<PlaytestExperiment | null> {
+        const row = await this.latestRow(PLAYTEST_REGISTERED_EXPERIMENTS_TABLE, "experiment_id", workspaceId, experimentId);
+        return row === null ? null : decodeExperiment(row);
+    }
+
+    listExperiments(workspaceId: string, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestExperiment>> {
+        return this.workspacePage(
+            PLAYTEST_REGISTERED_EXPERIMENTS_TABLE,
+            "experiment_id",
+            workspaceId,
+            listOptions,
+            (experiment) => experiment.experimentId,
+            decodeExperiment
+        );
+    }
+
+    /**
+  Append a comparison revision; a disposition is a later revision of it.
+  */
+    async insertComparison(comparison: PlaytestComparison): Promise<void> {
+        await this.execute(
+            `INSERT INTO ${PLAYTEST_BUILD_COMPARISONS_TABLE} FORMAT JSONEachRow`,
+            {},
+            JSON.stringify(encodeComparison(comparison)) + "\n"
+        );
+    }
+
+    async getComparison(workspaceId: string, comparisonId: string): Promise<PlaytestComparison | null> {
+        const row = await this.latestRow(PLAYTEST_BUILD_COMPARISONS_TABLE, "comparison_id", workspaceId, comparisonId);
+        return row === null ? null : decodeComparison(row);
+    }
+
+    listComparisons(workspaceId: string, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestComparison>> {
+        return this.workspacePage(
+            PLAYTEST_BUILD_COMPARISONS_TABLE,
+            "comparison_id",
+            workspaceId,
+            listOptions,
+            (comparison) => comparison.comparisonId,
+            decodeComparison
+        );
     }
 
     async countFindings(filter: PlaytestFindingFilter): Promise<number> {

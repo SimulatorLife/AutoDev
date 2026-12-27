@@ -50,7 +50,10 @@ export const PLAYTESTING_FILTERS_BY_RESOURCE = {
     batches: ["buildSha", "status"],
     episodes: ["q", "batchId", "buildSha", "status", "gameOutcome", "reviewStatus", "startedAtFrom", "startedAtTo"],
     findings: ["severity", "investigationStatus", "verificationStage", "evidenceStatus"],
-    "human-studies": ["instrument", "approved"]
+    "human-studies": ["instrument", "approved"],
+    benchmarks: [],
+    experiments: [],
+    comparisons: []
 } as const satisfies Record<ControlApiPlaytestingResource, readonly PlaytestingFilterKey[]>;
 
 export interface PlaytestingScope {

@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 
 import {
     assertPlaytestAssignmentManifest,
+    assertPlaytestBenchmark,
     assertPlaytestDiscoverySessionReview,
     assertPlaytestEpisodeIdentity,
     assertPlaytestEpisodeModeFacts,
@@ -21,18 +22,25 @@ import {
     type PlaytestAssignmentManifest,
     playtestAssignmentManifestHashInput,
     type PlaytestBatch,
+    type PlaytestBenchmark,
+    playtestBenchmarkContentHashInput,
+    type PlaytestComparison,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestEvidenceLocator,
+    type PlaytestExperiment,
     type PlaytestFinding,
     playtestFindingIdentityHashInput,
     playtestFindingIdFromFingerprint,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_CANCELLATION_REASONS,
     PLAYTESTS_BATCH_SCHEMA,
+    PLAYTESTS_BENCHMARK_SCHEMA,
+    PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
+    PLAYTESTS_EXPERIMENT_SCHEMA,
     PLAYTESTS_HUMAN_STUDY_SCHEMA,
     REVIEW_EVIDENCE_STATUS_VALUES,
     SHA256_PATTERN
@@ -420,7 +428,7 @@ export function encodeHumanSummary(artifact: PlaytestHumanAggregateRecord): Play
     };
 }
 
-function decodePayload<T>(row: Record<string, unknown>, idKey: string, versionKey: string, schema?: string): T {
+function decodePayload<T>(row: Record<string, unknown>, idKey: string, versionKey: string | null, schema?: string): T {
     if (typeof row.payload_json !== "string" || Buffer.byteLength(row.payload_json, "utf8") > MAX_PLAYTEST_PAYLOAD_BYTES) {
         throw new PlaytestSourceUnavailableError("ClickHouse returned a missing or oversized canonical payload");
     }
@@ -430,7 +438,7 @@ function decodePayload<T>(row: Record<string, unknown>, idKey: string, versionKe
     } catch (error) {
         throw new PlaytestSourceUnavailableError("ClickHouse returned malformed canonical payload JSON", error);
     }
-    if (!isRecord(parsed) || typeof parsed[idKey] !== "string" || typeof parsed[versionKey] !== "number") {
+    if (!isRecord(parsed) || typeof parsed[idKey] !== "string" || (versionKey !== null && typeof parsed[versionKey] !== "number")) {
         throw new PlaytestSourceUnavailableError("ClickHouse canonical payload is missing its identity/version");
     }
     if (schema !== undefined && parsed.schema !== schema) {
@@ -1151,4 +1159,96 @@ export function promoteStoredHumanSummary(row: Record<string, unknown>): Playtes
     const summary = withoutKeys(storedPayload(row), ["benchmarkId"]);
     if (summary === null) return null;
     return encodedOrNull(() => encodeHumanSummary(summary as unknown as PlaytestHumanAggregateRecord));
+}
+
+/**
+SHA-256 of a benchmark's frozen content, which its `contentHash` must equal.
+*/
+function benchmarkContentHash(benchmark: PlaytestBenchmark): string {
+    return createHash("sha256").update(playtestBenchmarkContentHashInput(benchmark)).digest("hex");
+}
+
+export function encodeBenchmark(benchmark: PlaytestBenchmark): Record<string, unknown> {
+    assertPlaytestBenchmark(benchmark);
+    if (benchmarkContentHash(benchmark) !== benchmark.contentHash) throw new TypeError("Playtest benchmark content hash does not match its content.");
+    return {
+        workspace_id: requiredReference(benchmark.workspaceId, "workspaceId"),
+        benchmark_id: requiredReference(benchmark.benchmarkId, "benchmarkId"),
+        version: benchmark.version,
+        content_hash: benchmark.contentHash,
+        reference_build: benchmark.referenceBuild,
+        created_at: toClickHouseDateTime(benchmark.createdAt),
+        payload_json: payloadJson(benchmark)
+    };
+}
+
+export function decodeBenchmark(row: Record<string, unknown>): PlaytestBenchmark {
+    const benchmark = decodePayload<PlaytestBenchmark>(row, "benchmarkId", "version", PLAYTESTS_BENCHMARK_SCHEMA);
+    try {
+        assertPlaytestBenchmark(benchmark);
+    } catch (error) {
+        throw new PlaytestSourceUnavailableError("ClickHouse returned an invalid benchmark", error);
+    }
+    if (benchmarkContentHash(benchmark) !== benchmark.contentHash) {
+        throw new PlaytestSourceUnavailableError("ClickHouse benchmark content disagrees with its content hash");
+    }
+    assertIndexMatches(row, "workspace_id", benchmark.workspaceId);
+    assertIndexMatches(row, "benchmark_id", benchmark.benchmarkId);
+    assertIndexMatches(row, "version", benchmark.version);
+    assertIndexMatches(row, "content_hash", benchmark.contentHash);
+    return benchmark;
+}
+
+export function encodeExperiment(experiment: PlaytestExperiment): Record<string, unknown> {
+    if (experiment.schema !== PLAYTESTS_EXPERIMENT_SCHEMA) throw new TypeError("Playtest experiment has an unknown schema.");
+    return {
+        workspace_id: requiredReference(experiment.workspaceId, "workspaceId"),
+        experiment_id: requiredReference(experiment.experimentId, "experimentId"),
+        version: 1,
+        benchmark_id: requiredReference(experiment.benchmark.benchmarkId, "benchmarkId"),
+        benchmark_version: experiment.benchmark.version,
+        candidate_build: requiredReference(experiment.candidateBuild, "candidateBuild"),
+        created_at: toClickHouseDateTime(experiment.registeredAt),
+        payload_json: payloadJson(experiment)
+    };
+}
+
+export function decodeExperiment(row: Record<string, unknown>): PlaytestExperiment {
+    const experiment = decodePayload<PlaytestExperiment>(row, "experimentId", null, PLAYTESTS_EXPERIMENT_SCHEMA);
+    assertIndexMatches(row, "workspace_id", experiment.workspaceId);
+    assertIndexMatches(row, "experiment_id", experiment.experimentId);
+    assertIndexMatches(row, "benchmark_id", experiment.benchmark.benchmarkId);
+    assertIndexMatches(row, "benchmark_version", experiment.benchmark.version);
+    assertIndexMatches(row, "candidate_build", experiment.candidateBuild);
+    return experiment;
+}
+
+export function encodeComparison(comparison: PlaytestComparison): Record<string, unknown> {
+    if (comparison.schema !== PLAYTESTS_COMPARISON_SCHEMA) throw new TypeError("Playtest comparison has an unknown schema.");
+    if (!Number.isSafeInteger(comparison.revision) || comparison.revision < 1) throw new TypeError("Playtest comparison revision must be positive.");
+    return {
+        workspace_id: requiredReference(comparison.workspaceId, "workspaceId"),
+        comparison_id: requiredReference(comparison.comparisonId, "comparisonId"),
+        version: comparison.revision,
+        experiment_id: requiredReference(comparison.experimentId, "experimentId"),
+        mode: comparison.mode,
+        decision: comparison.decision,
+        disposition: comparison.disposition?.disposition ?? null,
+        created_at: toClickHouseDateTime(comparison.computedAt),
+        payload_json: payloadJson(comparison)
+    };
+}
+
+export function decodeComparison(row: Record<string, unknown>): PlaytestComparison {
+    const comparison = decodePayload<PlaytestComparison>(row, "comparisonId", "revision", PLAYTESTS_COMPARISON_SCHEMA);
+    assertIndexMatches(row, "workspace_id", comparison.workspaceId);
+    assertIndexMatches(row, "comparison_id", comparison.comparisonId);
+    assertIndexMatches(row, "version", comparison.revision);
+    assertIndexMatches(row, "experiment_id", comparison.experimentId);
+    assertIndexMatches(row, "mode", comparison.mode);
+    assertIndexMatches(row, "decision", comparison.decision);
+    if ((row.disposition ?? null) !== (comparison.disposition?.disposition ?? null)) {
+        throw new PlaytestSourceUnavailableError("ClickHouse index column disposition disagrees with its canonical payload");
+    }
+    return comparison;
 }
