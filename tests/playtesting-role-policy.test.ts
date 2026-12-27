@@ -145,8 +145,12 @@ test("playtest-analyst prompt requires smart tier isolation, workspace gate, and
     assert.match(prompt, /authorized workspace gate/i, "analyst prompt must mention the authorized workspace gate");
     assert.match(prompt, /Reject cross-workspace data access/i, "analyst prompt must reject cross-workspace data");
 
-    // Explicit evidence/report format (10 sections per docs/playtesting-target-state.md §6):
+    // Explicit evidence/report format (10 sections per docs/playtesting-target-state.md §8):
     assertReportSections(prompt, "playtest-analyst prompt");
+    assert.match(
+        prompt,
+        /Cross-session context \(only from the packet's sibling sessions, each claim citing at least two of them; never inferred\)/u
+    );
 
     assert.match(prompt, /Reviews are hypothesis-only: the submission accepts no numeric dimension score/u);
 
@@ -205,10 +209,18 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
     assert.match(skillText, /"file a GitHub issue for this bug"/);
     assert.match(skillText, /playtest\.prepareReview/);
     assert.match(skillText, /packet is the citation boundary/i);
-    assert.match(skillText, /Required inputs are.*episodeId.*packetId.*packetArtifactId.*packetSha256/s);
+    assert.match(skillText, /Required inputs are `episodeIds`, `packetId`, `packetArtifactId`, `packetSha256`,.*`crossSessionContext`/u);
     assert.match(
         skillText,
-        /Each observation, interpretation, and alternative explanation is exactly `\{hypothesisId, status, text, evidenceRefs\}`/u
+        /Each observation, interpretation, alternative explanation, and cross-session context claim is exactly `\{hypothesisId, status, text, evidenceRefs\}`/u
+    );
+    // A cross-session claim compares the packet's own sessions: it cites at
+    // least two of them, and nothing outside the packet.
+    assert.match(skillText, /A cross-session context claim compares the packet's sessions, so it cites evidence from at least two of them/u);
+    assert.match(skillText, /`crossSessionContext` is empty for a one-session packet/u);
+    assert.match(
+        skillText,
+        /Runtime rejects a submission when a claim cites evidence outside the prepared packet, or a cross-session claim cites fewer than two of its sessions/u
     );
     assert.match(skillText, /There is no score, metric, finding, or verified-bug field/u);
     assert.match(skillText, /One session cannot establish a trend/u);
