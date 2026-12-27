@@ -57,7 +57,6 @@ interface PayloadOptions {
     readonly version?: number;
     readonly observations?: readonly unknown[];
     readonly interpretations?: readonly unknown[];
-    readonly findings?: readonly unknown[];
     readonly chronologicalSummary?: string;
     readonly status?: string;
     readonly evidenceRefs?: readonly unknown[];
@@ -80,7 +79,6 @@ function discoveryPayload(options: PayloadOptions): Record<string, unknown> {
     if (options.interpretations !== undefined) {
         payload.interpretations = options.interpretations;
     }
-    if (options.findings !== undefined) payload.findings = options.findings;
     if (options.status !== undefined) payload.status = options.status;
     if (options.evidenceRefs !== undefined) payload.evidenceRefs = options.evidenceRefs;
     return payload;
@@ -261,7 +259,7 @@ test("the review list keeps only the latest version of each review", async () =>
     assert.equal(page.rows[0]!.headline, "Second interpretation");
 });
 
-test("a review summary counts the observations, interpretations and findings of a review", async () => {
+test("a review summary counts the observations and interpretations of a review", async () => {
     const firstObservation = claim("Observation one");
     const secondObservation = claim("Observation two");
     const firstInterpretation = claim("Interpretation one");
@@ -293,7 +291,6 @@ test("a review summary counts the observations, interpretations and findings of 
                 status: "corroborated",
                 observations: [firstObservation, secondObservation],
                 interpretations: [firstInterpretation, secondInterpretation, thirdInterpretation],
-                findings: [{ findingId: "finding-1" }],
                 evidenceRefs: evidenceReferences
             })
         })
@@ -305,7 +302,6 @@ test("a review summary counts the observations, interpretations and findings of 
 
     assert.equal(summary.observationCount, 2);
     assert.equal(summary.interpretationCount, 3);
-    assert.equal(summary.findingCount, 1);
     assert.equal(summary.status, "corroborated");
     assert.equal(summary.headline, "Interpretation one");
     assert.equal(summary.summary, "The analyst concluded the race was lost.");
@@ -382,7 +378,6 @@ test("a review payload without the optional keys degrades instead of failing", a
 
     assert.equal(summary.observationCount, 0);
     assert.equal(summary.interpretationCount, 0);
-    assert.equal(summary.findingCount, 0);
     assert.equal(summary.status, "");
     assert.equal(summary.summary, "");
     assert.equal(summary.headline, "");
@@ -562,8 +557,8 @@ test("a persisted discovery review is listed from its canonical payload", async 
         [["discovery-review-canonical", "discovery", "The selected stage's effect was not observed."]]
     );
     assert.deepEqual(
-        summaries.map((row) => [row.observationCount, row.interpretationCount, row.findingCount, row.createdAt]),
-        [[1, 1, 0, "2026-10-02T00:00:00.000Z"]]
+        summaries.map((row) => [row.observationCount, row.interpretationCount, row.createdAt]),
+        [[1, 1, "2026-10-02T00:00:00.000Z"]]
     );
     assert.deepEqual(summaries[0]!.episodeCounts, [{ episodeId: EPISODE_A, observationCount: 1, interpretationCount: 1 }]);
     assert.deepEqual(summaries[0]!.evidenceRefs, [episodeEvidence]);
@@ -677,29 +672,20 @@ test("the review carries the analyst's claims with the status each one holds", a
     ]);
 });
 
-test("a finding's evidence status is read from the payload, not assumed", async () => {
+test("a review summary carries the analyst's claims and citations, and nothing a review does not record", async () => {
+    // A discovery review records observations, interpretations and the evidence
+    // they cite. Findings come from reproduction episodes, never from a review,
+    // so the summary projects exactly the review's own fields.
     const interpretation = claim("An interpretation");
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
-            reviewId: "review-with-findings",
+            reviewId: "review-fields",
             createdAt: "2026-10-01 00:00:00.000",
             payload: discoveryPayload({
-                reviewId: "review-with-findings",
+                reviewId: "review-fields",
                 episodeId: EPISODE_A,
-                interpretations: [interpretation],
-                findings: [
-                    {
-                        findingId: "finding-verified",
-                        title: "The verified defect",
-                        evidenceStatus: "verified"
-                    },
-                    {
-                        findingId: "finding-unreadable",
-                        title: "The finding with an unreadable status",
-                        evidenceStatus: "not a status the product knows"
-                    }
-                ]
+                interpretations: [interpretation]
             })
         })
     ]);
@@ -707,18 +693,24 @@ test("a finding's evidence status is read from the payload, not assumed", async 
 
     const page = await repository.listReviews({ workspaceId: WORKSPACE_A });
 
-    assert.deepEqual(page.rows[0]!.findings, [
-        {
-            findingId: "finding-verified",
-            title: "The verified defect",
-            evidenceStatus: "verified"
-        },
-        {
-            findingId: "finding-unreadable",
-            title: "The finding with an unreadable status",
-            evidenceStatus: "not observed"
-        }
-    ]);
+    assert.deepEqual(
+        new Set(Object.keys(page.rows[0]!)),
+        new Set([
+            "createdAt",
+            "episodeCounts",
+            "episodeIds",
+            "evidenceRefs",
+            "headline",
+            "hypotheses",
+            "interpretationCount",
+            "kind",
+            "observationCount",
+            "reviewId",
+            "status",
+            "summary",
+            "workspaceId"
+        ])
+    );
 });
 
 test("bounded review text is cut on a word boundary, not mid-word", async () => {

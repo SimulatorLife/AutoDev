@@ -130,13 +130,11 @@ export function PlaytestingSessionsWorkspace({
                     current === undefined
                         ? {
                               hypotheses: counts.interpretationCount,
-                              observations: counts.observationCount,
-                              findings: review.findingCount
+                              observations: counts.observationCount
                           }
                         : {
                               hypotheses: current.hypotheses + counts.interpretationCount,
-                              observations: current.observations + counts.observationCount,
-                              findings: current.findings + review.findingCount
+                              observations: current.observations + counts.observationCount
                           }
                 );
             }

@@ -483,16 +483,6 @@ export const controlApiPlaytestingReviewClaimSchema = z
 
 export type ControlApiPlaytestingReviewClaim = z.infer<typeof controlApiPlaytestingReviewClaimSchema>;
 
-export const controlApiPlaytestingReviewFindingSchema = z
-    .object({
-        findingId: z.string(),
-        title: z.string(),
-        evidenceStatus: z.enum(REVIEW_EVIDENCE_STATUS_VALUES)
-    })
-    .readonly();
-
-export type ControlApiPlaytestingReviewFinding = z.infer<typeof controlApiPlaytestingReviewFindingSchema>;
-
 /**
 How many of a review's observations and interpretations cite one of the
 episodes it covers.
@@ -520,11 +510,9 @@ export const controlApiPlaytestingReviewSchema = z
     `episodeIds`: what a session's own row shows.
     */
         episodeCounts: z.array(controlApiPlaytestingReviewEpisodeCountsSchema).readonly(),
-        findingCount: nonNegativeIntSchema,
         headline: z.string(),
         summary: z.string(),
         hypotheses: z.array(controlApiPlaytestingReviewClaimSchema).readonly(),
-        findings: z.array(controlApiPlaytestingReviewFindingSchema).readonly(),
         evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
     })
     .readonly()

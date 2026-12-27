@@ -9,8 +9,7 @@ import type {
     PlaytestEpisode,
     PlaytestEpisodeState,
     PlaytestEvidenceLocator,
-    PlaytestFinding,
-    REVIEW_EVIDENCE_STATUS_VALUES
+    PlaytestFinding
 } from "@simulatorlife/autodev-core";
 
 /**
@@ -87,19 +86,6 @@ export interface PlaytestReviewListFilter {
 }
 
 /**
-One finding the analyst recorded, with the evidence status it carries.
-
-The status is the part an operator needs: a finding whose evidence was never
-reproduced is still a candidate, and a reader has to be able to tell a
-candidate from a verified defect without opening the archive.
-*/
-export interface PlaytestReviewFindingSummary {
-    readonly findingId: string;
-    readonly title: string;
-    readonly evidenceStatus: (typeof REVIEW_EVIDENCE_STATUS_VALUES)[number];
-}
-
-/**
 One claim the analyst recorded, with the status it carries.
 
 A review claims two kinds of thing: something the analyst asserts, and
@@ -155,7 +141,6 @@ export interface PlaytestReviewSummary {
   a list of sessions shows on each session's row.
   */
     readonly episodeCounts: readonly PlaytestReviewEpisodeCounts[];
-    readonly findingCount: number;
     /**
   A one-line, human-readable statement of what the analyst concluded.
   */
@@ -171,10 +156,6 @@ export interface PlaytestReviewSummary {
   cannot read what the analyst claimed, and the claims are the review.
   */
     readonly hypotheses: readonly PlaytestReviewClaimSummary[];
-    /**
-  The findings the review carries, with each one's evidence status.
-  */
-    readonly findings: readonly PlaytestReviewFindingSummary[];
     /**
   The evidence the review cites, deduplicated and bounded.
   */

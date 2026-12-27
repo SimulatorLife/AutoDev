@@ -314,11 +314,9 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
                     observationCount: 0,
                     interpretationCount: 0,
                     episodeCounts: [{ episodeId: "episode-1", observationCount: 0, interpretationCount: 0 }],
-                    findingCount: 0,
                     headline: "",
                     summary: "",
                     hypotheses: [],
-                    findings: [],
                     evidenceRefs: evidenceReferences
                 }
             ],

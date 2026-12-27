@@ -42,12 +42,11 @@ import {
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_EXPERIMENT_SCHEMA,
     PLAYTESTS_HUMAN_STUDY_SCHEMA,
-    REVIEW_EVIDENCE_STATUS_VALUES,
     SHA256_PATTERN
 } from "@simulatorlife/autodev-core";
 
 import { PlaytestSourceUnavailableError } from "./errors.ts";
-import type { PlaytestHumanAggregateRecord, PlaytestReviewClaimSummary, PlaytestReviewFindingSummary, PlaytestReviewSummary } from "./types.ts";
+import type { PlaytestHumanAggregateRecord, PlaytestReviewClaimSummary, PlaytestReviewSummary } from "./types.ts";
 
 /**
 Keep indexed records bounded; bulk trace/frame bytes belong to Runtime artifacts.
@@ -700,39 +699,6 @@ and not "there was no finding".
 const REVIEW_NOT_OBSERVED = "not observed";
 
 /**
-The evidence statuses a finding may carry.
-
-A status outside this set is not a status the product knows, and it is
-read as "not observed" rather than as anything stronger: an unknown label
-must never upgrade a finding into a verified defect.
-*/
-const REVIEW_FINDING_EVIDENCE_STATUSES = new Set<PlaytestReviewFindingSummary["evidenceStatus"]>(REVIEW_EVIDENCE_STATUS_VALUES);
-
-/**
-The findings the review carries, with the evidence status each one holds.
-
-The status is read from the payload rather than assumed: a finding with no
-readable status is a candidate, not a verified defect.
-*/
-function decodeReviewFindings(value: unknown): readonly PlaytestReviewFindingSummary[] {
-    if (!Array.isArray(value)) return [];
-    const findings: PlaytestReviewFindingSummary[] = [];
-    for (const entry of value) {
-        if (!isRecord(entry)) continue;
-        const findingId = typeof entry.findingId === "string" ? entry.findingId : "";
-        const title = typeof entry.title === "string" ? entry.title.trim() : "";
-        if (findingId === "" && title === "") continue;
-        const rawStatus = entry.evidenceStatus;
-        const evidenceStatus =
-            typeof rawStatus === "string" && REVIEW_FINDING_EVIDENCE_STATUSES.has(rawStatus as PlaytestReviewFindingSummary["evidenceStatus"])
-                ? (rawStatus as PlaytestReviewFindingSummary["evidenceStatus"])
-                : REVIEW_NOT_OBSERVED;
-        findings.push({ findingId, title, evidenceStatus });
-    }
-    return findings;
-}
-
-/**
 The analyst's claims, in the order the review recorded them.
 
 The payload keeps them as claims -- an id, a status and the text -- and
@@ -868,11 +834,9 @@ export function decodeReviewSummary(row: Record<string, unknown>): PlaytestRevie
             observationCount: reviewClaimCountFor(payload.observations, episodeId),
             interpretationCount: reviewClaimCountFor(payload.interpretations, episodeId)
         })),
-        findingCount: reviewClaimCount(payload.findings),
         headline,
         summary,
         hypotheses: decodeReviewClaims(payload.interpretations),
-        findings: decodeReviewFindings(payload.findings),
         evidenceRefs: decodeReviewEvidenceReferences(payload.evidenceRefs)
     };
 }

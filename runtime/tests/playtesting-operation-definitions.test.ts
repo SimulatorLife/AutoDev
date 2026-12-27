@@ -299,11 +299,9 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             observationCount: 0,
             interpretationCount: 0,
             episodeCounts: [{ episodeId: DISCOVERY_EPISODE_ID, observationCount: 0, interpretationCount: 0 }],
-            findingCount: 0,
             headline: "Discovery review",
             summary: "Discovery parity fixture.",
             hypotheses: [],
-            findings: [],
             evidenceRefs: []
         }
     ];

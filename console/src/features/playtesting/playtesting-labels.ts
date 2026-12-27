@@ -548,32 +548,6 @@ export function verificationStageLabel(
 }
 
 /**
-The operator-facing label for how well a review's claim is supported.
-
-"Verified" and "corroborated" are different from "hypothesis" and
-"not observed", and the difference is the whole point of the label.
-*/
-export function evidenceStatusLabel(status: "verified" | "corroborated" | "hypothesis" | "not observed"): string {
-    switch (status) {
-        case "verified": {
-            return "Verified";
-        }
-        case "corroborated": {
-            return "Corroborated";
-        }
-        case "hypothesis": {
-            return "Hypothesis";
-        }
-        case "not observed": {
-            return "Not observed";
-        }
-        default: {
-            return UNRECOGNISED_LABEL;
-        }
-    }
-}
-
-/**
 The operator-facing label for a claim the analyst recorded.
 
 A review records two kinds of claim: what the analyst asserts, and what it

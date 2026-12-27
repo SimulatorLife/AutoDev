@@ -20115,7 +20115,6 @@ export interface operations {
                                     observationCount: number;
                                     interpretationCount: number;
                                 }[];
-                                findingCount: number;
                                 headline: string;
                                 summary: string;
                                 readonly hypotheses: {
@@ -20125,14 +20124,6 @@ export interface operations {
                                     @enum {string}
                                     */
                                     status: "hypothesis" | "not observed";
-                                }[];
-                                readonly findings: {
-                                    findingId: string;
-                                    title: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
                                 }[];
                                 readonly evidenceRefs: {
                                     /**

@@ -301,8 +301,6 @@ export {
     type ControlApiPlaytestingReview,
     type ControlApiPlaytestingReviewClaim,
     controlApiPlaytestingReviewClaimSchema,
-    type ControlApiPlaytestingReviewFinding,
-    controlApiPlaytestingReviewFindingSchema,
     controlApiPlaytestingReviewSchema,
     type ControlApiPlaytestingReviewsResponse,
     controlApiPlaytestingReviewsResponseSchema,

@@ -79,7 +79,6 @@ function review(overrides: Partial<ControlApiPlaytestingReview> = {}): ControlAp
         observationCount: 4,
         interpretationCount: 2,
         episodeCounts: [{ episodeId: "episode-17", observationCount: 4, interpretationCount: 2 }],
-        findingCount: 0,
         headline: "The fast-forward label moves from 1x to 2x across the captures.",
         summary: "Four frames were reviewed against the recorded player intent.",
         hypotheses: [
@@ -89,7 +88,6 @@ function review(overrides: Partial<ControlApiPlaytestingReview> = {}): ControlAp
                 status: "hypothesis"
             }
         ],
-        findings: [],
         evidenceRefs: [{ kind: "episode", id: "episode-17" }],
         ...overrides
     };
@@ -573,13 +571,6 @@ test("the review detail reads the analyst's claims, not only how many there are"
                                 text: "The run button gating was not observed.",
                                 status: "not observed"
                             }
-                        ],
-                        findings: [
-                            {
-                                findingId: "finding-1",
-                                title: "The speed toggle does not advance the race.",
-                                evidenceStatus: "hypothesis"
-                            }
                         ]
                     })
                 ],
@@ -596,8 +587,6 @@ test("the review detail reads the analyst's claims, not only how many there are"
     // A claim the analyst could not confirm says so rather than reading as a
     // conclusion.
     assert.match(html, /Not observed/u);
-    // A finding the review raised carries its evidence status.
-    assert.match(html, /The speed toggle does not advance the race\./u);
 });
 
 test("the review detail is titled with the conclusion, not with the review id", () => {

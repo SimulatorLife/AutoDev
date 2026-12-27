@@ -398,13 +398,11 @@ function reviewSummaryRow(review: PlaytestDiscoverySessionReview) {
             interpretationCount: review.interpretations.filter((claim) => claim.evidenceRefs.some((reference) => reference.episodeId === episodeId))
                 .length
         })),
-        findingCount: 0,
         headline: review.interpretations[0]?.text ?? "The analyst recorded no written conclusion for this session.",
         summary: review.chronologicalSummary,
         // The claims themselves, not only how many there are: a reader who sees
         // "1 hypothesis" still cannot read what the analyst claimed.
         hypotheses: review.interpretations.map(({ hypothesisId, text, status }) => ({ hypothesisId, text, status })),
-        findings: [],
         evidenceRefs: review.evidenceRefs
     };
 }

@@ -77,13 +77,12 @@ What the analyst recorded about one session.
 
 A session row that cannot say whether the analyst looked at it forces the
 reader to open every one of them to find out. The counts are the review's
-own: how many claims the analyst asserted, how many observations it made,
-and how many findings it raised.
+own: how many claims the analyst asserted and how many observations it
+made, each counting only the claims that cite this session's evidence.
 */
 export interface SessionAnalysis {
     readonly hypotheses: number;
     readonly observations: number;
-    readonly findings: number;
 }
 
 /**
@@ -96,8 +95,7 @@ export function sessionAnalysisLine(analysis: SessionAnalysis | null): string | 
     if (analysis === null) return null;
     const hypotheses = `${String(analysis.hypotheses)} ${analysis.hypotheses === 1 ? "hypothesis" : "hypotheses"}`;
     const observations = `${String(analysis.observations)} ${analysis.observations === 1 ? "observation" : "observations"}`;
-    const findings = `${String(analysis.findings)} ${analysis.findings === 1 ? "finding" : "findings"}`;
-    return `Analysed · ${hypotheses} · ${observations} · ${findings}`;
+    return `Analysed · ${hypotheses} · ${observations}`;
 }
 
 /**

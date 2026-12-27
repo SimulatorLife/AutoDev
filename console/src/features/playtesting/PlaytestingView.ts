@@ -33,7 +33,6 @@ import { isWorkspaceId, workspacePath } from "../../lib/routes.ts";
 import { executionStatusBadge, gameOutcomeBadge, sessionMetaLine } from "./playtesting-episode-presentation.ts";
 import {
     batchStateLabel,
-    evidenceStatusLabel,
     findingEvidenceStatusLabel,
     findingInvestigationStatusLabel,
     findingSeverityLabel,
@@ -714,7 +713,6 @@ about what was found, so a panel whose loudest element is the id is
 answering a question the operator did not ask.
 */
 type PlaytestReviewHypothesis = ControlApiPlaytestingReview["hypotheses"][number];
-type PlaytestReviewFinding = ControlApiPlaytestingReview["findings"][number];
 type PlaytestReviewEvidence = ControlApiPlaytestingReview["evidenceRefs"][number];
 
 function reviewDetailCounts(review: ControlApiPlaytestingReview): React.JSX.Element {
@@ -728,10 +726,6 @@ function reviewDetailCounts(review: ControlApiPlaytestingReview): React.JSX.Elem
         React.createElement(DetailValue, {
             label: "Observations",
             children: String(review.observationCount)
-        }),
-        React.createElement(DetailValue, {
-            label: "Findings",
-            children: String(review.findingCount)
         }),
         React.createElement(DetailValue, {
             label: "Status",
@@ -777,63 +771,6 @@ function reviewHypothesesSection(review: ControlApiPlaytestingReview): React.JSX
         { className: SECTION_STACK_CLASS },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, `The analyst's conclusions (${String(review.hypotheses.length)})`),
         reviewHypothesesContent(review)
-    );
-}
-
-function reviewFindingEntry(finding: PlaytestReviewFinding, scope: PlaytestingScope): React.JSX.Element {
-    const evidenceStatus =
-        finding.evidenceStatus === "verified"
-            ? "valid"
-            : finding.evidenceStatus === "corroborated"
-              ? "ready"
-              : finding.evidenceStatus === "hypothesis"
-                ? "pending"
-                : NOT_OBSERVED_STATUS;
-    return React.createElement(
-        "li",
-        {
-            key: finding.findingId,
-            className: "flex flex-wrap items-center gap-2"
-        },
-        React.createElement(
-            NavigationLink,
-            {
-                href: playtestingFindingHref(scope, finding.findingId),
-                className: "font-medium text-fg hover:underline",
-                dataAttributes: {
-                    "data-review-finding-open": finding.findingId
-                }
-            },
-            finding.title.length > 0 ? finding.title : "This finding carries no title."
-        ),
-        React.createElement(StatusBadge, {
-            status: evidenceStatus,
-            label: evidenceStatusLabel(finding.evidenceStatus)
-        })
-    );
-}
-
-function reviewFindingsContent(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.ReactNode {
-    if (review.findings.length === 0) {
-        return React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS },
-            "This review raised no findings. A hypothesis that was never reproduced stays a hypothesis."
-        );
-    }
-    return React.createElement(
-        "ul",
-        { className: "flex flex-col gap-2 text-sm text-fg-secondary" },
-        ...review.findings.map((finding) => reviewFindingEntry(finding, scope))
-    );
-}
-
-function reviewFindingsSection(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
-    return React.createElement(
-        "div",
-        { className: SECTION_STACK_CLASS },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Findings this review raised (${String(review.findings.length)})`),
-        reviewFindingsContent(review, scope)
     );
 }
 
@@ -946,7 +883,6 @@ function analystReviewDetail(review: ControlApiPlaytestingReview, scope: Playtes
         // reader that five hypotheses exist and left them unable to read any of
         // them, which is the whole content of the review.
         reviewHypothesesSection(review),
-        reviewFindingsSection(review, scope),
         reviewSummarySection(review),
         reviewEvidenceSection(review),
         reviewSessionLinks(review, scope)

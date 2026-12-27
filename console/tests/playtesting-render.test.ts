@@ -1259,7 +1259,6 @@ test("a session row says what the analyst recorded about that session", () => {
         observationCount: 10,
         interpretationCount: 5,
         episodeCounts: [{ episodeId: current.episodeId, observationCount: 10, interpretationCount: 5 }],
-        findingCount: 2,
         headline: "The fast-forward button may have no visible effect.",
         summary: "Ten observations were recorded against the four captured frames.",
         hypotheses: [
@@ -1269,7 +1268,6 @@ test("a session row says what the analyst recorded about that session", () => {
                 status: "hypothesis" as const
             }
         ],
-        findings: [],
         evidenceRefs: []
     };
     const html = renderToStaticMarkup(
@@ -1282,7 +1280,7 @@ test("a session row says what the analyst recorded about that session", () => {
             reviewTotal: 1
         })
     );
-    assert.match(html, /Analysed · 5 hypotheses · 10 observations · 2 findings/u);
+    assert.match(html, />Analysed · 5 hypotheses · 10 observations</u);
     assert.match(html, /data-session-analysis="episode-17"/u);
     // Every review was read, so a session with none of its own says so.
     const withoutReview = renderToStaticMarkup(
@@ -1317,15 +1315,14 @@ test("a session row says what the analyst recorded about that session", () => {
                     episodeCounts: [
                         { episodeId: current.episodeId, observationCount: 2, interpretationCount: 1 },
                         { episodeId: sibling.episodeId, observationCount: 1, interpretationCount: 2 }
-                    ],
-                    findingCount: 0
+                    ]
                 }
             ],
             reviewTotal: 1
         })
     );
-    assert.match(together, /data-session-analysis="episode-17"[^>]*>Analysed · 1 hypothesis · 2 observations · 0 findings</u);
-    assert.match(together, /data-session-analysis="episode-18"[^>]*>Analysed · 2 hypotheses · 1 observation · 0 findings</u);
+    assert.match(together, /data-session-analysis="episode-17"[^>]*>Analysed · 1 hypothesis · 2 observations</u);
+    assert.match(together, /data-session-analysis="episode-18"[^>]*>Analysed · 2 hypotheses · 1 observation</u);
 });
 
 test("a session row claims no analysis when the review read did not answer", () => {
